@@ -21,6 +21,12 @@ O [miniquad com OpenGL](../T0.2.md) simplificou o primeiro desenho, mas entrou e
 
 Os testes usaram uma iGPU física no Windows e CPU no Linux. A captura é de uma textura paralela. Os testes não garantem apresentação correta em todos os compositores nem desempenho em Linux real. Reavaliar diante de falhas reproduzíveis em hardware, limitações de diagnóstico ou medições de recursos. Repetir com GPU Linux quando houver acesso.
 
+## Aplicação na T2.1
+
+A cena embutida usa somente Vulkan e D3D12. No Windows e no X11 usa apresentação FIFO. No Wayland preserva o modo inicial oferecido pela superfície. Nos testes com Weston 10, esperar um callback adicional de quadro ou forçar FIFO impediu a sequência de quadros de terminar. O ciclo solicita o próximo desenho após cada apresentação e delega a sincronização à superfície. Reavaliar com compositores e GPUs físicos, especialmente uso de CPU com a janela ociosa.
+
+A inicialização usa pollster 0.4 (MIT ou Apache-2.0), já exercitado nos dois sistemas, para aguardar futuros de wgpu sem introduzir um executor assíncrono geral. O bloqueio durante a inicialização e na leitura da captura limita a responsividade. Reavaliar se a execução exigir atendimento simultâneo a comandos. A saída JSON segue o [ADR 0003](0003-rust-foundation.md).
+
 ## Em aberto
 
-Versões mínimas de sistema e drivers, fallback entre APIs, recuperação de perda de dispositivo, ECS, scripting, formatos de projeto e assets, transporte CLI/API/MCP e divisão futura de crates. pollster e serde_json são auxiliares do experimento e não fixam o protocolo.
+Versões mínimas de sistema e drivers, fallback entre APIs, recuperação de perda de dispositivo, ECS, scripting, formatos de projeto e assets, transporte CLI/API/MCP e divisão futura de crates. O contrato local de diagnóstico não fixa o protocolo de edição de cenas.

@@ -15,12 +15,13 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [x] Stack do MVP e fronteiras registradas no [ADR 0002](../docs/adr/0002-mvp-platform.md).
 - [x] Workspace Rust e ferramenta de diagnóstico local.
 - [x] Workflow de CI configurado para Windows, Linux, Wayland e X11.
+- [x] Cena 3D embutida, captura e diagnóstico por `cryless scene`.
 
 ### Pendências
 
 - [ ] Runtime e aplicação de jogo executável.
 - [ ] Ampliar validação gráfica para AMD e NVIDIA em Windows e Linux. Até agora, iGPU AMD no Windows e CPU no Linux.
-- [ ] Cena renderizada ou fluxo de projeto operável por CLI/API.
+- [ ] Abertura de projeto e edição de cena por operações estruturadas.
 - [ ] Confirmar os quatro resultados em execução hospedada no GitHub.
 - [ ] Benchmarks com resultados reproduzíveis.
 
@@ -73,7 +74,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 **Tamanho estimado:** pequeno.
 
-## Prioridade imediata — Fase 1: fundação
+## Fase 1 — fundação e CI
 
 ### T1.1 — Criar workspace mínimo e comandos de desenvolvimento
 
@@ -101,9 +102,14 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 **Tamanho estimado:** pequeno/médio.
 
-## Próxima implementação — cena mínima
+## Fase 2 — cena mínima
 
-- [ ] **T2.1 — Cena renderizada mínima:** janela, ciclo de execução, câmera e geometria simples, com diagnóstico útil.
+- [x] **T2.1 — Cena renderizada mínima:** janela fixa, ciclo de eventos, câmera orbital, cubo texturizado, captura e diagnóstico JSON.
+
+**Evidência:** [implementação](../src/scene/mod.rs), [reprodução](../docs/DEVELOPMENT.md#cena-orbit) e [testes da T2.1](../docs/RENDERING.md#verificação-da-t21). Windows com Vulkan e D3D12, Linux com Vulkan em Wayland nativo e X11. CI gráfica atualizada para o binário da engine. A verificação hospedada da T1.2 continua aberta.
+
+## Próxima implementação — modelo de cena
+
 - [ ] **T3.1 — Modelo mínimo de runtime/cena:** escolher e documentar somente o modelo necessário para a prova de conceito.
 - [ ] **T4.1 — Operações estruturadas:** permitir configurar, executar e consultar estado/erros pela CLI/API.
 - [ ] **T4.2 — Demonstração ponta a ponta:** executar o fluxo previsto no T0.1 e documentar a reprodução.

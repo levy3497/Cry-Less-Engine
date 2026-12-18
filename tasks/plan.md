@@ -10,10 +10,10 @@ A fase 0 foi concluída com experimentos isolados e o [ADR 0002](../docs/adr/000
 | Linguagem | Rust |
 | Plataformas-alvo | Windows e Linux |
 | Diferencial central | Fluxo estruturado que permita a agentes criar, executar e inspecionar jogos |
-| Código executável | Workspace Rust e CLI de diagnóstico. Experimentos gráficos isolados. Runtime pendente |
+| Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo editável de cena e runtime de jogo pendentes |
 | Decisões técnicas | winit, wgpu e WGSL aprovados para o MVP. ECS, scripting e formatos de assets em aberto |
 | Benchmarks | Método e documento propostos; sem resultados medidos |
-| Roadmap existente | Sete fases propostas, nenhuma concluída com evidência de implementação |
+| Roadmap existente | Fundação local e cena mínima implementadas. Verificação da CI hospedada pendente |
 
 ## Objetivo do primeiro marco
 

@@ -4,7 +4,7 @@
 
 Uma engine de jogos generalista, em desenvolvimento em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
 
-> **Estado atual:** fundação Rust com diagnóstico local em JSON. O runtime e a execução de cenas seguem pendentes.
+> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. O carregamento de projetos e o modelo editável de cena seguem pendentes.
 
 ## Natureza do projeto
 
@@ -29,7 +29,7 @@ A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e abe
 
 ## Desenvolvimento
 
-Execute `cargo run --locked -- info` para consultar a versão e a plataforma. O [guia de desenvolvimento](docs/DEVELOPMENT.md) descreve a preparação, os testes e a [CI](.github/workflows/ci.yml) para Windows e Linux, incluindo Wayland nativo e X11.
+Abra a janela com `cargo run --locked -- scene` ou gere uma captura com `cargo run --locked -- scene --frames 3 --capture orbit.ppm`. Execute `cargo run --locked -- info` para consultar a versão e a plataforma. O [guia de desenvolvimento](docs/DEVELOPMENT.md) descreve a preparação, os testes e a [CI](.github/workflows/ci.yml) para Windows e Linux, incluindo Wayland nativo e X11.
 
 ## Documentação
 

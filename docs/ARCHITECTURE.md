@@ -1,6 +1,6 @@
 # Arquitetura proposta
 
-Esta arquitetura é conceitual. O [ADR 0003](adr/0003-rust-foundation.md) registra a fundação implementada. As camadas abaixo continuam conceituais.
+Esta arquitetura é conceitual. O [ADR 0003](adr/0003-rust-foundation.md) registra a fundação implementada. A [cena mínima](RENDERING.md) já separa ciclo de janela e desenho. A organização completa abaixo continua conceitual.
 
 A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE). Contribuições seguem [CONTRIBUTING.md](../CONTRIBUTING.md).
 

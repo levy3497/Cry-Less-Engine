@@ -1,6 +1,6 @@
 # Desenvolvimento — fundação Rust
 
-O workspace contém um pacote executável, `cryless`. O [experimento gráfico](../experiments/t02-wgpu/README.md) tem manifesto e lockfile próprios e está excluído do workspace. A fundação roda sem display, driver gráfico ou GPU.
+O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../experiments/t02-wgpu/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O comando `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
 
 ## Preparação
 
@@ -22,7 +22,7 @@ Para automação, use diretamente `target/debug/cryless.exe` no Windows ou `./ta
 
 ## Contrato inicial de desenvolvimento
 
-`cryless info [--log off|info]` informa a versão do pacote, o sistema e a arquitetura de compilação e a configuração efetiva de log. A única fonte de configuração é a linha de comando. A opção é sensível a maiúsculas, aceita uma ocorrência e assume `off`. Não lê arquivos de projeto nem detecta adaptadores gráficos.
+`cryless info [--log off|info]` informa a versão do pacote, o sistema e a arquitetura de compilação e a configuração efetiva de log. Para `info`, a única fonte de configuração é a linha de comando. A opção é sensível a maiúsculas, aceita uma ocorrência e assume `off`. Não lê arquivos de projeto nem detecta adaptadores gráficos.
 
 Cada processo emite em stdout uma linha JSON UTF-8 com `schema` inteiro e `ok` booleano. A ordem dos campos é irrelevante. Exemplo de sucesso com saída 0:
 
@@ -45,7 +45,25 @@ Em 18/12/2026, com Rust 1.100.1, os três testes de integração de [tests/cli.r
 
 Os executáveis Linux foram compilados no Windows com `cargo test --locked --target x86_64-unknown-linux-gnu --no-run`, rust-lld e bibliotecas Debian. A VM executou o binário e a suíte de integração, com um link para o caminho do binário gravado pelo Cargo. Compilação nativa no Linux e MSVC aguardam validação nos runners da CI.
 
-Somente a experiência gráfica anterior exercitou a GPU. Validar GPUs AMD e NVIDIA, integradas e dedicadas conforme disponíveis, com registro de modelo, driver e backend. Não inferir compatibilidade por fabricante a partir dos testes desta CLI.
+Os testes da fundação não exercitam a GPU. Validar GPUs AMD e NVIDIA, integradas e dedicadas conforme disponíveis, com registro de modelo, driver e backend. Não inferir compatibilidade por fabricante a partir dos testes desta CLI.
+
+## Cena Orbit
+
+Execute na raiz do repositório. O primeiro comando abre a janela até que ela seja fechada. O segundo termina automaticamente. Escolha um arquivo novo para cada captura.
+
+```sh
+cargo run --locked -- scene
+cargo run --locked -- scene --frames 3 --capture orbit.ppm
+```
+
+- `--frames N` aceita de 1 a 1.000.000 quadros. A câmera avança a cada quadro. A velocidade em tempo real varia com o computador.
+- `--capture caminho.ppm` grava PPM binário RGB8 no último quadro. Sem contagem explícita, a captura usa o quadro 3. O diretório deve existir e o arquivo deve estar livre.
+- `--backend vulkan` restringe a seleção a Vulkan. `--backend dx12` está disponível no Windows. Por padrão wgpu escolhe entre as APIs habilitadas, sem filtro de fabricante.
+- No Linux, use uma sessão Wayland ou X11 com bibliotecas do sistema de janelas, libxkbcommon e driver Vulkan. Para testar X11 em sessão mista, remova WAYLAND_DISPLAY e WAYLAND_SOCKET apenas do ambiente do processo. Para confirmar Wayland nativo, retire DISPLAY e confira o campo `data.display`.
+
+A resposta JSON segue o esquema 1 e sai uma vez ao encerrar. Em sucesso, `data` inclui cena, câmera, geometria, resolução, quadro, conexão de janela, backend, adaptador, driver, tipo de dispositivo e captura opcional. O quadro conta apresentações submetidas. Não é uma medição de FPS.
+
+Saída 2 indica opções inválidas. Saída 1 indica falha operacional. Consulte `error.code`, `cause` e `action`. Erros de shader incluem `diagnostics` com mensagem e localização quando disponível. Erros durante o desenho podem trazer `state`. Fechar a janela antes da contagem solicitada retorna `interrupted`. O arquivo de captura não é sobrescrito. Veja os [limites do desenho](RENDERING.md).
 
 ## Integração contínua
 
@@ -63,11 +81,11 @@ Para reproduzir os jobs gráficos em Linux isolado, use a raiz do repositório. 
 ```sh
 sudo apt-get update
 sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
-cargo +stable build --locked --manifest-path experiments/t02-wgpu/Cargo.toml
+cargo +stable build --locked
 sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
 
-O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. O experimento valida a área e as amostras de cor. O hash serve para diagnóstico. Os jobs gráficos usam CPU e um protótipo de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
+O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. O primeiro push e o primeiro pull request ainda devem confirmar os runners hospedados, incluindo Weston 13 no Ubuntu 24.04.

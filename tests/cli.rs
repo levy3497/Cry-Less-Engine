@@ -57,3 +57,34 @@ fn invalid_requests_are_actionable() {
         }
     }
 }
+
+#[test]
+fn invalid_scene_options_fail_before_opening_a_window() {
+    for args in [
+        &["scene", "--frames", "0"][..],
+        &["scene", "--frames", "1000001"],
+        &["scene", "--frames", "1", "--frames", "2"],
+        &["scene", "--capture", "image.png"],
+        &["scene", "--backend", "unknown"],
+        &["scene", "--frames"],
+    ] {
+        let (response, out) = run(args, 2);
+        assert_eq!(response["error"]["code"], "invalid_config");
+        assert!(out.stderr.is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_display_is_a_structured_error() {
+    let out = Command::new(env!("CARGO_BIN_EXE_cryless"))
+        .args(["scene", "--frames", "1"])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "display");
+}

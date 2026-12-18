@@ -45,5 +45,5 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
-      - run: cargo +stable build --locked --manifest-path experiments/t02-wgpu/Cargo.toml
+      - run: cargo +stable build --locked
       - run: sh ci/display.sh ${{ matrix.display }}

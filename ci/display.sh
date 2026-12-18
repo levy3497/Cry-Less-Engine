@@ -2,7 +2,7 @@
 # Run from the repository root on an isolated Linux runner.
 set -eu
 display=${1:?expected wayland or x11}
-probe="$PWD/experiments/t02-wgpu/target/debug/gpu"
+engine="$PWD/target/debug/cryless"
 set -- /usr/share/vulkan/icd.d/lvp_icd*.json
 test -f "$1" || { echo "Mesa lavapipe missing" >&2; exit 1; }
 export VK_ICD_FILENAMES="$1"
@@ -27,13 +27,13 @@ case "$display" in
             *) renderer=--renderer=pixman ;;
         esac
         weston --no-config --backend=headless-backend.so "$renderer" --shell=kiosk-shell.so \
-            --socket="$WAYLAND_DISPLAY" --width=256 --height=192 --idle-time=0 &
+            --socket="$WAYLAND_DISPLAY" --width=768 --height=512 --idle-time=0 &
         ;;
     x11)
         export DISPLAY=:91
         socket=/tmp/.X11-unix/X91
         test ! -e "$socket" || { echo "Display $DISPLAY busy" >&2; exit 1; }
-        Xvfb "$DISPLAY" -screen 0 640x480x24 -nolisten tcp &
+        Xvfb "$DISPLAY" -screen 0 1024x768x24 -nolisten tcp &
         ;;
     *) echo "Expected wayland or x11" >&2; exit 2 ;;
 esac
@@ -46,10 +46,19 @@ until [ -S "$socket" ]; do
     sleep 1
 done
 
-timeout 60 "$probe" vk >result.json || { cat result.json; exit 1; }
+timeout 60 "$engine" scene --backend vulkan --frames 3 --capture orbit.ppm >result.json || { cat result.json; exit 1; }
 cat result.json
 grep -Fq "\"display\":\"$display\"" result.json
 grep -Fq '"backend":"Vulkan"' result.json
 grep -Fq '"ok":true' result.json
-test -s gpu.ppm
-sha256sum gpu.ppm
+grep -Fq '"frame":3' result.json
+# P6 header (15 bytes), then RGB8. Check the orange face and ivory marking.
+test "$(wc -c < orbit.ppm)" -eq $((15 + 768 * 512 * 3))
+sample() {
+    od -An -tu1 -j "$((15 + 3 * ($2 * 768 + $1)))" -N3 orbit.ppm
+}
+set -- $(sample 384 256)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+set -- $(sample 280 300)
+test "$1" -gt 170 && test "$2" -gt 170 && test "$3" -gt 130 || exit 1
+sha256sum orbit.ppm

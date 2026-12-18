@@ -1,3 +1,5 @@
+mod render;
+mod scene;
 use serde_json::json;
 use std::{env, ffi::OsString, process::ExitCode};
 
@@ -23,11 +25,31 @@ fn parse(args: &[OsString]) -> Result<bool, UsageError> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some((command, options)) = args.split_first()
+        && command == "scene"
+    {
+        let (output, status) = match scene::run(options) {
+            Ok(data) => (json!({"schema":1,"ok":true,"data":data}), ExitCode::SUCCESS),
+            Err(error) => {
+                let status = if error["code"] == "invalid_config" {
+                    2
+                } else {
+                    1
+                };
+                (
+                    json!({"schema":1,"ok":false,"error":error}),
+                    ExitCode::from(status),
+                )
+            }
+        };
+        println!("{output}");
+        return status;
+    }
     let logging = match parse(&args) {
         Ok(enabled) => enabled,
         Err(error) => {
             let (code, cause) = match error {
-                UsageError::Command => ("invalid_command", "Expected the info command"),
+                UsageError::Command => ("invalid_command", "Expected info or scene"),
                 UsageError::Config => (
                     "invalid_config",
                     "Expected at most one --log option with off or info",

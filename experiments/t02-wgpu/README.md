@@ -2,7 +2,7 @@
 
 **Decisão aceita em 18/12/2026 no [ADR 0002](../../docs/adr/0002-mvp-platform.md).** Usar winit 0.30.13 para a janela e wgpu 31.0.1 com WGSL para o desenho. Começar por Vulkan nos dois sistemas e conservar D3D12 como alternativa testada no Windows. A seleção automática de backend e a política de fallback continuam em aberto.
 
-O caminho mais curto com miniquad funcionou para desenhar. A diferença decisiva para a Cry Less apareceu ao provocar falhas. Com DISPLAY apontando para um servidor inexistente, o [teste anterior](../../docs/t02.rs) entrou em panic em XOpenDisplay (saída 101). Com winit, o aplicativo recebeu o erro e o converteu em JSON. Com wgpu, conseguiu recuperar inclusive a localização de um erro de WGSL. O custo adicional inclui mais dependências, integração de superfície e dispositivo e sincronização da leitura de buffers. A captura nova usa a API segura de wgpu.
+O caminho mais curto com miniquad funcionou para desenhar. A diferença decisiva para a Cry Less apareceu ao provocar falhas. Com DISPLAY apontando para um servidor inexistente, o [teste anterior](../t02-miniquad/main.rs) entrou em panic em XOpenDisplay (saída 101). Com winit, o aplicativo recebeu o erro e o converteu em JSON. Com wgpu, conseguiu recuperar inclusive a localização de um erro de WGSL. O custo adicional inclui mais dependências, integração de superfície e dispositivo e sincronização da leitura de buffers. A captura nova usa a API segura de wgpu.
 
 Este [experimento](src/main.rs) usa pollster para aguardar as operações assíncronas e serde_json para serializar os resultados. O [manifesto](Cargo.toml) e o [lockfile](Cargo.lock) pertencem somente ao teste. O esquema JSON, o encerramento após três quadros e a escrita em disco são locais ao experimento.
 

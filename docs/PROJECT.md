@@ -50,6 +50,6 @@ O [ADR 0002](adr/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A e
 
 ## Estado do repositório
 
-A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A cena permanente e os benchmarks ainda estão pendentes.
+A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A [cena Orbit](DEVELOPMENT.md#cena-orbit) faz parte do executável. O modelo editável de cena e os benchmarks seguem pendentes.
 
 O nome do projeto é **Cry Less Engine**. A marca e a identidade visual devem permanecer próprias e não sugerir afiliação com outras empresas ou produtos.
