@@ -31,6 +31,8 @@ npm ci --prefix tools/mcp --ignore-scripts
 node --version
 ```
 
+Se estiver lendo a prévia do [PR #2](https://github.com/levy3497/Cry-Less-Engine/pull/2) antes da integração na branch principal, execute `git fetch origin pull/2/head` e `git switch --detach FETCH_HEAD` logo após `cd Cry-Less-Engine`. Para o ZIP, baixe a partir da branch do PR. Após a integração, use a branch principal normalmente.
+
 A primeira compilação baixa as dependências. O comando `info` deve imprimir JSON com `"ok":true`. Se preferir **Code → Download ZIP**, extraia o arquivo e abra o terminal na pasta que contém `Cargo.toml`. Comece em `rustup update stable`.
 
 ## 3. Testar antes de conectar o agente
@@ -77,6 +79,10 @@ Em uma conexão nova, envie esta mensagem ao agente:
 ```
 
 A imagem fica em `target/captures/`. Abra o arquivo PPM em um visualizador compatível, como o GIMP. Você deve ver um cubo texturizado no centro. O agente recebe o nome do arquivo e os metadados. A cena fica em memória até a desconexão.
+
+## 6. Repetir a demonstração completa
+
+Execute `node tools/mcp/demo.mjs` na raiz de um clone Git. O cliente inicia outra sessão e salva uma captura e o histórico das chamadas em `target/evidence/`. O resultado esperado é `T4.2 OK`. O [roteiro de validação](PROOF_OF_CONCEPT.md) detalha o teste para cada ambiente.
 
 ## Se algo der errado
 

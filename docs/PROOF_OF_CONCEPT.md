@@ -54,3 +54,15 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET EXPECT_DISPLAY=x11 node tools/mcp/demo.
 O cliente verifica o projeto vazio, a cena `principal`, o erro intencional, a correlação dos diagnósticos, o estado do objeto `alvo`, o avanço dos quadros, a captura e o encerramento. Confere o cabeçalho PPM, o tamanho do arquivo e o contraste de três amostras próximas ao centro em relação aos cantos. Esse teste detecta uma imagem vazia, sem avaliar a fidelidade visual completa.
 
 Cada execução gera uma pasta exclusiva em `target/evidence/`. O resultado `T4.2 OK` indica sucesso. A pasta contém os argumentos e respostas estruturadas em `calls.jsonl`, a captura PPM e, em caso de sucesso, `result.json` com revisão, ambiente, verificações e quadros. Guarde esses arquivos localmente. Podem incluir dados do dispositivo e do driver. Não os publique em issues ou commits. O teste usa um cliente determinístico do SDK, sem depender de um modelo de IA.
+
+## Resultado do primeiro marco
+
+Na revisão [7cc3241](https://github.com/levy3497/Cry-Less-Engine/commit/7cc32414d0ae03f9bbb2df2ba7fa11cdc13acd32), o cliente completou o roteiro nos três ambientes com o projeto `examples/projects/minimal`. Cada sessão registrou 11 chamadas, 12 verificações aprovadas e uma imagem PPM de 768 × 512. O único erro foi a referência intencional à cena ausente.
+
+| Ambiente | Estado inicial | Antes da captura | Captura | Depois da captura |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 2 | 16 | 18 | 19 |
+| Linux com Wayland nativo | 2 | 3 | 5 | 6 |
+| Linux com X11 | 2 | 3 | 5 | 6 |
+
+Os números identificam quadros, sem comparação de desempenho. O Linux foi executado em VM com renderização por software e servidores de janela isolados. A cobertura de GPUs físicas continua pendente.

@@ -36,7 +36,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [x] Declara explicitamente o que ficará fora do primeiro marco.
 - [x] Define validação observável sem inventar metas de desempenho ainda não medidas.
 
-**Evidência:** [Especificação da prova de conceito](../docs/PROOF_OF_CONCEPT.md) com operações, dados, roteiro de validação e exclusões. Execução em Windows e Linux pendente em T4.2.
+**Evidência:** [Especificação da prova de conceito](../docs/PROOF_OF_CONCEPT.md) com operações, dados, roteiro de validação e exclusões. Execução verificada na T4.2.
 
 **Dependências:** nenhuma.
 
@@ -122,8 +122,8 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
   - [x] Iniciar, inspecionar e parar execuções sem bloquear o desenho.
   - [x] Capturar um quadro e testar desconexão e encerramento nos três ambientes.
   - [x] Expor sete ferramentas por MCP stdio e conectar um cliente do SDK no Windows e no Linux com Wayland e X11.
-- [ ] Verificar a CI hospedada da T4.1 após publicação.
-- [ ] **T4.2 — Demonstração ponta a ponta:** executar o fluxo previsto no T0.1 e documentar a reprodução.
+- [x] [CI hospedada da T4.1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50405772650) aprovada na revisão `8ebcce4`.
+- [x] **T4.2 — Demonstração ponta a ponta.** [Roteiro e resultados](../docs/PROOF_OF_CONCEPT.md) na revisão `7cc3241` em Windows, Wayland e X11. O cliente do SDK executou 11 chamadas e 12 verificações por ambiente. Capturas e registros detalhados permanecem fora do Git.
 - [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.
 - [ ] **T6+ — Profiling e benchmarks:** estabelecer método e resultados reproduzíveis antes de anunciar desempenho.
 - [ ] **T7+ — Casos generalistas:** validar os gêneros previstos na documentação.

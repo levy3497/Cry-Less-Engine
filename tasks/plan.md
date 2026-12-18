@@ -55,7 +55,7 @@ Entregar uma prova de conceito pequena, reproduzível em Windows e Linux, que de
 
 ### Fase 4 — Operação estruturada por agentes
 
-O [plano da T4.1](../docs/superpowers/plans/2026-12-18-t4-session.md) descreve a sessão local. O [adaptador MCP](../docs/MCP.md) expõe as mesmas operações que a CLI. A T4.2 ainda deve preservar as evidências do roteiro completo.
+O [plano da T4.1](../docs/superpowers/plans/2026-12-18-t4-session.md) descreve a sessão local. O [adaptador MCP](../docs/MCP.md) expõe as mesmas operações que a CLI. O [roteiro T4.2](../docs/PROOF_OF_CONCEPT.md) preserva as evidências localmente.
 
 - Criar CLI/API documentada para configurar, executar e inspecionar um projeto.
 - Validar entradas e retornar estado e erros em formato legível por máquina.
