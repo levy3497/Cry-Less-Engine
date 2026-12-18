@@ -11,3 +11,4 @@
 # Sistema operacional
 .DS_Store
 Thumbs.db
+/tools/mcp/node_modules/

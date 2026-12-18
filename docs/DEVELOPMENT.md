@@ -1,5 +1,7 @@
 # Desenvolvimento — fundação Rust
 
+Veja [sessões locais e MCP](MCP.md) para configurar um cliente e testar as ferramentas de agentes.
+
 O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../experiments/t02-wgpu/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
 
 ## Preparação
@@ -41,7 +43,7 @@ Este contrato cobre a ferramenta de diagnóstico inicial. O protocolo de operaç
 
 ## Evidência da T1.1
 
-Em 18/12/2026, com Rust 1.100.1, os três testes de integração de [tests/cli.rs](../tests/cli.rs) passaram no Windows 11 x86-64 GNU e no Linux x86-64 Debian 6.1.0-50 em QEMU. Exercitam o processo real, os dois canais de saída, a configuração padrão e explícita e seis entradas inválidas. No Windows também foram executados rustfmt e Clippy.
+Em 18/12/2026, com Rust 1.100.1, os três testes de integração de [tests/cli.rs](../tests/cli.rs) passaram no Windows e no Linux x86-64 Debian 6.1.0-50 em QEMU. Exercitam o processo real, os dois canais de saída, a configuração padrão e explícita e seis entradas inválidas. No Windows também foram executados rustfmt e Clippy.
 
 Os executáveis Linux foram compilados no Windows com `cargo test --locked --target x86_64-unknown-linux-gnu --no-run`, rust-lld e bibliotecas Debian. A VM executou o binário e a suíte de integração, com um link para o caminho do binário gravado pelo Cargo. A validação nativa posterior está registrada na seção de integração contínua.
 

@@ -59,7 +59,7 @@ fn invalid(code: &str, cause: &str) -> Value {
     json!({"code":code,"cause":cause,"action":"Check schema 1, IDs and bounds in docs/SCENES.md"})
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()
@@ -71,7 +71,7 @@ fn bounded(v: [f32; 3], min: f32, max: f32) -> bool {
 }
 
 impl State {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !valid_id(&self.id) || self.objects.len() > MAX_OBJECTS {
             return Err(invalid(
                 "invalid_scene",

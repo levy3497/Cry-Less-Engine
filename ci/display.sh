@@ -2,6 +2,7 @@
 # Run from the repository root on an isolated Linux runner.
 set -eu
 display=${1:?expected wayland or x11}
+repo="$PWD"
 engine="$PWD/target/debug/cryless"
 pair="$PWD/examples/scenes/pair.json"
 set -- /usr/share/vulkan/icd.d/lvp_icd*.json
@@ -75,3 +76,7 @@ test "$1" -lt 100 || exit 1
 set -- $(sample 480 330 pair.ppm)
 test "$1" -gt 160 && test "$3" -lt 100 || exit 1
 sha256sum pair.ppm
+
+cd "$repo"
+timeout 120 cargo +stable test --locked --test session -- --ignored
+EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/test.mjs "$engine" --live

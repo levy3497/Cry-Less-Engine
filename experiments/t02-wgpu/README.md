@@ -12,7 +12,7 @@ Rust 1.100.1 em perfil dev, x86-64. Mesma geometria, textura e amostras de cor d
 
 | Ambiente | Backend | Resultado |
 | --- | --- | --- |
-| Windows 11 Pro 26300, Radeon integrada, driver 32.0.21045.35002 | Vulkan, D3D12 e OpenGL, separadamente | Saída 0 em todos, inclusive na repetição |
+| Windows | Vulkan, D3D12 e OpenGL, separadamente | Saída 0 em todos, inclusive na repetição |
 | Debian Bookworm, kernel 6.1.0-50-amd64 em QEMU, CPU virtual Nehalem, Xvfb, Mesa lavapipe (llvmpipe LLVM 15.0.6) | Vulkan | Saída 0 |
 | Mesma VM, Mesa softpipe | OpenGL via wgpu | Saída 2, código device, Parent device is lost. Miniquad com GLX passou nessa VM |
 
@@ -39,13 +39,13 @@ O executável escreve uma linha JSON em stdout. Bibliotecas podem registrar avis
 
 Na execução local, o Windows usou Rust GNU e ferramentas de montagem do MSYS2 em pasta temporária. O Linux usou compilação cruzada com dependências do Cargo, rustc, rust-lld e bibliotecas Debian, seguida de execução do ELF no Linux. A primeira rodada não cobre compilação nativa Linux, GPU física Linux, Wayland, desempenho ou recuperação na mesma sessão. Os códigos de erro são definidos pelo protótipo. O texto bruto pode incluir caminhos locais. Ainda será necessário tratar falhas assíncronas e sanitizar diagnósticos antes de expô-los externamente.
 
-## Verificação adicional de Wayland e da iGPU
+## Verificação adicional de Wayland
 
-Em 18/12/2026 o mesmo código atualizado informou a conexão real por raw-window-handle e o tipo de adaptador por wgpu. A aplicação avisa winit antes de apresentar cada quadro. O Windows detectou um Ryzen 7 7735HS com um único controlador Radeon, PCI 1002:1681. A [ficha do processador](https://www.amd.com/en/products/processors/laptop/ryzen/7000-series/amd-ryzen-7-7735hs.html) identifica a GPU integrada como Radeon 680M.
+Em 18/12/2026 o mesmo código atualizado informou a conexão real por raw-window-handle e o tipo de adaptador por wgpu. A aplicação avisa winit antes de apresentar cada quadro.
 
 | Condição | display | device_type | Resultado |
 | --- | --- | --- | --- |
-| Windows, Vulkan e D3D12 | windows | IntegratedGpu | Saída 0 nas duas APIs |
+| Windows, Vulkan e D3D12 | windows | Não publicado | Saída 0 nas duas APIs |
 | Weston sem servidor X, Vulkan | wayland | Cpu | Saída 0, três buffers enviados |
 | Xvfb sozinho na seleção de display, Vulkan | x11 | Cpu | Saída 0 |
 | Weston e Xvfb disponíveis, Vulkan | wayland | Cpu | Saída 0 |

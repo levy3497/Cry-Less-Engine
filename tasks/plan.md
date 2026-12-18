@@ -10,7 +10,7 @@ A fase 0 foi concluída com experimentos isolados e o [ADR 0002](../docs/adr/000
 | Linguagem | Rust |
 | Plataformas-alvo | Windows e Linux |
 | Diferencial central | Fluxo estruturado que permita a agentes criar, executar e inspecionar jogos |
-| Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo de cena editável por JSON e inspeção sem GPU. Projetos pendentes |
+| Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo de cena editável por JSON e inspeção sem GPU. Projetos mínimos e sessões locais por JSON e MCP |
 | Decisões técnicas | winit, wgpu e WGSL aprovados para o MVP. ECS, scripting e formatos de assets em aberto |
 | Benchmarks | Método e documento propostos; sem resultados medidos |
 | Roadmap existente | Fundação, renderização e modelo mínimo de cena implementados. CI hospedada validada |
@@ -54,6 +54,8 @@ Entregar uma prova de conceito pequena, reproduzível em Windows e Linux, que de
 **Concluída quando:** o runtime executa uma cena sem depender de um editor visual.
 
 ### Fase 4 — Operação estruturada por agentes
+
+O [plano da T4.1](../docs/superpowers/plans/2026-12-18-t4-session.md) descreve a sessão local. O [adaptador MCP](../docs/MCP.md) expõe as mesmas operações que a CLI. A T4.2 ainda deve preservar as evidências do roteiro completo.
 
 - Criar CLI/API documentada para configurar, executar e inspecionar um projeto.
 - Validar entradas e retornar estado e erros em formato legível por máquina.
