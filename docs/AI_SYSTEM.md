@@ -1,0 +1,40 @@
+# Ferramentas para agentes
+
+A capacidade de agentes controlarem a engine é parte central do projeto, não um complemento de editor.
+
+## Capacidades pretendidas
+
+- Criar projetos, cenas e entidades.
+- Adicionar ou alterar componentes e transformações.
+- Importar e consultar assets.
+- Configurar materiais, shaders, câmeras e iluminação.
+- Executar o jogo e testes.
+- Inspecionar estados e receber diagnósticos.
+- Obter métricas, imagens e sequências para validação.
+
+## Princípios da interface
+
+- Operações pequenas, declarativas e validadas.
+- Entrada e saída com esquema documentado e versionado.
+- Erros estruturados com contexto e possibilidade de recuperação.
+- Identificadores estáveis e referências explícitas.
+- Resultados que permitam verificar o estado efetivo após uma mutação.
+- Protocolo independente de fornecedor; MCP é uma possibilidade a avaliar, não uma decisão.
+
+## Segurança e autonomia
+
+A proposta de autonomia distingue correções locais, testes e implementação delimitada de mudanças que alteram arquitetura, tecnologia fundamental ou direção do projeto. Estas últimas devem ser escaladas para aprovação humana.
+
+Agentes não devem compartilhar arquivos em edição sem coordenação. Branches, commits pequenos, revisão e validação são salvaguardas propostas. O modelo de permissões da API ainda precisa ser especificado.
+
+## Validação
+
+O agente deve receber evidências produzidas pelo runtime e pelas ferramentas, não apenas a afirmação do agente que implementou a mudança. Combinar logs, testes, métricas e inspeção visual quando aplicável.
+
+## Decisões pendentes
+
+- CLI, API local, MCP e seus limites.
+- Autenticação, permissões, sandbox e auditoria.
+- Orquestrador e modelos.
+- Formato de tarefas e coordenação entre agentes.
+- Gestão de contexto, custos e limites de paralelismo.

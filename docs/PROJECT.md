@@ -1,0 +1,51 @@
+# Projeto
+
+## Visão
+
+Construir uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
+
+A engine prioriza três objetivos:
+
+1. **Operabilidade por agentes:** APIs, CLI e diagnósticos estruturados.
+2. **Eficiência mensurável:** uso responsável de RAM, VRAM, CPU e GPU.
+3. **Generalidade modular:** sistemas reutilizáveis para jogos de gêneros diferentes.
+
+## Escopo pretendido
+
+O sistema deverá evoluir para incluir runtime de jogos, cenas, ECS, renderização, assets, física, animação, áudio, gameplay, diagnósticos e ferramentas para automação. A divisão exata em módulos ainda será decidida.
+
+A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objetos, materiais, iluminação, animações e gameplay; executem o jogo; consultem erros e métricas; e usem capturas para avaliar resultados.
+
+## Fora do escopo inicial
+
+- Competir com engines maduras em quantidade de funcionalidades.
+- Construir primeiro um editor visual tradicional.
+- Especializar a engine exclusivamente em voxel.
+- Escrever Assembly antes de haver gargalo medido.
+- Criar toda a infraestrutura de orquestração de IA antes de validar uma interface mínima.
+
+## Papéis
+
+- **Pessoa responsável pelo projeto:** define objetivos e aprova mudanças estratégicas ou trocas de tecnologias fundamentais.
+- **Agentes:** podem implementar, testar e revisar tarefas delimitadas, respeitando contratos e registros de decisão.
+- **IA coordenadora:** proposta para esclarecer requisitos, planejar tarefas e revisar resultados; modelo e orquestrador não foram escolhidos.
+
+## Decisões registradas como base
+
+- Rust é a linguagem principal planejada.
+- Windows e Linux são plataformas-alvo.
+- Bibliotecas externas são permitidas quando justificadas.
+- Assembly está fora do escopo atual.
+- O runtime deve ser separado das ferramentas de desenvolvimento.
+- Voxel é um benchmark possível, não a finalidade exclusiva.
+- A eficiência deve ser medida; não há metas numéricas aprovadas.
+
+## Propostas e questões abertas
+
+Tecnologias como wgpu, WGSL, winit, glam, serde, Kira e Rapier foram consideradas, mas ainda não são dependências escolhidas. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes, orquestrador, marca e distribuição continua aberta.
+
+## Estado do repositório
+
+O repositório está no estágio de planejamento. Não há código da engine, benchmarks ou evidência de desempenho. A estrutura de crates sugerida anteriormente é uma proposta e não foi criada como workspace vazio.
+
+O repositório usa o nome **Unreal-t**; o documento de origem usa **Unrealn't Engine**. O nome final e a identidade pública ainda precisam ser avaliados.

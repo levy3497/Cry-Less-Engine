@@ -1,0 +1,13 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
