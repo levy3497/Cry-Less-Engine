@@ -2,6 +2,8 @@
 
 Esta arquitetura é conceitual. Os limites de módulos e dependências devem ser validados antes da criação do workspace Rust.
 
+A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE). Contribuições seguem [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ## Camadas conceituais
 
 1. **Interface para agentes:** CLI, API estruturada e, possivelmente, integração MCP.
