@@ -1,6 +1,6 @@
 # Desenvolvimento — fundação Rust
 
-O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../experiments/t02-wgpu/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O comando `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
+O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../experiments/t02-wgpu/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
 
 ## Preparação
 
@@ -49,6 +49,8 @@ Os testes da fundação não exercitam a GPU. Validar GPUs AMD e NVIDIA, integra
 
 ## Cena Orbit
 
+Consulte [cenas por JSON](SCENES.md) para editar objetos, câmera e transformações com `scene --stdin`.
+
 Execute na raiz do repositório. O primeiro comando abre a janela até que ela seja fechada. O segundo termina automaticamente. Escolha um arquivo novo para cada captura.
 
 ```sh
@@ -86,6 +88,6 @@ sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
 
-O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
+O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. O primeiro push e o primeiro pull request ainda devem confirmar os runners hospedados, incluindo Weston 13 no Ubuntu 24.04.

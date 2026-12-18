@@ -88,3 +88,110 @@ fn no_display_is_a_structured_error() {
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["error"]["code"], "display");
 }
+
+fn inspect(input: &[u8], code: i32) -> Value {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cryless"))
+        .args(["scene", "--stdin", "--inspect"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
+    assert!(out.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["ok"], code == 0);
+    assert_eq!(value["schema"], 1);
+    value
+}
+
+const PAIR: &[u8] = include_bytes!("../examples/scenes/pair.json");
+
+#[test]
+fn edit_camera_and_objects_then_replay_state() {
+    let initial = inspect(PAIR, 0);
+    let state = &initial["data"]["state"];
+    assert_eq!(state["objects"].as_array().unwrap().len(), 2);
+    let transform = json!({"position":[0,1,2],"rotation_degrees":[12,23,34],"scale":[1,2,3]});
+    let camera = json!({"position":[0,3,6],"target":[0,1,0],"fov_y_degrees":52});
+    let request = json!({"schema":1,"state":state,"ops":[
+        {"op":"remove","id":"left"},
+        {"op":"transform","id":"right","transform":transform},
+        {"op":"camera","camera":camera}
+    ]});
+    let result = inspect(request.to_string().as_bytes(), 0);
+    let edited = &result["data"]["state"];
+    assert_eq!(edited["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(edited["objects"][0]["id"], "right");
+    assert_eq!(edited["objects"][0]["transform"]["position"][1], 1.0);
+    assert_eq!(
+        edited["objects"][0]["transform"]["rotation_degrees"][2],
+        34.0
+    );
+    assert_eq!(edited["objects"][0]["transform"]["scale"][2], 3.0);
+    assert_eq!(edited["camera"]["fov_y_degrees"], 52.0);
+    let replay = json!({"schema":1,"state":edited});
+    assert_eq!(inspect(replay.to_string().as_bytes(), 0), result);
+}
+
+#[test]
+fn rejected_batch_does_not_return_partial_state() {
+    let mut req: Value = serde_json::from_slice(PAIR).unwrap();
+    req["ops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"remove","id":"missing"}));
+    let failure = inspect(req.to_string().as_bytes(), 2);
+    assert_eq!(failure["error"]["code"], "not_found");
+    assert_eq!(failure["error"]["operation_index"], 1);
+    assert!(failure.get("data").is_none());
+}
+
+#[test]
+fn reject_invalid_scene_inputs() {
+    let base: Value = serde_json::from_slice(PAIR).unwrap();
+    for (path, bad, code) in [
+        ("/schema", json!(2), "schema"),
+        ("/state/camera/position", json!([0, 1, 0]), "invalid_camera"),
+        ("/state/camera/fov_y_degrees", json!(180), "invalid_camera"),
+        ("/ops/0/object/id", json!("left"), "invalid_id"),
+        (
+            "/ops/0/object/transform/scale",
+            json!([1, 0, 1]),
+            "invalid_transform",
+        ),
+        ("/ops/0/op", json!("unknown"), "invalid_json"),
+        ("/state/id", json!("../scene"), "invalid_scene"),
+        (
+            "/ops",
+            Value::Array(vec![base["ops"][0].clone(); 129]),
+            "input_limit",
+        ),
+        (
+            "/state/objects",
+            Value::Array(vec![base["state"]["objects"][0].clone(); 33]),
+            "invalid_scene",
+        ),
+    ] {
+        let mut req = base.clone();
+        *req.pointer_mut(path).unwrap() = bad;
+        assert_eq!(
+            inspect(req.to_string().as_bytes(), 2)["error"]["code"],
+            code,
+            "{path}"
+        );
+    }
+    let mut extra = base;
+    extra["state"]["path"] = json!("not-an-asset");
+    assert_eq!(
+        inspect(extra.to_string().as_bytes(), 2)["error"]["code"],
+        "invalid_json"
+    );
+    assert_eq!(
+        inspect(&vec![b' '; 65537], 2)["error"]["code"],
+        "input_limit"
+    );
+}

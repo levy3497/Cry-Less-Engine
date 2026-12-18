@@ -1,3 +1,4 @@
+use crate::runtime::{MAX_OBJECTS, State};
 use crate::scene::{HEIGHT, Result, WIDTH, error};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +23,8 @@ pub(super) struct Renderer {
     queue: Queue,
     pipeline: RenderPipeline,
     group: BindGroup,
+    uniform: Buffer,
+    depth: TextureView,
     format: TextureFormat,
     display: &'static str,
     adapter: AdapterInfo,
@@ -76,6 +79,24 @@ fn panel() -> Vec<u8> {
         }
     }
     pixels
+}
+
+// WGSL uniform layout: two camera vec4s, then three vec4s per object.
+const SCENE_BYTES: u64 = (2 + 3 * MAX_OBJECTS) as u64 * 16;
+fn encode(state: &State) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(SCENE_BYTES as usize);
+    let mut push = |v: [f32; 3], w: f32| {
+        bytes.extend(v.into_iter().chain([w]).flat_map(f32::to_le_bytes));
+    };
+    push(state.camera.position, state.camera.fov_y_degrees);
+    push(state.camera.target, state.objects.len() as f32);
+    for obj in &state.objects {
+        let t = &obj.transform;
+        push(t.position, 0.);
+        push(t.rotation_degrees.map(f32::to_radians), 0.);
+        push(t.scale, 0.);
+    }
+    bytes
 }
 
 impl Renderer {
@@ -198,7 +219,13 @@ impl Renderer {
                 cull_mode: Some(Face::Back),
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
             multisample: Default::default(),
             multiview_mask: None,
             cache: None,
@@ -206,10 +233,27 @@ impl Renderer {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(error("pipeline", e, "Check shader bindings"));
         }
+        let depth = texture(
+            &device,
+            SIZE,
+            TextureFormat::Depth24Plus,
+            TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        let uniform = device.create_buffer(&BufferDescriptor {
+            label: Some("scene"),
+            size: SCENE_BYTES,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 0,
                     resource: BindingResource::TextureView(&paint.create_view(&Default::default())),
@@ -223,6 +267,8 @@ impl Renderer {
 
         Ok(Self {
             window: win,
+            uniform,
+            depth,
             device,
             surface,
             queue: q,
@@ -235,16 +281,19 @@ impl Renderer {
         })
     }
 
-    pub fn report(&self, frame: u32, capture: Option<&str>) -> Value {
-        json!({"scene":"orbit","display":self.display,"backend":format!("{:?}",self.adapter.backend),
-        "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
-        "driver":self.adapter.driver,"frame":frame,"width":WIDTH,"height":HEIGHT,
-        "camera":{"projection":"perspective","fov_y_degrees":40,"target":[0,0,0]},
-        "mesh":{"triangles":12,"texture":[128,128]},
-        "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))})
+    pub fn report(&self, state: &State, frame: u32, capture: Option<&str>) -> Value {
+        json!({
+            "scene":state.id,"state":state,"display":self.display,
+            "backend":format!("{:?}",self.adapter.backend),
+            "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
+            "driver":self.adapter.driver,"frame":frame,"width":WIDTH,"height":HEIGHT,
+            "camera":{"projection":"perspective","fov_y_degrees":state.camera.fov_y_degrees,"target":state.camera.target,"position":state.camera.position},
+            "mesh":{"triangles":12*state.objects.len(),"texture":[128,128]},
+            "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
+        })
     }
 
-    pub fn draw(&self, frame: &mut u32, capture: Option<&str>) -> Result<()> {
+    pub fn draw(&self, state: &State, frame: &mut u32, capture: Option<&str>) -> Result<()> {
         let screen = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(s) | CurrentSurfaceTexture::Suboptimal(s) => s,
             status => {
@@ -264,9 +313,17 @@ impl Renderer {
                 TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             )
         });
-        // Draw the background first. Back-face culling suffices for a single convex cube.
+        self.queue.write_buffer(&self.uniform, 0, &encode(state));
         for dest in std::iter::once(&screen.texture).chain(output.iter()) {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &dest.create_view(&Default::default()),
                     resolve_target: None,
@@ -280,7 +337,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            pass.draw(0..39, *frame..*frame + 1);
+            pass.draw(0..3 + 36 * state.objects.len() as u32, 0..1);
         }
 
         let readback = output.map(|image| {

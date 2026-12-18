@@ -1,4 +1,4 @@
-use crate::render::Renderer;
+use crate::{render::Renderer, runtime::Runtime};
 use serde_json::{Value, json};
 use std::{ffi::OsString, sync::Arc};
 use winit::{
@@ -19,6 +19,8 @@ pub(crate) fn error(code: &str, cause: impl ToString, action: &str) -> Value {
 
 #[derive(Default)]
 struct Options {
+    stdin: bool,
+    inspect: bool,
     frames: Option<u32>,
     capture: Option<String>,
     backend: Option<&'static str>,
@@ -29,13 +31,25 @@ fn parse(args: &[OsString]) -> Result<Options> {
         error(
             "invalid_config",
             "Unknown, repeated or invalid scene option",
-            "Run cryless scene [--frames 1..1000000] [--capture FILE.ppm] [--backend vulkan|dx12]",
+            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--backend vulkan|dx12]",
         )
     };
     let mut options = Options::default();
-    for pair in args.chunks(2) {
-        let value = pair.get(1).and_then(|s| s.to_str()).ok_or_else(invalid)?;
-        match pair[0].to_str() {
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--stdin") if !options.stdin => {
+                options.stdin = true;
+                continue;
+            }
+            Some("--inspect") if !options.inspect => {
+                options.inspect = true;
+                continue;
+            }
+            _ => {}
+        }
+        let value = args.next().and_then(|s| s.to_str()).ok_or_else(invalid)?;
+        match flag.to_str() {
             Some("--frames") if options.frames.is_none() => {
                 let n = value.parse().map_err(|_| invalid())?;
                 if !(1..=1_000_000).contains(&n) {
@@ -56,6 +70,11 @@ fn parse(args: &[OsString]) -> Result<Options> {
             _ => return Err(invalid()),
         }
     }
+    if options.inspect
+        && (options.frames.is_some() || options.capture.is_some() || options.backend.is_some())
+    {
+        return Err(invalid());
+    }
     if options.capture.is_some() {
         options.frames.get_or_insert(3);
     }
@@ -63,6 +82,7 @@ fn parse(args: &[OsString]) -> Result<Options> {
 }
 
 struct Scene {
+    runtime: Runtime,
     options: Options,
     renderer: Option<Renderer>,
     frame: u32,
@@ -112,7 +132,7 @@ impl ApplicationHandler for Scene {
                         "Run the scene again",
                     ))
                 } else {
-                    Ok(r.report(self.frame, None))
+                    Ok(r.report(&self.runtime.state, self.frame, None))
                 };
                 self.finish(events, result);
             }
@@ -123,13 +143,14 @@ impl ApplicationHandler for Scene {
                 } else {
                     None
                 };
-                if let Err(mut e) = r.draw(&mut self.frame, capture) {
-                    e["state"] = r.report(self.frame, None);
+                self.runtime.prepare(self.frame);
+                if let Err(mut e) = r.draw(&self.runtime.state, &mut self.frame, capture) {
+                    e["state"] = r.report(&self.runtime.state, self.frame, None);
                     self.finish(events, Err(e));
                     return;
                 }
                 if last {
-                    let data = r.report(self.frame, capture);
+                    let data = r.report(&self.runtime.state, self.frame, capture);
                     self.finish(events, Ok(data));
                 } else {
                     r.window.request_redraw();
@@ -141,8 +162,21 @@ impl ApplicationHandler for Scene {
 }
 
 pub fn run(args: &[OsString]) -> Result<Value> {
+    let options = parse(args)?;
+    let runtime = if options.stdin {
+        Runtime::read(std::io::stdin().lock()).map_err(|mut e| {
+            e["stage"] = json!("input");
+            e
+        })?
+    } else {
+        Runtime::orbit()
+    };
+    if options.inspect {
+        return Ok(json!({"state":runtime.state,"frame":0}));
+    }
     let mut scene = Scene {
-        options: parse(args)?,
+        runtime,
+        options,
         renderer: None,
         frame: 0,
         result: None,

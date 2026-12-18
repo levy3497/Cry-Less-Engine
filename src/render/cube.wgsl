@@ -1,5 +1,23 @@
 // A full-screen studio floor followed by six outward-facing quads.
-// The camera orbits the origin at a fixed radius, one step per submitted frame.
+struct ObjectData {
+    position: vec4f,
+    angles: vec4f,
+    size: vec4f,
+}
+struct SceneData {
+    eye_fov: vec4f,
+    target_count: vec4f,
+    objects: array<ObjectData,32>,
+}
+@group(0) @binding(2) var<uniform> scene: SceneData;
+
+fn rotate(p: vec3f, angles: vec3f) -> vec3f {
+    let c = cos(angles);
+    let s = sin(angles);
+    let a = vec3f(p.x, c.x*p.y-s.x*p.z, s.x*p.y+c.x*p.z);
+    let b = vec3f(c.y*a.x+s.y*a.z, a.y, -s.y*a.x+c.y*a.z);
+    return vec3f(c.z*b.x-s.z*b.y, s.z*b.x+c.z*b.y, b.z);
+}
 @group(0) @binding(0) var panel: texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler: sampler;
 
@@ -11,21 +29,20 @@ struct Vertex {
     @location(3) eye: vec3f,
 }
 
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) frame: u32) -> Vertex {
-    let yaw = 0.58 + f32(frame) * 0.005;
-    let eye = vec3f(5.4 * sin(yaw), 3.1, 5.4 * cos(yaw));
-    let forward = normalize(-eye);
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Vertex {
+    let eye = scene.eye_fov.xyz;
+    let forward = normalize(scene.target_count.xyz-eye);
     let right = normalize(cross(forward, vec3f(0,1,0)));
     let up = cross(right, forward);
-    // Vertical field of view 40 degrees, fixed 3:2 viewport.
-    let extent = vec2f(1.5,1.0) * tan(radians(20.0));
+    let extent = vec2f(1.5,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
         let ray = forward + right*p.x*extent.x + up*p.y*extent.y;
-        return Vertex(vec4f(p,0.999,1), vec2f(0), vec3f(0), ray, eye);
+        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye);
     }
 
-    let face = (i - 3u) / 6u;
+    let obj = scene.objects[(i-3u)/36u];
+    let face = ((i - 3u) / 6u) % 6u;
     let n = array(vec3f(1,0,0),vec3f(-1,0,0),vec3f(0,1,0),
                   vec3f(0,-1,0),vec3f(0,0,1),vec3f(0,0,-1))[face];
     let axis = select(vec3f(0,1,0),vec3f(0,0,-1),abs(n.y)>0.5);
@@ -33,23 +50,31 @@ struct Vertex {
     let v = cross(n,u);
     let corner = array(vec2f(-1,-1),vec2f(1,-1),vec2f(1,1),
                        vec2f(-1,-1),vec2f(1,1),vec2f(-1,1))[(i-3u)%6u];
-    let delta = n + corner.x*u + corner.y*v - eye;
+    let local = (n + corner.x*u + corner.y*v)*obj.size.xyz;
+    let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
     let z = dot(delta,forward);
     let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-    return Vertex(clip,corner*0.5+0.5,n,delta,eye);
+    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye);
 }
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
+        if in.ray.y >= -0.0001 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
         let p = (in.eye - in.ray*((in.eye.y+1.0)/in.ray.y)).xz;
         let r = length(p);
         let distance = abs(fract(p+0.5)-0.5);
         let grid = 1.0-smoothstep(0.0,0.015,min(distance.x,distance.y));
         let light = exp(-0.055*r*r);
         // Soft contact shadow plus an offset footprint along the key light.
-        let gap = max(abs(p)-vec2f(1.0),vec2f(0.0));
-        let footprint = max(abs(p-vec2f(0.46,-0.56))-vec2f(1.0),vec2f(0.0));
-        let shadow = 0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint));
+        var shadow = 0.0;
+        for (var j=0u; j<u32(scene.target_count.w); j++) {
+            let obj = scene.objects[j];
+            let d = p-obj.position.xz;
+            let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
+            let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
+            let lift = max(0.0,obj.position.y+1.0-obj.size.y);
+            shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
+        }
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         return vec4f((floor + grid*light*0.08)*(1.0-0.9*shadow),1);
     }

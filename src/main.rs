@@ -1,4 +1,6 @@
+#![forbid(unsafe_code)]
 mod render;
+mod runtime;
 mod scene;
 use serde_json::json;
 use std::{env, ffi::OsString, process::ExitCode};
@@ -31,7 +33,7 @@ fn main() -> ExitCode {
         let (output, status) = match scene::run(options) {
             Ok(data) => (json!({"schema":1,"ok":true,"data":data}), ExitCode::SUCCESS),
             Err(error) => {
-                let status = if error["code"] == "invalid_config" {
+                let status = if error["code"] == "invalid_config" || error["stage"] == "input" {
                     2
                 } else {
                     1

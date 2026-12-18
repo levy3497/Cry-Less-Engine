@@ -4,7 +4,7 @@
 
 Uma engine de jogos generalista, em desenvolvimento em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
 
-> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. O carregamento de projetos e o modelo editável de cena seguem pendentes.
+> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. Agentes já podem editar [cenas por JSON](docs/SCENES.md) e consultar o estado sem GPU. O carregamento de projetos permanece pendente.
 
 ## Natureza do projeto
 

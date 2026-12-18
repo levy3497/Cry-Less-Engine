@@ -3,6 +3,7 @@
 set -eu
 display=${1:?expected wayland or x11}
 engine="$PWD/target/debug/cryless"
+pair="$PWD/examples/scenes/pair.json"
 set -- /usr/share/vulkan/icd.d/lvp_icd*.json
 test -f "$1" || { echo "Mesa lavapipe missing" >&2; exit 1; }
 export VK_ICD_FILENAMES="$1"
@@ -55,10 +56,22 @@ grep -Fq '"frame":3' result.json
 # P6 header (15 bytes), then RGB8. Check the orange face and ivory marking.
 test "$(wc -c < orbit.ppm)" -eq $((15 + 768 * 512 * 3))
 sample() {
-    od -An -tu1 -j "$((15 + 3 * ($2 * 768 + $1)))" -N3 orbit.ppm
+    od -An -tu1 -j "$((15 + 3 * ($2 * 768 + $1)))" -N3 "$3"
 }
-set -- $(sample 384 256)
+set -- $(sample 384 256 orbit.ppm)
 test "$1" -gt 160 && test "$3" -lt 100 || exit 1
-set -- $(sample 280 300)
+set -- $(sample 280 300 orbit.ppm)
 test "$1" -gt 170 && test "$2" -gt 170 && test "$3" -gt 130 || exit 1
 sha256sum orbit.ppm
+
+# The second request adds a cube. Check both faces and the gap between them.
+timeout 60 "$engine" scene --stdin --backend vulkan --frames 1 --capture pair.ppm <"$pair" >pair.json || { cat pair.json; exit 1; }
+cat pair.json
+grep -Fq '"triangles":24' pair.json
+set -- $(sample 220 270 pair.ppm)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+set -- $(sample 410 270 pair.ppm)
+test "$1" -lt 100 || exit 1
+set -- $(sample 480 330 pair.ppm)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+sha256sum pair.ppm

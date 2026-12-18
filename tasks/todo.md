@@ -19,9 +19,9 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 ### Pendências
 
-- [ ] Runtime e aplicação de jogo executável.
+- [ ] Execução de projetos de jogo independentes.
 - [ ] Ampliar validação gráfica para AMD e NVIDIA em Windows e Linux. Até agora, iGPU AMD no Windows e CPU no Linux.
-- [ ] Abertura de projeto e edição de cena por operações estruturadas.
+- [ ] Abertura de projeto e controle de sessão por operações estruturadas.
 - [ ] Confirmar os quatro resultados em execução hospedada no GitHub.
 - [ ] Benchmarks com resultados reproduzíveis.
 
@@ -108,9 +108,14 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 **Evidência:** [implementação](../src/scene/mod.rs), [reprodução](../docs/DEVELOPMENT.md#cena-orbit) e [testes da T2.1](../docs/RENDERING.md#verificação-da-t21). Windows com Vulkan e D3D12, Linux com Vulkan em Wayland nativo e X11. CI gráfica atualizada para o binário da engine. A verificação hospedada da T1.2 continua aberta.
 
-## Próxima implementação — modelo de cena
+## Fase 3 — modelo de cena
 
-- [ ] **T3.1 — Modelo mínimo de runtime/cena:** escolher e documentar somente o modelo necessário para a prova de conceito.
+- [x] **T3.1 — Modelo mínimo de runtime/cena:** estado, câmera, IDs e transformações de cubos editáveis em lote. Inspeção sem GPU e renderização do estado efetivo.
+
+**Evidência:** [ADR 0004](../docs/adr/0004-scene-state.md), [contrato](../docs/SCENES.md), [testes](../tests/cli.rs) e [exemplo](../examples/scenes/pair.json). Em 18/12/2026 passaram 7 testes no Windows GNU e 8 no Linux Debian em QEMU com compilação cruzada. Orbit e a cena com dois objetos passaram em Vulkan e D3D12 no Windows e Vulkan por CPU com Weston e Xvfb no Linux. Os testes gráficos conferem cores e separação dos objetos. Sem GPU física no Linux ou NVIDIA nesta rodada.
+
+## Próxima implementação — operações estruturadas
+
 - [ ] **T4.1 — Operações estruturadas:** permitir configurar, executar e consultar estado/erros pela CLI/API.
 - [ ] **T4.2 — Demonstração ponta a ponta:** executar o fluxo previsto no T0.1 e documentar a reprodução.
 - [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.

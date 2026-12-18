@@ -12,9 +12,9 @@ O [ADR 0002](adr/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../expe
 
 ## Cena mínima da T2.1
 
-O [comando scene](DEVELOPMENT.md#cena-orbit) cria uma janela fixa de 768 × 512. [winit](../src/scene/mod.rs) conduz os eventos e solicita o próximo desenho. O [renderizador](../src/render/mod.rs) escolhe a superfície, envia uma textura RGBA de 128 × 128 e apresenta os quadros. O [shader](../src/render/cube.wgsl) gera as seis faces com dois triângulos cada, projeta os vértices em perspectiva com campo vertical de 40° e calcula a câmera a partir do índice do quadro.
+O [comando scene](DEVELOPMENT.md#cena-orbit) cria uma janela fixa de 768 × 512. [winit](../src/scene/mod.rs) conduz os eventos e solicita o próximo desenho. O [renderizador](../src/render/mod.rs) escolhe a superfície, envia uma textura RGBA de 128 × 128 e apresenta os quadros. O [shader](../src/render/cube.wgsl) gera as seis faces com dois triângulos cada, projeta os vértices em perspectiva com campo vertical de 40° na demonstração Orbit. O runtime calcula sua câmera a partir do índice do quadro.
 
-A cena tem apenas um objeto convexo. O piso é desenhado primeiro e as faces traseiras são descartadas. A sombra é uma aproximação no piso. Objetos sobrepostos exigirão tratamento de profundidade. Ainda não há suporte geral a redimensionamento, recuperação do dispositivo ou carregamento de assets.
+Orbit tem um objeto. O [modelo da T3.1](SCENES.md) permite até 32 cubos por cena. O piso é desenhado primeiro e as faces traseiras são descartadas. A sombra é uma aproximação no piso. Um buffer Depth24Plus resolve sobreposições. A sombra aproximada não acompanha a rotação das faces. Ainda não há suporte geral a redimensionamento, recuperação do dispositivo ou carregamento de assets.
 
 Quando solicitada, a captura usa o mesmo pipeline e índice de quadro em uma segunda textura renderizada no mesmo envio. Isso evita exigir cópia da superfície. A captura não inclui a composição final do desktop. O buffer de leitura só é alocado no quadro solicitado.
 
