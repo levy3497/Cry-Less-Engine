@@ -80,3 +80,4 @@ sha256sum pair.ppm
 cd "$repo"
 timeout 120 cargo +stable test --locked --test session -- --ignored
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/test.mjs "$engine" --live
+EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs

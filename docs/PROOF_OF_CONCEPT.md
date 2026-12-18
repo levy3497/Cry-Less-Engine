@@ -1,6 +1,6 @@
 # Prova de conceito da Cry Less Engine
 
-A T0.1 especifica o teste de aceitação do primeiro marco. A execução nas duas plataformas continua pendente em T4.2. Os nomes abaixo descrevem o comportamento esperado e servem como exemplos para o teste. A escolha do protocolo e dos formatos permanece aberta conforme os [princípios do projeto](adr/0001-project-principles.md) e as [ferramentas para agentes](AI_SYSTEM.md).
+A T0.1 especifica o teste de aceitação do primeiro marco. O roteiro da T4.2 usa o cliente MCP local. Os nomes abaixo descrevem o comportamento esperado e servem como exemplos para o teste. O projeto segue os [princípios do projeto](adr/0001-project-principles.md) e as [ferramentas para agentes](AI_SYSTEM.md).
 
 ## Entrada e operações
 
@@ -34,4 +34,23 @@ O contador comprova progresso. Não há limiar de FPS, tempo ou memória, nem ex
 
 ## Fora do primeiro marco
 
-Ficam de fora a criação do projeto do zero, persistência e recarga da cena criada, editor visual, importação de assets, física, áudio, animação, scripting, integração com modelos de IA e benchmarks. O roteiro não exige execução sem janela. CLI, API local, MCP e ECS continuam em aberto.
+Ficam de fora a criação do projeto do zero, persistência e recarga da cena criada, editor visual, importação de assets, física, áudio, animação, scripting, integração com modelos de IA e benchmarks. O roteiro não exige execução sem janela. O transporte escolhido está registrado no [ADR 0005](adr/0005-local-session.md).
+
+## Reproduzir a demonstração via MCP
+
+Siga os passos 1 e 2 do [guia de instalação](GETTING_STARTED.md) em um clone Git limpo. Na raiz, com o desktop ativo e após compilar a revisão atual, execute:
+
+```sh
+node tools/mcp/demo.mjs
+```
+
+Para um ZIP ou uma VM sem Git, acrescente o SHA completo da revisão usada na compilação. O cliente não verifica se o binário está atualizado. Em Linux com as duas conexões disponíveis, use um dos comandos abaixo para exigir um display específico.
+
+```sh
+env -u DISPLAY EXPECT_DISPLAY=wayland node tools/mcp/demo.mjs
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET EXPECT_DISPLAY=x11 node tools/mcp/demo.mjs
+```
+
+O cliente verifica o projeto vazio, a cena `principal`, o erro intencional, a correlação dos diagnósticos, o estado do objeto `alvo`, o avanço dos quadros, a captura e o encerramento. Confere o cabeçalho PPM, o tamanho do arquivo e o contraste de três amostras próximas ao centro em relação aos cantos. Esse teste detecta uma imagem vazia, sem avaliar a fidelidade visual completa.
+
+Cada execução gera uma pasta exclusiva em `target/evidence/`. O resultado `T4.2 OK` indica sucesso. A pasta contém os argumentos e respostas estruturadas em `calls.jsonl`, a captura PPM e, em caso de sucesso, `result.json` com revisão, ambiente, verificações e quadros. Guarde esses arquivos localmente. Podem incluir dados do dispositivo e do driver. Não os publique em issues ou commits. O teste usa um cliente determinístico do SDK, sem depender de um modelo de IA.
