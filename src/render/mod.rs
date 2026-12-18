@@ -388,8 +388,12 @@ impl Renderer {
         buf.slice(..).map_async(MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device.poll(PollType::wait_indefinitely())?;
-        rx.recv()??;
+        let timeout = std::time::Duration::from_secs(10);
+        self.device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(timeout),
+        })?;
+        rx.recv_timeout(timeout)??;
         let mut ppm = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
         for px in buf.slice(..).get_mapped_range()?.as_chunks::<4>().0 {
             if self.format == TextureFormat::Bgra8Unorm {

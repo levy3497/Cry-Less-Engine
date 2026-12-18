@@ -19,7 +19,7 @@ A [prova de conceito](../PROOF_OF_CONCEPT.md) exige uma cena observável por age
 
 O [miniquad com OpenGL](../T0.2.md) simplificou o primeiro desenho, mas entrou em panic sem servidor X11. A captura testada também exigiu OpenGL direto e unsafe. Com winit e wgpu conseguimos reportar falhas de janela, dispositivo e shader. O custo é integrar mais dependências, gerenciar a superfície e sincronizar a leitura de buffers. OpenGL via wgpu falhou na VM com softpipe e fica fora da base do MVP. Manter apenas X11 excluiria sessões Wayland sem XWayland.
 
-Os testes usaram uma iGPU física no Windows e CPU no Linux. A captura é de uma textura paralela. Os testes não garantem apresentação correta em todos os compositores nem desempenho em Linux real. Reavaliar diante de falhas reproduzíveis em hardware, limitações de diagnóstico ou medições de recursos. Repetir com GPU Linux quando houver acesso.
+Os testes cobriram Windows e Linux virtualizado. A captura é de uma textura paralela. Os testes não garantem apresentação correta em todos os compositores nem desempenho em Linux real. Reavaliar diante de falhas reproduzíveis em hardware, limitações de diagnóstico ou medições de recursos. Repetir com GPU Linux quando houver acesso.
 
 ## Aplicação na T2.1
 

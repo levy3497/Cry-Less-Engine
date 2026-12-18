@@ -2,6 +2,7 @@
 mod render;
 mod runtime;
 mod scene;
+mod session;
 use serde_json::json;
 use std::{env, ffi::OsString, process::ExitCode};
 
@@ -27,6 +28,11 @@ fn parse(args: &[OsString]) -> Result<bool, UsageError> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some((command, options)) = args.split_first()
+        && command == "session"
+    {
+        return session::run(options);
+    }
     if let Some((command, options)) = args.split_first()
         && command == "scene"
     {

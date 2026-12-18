@@ -1,6 +1,6 @@
 # Roadmap proposto
 
-O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação passou na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616). A próxima tarefa é a interface de projetos e sessões.
+O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação passou na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616). O [guia para agentes](GETTING_STARTED.md) explica a instalação e a conexão com uma sessão local.
 
 ## Fase 1 — Fundação
 

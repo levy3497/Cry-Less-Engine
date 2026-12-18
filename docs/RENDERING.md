@@ -8,7 +8,7 @@ Capacidades pretendidas incluem GPU, buffers, texturas, materiais, shaders, câm
 
 ## Base do MVP
 
-O [ADR 0002](adr/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../experiments/t02-wgpu/README.md) validou a iGPU no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
+O [ADR 0002](adr/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../experiments/t02-wgpu/README.md) validou a janela no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
 
 ## Cena mínima da T2.1
 
@@ -37,7 +37,7 @@ Em 18/12/2026, Rust 1.100.1, x86-64. A CLI passou em quatro testes no Windows e 
 
 | Ambiente | Resultado do quadro 3 | SHA-256 da captura PPM |
 | --- | --- | --- |
-| Windows 11, Radeon 680M, Vulkan e D3D12 | 768 × 512, saída 0 nas duas APIs | `d57bfefc9117008dba2c9767fade7d8d8bd7e51964b8f158a35be3d4e476b587` |
+| Windows, Vulkan e D3D12 | 768 × 512, saída 0 nas duas APIs | `d57bfefc9117008dba2c9767fade7d8d8bd7e51964b8f158a35be3d4e476b587` |
 | Debian 12, lavapipe, Weston 10 e Xvfb em execuções separadas | 768 × 512, saída 0 nos dois servidores | `17f268c233604c8c5cf59a2d1bea05b85bc08bea538497ed02aadc33407aa2ce` |
 
 Os hashes diferem entre plataformas. O [teste gráfico](../ci/display.sh) verifica conexão efetiva, Vulkan, quadro, tamanho e cores do painel e da marca. Também foram executados oito quadros consecutivos em cada servidor Linux. No Windows a captura mudou com a câmera no quadro 60 e a tentativa de sobrescrever o arquivo retornou erro sem modificar o original. Não houve medição de desempenho nem teste de GPU dedicada ou GPU física Linux.

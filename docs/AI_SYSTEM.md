@@ -4,7 +4,7 @@ A capacidade de agentes controlarem a engine é parte central do projeto, não u
 
 ## Implementação atual
 
-[O contrato local de cenas](SCENES.md) permite validar, editar, inspecionar e renderizar objetos e câmera. O estado é passado explicitamente entre processos.
+[O contrato local de cenas](SCENES.md) permite validar, editar, inspecionar e renderizar objetos e câmera. No modo em lote, o estado é passado explicitamente entre processos. A [sessão MCP](MCP.md) mantém o estado em memória enquanto o cliente está conectado. Veja o [guia de instalação](GETTING_STARTED.md) e a [demonstração reproduzível](PROOF_OF_CONCEPT.md).
 
 ## Capacidades pretendidas
 
@@ -23,7 +23,7 @@ A capacidade de agentes controlarem a engine é parte central do projeto, não u
 - Erros estruturados com contexto e possibilidade de recuperação.
 - Identificadores estáveis e referências explícitas.
 - Resultados que permitam verificar o estado efetivo após uma mutação.
-- Protocolo independente de fornecedor; MCP é uma possibilidade a avaliar, não uma decisão.
+- A CLI e o adaptador MCP compartilham a sessão Rust, conforme o [ADR 0005](adr/0005-local-session.md).
 
 ## Segurança e autonomia
 
@@ -37,7 +37,7 @@ O agente deve receber evidências produzidas pelo runtime e pelas ferramentas, n
 
 ## Decisões pendentes
 
-- CLI, API local, MCP e seus limites.
+- Edição durante a execução e suporte a vários clientes simultâneos.
 - Autenticação, permissões, sandbox e auditoria.
 - Orquestrador e modelos.
 - Formato de tarefas e coordenação entre agentes.

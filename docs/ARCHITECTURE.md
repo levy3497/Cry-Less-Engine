@@ -10,7 +10,7 @@ A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o cicl
 
 ## Camadas conceituais
 
-1. **Interface para agentes:** CLI, API estruturada e, possivelmente, integração MCP.
+1. **Interface para agentes:** CLI com JSON por linha e [adaptador MCP local](MCP.md).
 2. **Desenvolvimento e validação:** build, testes, inspeção, profiling, logs e captura.
 3. **Runtime:** ciclo de vida, cenas, eventos, ECS e carregamento de recursos necessários ao jogo.
 4. **Sistemas de jogo:** gráficos, simulação, conteúdo, áudio e gameplay.

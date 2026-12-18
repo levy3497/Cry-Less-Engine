@@ -2,9 +2,11 @@
 
 **Less engine. More game.**
 
+**[Comece aqui — baixar, instalar e conectar seu agente via MCP](docs/GETTING_STARTED.md)** · [Referência das ferramentas](docs/MCP.md)
+
 Uma engine de jogos generalista, em desenvolvimento em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
 
-> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. Agentes já podem editar [cenas por JSON](docs/SCENES.md) e consultar o estado sem GPU. O carregamento de projetos permanece pendente.
+> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. Agentes já podem editar [cenas por JSON](docs/SCENES.md) e consultar o estado sem GPU. O [adaptador MCP local](docs/MCP.md) abre um projeto mínimo, cria uma cena e permite executar, consultar, capturar e parar o jogo.
 
 ## Natureza do projeto
 
