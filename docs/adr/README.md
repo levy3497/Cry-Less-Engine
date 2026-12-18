@@ -12,6 +12,8 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 ## Índice
 
 - [0001 — Princípios de projeto](0001-project-principles.md)
+- [0002 — Plataforma, renderização e fronteiras do MVP](0002-mvp-platform.md)
+- [0003 — Fundação Rust e diagnóstico local](0003-rust-foundation.md)
 
 ## Modelo
 

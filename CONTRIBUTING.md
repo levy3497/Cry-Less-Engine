@@ -1,6 +1,6 @@
 # Contribuindo
 
-Este projeto está no estágio de especificação. O objetivo desta política é manter as próximas mudanças compreensíveis para pessoas e agentes de IA.
+O projeto está na fase de [fundação Rust](docs/DEVELOPMENT.md). O objetivo desta política é manter as próximas mudanças compreensíveis para pessoas e agentes de IA.
 
 ## Antes de propor uma mudança
 
@@ -21,7 +21,7 @@ Este projeto está no estágio de especificação. O objetivo desta política é
 
 ## Código e validação
 
-Quando houver código, cada mudança deve indicar como foi validada. Use testes, builds, benchmarks e inspeções visuais adequados ao escopo; registre comandos, ambiente e resultados relevantes. Não esconda falhas conhecidas.
+Cada mudança deve indicar como foi validada. Use testes, builds, benchmarks e inspeções visuais adequados ao escopo; registre comandos, ambiente e resultados relevantes. Não esconda falhas conhecidas.
 
 ## Pull requests
 

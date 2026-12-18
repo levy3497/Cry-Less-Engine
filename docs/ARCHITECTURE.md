@@ -1,6 +1,6 @@
 # Arquitetura proposta
 
-Esta arquitetura é conceitual. Os limites de módulos e dependências devem ser validados antes da criação do workspace Rust.
+Esta arquitetura é conceitual. O [ADR 0003](adr/0003-rust-foundation.md) registra a fundação implementada. As camadas abaixo continuam conceituais.
 
 A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE). Contribuições seguem [CONTRIBUTING.md](../CONTRIBUTING.md).
 

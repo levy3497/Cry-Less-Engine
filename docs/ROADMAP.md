@@ -1,6 +1,6 @@
 # Roadmap proposto
 
-Sequência de trabalho sugerida. Não há prazos definidos e nenhuma fase abaixo deve ser entendida como concluída.
+O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação está implementada e aguarda confirmação da CI hospedada.
 
 ## Fase 1 — Fundação
 

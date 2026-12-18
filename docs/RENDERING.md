@@ -6,12 +6,9 @@ Renderizar cenas 3D com controle explícito de recursos e diagnóstico suficient
 
 Capacidades pretendidas incluem GPU, buffers, texturas, materiais, shaders, câmeras, malhas, luzes, sombras, transformações, culling, LOD e instancing, conforme a necessidade dos projetos de validação.
 
-## Candidatas, ainda não aprovadas
+## Base do MVP
 
-- **wgpu:** candidata para abstração gráfica multiplataforma.
-- **WGSL:** opção de linguagem de shader associada à candidata wgpu.
-
-A adequação deve ser demonstrada nos alvos Windows e Linux e em hardware representativo, inclusive GPUs integradas. Nenhuma dessas ferramentas é dependência aprovada ainda.
+O [ADR 0002](adr/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../experiments/t02-wgpu/README.md) validou a iGPU no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
 
 ## Decisões pendentes
 

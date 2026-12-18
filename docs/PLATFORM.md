@@ -2,7 +2,7 @@
 
 ## Alvos
 
-Windows e Linux são os sistemas operacionais pretendidos. Versões mínimas, distribuições Linux e backends gráficos ainda não foram escolhidos.
+O [ADR 0002](adr/0002-mvp-platform.md) define Windows e Linux com Vulkan, além de D3D12 no Windows. Validar Wayland nativo e X11 separadamente no Linux. Em sessão mista, conferir se a conexão efetiva é Wayland.
 
 ## Requisitos de portabilidade
 
@@ -16,5 +16,5 @@ Windows e Linux são os sistemas operacionais pretendidos. Versões mínimas, di
 
 - Versões mínimas de Windows e toolchain.
 - Distribuições e bibliotecas de sistema Linux.
-- APIs e backends gráficos obrigatórios e opcionais.
+- Versões de drivers e recuperação de falhas de backend.
 - Formato de empacotamento e estratégia de distribuição.

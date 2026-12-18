@@ -1,0 +1,119 @@
+# Próximos passos — Cry Less Engine
+
+Use este checklist como estado de execução. Itens marcados como **existente** são observáveis no repositório atual; itens **pendentes** ainda precisam ser executados e verificados.
+
+## Onde estamos
+
+### Existente
+
+- [x] Repositório público `levy3497/Cry-Less-Engine` e licença MIT.
+- [x] README e documentação de visão, requisitos e arquitetura.
+- [x] Roadmap proposto com sete fases.
+- [x] Princípios iniciais registrados em `docs/adr/0001-project-principles.md`.
+- [x] Escopo funcional do MVP confirmado: ciclo completo do projeto até execução, inspeção e captura em Windows e Linux.
+- [x] Branch inicial `main` ligada ao remoto `origin`.
+- [x] Stack do MVP e fronteiras registradas no [ADR 0002](../docs/adr/0002-mvp-platform.md).
+- [x] Workspace Rust e ferramenta de diagnóstico local.
+- [x] Workflow de CI configurado para Windows, Linux, Wayland e X11.
+
+### Pendências
+
+- [ ] Runtime e aplicação de jogo executável.
+- [ ] Ampliar validação gráfica para AMD e NVIDIA em Windows e Linux. Até agora, iGPU AMD no Windows e CPU no Linux.
+- [ ] Cena renderizada ou fluxo de projeto operável por CLI/API.
+- [ ] Confirmar os quatro resultados em execução hospedada no GitHub.
+- [ ] Benchmarks com resultados reproduzíveis.
+
+## Fase 0 concluída: escopo e decisões
+
+### T0.1 — Definir a prova de conceito
+
+**Descrição:** especificar o menor fluxo que demonstre a proposta da engine para um contribuinte e para um agente de IA.
+
+**Critérios de aceitação:**
+- [x] Define entrada do projeto, operações disponíveis e resultado esperado.
+- [x] Define quais dados estruturados, diagnósticos e captura serão demonstrados.
+- [x] Declara explicitamente o que ficará fora do primeiro marco.
+- [x] Define validação observável sem inventar metas de desempenho ainda não medidas.
+
+**Evidência:** [Especificação da prova de conceito](../docs/PROOF_OF_CONCEPT.md) com operações, dados, roteiro de validação e exclusões. Execução em Windows e Linux pendente em T4.2.
+
+**Dependências:** nenhuma.
+
+**Tamanho estimado:** pequeno.
+
+### T0.2 — Validar opções técnicas mínimas
+
+**Descrição:** comparar opções atuais de janela/renderização e testar um caminho mínimo em Windows e Linux; limitar a pesquisa ao que desbloqueia a prova de conceito.
+
+**Critérios de aceitação:**
+- [x] Registra opções examinadas e fontes atuais.
+- [x] Compara manutenção, licença, suporte às plataformas, integração e riscos.
+- [x] Executa um protótipo descartável ou equivalente para validar os principais riscos.
+- [x] Recomenda uma escolha com evidências e limitações explícitas.
+
+**Evidência:** [Comparação e execução do protótipo](../docs/T0.2.md) no Windows com Radeon e em VM Linux com Xvfb e Mesa softpipe. [Rodada complementar com winit e wgpu](../experiments/t02-wgpu/README.md) executada nas duas plataformas, incluindo falhas de inicialização e shader inválido. Wayland nativo, X11 e sessão mista verificados em VM com Vulkan por CPU.
+
+**Dependências:** T0.1.
+
+**Tamanho estimado:** médio.
+
+### T0.3 — Registrar decisões iniciais em ADRs
+
+**Descrição:** registrar apenas decisões necessárias para começar a fundação e a cena renderizada; deixar decisões prematuras abertas.
+
+**Critérios de aceitação:**
+- [x] Registra a stack mínima escolhida e as alternativas rejeitadas com motivos.
+- [x] Define fronteiras iniciais sem criar crates vazios para subsistemas hipotéticos.
+- [x] Identifica questões ainda abertas, como ECS ou scripting, sem presumir respostas.
+
+**Evidência:** [ADR 0002](../docs/adr/0002-mvp-platform.md) aceito com alternativas, fronteiras e questões abertas.
+
+**Dependências:** T0.1 e T0.2.
+
+**Tamanho estimado:** pequeno.
+
+## Prioridade imediata — Fase 1: fundação
+
+### T1.1 — Criar workspace mínimo e comandos de desenvolvimento
+
+**Critérios de aceitação:**
+- [x] Estrutura Rust contém apenas módulos/crates exigidos pelo protótipo.
+- [x] Instruções reproduzíveis de setup, execução e validação estão documentadas.
+- [x] Tratamento inicial de erros, logging e configuração tem contratos explícitos.
+
+**Evidência:** [ADR 0003](../docs/adr/0003-rust-foundation.md) e [comandos e resultados](../docs/DEVELOPMENT.md). Três testes passaram no Windows GNU e três em Linux Debian sob QEMU com compilação cruzada.
+
+**Dependências:** T0.3.
+
+**Tamanho estimado:** médio.
+
+### T1.2 — Preparar validação contínua em Windows e Linux (configurada, verificação remota pendente)
+
+**Critérios de aceitação:**
+- [x] Workflow inclui os comandos da fundação em Windows e Linux e testes separados para Wayland nativo e X11.
+- [ ] Confirmar no primeiro pull request a exibição dos checks e dos logs de falhas.
+- [x] A documentação explica limitações específicas de cada plataforma.
+
+**Evidência local:** [workflow](../.github/workflows/ci.yml) validado com actionlint 1.7.12. Três testes passaram em cada sistema. O [script gráfico](../ci/display.sh) passou no Debian em QEMU com Weston e Xvfb. [Reprodução e limites](../docs/DEVELOPMENT.md#integração-contínua).
+
+**Dependências:** T1.1.
+
+**Tamanho estimado:** pequeno/médio.
+
+## Próxima implementação — cena mínima
+
+- [ ] **T2.1 — Cena renderizada mínima:** janela, ciclo de execução, câmera e geometria simples, com diagnóstico útil.
+- [ ] **T3.1 — Modelo mínimo de runtime/cena:** escolher e documentar somente o modelo necessário para a prova de conceito.
+- [ ] **T4.1 — Operações estruturadas:** permitir configurar, executar e consultar estado/erros pela CLI/API.
+- [ ] **T4.2 — Demonstração ponta a ponta:** executar o fluxo previsto no T0.1 e documentar a reprodução.
+- [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.
+- [ ] **T6+ — Profiling e benchmarks:** estabelecer método e resultados reproduzíveis antes de anunciar desempenho.
+- [ ] **T7+ — Casos generalistas:** validar os gêneros previstos na documentação.
+
+## Regras para atualizar esta lista
+
+- Marcar um item concluído somente depois de verificar seus critérios e registrar evidência.
+- Mudanças de arquitetura devem apontar para o ADR relacionado.
+- Atualizar o estado junto com cada entrega; manter dúvidas técnicas como pendências explícitas.
+- Registrar a execução hospedada pelo link do check ou do pull request.
