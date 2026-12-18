@@ -1,0 +1,77 @@
+#!/bin/sh
+# Run from the repository root on an isolated Linux runner.
+set -eu
+display=${1:?expected wayland or x11}
+engine="$PWD/target/debug/cryless"
+pair="$PWD/examples/scenes/pair.json"
+set -- /usr/share/vulkan/icd.d/lvp_icd*.json
+test -f "$1" || { echo "Mesa lavapipe missing" >&2; exit 1; }
+export VK_ICD_FILENAMES="$1"
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
+dir=$(mktemp -d)
+export XDG_RUNTIME_DIR="$dir"
+cleanup() {
+    if [ -n "${server:-}" ]; then
+        kill "$server" 2>/dev/null || :
+        wait "$server" || :
+    fi
+    rm -rf "$dir"
+}
+trap cleanup EXIT
+cd "$dir"
+case "$display" in
+    wayland)
+        export WAYLAND_DISPLAY=wayland-ci
+        socket="$dir/$WAYLAND_DISPLAY"
+        case "$(weston --version)" in
+            "weston 10."*) renderer=--use-pixman ;;
+            *) renderer=--renderer=pixman ;;
+        esac
+        weston --no-config --backend=headless-backend.so "$renderer" --shell=kiosk-shell.so \
+            --socket="$WAYLAND_DISPLAY" --width=768 --height=512 --idle-time=0 &
+        ;;
+    x11)
+        export DISPLAY=:91
+        socket=/tmp/.X11-unix/X91
+        test ! -e "$socket" || { echo "Display $DISPLAY busy" >&2; exit 1; }
+        Xvfb "$DISPLAY" -screen 0 1024x768x24 -nolisten tcp &
+        ;;
+    *) echo "Expected wayland or x11" >&2; exit 2 ;;
+esac
+server=$!
+attempt=0
+until [ -S "$socket" ]; do
+    kill -0 "$server"
+    attempt=$((attempt + 1))
+    [ "$attempt" -le 20 ] || { echo "No socket for $display" >&2; exit 1; }
+    sleep 1
+done
+
+timeout 60 "$engine" scene --backend vulkan --frames 3 --capture orbit.ppm >result.json || { cat result.json; exit 1; }
+cat result.json
+grep -Fq "\"display\":\"$display\"" result.json
+grep -Fq '"backend":"Vulkan"' result.json
+grep -Fq '"ok":true' result.json
+grep -Fq '"frame":3' result.json
+# P6 header (15 bytes), then RGB8. Check the orange face and ivory marking.
+test "$(wc -c < orbit.ppm)" -eq $((15 + 768 * 512 * 3))
+sample() {
+    od -An -tu1 -j "$((15 + 3 * ($2 * 768 + $1)))" -N3 "$3"
+}
+set -- $(sample 384 256 orbit.ppm)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+set -- $(sample 280 300 orbit.ppm)
+test "$1" -gt 170 && test "$2" -gt 170 && test "$3" -gt 130 || exit 1
+sha256sum orbit.ppm
+
+# The second request adds a cube. Check both faces and the gap between them.
+timeout 60 "$engine" scene --stdin --backend vulkan --frames 1 --capture pair.ppm <"$pair" >pair.json || { cat pair.json; exit 1; }
+cat pair.json
+grep -Fq '"triangles":24' pair.json
+set -- $(sample 220 270 pair.ppm)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+set -- $(sample 410 270 pair.ppm)
+test "$1" -lt 100 || exit 1
+set -- $(sample 480 330 pair.ppm)
+test "$1" -gt 160 && test "$3" -lt 100 || exit 1
+sha256sum pair.ppm

@@ -13,7 +13,7 @@ Descreva o problema ou resultado esperado.
 
 ## Validação
 
-Descreva verificações executadas e resultados. Se ainda não houver código executável, diga isso explicitamente.
+Liste comandos, resultados e limitações. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe também adaptador, driver e backend testados.
 
 ## Documentação relacionada
 

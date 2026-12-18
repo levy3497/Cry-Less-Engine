@@ -35,7 +35,7 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 
 ## Decisões registradas como base
 
-- Rust é a linguagem principal planejada.
+- Rust é a linguagem principal.
 - Windows e Linux são plataformas-alvo.
 - Bibliotecas externas são permitidas quando justificadas.
 - Assembly está fora do escopo atual.
@@ -46,10 +46,10 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 
 ## Propostas e questões abertas
 
-Tecnologias como wgpu, WGSL, winit, glam, serde, Kira e Rapier foram consideradas, mas ainda não são dependências escolhidas. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes e orquestrador continua aberta.
+O [ADR 0002](adr/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes e orquestrador continua aberta.
 
 ## Estado do repositório
 
-O repositório está no estágio de planejamento. Não há código da engine, benchmarks ou evidência de desempenho. A estrutura de crates sugerida anteriormente é uma proposta e não foi criada como workspace vazio.
+A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A [cena Orbit](DEVELOPMENT.md#cena-orbit) faz parte do executável. O [runtime mínimo](SCENES.md) recebe cenas e edições por JSON. Projetos e benchmarks seguem pendentes.
 
 O nome do projeto é **Cry Less Engine**. A marca e a identidade visual devem permanecer próprias e não sugerir afiliação com outras empresas ou produtos.

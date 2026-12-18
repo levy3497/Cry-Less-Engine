@@ -2,9 +2,9 @@
 
 **Less engine. More game.**
 
-Uma engine de jogos generalista, planejada em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
+Uma engine de jogos generalista, em desenvolvimento em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
 
-> **Estado atual:** planejamento e especificação. Este repositório ainda não contém uma engine implementada nem resultados de desempenho.
+> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. Agentes já podem editar [cenas por JSON](docs/SCENES.md) e consultar o estado sem GPU. O carregamento de projetos permanece pendente.
 
 ## Natureza do projeto
 
@@ -20,12 +20,16 @@ A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e abe
 
 ## Decisões de base
 
-- Rust é a linguagem principal planejada.
+- Rust é a linguagem principal.
 - Windows e Linux são as plataformas-alvo.
 - Bibliotecas externas são permitidas quando forem tecnicamente justificáveis.
 - Assembly está fora do escopo atual.
 - O foco não é construir um editor tradicional primeiro.
 - Voxel é um caso de validação, não a finalidade exclusiva da engine.
+
+## Desenvolvimento
+
+Abra a janela com `cargo run --locked -- scene` ou gere uma captura com `cargo run --locked -- scene --frames 3 --capture orbit.ppm`. Execute `cargo run --locked -- info` para consultar a versão e a plataforma. O [guia de desenvolvimento](docs/DEVELOPMENT.md) descreve a preparação, os testes e a [CI](.github/workflows/ci.yml) para Windows e Linux, incluindo Wayland nativo e X11.
 
 ## Documentação
 
@@ -46,4 +50,4 @@ A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e abe
 
 Cada item deve ser entendido como decisão registrada, proposta ou questão aberta. Recomendações técnicas não são escolhas aprovadas. Veja [PROJECT.md](docs/PROJECT.md) e [ROADMAP.md](docs/ROADMAP.md) para o estado e os critérios de conclusão.
 
-Não há código executável nem instruções de build neste estágio.
+Consulte o [checklist](tasks/todo.md) para acompanhar as entregas e as verificações pendentes.

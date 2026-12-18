@@ -1,8 +1,12 @@
 # Arquitetura proposta
 
-Esta arquitetura é conceitual. Os limites de módulos e dependências devem ser validados antes da criação do workspace Rust.
+Esta arquitetura é conceitual. O [ADR 0003](adr/0003-rust-foundation.md) registra a fundação implementada. A [cena mínima](RENDERING.md) já separa ciclo de janela e desenho. A organização completa abaixo continua conceitual.
 
 A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE). Contribuições seguem [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Código atual
+
+A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `experiments/`.
 
 ## Camadas conceituais
 

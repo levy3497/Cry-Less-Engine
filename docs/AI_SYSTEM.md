@@ -2,6 +2,10 @@
 
 A capacidade de agentes controlarem a engine é parte central do projeto, não um complemento de editor.
 
+## Implementação atual
+
+[O contrato local de cenas](SCENES.md) permite validar, editar, inspecionar e renderizar objetos e câmera. O estado é passado explicitamente entre processos.
+
 ## Capacidades pretendidas
 
 - Criar projetos, cenas e entidades.
@@ -23,7 +27,7 @@ A capacidade de agentes controlarem a engine é parte central do projeto, não u
 
 ## Segurança e autonomia
 
-A proposta de autonomia distingue correções locais, testes e implementação delimitada de mudanças que alteram arquitetura, tecnologia fundamental ou direção do projeto. Estas últimas devem ser escaladas para aprovação humana.
+A proposta de autonomia distingue correções locais, testes e implementação delimitada de mudanças que alteram arquitetura, tecnologia fundamental ou direção do projeto. O [ADR 0002](adr/0002-mvp-platform.md) documenta a delegação técnica pelo mantenedor.
 
 Agentes não devem compartilhar arquivos em edição sem coordenação. Branches, commits pequenos, revisão e validação são salvaguardas propostas. O modelo de permissões da API ainda precisa ser especificado.
 
