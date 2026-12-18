@@ -1,10 +1,14 @@
-# Unreal-t
+# Cry Less Engine
 
 **Less engine. More game.**
 
 Uma engine de jogos generalista, planejada em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
 
 > **Estado atual:** planejamento e especificação. Este repositório ainda não contém uma engine implementada nem resultados de desempenho.
+
+## Natureza do projeto
+
+A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e aberto a contribuições. A licença atual é MIT; consulte [LICENSE](LICENSE) para os termos. O nome e a identidade visual são próprios do projeto, que não é afiliado nem endossado pela Epic Games.
 
 ## Objetivos
 
@@ -38,14 +42,8 @@ Uma engine de jogos generalista, planejada em Rust e concebida para que agentes 
 - [Registros de decisão](docs/adr/README.md)
 - [Como contribuir](CONTRIBUTING.md)
 
-## Nomes e licença
+## Estado e decisões
 
-O repositório usa atualmente o nome **Unreal-t**. O documento de planejamento de origem usa **Unrealn't Engine**. O nome público e a identidade visual permanecem provisórios até a revisão apropriada.
-
-A licença presente no repositório é MIT. Consulte [LICENSE](LICENSE).
-
-## Como ler esta documentação
-
-Cada item deve ser entendido como uma decisão registrada, uma proposta ou uma questão aberta. Recomendações técnicas não são escolhas aprovadas. Veja [PROJECT.md](docs/PROJECT.md) e [ROADMAP.md](docs/ROADMAP.md) para o estado e os critérios de conclusão.
+Cada item deve ser entendido como decisão registrada, proposta ou questão aberta. Recomendações técnicas não são escolhas aprovadas. Veja [PROJECT.md](docs/PROJECT.md) e [ROADMAP.md](docs/ROADMAP.md) para o estado e os critérios de conclusão.
 
 Não há código executável nem instruções de build neste estágio.
