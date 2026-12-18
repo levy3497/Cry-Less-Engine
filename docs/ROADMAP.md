@@ -1,6 +1,6 @@
 # Roadmap proposto
 
-O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação está implementada e aguarda confirmação da CI hospedada.
+O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação passou na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616). A próxima tarefa é a interface de projetos e sessões.
 
 ## Fase 1 — Fundação
 

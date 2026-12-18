@@ -43,7 +43,7 @@ Este contrato cobre a ferramenta de diagnóstico inicial. O protocolo de operaç
 
 Em 18/12/2026, com Rust 1.100.1, os três testes de integração de [tests/cli.rs](../tests/cli.rs) passaram no Windows 11 x86-64 GNU e no Linux x86-64 Debian 6.1.0-50 em QEMU. Exercitam o processo real, os dois canais de saída, a configuração padrão e explícita e seis entradas inválidas. No Windows também foram executados rustfmt e Clippy.
 
-Os executáveis Linux foram compilados no Windows com `cargo test --locked --target x86_64-unknown-linux-gnu --no-run`, rust-lld e bibliotecas Debian. A VM executou o binário e a suíte de integração, com um link para o caminho do binário gravado pelo Cargo. Compilação nativa no Linux e MSVC aguardam validação nos runners da CI.
+Os executáveis Linux foram compilados no Windows com `cargo test --locked --target x86_64-unknown-linux-gnu --no-run`, rust-lld e bibliotecas Debian. A VM executou o binário e a suíte de integração, com um link para o caminho do binário gravado pelo Cargo. A validação nativa posterior está registrada na seção de integração contínua.
 
 Os testes da fundação não exercitam a GPU. Validar GPUs AMD e NVIDIA, integradas e dedicadas conforme disponíveis, com registro de modelo, driver e backend. Não inferir compatibilidade por fabricante a partir dos testes desta CLI.
 
@@ -90,4 +90,4 @@ sh ci/display.sh x11
 
 O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
-Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. O primeiro push e o primeiro pull request ainda devem confirmar os runners hospedados, incluindo Weston 13 no Ubuntu 24.04.
+Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. A [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) validou o commit `0d5d5c0` com Rust 1.100.1. Passaram sete testes no Windows MSVC e oito no Ubuntu 24.04 nativo. Os jobs gráficos de Wayland e X11 produziram hashes iguais entre si para cada uma das duas cenas.

@@ -14,7 +14,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [x] Branch inicial `main` ligada ao remoto `origin`.
 - [x] Stack do MVP e fronteiras registradas no [ADR 0002](../docs/adr/0002-mvp-platform.md).
 - [x] Workspace Rust e ferramenta de diagnóstico local.
-- [x] Workflow de CI configurado para Windows, Linux, Wayland e X11.
+- [x] Quatro verificações aprovadas na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) para Windows, Linux, Wayland e X11.
 - [x] Cena 3D embutida, captura e diagnóstico por `cryless scene`.
 
 ### Pendências
@@ -22,7 +22,6 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [ ] Execução de projetos de jogo independentes.
 - [ ] Ampliar validação gráfica para AMD e NVIDIA em Windows e Linux. Até agora, iGPU AMD no Windows e CPU no Linux.
 - [ ] Abertura de projeto e controle de sessão por operações estruturadas.
-- [ ] Confirmar os quatro resultados em execução hospedada no GitHub.
 - [ ] Benchmarks com resultados reproduzíveis.
 
 ## Fase 0 concluída: escopo e decisões
@@ -89,11 +88,11 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 **Tamanho estimado:** médio.
 
-### T1.2 — Preparar validação contínua em Windows e Linux (configurada, verificação remota pendente)
+### T1.2 — Preparar validação contínua em Windows e Linux
 
 **Critérios de aceitação:**
 - [x] Workflow inclui os comandos da fundação em Windows e Linux e testes separados para Wayland nativo e X11.
-- [ ] Confirmar no primeiro pull request a exibição dos checks e dos logs de falhas.
+- [x] Checks e logs acessíveis no [PR #1](https://github.com/levy3497/Cry-Less-Engine/pull/1/checks). A [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) passou nos quatro jobs. Não houve falha hospedada para inspecionar.
 - [x] A documentação explica limitações específicas de cada plataforma.
 
 **Evidência local:** [workflow](../.github/workflows/ci.yml) validado com actionlint 1.7.12. Três testes passaram em cada sistema. O [script gráfico](../ci/display.sh) passou no Debian em QEMU com Weston e Xvfb. [Reprodução e limites](../docs/DEVELOPMENT.md#integração-contínua).
@@ -106,7 +105,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 - [x] **T2.1 — Cena renderizada mínima:** janela fixa, ciclo de eventos, câmera orbital, cubo texturizado, captura e diagnóstico JSON.
 
-**Evidência:** [implementação](../src/scene/mod.rs), [reprodução](../docs/DEVELOPMENT.md#cena-orbit) e [testes da T2.1](../docs/RENDERING.md#verificação-da-t21). Windows com Vulkan e D3D12, Linux com Vulkan em Wayland nativo e X11. CI gráfica atualizada para o binário da engine. A verificação hospedada da T1.2 continua aberta.
+**Evidência:** [implementação](../src/scene/mod.rs), [reprodução](../docs/DEVELOPMENT.md#cena-orbit) e [testes da T2.1](../docs/RENDERING.md#verificação-da-t21). Windows com Vulkan e D3D12, Linux com Vulkan em Wayland nativo e X11. CI gráfica atualizada para o binário da engine.
 
 ## Fase 3 — modelo de cena
 

@@ -13,7 +13,7 @@ A fase 0 foi concluída com experimentos isolados e o [ADR 0002](../docs/adr/000
 | Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo de cena editável por JSON e inspeção sem GPU. Projetos pendentes |
 | Decisões técnicas | winit, wgpu e WGSL aprovados para o MVP. ECS, scripting e formatos de assets em aberto |
 | Benchmarks | Método e documento propostos; sem resultados medidos |
-| Roadmap existente | Fundação local e cena mínima implementadas. Verificação da CI hospedada pendente |
+| Roadmap existente | Fundação, renderização e modelo mínimo de cena implementados. CI hospedada validada |
 
 ## Objetivo do primeiro marco
 
@@ -87,4 +87,4 @@ A sequência detalhada e os critérios das próximas tarefas estão em [todo.md]
 - A documentação atual contém propostas; ela não prova que uma funcionalidade existe.
 - Não foram definidos prazos nem metas numéricas de desempenho.
 - Escolhas de bibliotecas devem ser pesquisadas no momento da tarefa e justificadas por manutenção, licença, portabilidade, desempenho e custo de substituição.
-- A CI está configurada. A validação dos runners hospedados e dos resultados no pull request continua pendente.
+- A [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) validou a compilação nativa em Windows e Linux e os testes gráficos em Wayland e X11.
