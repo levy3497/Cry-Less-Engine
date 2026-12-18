@@ -2,7 +2,9 @@
 
 ## Visão
 
-Construir uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
+Construir a **Cry Less Engine**, uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
+
+O projeto é **open-source** e desenvolvido publicamente. A licença atual do repositório é MIT. A identidade do projeto é própria e não indica afiliação ou endosso pela Epic Games.
 
 A engine prioriza três objetivos:
 
@@ -27,6 +29,7 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 ## Papéis
 
 - **Pessoa responsável pelo projeto:** define objetivos e aprova mudanças estratégicas ou trocas de tecnologias fundamentais.
+- **Contribuidores:** podem propor e implementar mudanças conforme [CONTRIBUTING.md](../CONTRIBUTING.md), respeitando contratos e registros de decisão.
 - **Agentes:** podem implementar, testar e revisar tarefas delimitadas, respeitando contratos e registros de decisão.
 - **IA coordenadora:** proposta para esclarecer requisitos, planejar tarefas e revisar resultados; modelo e orquestrador não foram escolhidos.
 
@@ -39,13 +42,14 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 - O runtime deve ser separado das ferramentas de desenvolvimento.
 - Voxel é um benchmark possível, não a finalidade exclusiva.
 - A eficiência deve ser medida; não há metas numéricas aprovadas.
+- O projeto é open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE).
 
 ## Propostas e questões abertas
 
-Tecnologias como wgpu, WGSL, winit, glam, serde, Kira e Rapier foram consideradas, mas ainda não são dependências escolhidas. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes, orquestrador, marca e distribuição continua aberta.
+Tecnologias como wgpu, WGSL, winit, glam, serde, Kira e Rapier foram consideradas, mas ainda não são dependências escolhidas. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes e orquestrador continua aberta.
 
 ## Estado do repositório
 
 O repositório está no estágio de planejamento. Não há código da engine, benchmarks ou evidência de desempenho. A estrutura de crates sugerida anteriormente é uma proposta e não foi criada como workspace vazio.
 
-O repositório usa o nome **Unreal-t**; o documento de origem usa **Unrealn't Engine**. O nome final e a identidade pública ainda precisam ser avaliados.
+O nome do projeto é **Cry Less Engine**. A marca e a identidade visual devem permanecer próprias e não sugerir afiliação com outras empresas ou produtos.
