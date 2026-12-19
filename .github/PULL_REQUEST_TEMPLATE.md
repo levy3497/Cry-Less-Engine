@@ -1,6 +1,6 @@
 ## Objetivo
 
-Descreva o problema ou resultado esperado.
+Descreva o problema ou resultado esperado. Vincule a issue correspondente, quando houver.
 
 ## Mudanças
 
@@ -13,7 +13,7 @@ Descreva o problema ou resultado esperado.
 
 ## Validação
 
-Liste comandos, resultados e limitações. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe também adaptador, driver e backend testados.
+Liste os comandos executados, os resultados e as lacunas de cobertura. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe adaptador, driver e backend. Para mudanças em contratos públicos, explique o impacto e a migração.
 
 ## Documentação relacionada
 

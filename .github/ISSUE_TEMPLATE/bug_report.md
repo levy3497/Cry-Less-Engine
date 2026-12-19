@@ -23,8 +23,9 @@ O que deveria acontecer?
 ## Ambiente
 
 - Sistema operacional:
-- Commit:
-- GPU / backend:
+- Branch, commit ou versão
+- GPU e backend
+- Sessão gráfica no Linux (Wayland ou X11)
 - Configuração relevante:
 
 ## Evidências

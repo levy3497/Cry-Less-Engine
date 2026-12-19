@@ -12,6 +12,12 @@
   <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?style=flat-square&label=build&color=D94E28" alt="Build status"></a>
 </p>
 
+## Project status
+
+Cry Less Engine is in early alpha. The default branch includes the Orbit demo, JSON scene loading and editing, and a local MCP session. Start with the [installation guide](docs/GETTING_STARTED.md) or see the [roadmap](docs/ROADMAP.md) for work under review and proposed next steps.
+
+Contributions go through a pull request to the protected `main` branch. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks.
+
 ## Features
 
 - Rust game runtime with a modular foundation.
