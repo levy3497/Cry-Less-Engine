@@ -45,6 +45,7 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 | `scene_create` | `project_id` e `state` | Usa apenas o campo `state` do [exemplo](../examples/scenes/pair.json), sem aplicar `ops`. Devolve o estado e a revisão da cena instalada. |
 | `asset_list` | `project_id` | Lista metadados das malhas da cena, inclusive sem execução. Sem cena retorna `assets: []`. |
 | `scene_state` | `project_id` | Consulta a cena instalada, a revisão e os assets. Com janela aberta, inclui o ID da execução. O status é `empty`, `stopped` ou `running`. |
+| `scene_edit` | `project_id`, `scene_id`, `expected_revision` e `ops` | Aplica até 128 operações à cena parada em uma transação. Devolve estado, referências e nova revisão. |
 | `scene_release` | `project_id`, `scene_id` e `expected_revision` | Descarta cena e malhas em memória. Retorna `released`. Durante execução falha com `already_running`. |
 | `run_start` | `project_id` e `scene_id` | Aguarda o primeiro quadro e devolve `run_id`. |
 | `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
@@ -64,17 +65,31 @@ Em JSON por linha, consulte a cena após abrir o projeto. Copie o valor de `data
 {"schema":1,"request_id":"q1","op":"scene.state","project_id":"demo"}
 ```
 
+## Partida comandada
+
+Carregue o campo `state` da [cena de referência](games/it-was-right-there/cena-de-referencia.json) com `scene_create` e use `run_start` com `control: "commanded"`. A partida foi definida para essa geometria e câmera. Se a cena tiver sido editada, restaure o estado de referência antes de iniciar. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
+
+| Ferramenta | Argumentos | Efeito |
+| --- | --- | --- |
+| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, `xz`, `status` e `control`. |
+| `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
+| `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
+
+A rodada começa com `status: "em_jogo"`. Um lote para no pulso que completa a vitória, com `status: "vitoria"`. Novos passos nessa rodada retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
+
+`run_state` completo mostra o objeto na posição da partida. `scene_state` continua mostrando a definição instalada, incluindo a posição inicial. `run_stop` termina a partida e mantém a cena pronta para novo início. Na sessão JSON por linha, use `game.state`, `game.step` e `game.reset`.
+
 ## Verificação
 
-Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o cliente sem GPU. Acrescente `--live` para executar o ciclo gráfico, incluindo a captura em diretório temporário. No Windows acrescente `.exe` ao nome do binário. No Linux, selecione [Wayland ou X11](DEVELOPMENT.md) pelo ambiente.
+Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o cliente sem GPU. Acrescente `--live` para executar o ciclo gráfico, incluindo a demonstração do jogo e suas capturas. Defina `CRYLESS_GAME_EVIDENCE` para guardar os PPMs e os estados em um diretório de sua escolha. No Windows acrescente `.exe` ao nome do binário. No Linux, selecione [Wayland ou X11](DEVELOPMENT.md) pelo ambiente.
 
 Para usar a engine sem Node, execute `target/debug/cryless session --project examples/projects/minimal --captures target/captures` e envie os [pedidos JSON por linha](superpowers/plans/2026-12-18-t4-session.md). Encerrar stdin termina a sessão.
 
 ## Limites e recuperação da T5
 
-Em `scene_create`, use as listas habituais ou `packState(state)` do [guia de cenas](SCENES.md#continuar-uma-edição-perto-do-limite). A criação e a consulta completa devolvem o estado com listas de vértices. Operações de lote continuam exclusivas da CLI. Guarde a cópia validada antes de liberar a cena. Uma substituição por liberação e nova criação envolve dois pedidos independentes. `revision_required` indica que o cliente omitiu a revisão. `revision_conflict` indica que a cena usa outra revisão. Se a resposta se perder, consulte `scene_state`. Se o estado estiver vazio, a cena já saiu da sessão. Se a revisão mudou, preserve a substituta. Reutilize a revisão original somente para repetir a mesma intenção.
+Em `scene_create`, use as listas habituais ou `packState(state)` do [guia de cenas](SCENES.md#continuar-uma-edição-perto-do-limite). A criação e a consulta completa devolvem o estado com listas de vértices. O comando de edição aceita as mesmas operações da CLI em lote. Guarde a cópia validada antes de liberar a cena. Uma substituição por liberação e nova criação envolve dois pedidos independentes. `revision_required` indica que o cliente omitiu a revisão. `revision_conflict` indica que a cena usa outra revisão. Se a resposta se perder, consulte `scene_state`. Se o estado estiver vazio, a cena já saiu da sessão. Se a revisão mudou, preserve a substituta. Reutilize a revisão original somente para repetir a mesma intenção.
 
-O adaptador aguarda até 30 segundos pela resposta. Timeout ou cancelamento interrompem a espera do cliente. A operação pode terminar depois disso, inclusive uma captura. O adaptador rejeita chamadas concorrentes e consome a resposta pendente antes de aceitar outra. Consulte `scene_state` antes de repetir uma mutação. Quando a cena estiver em execução, use o `run_id` da consulta para ler `run_state`.
+O adaptador aguarda até 30 segundos pela resposta. Timeout ou cancelamento interrompem a espera do cliente. A operação pode terminar depois disso, inclusive uma captura. O adaptador rejeita chamadas concorrentes e consome a resposta pendente antes de aceitar outra. Após perder a resposta de uma edição, consulte `scene_state` e compare estado e revisão. Uma revisão nova impede o reenvio com a revisão anterior. Para recuperar uma mutação de jogo, leia `game_state` antes de decidir o próximo passo.
 
 Se a engine não responder em 60 segundos, o adaptador encerra o processo filho e devolve um erro terminal nas chamadas seguintes. A cena em memória é perdida. Nenhuma operação é repetida automaticamente. Reconecte e recupere a cena a partir de uma cópia externa. Ao fechar o transporte, o adaptador envia EOF e dá ao filho até 5 segundos para encerrar antes de forçar sua saída. Os IDs de execução são opacos e incluem a identidade da sessão para rejeitar um ID obsoleto após reconectar.
 

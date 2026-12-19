@@ -443,3 +443,111 @@ fn session_rejects_positional_records_and_identifies_bad_input() {
     }
     assert_eq!(c.create()["ok"], true);
 }
+
+#[test]
+fn stopped_edit_is_atomic_and_revision_checked() {
+    let mut c = Client::new("edit");
+    c.open();
+    let before = c.create()["data"].clone();
+    let inspect = json!({"op":"scene.state","project_id":"demo"});
+    let mut edit = json!({"op":"scene.edit","project_id":"demo","scene_id":before["scene_id"],
+        "expected_revision":before["revision"],"ops":[{"op":"transform","id":"left","transform":{"position":[1,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
+        {"op":"add","object":{"id":"replacement","mesh":"missing","transform":
+            {"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}}]});
+    let failure = c.call(edit.clone());
+    assert_eq!(failure["error"]["code"], "asset_not_found");
+    assert_eq!(failure["error"]["operation_index"], 1);
+    assert_eq!(c.call(inspect.clone())["data"], before);
+    edit["ops"].as_array_mut().unwrap().pop();
+    let after = c.call(edit.clone())["data"].clone();
+    assert_eq!(
+        after["state"]["objects"][0]["transform"]["position"],
+        json!([1., 0., 0.])
+    );
+    assert_ne!(after["revision"], before["revision"]);
+    assert_eq!(c.call(edit)["error"]["code"], "revision_conflict");
+    assert_eq!(c.call(inspect)["data"], after);
+}
+
+#[test]
+#[ignore = "requires a desktop and GPU adapter"]
+fn commanded_game_validates_before_mutating_and_restarts() {
+    let mut c = Client::new("commanded");
+    c.open();
+    let scene: Value = serde_json::from_str(include_str!(
+        "../docs/games/it-was-right-there/cena-de-referencia.json"
+    ))
+    .unwrap();
+    let id = &scene["state"]["id"];
+    assert_eq!(
+        c.call(json!({"op":"scene.create","project_id":"demo","state":scene["state"]}))["ok"],
+        true
+    );
+    let start = json!({"op":"run.start","project_id":"demo","scene_id":id,"control":"commanded"});
+    let run = c.call(start.clone());
+    assert_eq!(run["ok"], true, "{run}");
+    let run_id = &run["data"]["run_id"];
+    let query = json!({"op":"game.state","run_id":run_id});
+    let initial = c.call(query.clone())["data"].clone();
+    let mut step = json!({"op":"game.step","run_id":run_id,"round_id":initial["round_id"],
+        "expected_step":0,"direction":"W","steps":48});
+    for (field, bad, code) in [
+        ("steps", json!(121), "invalid_steps"),
+        ("direction", json!("up"), "invalid_request"),
+        ("round_id", json!(2), "game_conflict"),
+        ("run_id", json!("old"), "run_not_found"),
+    ] {
+        let mut command = step.clone();
+        command[field] = bad;
+        assert_eq!(c.call(command)["error"]["code"], code);
+        assert_eq!(c.call(query.clone())["data"], initial);
+    }
+    let _ = c.call(step.clone()); // Simulate a lost mutation response.
+    let recovered = c.call(query.clone())["data"].clone();
+    assert_eq!(recovered["step"], 48);
+    assert_eq!(recovered["xz"], json!([0., 1.]));
+    assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
+    for (direction, steps, previous, result) in [
+        ("D", 48, 48, 96),
+        ("W", 56, 96, 152),
+        ("A", 39, 152, 191),
+        ("A", 120, 191, 192),
+    ] {
+        step["expected_step"] = json!(previous);
+        step["direction"] = json!(direction);
+        step["steps"] = json!(steps);
+        let answer = c.call(step.clone());
+        assert_eq!(answer["data"]["step"], result);
+        assert_eq!(answer["data"]["applied_steps"], result - previous);
+        assert_eq!(
+            answer["data"]["status"],
+            if result == 192 { "vitoria" } else { "em_jogo" }
+        );
+    }
+    let won = c.call(query.clone())["data"].clone();
+    step["expected_step"] = json!(192);
+    assert_eq!(c.call(step.clone())["error"]["code"], "game_finished");
+    assert_eq!(
+        c.call(json!({"op":"run.capture","run_id":run_id}))["ok"],
+        true
+    );
+    assert_eq!(c.call(query.clone())["data"], won);
+    let reset =
+        json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":192});
+    let mut stale_reset = reset.clone();
+    stale_reset["expected_step"] = json!(191);
+    assert_eq!(c.call(stale_reset)["error"]["code"], "game_conflict");
+    assert_eq!(c.call(query.clone())["data"], won);
+    let reset_data = c.call(reset.clone())["data"].clone();
+    assert_ne!(reset_data["round_id"], won["round_id"]);
+    assert_eq!(reset_data["step"], 0);
+    assert_eq!(reset_data["xz"], initial["xz"]);
+    step["expected_step"] = json!(0);
+    assert_eq!(c.call(step)["error"]["code"], "game_conflict");
+    assert_eq!(c.call(reset)["error"]["code"], "game_conflict");
+    assert_eq!(c.call(query.clone())["data"], reset_data);
+    assert_eq!(c.call(json!({"op":"run.stop","run_id":run_id}))["ok"], true);
+    let next = c.call(start);
+    assert_ne!(next["data"]["run_id"], *run_id);
+    assert_eq!(c.call(query)["error"]["code"], "run_not_found");
+}

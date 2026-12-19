@@ -176,27 +176,27 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [x] T5-09 · P1 · Definir o primeiro jogo de validação
 - [x] **Controle depois de T5-09** — Registrar medições, falhas de recuperação e cenário escolhido. Priorizar qualquer perda de dados comprovada.
 
-T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07--referências-e-ciclos-de-carga) estão registradas. A T5-09 fechou o cenário e o roteiro de [Entrega no Pátio](../docs/games/entrega-no-patio/README.md). A cena foi inspecionada na CLI. A execução da partida fica nas próximas entregas.
+T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07--referências-e-ciclos-de-carga) estão registradas. A T5-09 fechou o cenário e o roteiro de [It Was Right There](../docs/games/it-was-right-there/README.md). A cena foi inspecionada na CLI. A execução da partida e os comandos de verificação estão na [validação](../docs/games/it-was-right-there/VALIDACAO.md#execução).
 
 **Edição de sessão**
 
-- [ ] T5-10 · P1 · Editar a cena parada de forma atômica
-- [ ] T5-11 · P1 · Expor edição e recuperação pelo MCP
-- [ ] **Controle depois de T5-11** — Editar e recuperar uma cena sem perder a definição compartilhada.
+- [x] T5-10 · P1 · Editar a cena parada de forma atômica
+- [x] T5-11 · P1 · Expor edição e recuperação pelo MCP
+- [x] **Controle depois de T5-11** — Editar e recuperar uma cena sem perder a definição compartilhada.
 
 **Tempo, desenho e entrada**
 
-- [ ] T5-12 · P1 · Separar simulação de apresentação
-- [ ] T5-13 · P1 · Atualizar apenas objetos alterados
-- [ ] T5-14 · P1 · Controlar o movimento por entrada reproduzível
-- [ ] **Controle depois de T5-14** — Comparar movimento sem GPU e captura. Repetir a regressão da cena fixa.
+- [x] T5-12 · P1 · Separar simulação de apresentação
+- [x] T5-13 · P1 · Atualizar apenas objetos alterados
+- [x] T5-14 · P1 · Controlar o movimento por entrada reproduzível
+- [x] **Controle depois de T5-14** — Comparar movimento sem GPU e captura. Repetir a regressão da cena fixa.
 
 **Jogo verificável**
 
-- [ ] T5-15 · P1 · Validar colisão e objetivo do jogo
-- [ ] T5-16 · P1 · Executar o jogo por agente
-- [ ] T5-17 · P1 · Demonstrar o ciclo completo pelo SDK
-- [ ] **Controle depois de T5-17** — Demonstrar partida completa, reinício e execução sem SDK. Listar ambientes sem evidência.
+- [x] T5-15 · P1 · Validar colisão e objetivo do jogo
+- [x] T5-16 · P1 · Executar o jogo por agente
+- [x] T5-17 · P1 · Demonstrar o ciclo completo pelo SDK
+- [x] **Controle depois de T5-17** — Demonstrar partida completa, reinício e execução sem SDK. Listar ambientes sem evidência.
 
 **Conteúdo e vida útil**
 

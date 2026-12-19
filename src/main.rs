@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod game;
 mod render;
 mod runtime;
 mod scene;
@@ -65,14 +66,43 @@ fn main() -> ExitCode {
         };
         return emit(output, status);
     }
+    if let Some((command, options)) = args.split_first()
+        && command == "game"
+    {
+        let result = match options {
+            [verb] if verb == "replay" => {
+                game::replay().map(|data| json!({"schema":1,"ok":true,"data":data}).to_string())
+            }
+            [verb, options @ ..] if verb == "play" => scene::play(options),
+            _ => Err(scene::error(
+                "invalid_config",
+                "Expected play or replay",
+                "Run cryless game play or cryless game replay",
+            )),
+        };
+        return match result {
+            Ok(output) => emit(output, ExitCode::SUCCESS),
+            Err(error) => {
+                let status = if error["code"] == "invalid_config" {
+                    2
+                } else {
+                    1
+                };
+                emit(
+                    json!({"schema":1,"ok":false,"error":error}),
+                    ExitCode::from(status),
+                )
+            }
+        };
+    }
     let logging = match parse(&args) {
         Ok(enabled) => enabled,
         Err(error) => {
             let (code, cause, action) = match error {
                 UsageError::Command => (
                     "invalid_command",
-                    "Expected info, scene or session",
-                    "Run cryless info, cryless scene or cryless session --project ROOT --captures DIR",
+                    "Expected info, scene, session or game",
+                    "Run cryless info, scene, session or game",
                 ),
                 UsageError::Config => (
                     "invalid_config",

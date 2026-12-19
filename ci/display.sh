@@ -132,7 +132,7 @@ else
     timeout 120 cargo +stable test --locked --test session -- --ignored
 fi
 next_phase sdk-tests
-EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/test.mjs "$engine" --live
+EXPECT_DISPLAY="$display" timeout "${CRYLESS_SDK_TEST_TIMEOUT:-90}" node tools/mcp/test.mjs "$engine" --live
 next_phase sdk-demo
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs "${CRYLESS_REVISION:-$(git rev-parse HEAD)}"
 check_display

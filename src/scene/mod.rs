@@ -1,3 +1,4 @@
+use crate::game::{self, Game, Keyboard};
 use crate::{
     render::Renderer,
     runtime::{Camera, Runtime, State},
@@ -8,6 +9,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use winit::keyboard::PhysicalKey;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -151,6 +153,8 @@ fn parse(args: &[OsString]) -> Result<Options> {
 
 struct Scene {
     runtime: Runtime,
+    game: Option<(Game, Keyboard)>,
+    tick: Instant,
     options: Options,
     renderer: Option<Renderer>,
     frame: u32,
@@ -172,14 +176,23 @@ impl ApplicationHandler for Scene {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Cry Less Engine • Orbit")
+            .with_title(if self.game.is_some() {
+                game::TITLE
+            } else {
+                "Cry Less Engine • Orbit"
+            })
             .with_inner_size(PhysicalSize::new(WIDTH, HEIGHT))
             .with_resizable(false);
         let renderer = events
             .create_window(attrs)
             .map_err(|e| error("window", e, "Check window system"))
             .and_then(|win| {
-                Renderer::new(Arc::new(win), self.options.backend, &self.runtime.state)
+                Renderer::new(
+                    Arc::new(win),
+                    self.options.backend,
+                    &self.runtime.state,
+                    self.game.is_some(),
+                )
             });
         match renderer {
             Ok(r) => {
@@ -240,9 +253,35 @@ impl ApplicationHandler for Scene {
                         "Run the scene again",
                     ))
                 } else {
-                    Ok(r.report(&self.runtime.state, self.frame, None))
+                    let mut report = r.report(&self.runtime.state, self.frame, None);
+                    if let Some((game, _)) = &self.game {
+                        game.present(&mut self.runtime.state);
+                        report["game"] = game.report("keyboard");
+                    }
+                    Ok(report)
                 };
                 self.finish(events, result);
+            }
+            WindowEvent::Focused(focused) => {
+                if let Some((_, keyboard)) = &mut self.game {
+                    keyboard.focus(focused);
+                    self.tick = Instant::now();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                if let Some((game, keyboard)) = &mut self.game
+                    && let PhysicalKey::Code(key) = event.physical_key
+                {
+                    let now = Instant::now();
+                    keyboard.update(game, now - self.tick);
+                    self.tick = now;
+                    keyboard.key(game, key, event.state.is_pressed(), event.repeat);
+                    r.window.request_redraw();
+                }
             }
             WindowEvent::RedrawRequested => {
                 let last = self.options.frames == Some(self.frame + 1);
@@ -252,9 +291,19 @@ impl ApplicationHandler for Scene {
                     None
                 };
                 self.runtime.prepare(self.frame);
+                let won = if let Some((game, keyboard)) = &mut self.game {
+                    let now = Instant::now();
+                    keyboard.update(game, now - self.tick);
+                    self.tick = now;
+                    game.present(&mut self.runtime.state);
+                    game.won()
+                } else {
+                    false
+                };
                 let outcome = r.draw(
                     &self.runtime.state,
                     &mut self.frame,
+                    won,
                     capture.map(|path| (path, Instant::now() + Duration::from_secs(10))),
                 );
                 let failed = match outcome {
@@ -291,7 +340,10 @@ impl ApplicationHandler for Scene {
                     return;
                 }
                 if last {
-                    let data = r.report(&self.runtime.state, self.frame, capture);
+                    let mut data = r.report(&self.runtime.state, self.frame, capture);
+                    if let Some((game, _)) = &self.game {
+                        data["game"] = game.report("keyboard");
+                    }
                     self.finish(events, Ok(data));
                 } else {
                     r.window.request_redraw();
@@ -322,8 +374,35 @@ pub fn run(args: &[OsString]) -> Result<String> {
             Snapshot::Scene,
         ));
     }
+    run_window(runtime, options, None)
+}
+
+pub fn play(args: &[OsString]) -> Result<String> {
+    let options = parse(args)?;
+    if options.inspect || options.stdin {
+        return Err(error(
+            "invalid_config",
+            "Game play uses the bundled scene",
+            "Run cryless game play [--backend vulkan|dx12]",
+        ));
+    }
+    run_window(
+        game::scene(),
+        options,
+        Some((Game::default(), Keyboard::default())),
+    )
+}
+
+fn run_window(
+    runtime: Runtime,
+    options: Options,
+    game: Option<(Game, Keyboard)>,
+) -> Result<String> {
+    let envelope = json!({"schema":1,"ok":true});
     let mut scene = Scene {
         runtime,
+        game,
+        tick: Instant::now(),
         options,
         renderer: None,
         frame: 0,

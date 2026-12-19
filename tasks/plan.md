@@ -113,7 +113,7 @@ A sequência detalhada e os critérios das próximas tarefas estão em [todo.md]
 1. **Falha reproduzida na CLI.** Copiar em memória [pyramids.json](../examples/scenes/pyramids.json). Substituir as faces da primeira malha por 500 repetições de `[[0.1,0.2,0.3],[1.1,0.2,0.3],[0.1,1.2,0.3]]`. Serializar em JSON compacto UTF-8. Enviar a `cryless scene --stdin --inspect`. Reenviar pelo mesmo comando `{"schema":1,"state":<data.state>}`, também compacto. Na árvore local, a entrada de 22.375 bytes retornou sucesso e a segunda de 92.949 bytes saiu com código 2 e `input_limit`. O teto é 65.536 bytes. Os tamanhos dependem do serializador. A regressão deve verificar o comportamento e a equivalência do estado.
 2. **Causa a isolar.** Rastrear a conversão de f32 em `serde_json::Value`, a geração de decimais e a recodificação pelo cliente. Comparar serialização tipada com representação intermediária e testar o crescimento causado pelas operações. Uma representação menor para esse exemplo não prova fechamento para qualquer documento. Definir qual serialização e qual envelope têm garantia de reenvio. Distinguir o estado sem edições do espaço adicional exigido por `ops`. Avaliar uma rota explícita de continuação se necessário. Preservar precisão, compatibilidade e limites de memória.
 3. **Carga aceita, custo ainda desconhecido.** A inspeção aceitou 32 referências à mesma definição de 1.024 faces em 30.225 bytes. Isso representa 32.768 triângulos lógicos por passe por multiplicação. É um caso de teste, sem medição de GPU. Os dados de [T5 Inicial](../docs/T5.md) medem outras cargas. Crescimento de memória, travamentos e gargalos são hipóteses.
-4. **Cenário escolhido.** Em Entrega no Pátio, um cubo contorna uma barreira e vence quando toda a sua base entra na meta. O agente deve conseguir repetir entradas e consultar o resultado. O [design do jogo](../docs/games/entrega-no-patio/DESIGN.md) define o mapa, a simulação e o reinício.
+4. **Cenário escolhido.** Em It Was Right There, um cubo contorna uma barreira e vence quando toda a sua base entra na meta. O agente deve conseguir repetir entradas e consultar o resultado. O [design do jogo](../docs/games/it-was-right-there/DESIGN.md) define o mapa, a simulação e o reinício.
 
 ### Orientação de execução
 
@@ -171,7 +171,7 @@ Este controle cobre os oito achados da auditoria antes das medições e da ediç
 4. **T4 e T5.** Consultar a cena parada, exigir a revisão esperada para liberar e confirmar que a repetição de uma liberação não altera a substituta. Conferir o diagnóstico de IDs ausentes e faces compactadas com erros, incluindo recuperação no próximo pedido.
 5. **Plataforma e riscos.** Repetir os testes no Windows e no Linux disponível. Verificar o adaptador em Vulkan e D3D12 no Windows. Registrar o prazo e o cancelamento no MCP e reservar falhas nativas de dispositivo e captura para T5-08.
 
-**Controle concluído.** As regressões passaram no Windows e no Debian virtualizado. T5-07 e T5-08 foram executadas em seguida. A T5-09 definiu [Entrega no Pátio](../docs/games/entrega-no-patio/README.md). T5-10 e T5-12 abrem as próximas frentes de implementação. A revisão da cena passa a ser pré-requisito do contrato de edição de T5-10 e T5-11. Resultados e limites constam no [controle](../docs/T5.md#estabilização-t1t5).
+**Controle concluído.** As regressões passaram no Windows e no Debian virtualizado. T5-07 e T5-08 foram executadas em seguida. A T5-09 definiu [It Was Right There](../docs/games/it-was-right-there/README.md). T5-10 e T5-12 abrem as próximas frentes de implementação. A revisão da cena passa a ser pré-requisito do contrato de edição de T5-10 e T5-11. Resultados e limites constam no [controle](../docs/T5.md#estabilização-t1t5).
 
 ### Custo, falhas e cenário
 
@@ -195,7 +195,7 @@ Dependências 03 · M · `src/render/mod.rs`, `src/session/live.rs`, `tests/sess
 
 O critério da fase é um jogo 3D pequeno. Sem um cenário, a lista de subsistemas cresce sem critério de corte. Escolher uma ação controlável, obstáculo, objetivo, condição de término e reinício. Escrever uma sequência de comandos e resultados observáveis. Mapear apenas dependências necessárias e registrar alternativas adiadas.
 
-Sem dependências · S · [planejamento de Entrega no Pátio](../docs/games/entrega-no-patio/README.md)
+Sem dependências · S · [planejamento de It Was Right There](../docs/games/it-was-right-there/README.md)
 
 **Resultado T5-09.** O JSON foi inspecionado no esquema atual e o roteiro foi conferido em uma grade de 1/16. A vitória está prevista no passo 192. A simulação executável é parte da T5-12 a T5-17.
 
@@ -252,6 +252,8 @@ Dependências 11, 15 · M · `src/session/mod.rs`, `tests/session.rs`, `docs/MCP
 A conclusão da fase exige evidência de jogo utilizável nas plataformas previstas. Rodar o cenário pelo SDK, conferir estado, captura e reinício em Windows, Wayland e X11. Repetir a partida local sem Node. Preservar demonstração T4.2 e registrar pendências antes de avaliar a conclusão da fase.
 
 Dependências 06, 08, 16 · M · `tools/mcp/server.mjs`, `tools/mcp/test.mjs`, `docs/T5.md`
+
+**Execução T5-10 a T5-17.** A edição parada usa revisão esperada e aplica o lote na cópia da cena. O teclado, o replay e o modo comandado usam passos fixos. O roteiro alcançou a vitória no passo 192 e o reset iniciou outra rodada no passo 0. Os comandos por tarefa, capturas e ambientes constam na [validação de It Was Right There](../docs/games/it-was-right-there/VALIDACAO.md#execução).
 
 ### Conteúdo e vida útil
 

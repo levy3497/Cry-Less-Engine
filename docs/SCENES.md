@@ -2,6 +2,12 @@
 
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
+## Editar a cena em sessão
+
+Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expected_revision` e a mesma lista `ops` da CLI. Obtenha a revisão em `scene.state`. A engine valida a sequência numa cópia e só instala o resultado ao final. Uma falha de operação informa `operation_index` (base zero). Uma falha ou conflito preserva estado, revisão e referências.
+
+A edição mantém as definições das malhas ao remover a última referência. Ao iniciar novamente, o renderer prepara as malhas usadas. Para liberar todas as definições da cena parada, use `scene.release`. O [guia MCP](MCP.md) descreve como consultar uma edição após perder a resposta.
+
 ## Executar
 
 Na raiz, depois de `cargo build --locked`, use o [exemplo de dois objetos](../examples/scenes/pair.json). Escolha um destino novo para a captura.

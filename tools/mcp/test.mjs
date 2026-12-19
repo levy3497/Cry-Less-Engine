@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { packState } from "../t5/replay.mjs";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, mkdtemp, rm, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,7 +11,7 @@ const captures = await mkdtemp(join(tmpdir(), "cryless-"));
 const client = new Client({ name: "cryless-test", version: "1.0.0" });
 const call = (name, args = {}) => client.callTool({ name, arguments: args });
 try {
-  await client.connect(new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: process.execPath,
     // The SDK's default environment omits desktop sockets and Vulkan selection.
     env: Object.fromEntries(["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
@@ -19,8 +19,31 @@ try {
       .filter(key => process.env[key]).map(key => [key, process.env[key]])),
     args: [resolve("tools/mcp/server.mjs"), resolve(process.argv[2]),
       resolve("examples/projects/minimal"), captures, ...(process.env.EXPECT_BACKEND ? [process.env.EXPECT_BACKEND] : [])],
-  }));
-  assert.equal((await client.listTools()).tools.length, 10);
+  });
+  await client.connect(transport);
+  const toolNames = (await client.listTools()).tools.map(({ name }) => name);
+  for (const name of ["scene_edit", "game_state", "game_step", "game_reset"]) {
+    assert.ok(toolNames.includes(name), name);
+  }
+
+  // Drop an actual reply after the SDK transport receives it. Match the
+  // mutation by op so startup messages and recovery queries still reach the client.
+  const onmessage = transport.onmessage;
+  let dropOp;
+  transport.onmessage = message => {
+    if (dropOp && message.result?.structuredContent?.op === dropOp) {
+      dropOp = undefined;
+      return;
+    }
+    onmessage(message);
+  };
+  const loseReply = async (name, args) => {
+    dropOp = name.replace("_", ".");
+    await assert.rejects(
+      client.callTool({ name, arguments: args }, undefined, { timeout: 1200 }), /timed out/i,
+    );
+    assert.equal(dropOp, undefined, "the mutation produced a reply that the client did not receive");
+  };
   assert.equal((await call("project_open", { path: ".." })).isError, true);
   const { project_id } = (await call("project_open")).structuredContent.data;
   const { state } = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
@@ -94,6 +117,32 @@ try {
       assert.deepEqual(await assets(), [loaded]);
     }
   }
+  const revision = (await readScene()).revision;
+  const editArgs = { project_id, scene_id: twins.id, expected_revision: revision };
+  const editScene = (args, ops) => call("scene_edit", { ...args, ops });
+  const rejectedEdit = await editScene(editArgs, [{ op: "remove", id: "west" }, { op: "remove", id: "missing" }]);
+  assert.equal(rejectedEdit.structuredContent?.error.operation_index, 1);
+  assert.deepEqual(await assets(), [loaded]);
+  assert.equal((await readScene()).revision, revision);
+  // Discard the mutation response. Recover the revision and validate before issuing another edit.
+  await loseReply("scene_edit", { ...editArgs, ops: [{ op: "remove", id: "west" }] });
+  const editedScene = await readScene();
+  assert.notEqual(editedScene.revision, revision);
+  assert.deepEqual(editedScene.state.meshes, twins.meshes);
+  assert.deepEqual(await assets(), [{ ...loaded, references: 1 }]);
+  assert.equal((await editScene(editArgs, [{ op: "remove", id: "east" }])).structuredContent.error.code, "revision_conflict");
+  if (process.argv.includes("--live")) {
+    const restarted = (await call("run_start", { project_id, scene_id: twins.id })).structuredContent.data;
+    assert.deepEqual(restarted.state, editedScene.state);
+    assert.equal((await editScene({ ...editArgs, expected_revision: editedScene.revision },
+      [{ op: "remove", id: "east" }])).structuredContent.error.code, "already_running");
+    assert.equal((await call("run_stop", { run_id: restarted.run_id })).structuredContent.ok, true);
+  }
+  const unreferenced = await editScene({ ...editArgs, expected_revision: editedScene.revision },
+    [{ op: "remove", id: "east" }]);
+  assert.equal(unreferenced.structuredContent.ok, true);
+  assert.deepEqual(unreferenced.structuredContent.data.state.meshes, twins.meshes);
+  assert.deepEqual(await assets(), [{ ...loaded, references: 0 }]);
   assert.equal((await release(twins.id)).structuredContent.ok, true);
   assert.deepEqual(await assets(), []);
   assert.equal((await call("run_start", { project_id, scene_id: twins.id })).structuredContent.error.code,
@@ -246,6 +295,107 @@ try {
   assert.equal((await readScene()).status, "empty");
   replacement.camera.fov_y_degrees = 120.00001;
   assert.equal((await call("scene_create", { project_id, state: replacement })).structuredContent.error.code, "invalid_camera");
+  if (process.argv.includes("--live")) {
+    const gameDir = "docs/games/it-was-right-there";
+    const fixture = async name => JSON.parse(await readFile(join(gameDir, name), "utf8"));
+    const { state: level } = await fixture("cena-de-referencia.json");
+    const script = await fixture("roteiro-de-referencia.json");
+    const data = async (name, args) => {
+      const reply = await call(name, args);
+      assert.equal(reply.structuredContent?.ok, true, reply.content[0].text);
+      return reply.structuredContent.data;
+    };
+    const scene = await data("scene_create", { project_id, state: level });
+    const start = await data("run_start", { project_id, scene_id: level.id, control: "commanded" });
+    const { run_id, display, backend, adapter, uploads } = start;
+    assert.equal(start.game.control, "commanded");
+    assert.equal(start.uploads.uniform_writes, 1);
+    const gameState = () => data("game_state", { run_id });
+    const reports = [];
+    const shots = {};
+    const evidence = process.env.CRYLESS_GAME_EVIDENCE;
+    if (evidence) await mkdir(evidence, { recursive: true });
+    const verify = (actual, expected) => {
+      assert.equal(actual.run_id, run_id);
+      assert.equal(actual.control, "commanded");
+      assert.equal(actual.game_id, level.id);
+      assert.deepEqual(actual.xz, expected.xz);
+      assert.equal(actual.step, expected.passo);
+      assert.equal(actual.status, expected.status);
+      reports.push(actual);
+    };
+    const snapshot = async (label, game) => {
+      const shot = await data("run_capture", { run_id });
+      const after = await data("run_state", { run_id });
+      assert.deepEqual(await gameState(), game);
+      assert.deepEqual(after.camera, start.camera);
+      assert.deepEqual(after.state.objects.slice(1), level.objects.slice(1));
+      assert.deepEqual(after.state.objects[0].transform.position, [game.xz[0], -0.5, game.xz[1]]);
+      assert.equal(after.uploads.mesh_bytes, uploads.mesh_bytes);
+      await data("run_capture", { run_id });
+      assert.deepEqual((await data("run_state", { run_id })).uploads, after.uploads);
+      const src = join(captures, shot.path);
+      if (evidence) await copyFile(src, join(evidence, label + ".ppm"));
+      shots[label] = { path: label + ".ppm", frame: shot.frame, uploads: after.uploads };
+      const pixels = await readFile(src);
+      assert.equal(pixels.length, 1179663);
+      assert.equal(pixels.subarray(0, 15).toString(), "P6\n768 512\n255\n");
+      return pixels;
+    };
+    let game = await gameState();
+    const firstRound = game.round_id;
+    verify(game, script.inicio);
+    const initial = await snapshot("start", game);
+    let green = 0;
+    for (let i = 15; i < initial.length; i += 3) {
+      const [r, g, b] = initial.subarray(i, i + 3);
+      if (g > r + 50 && g > b + 50) green++;
+    }
+    assert.ok(green > 100, "green goal is visible from the initial camera");
+    for (const segment of script.sequencia) {
+      const progress = { run_id, round_id: game.round_id, expected_step: game.step };
+      if (segment.acao === "R") {
+        const won = await snapshot("victory", game);
+        assert.notDeepEqual(won, initial);
+        assert.equal((await call("game_step", { ...progress, direction: "neutral", steps: 1 })).structuredContent.error.code,
+          "game_finished");
+        await loseReply("game_reset", progress);
+        game = await gameState();
+        assert.notEqual(game.round_id, firstRound);
+        assert.equal((await call("game_reset", progress)).structuredContent.error.code, "game_conflict");
+        assert.deepEqual(await snapshot("reset", game), initial);
+      } else {
+        const batch = { ...progress, direction: segment.acao, steps: segment.passos };
+        if (game.step === 0) {
+          assert.equal((await call("game_step", { ...batch, direction: "N" })).isError, true);
+          assert.equal((await call("game_step", { ...batch, steps: 0 })).isError, true);
+          assert.equal((await call("game_step", { ...batch, run_id: "stale" })).structuredContent.error.code, "run_not_found");
+          assert.deepEqual(await gameState(), game);
+          await loseReply("game_step", batch);
+          game = await gameState();
+          assert.equal((await call("game_step", batch)).structuredContent.error.code, "game_conflict");
+          const blocked = await snapshot("contact", game);
+          assert.notDeepEqual(blocked, initial);
+          assert.equal(shots.contact.uploads.uniform_writes, uploads.uniform_writes + 1);
+          assert.equal(shots.contact.uploads.uniform_bytes, uploads.uniform_bytes + 48);
+        } else {
+          const reply = await data("game_step", batch);
+          assert.equal(reply.applied_steps, segment.passos);
+          game = await gameState();
+          if (game.step === 152) assert.notDeepEqual(await snapshot("passage", game), initial);
+        }
+      }
+      verify(game, segment.esperado);
+    }
+    assert.deepEqual((await readScene()).state, scene.state);
+    assert.equal((await readScene()).revision, scene.revision);
+    await data("run_stop", { run_id });
+    assert.equal((await call("game_state", { run_id })).structuredContent.error.code, "run_not_found");
+    await release(level.id);
+    if (evidence) await writeFile(join(evidence, "result.json"),
+      JSON.stringify({ display, backend, adapter, run_id, green, reports, shots }, null, 2));
+    console.log("It Was Right There OK", display, backend, adapter, run_id, reports.map(r => r.step));
+  }
   console.log("MCP OK");
 } finally {
   await client.close();

@@ -1,0 +1,29 @@
+# It Was Right There
+
+A meta verde está logo ali, do outro lado da parede. Contorne a parede pela direita e coloque toda a base do cubo na meta.
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| [Design](DESIGN.md) | Regras, controles e mapa em planta |
+| [Plano de execução](tasks/plan.md) | Entregas da T5-09 à T5-17, dependências e pontos de controle |
+| [Checklist](tasks/todo.md) | Critérios e evidências por tarefa |
+| [Auditoria](AUDITORIA.md) | Lacunas na engine, riscos e verificações prioritárias |
+| [Validação](VALIDACAO.md) | Roteiro de referência, casos de teste e matriz de ambiente |
+| [Cena de referência](cena-de-referencia.json) | Geometria e câmera da partida |
+| [Roteiro de referência](roteiro-de-referencia.json) | Entradas e pontos de controle usados pelos testes |
+
+## Jogar
+
+Na raiz do repositório, abra a janela com o comando abaixo. Use WASD ou as setas para mover e R para reiniciar.
+
+```sh
+cargo run --locked -- game play
+```
+
+Para reproduzir o roteiro e obter os sete estados em JSON, execute o replay sem janela.
+
+```sh
+cargo run --locked -- game replay
+```
+
+Para conduzir a partida passo a passo com uma janela observadora, use o [contrato MCP](../../MCP.md#partida-comandada).

@@ -1,4 +1,4 @@
-# Design de Entrega no Pátio
+# Design de It Was Right There
 
 Você controla um cubo que precisa levar a entrega até uma área verde do outro lado do pátio. Uma barreira bloqueia a linha reta e deixa uma passagem pela direita. A partida acaba quando toda a base do cubo cabe na área de entrega. Uma tecla reinicia imediatamente.
 

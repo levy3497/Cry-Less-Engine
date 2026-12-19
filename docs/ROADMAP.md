@@ -32,7 +32,7 @@ A [entrega inicial de malhas](T5.md) cobre importação inline, compartilhamento
 
 Integrar assets, física, animação, áudio, iluminação e scripting conforme requisitos e decisões aprovadas.
 
-**Conclusão:** um jogo 3D pequeno pode ser construído e executado. O cenário escolhido é [Entrega no Pátio](games/entrega-no-patio/README.md).
+**Conclusão:** um jogo 3D pequeno pode ser construído e executado. O cenário escolhido é [It Was Right There](games/it-was-right-there/README.md).
 
 ## Fase 6 — Eficiência verificável
 
