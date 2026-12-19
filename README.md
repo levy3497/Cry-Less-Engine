@@ -79,6 +79,10 @@ Cry-Less-Engine/
 | [Architecture decisions](docs/adr/README.md) | Recorded technical decisions |
 | [Contributing](CONTRIBUTING.md) | Contribution guidelines |
 
+## Contributors
+
+- **OpenAI Codex** contributed to technical audits, engine research, documentation, and validation planning.
+
 ## License
 
 Open source under the [MIT License](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

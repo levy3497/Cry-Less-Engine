@@ -4,6 +4,8 @@
 
 Construir a **Cry Less Engine**, uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
 
+A direção proposta é tornar as execuções reproduzíveis, observáveis e comparáveis. Assim, um agente pode investigar uma regressão e entregar uma mudança acompanhada da evidência que permite a outra pessoa verificá-la. [Visão para agentes](AI_SYSTEM.md#visão-proposta)
+
 O projeto é **open-source** e desenvolvido publicamente sob a licença MIT. Consulte [LICENSE](../LICENSE) para os termos.
 
 A engine prioriza três objetivos:

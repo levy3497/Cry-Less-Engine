@@ -24,7 +24,9 @@ Um benchmark voxel isolado não demonstra generalidade.
 
 ## Protocolo
 
-Registrar commit, sistema operacional, CPU, GPU, memória, versão do driver, resolução, qualidade, assets, carga, duração, configuração e ferramenta de medição. Comparações com outras engines só são válidas quando as condições e os recursos visuais são equivalentes.
+Registrar revisão, tipo de ambiente, plataforma, backend, resolução, qualidade, assets, carga, duração, perfil e ferramenta de medição. Especificações de hardware podem caracterizar runners públicos ou ambientes de referência autorizados. Para máquinas pessoais, seguir a [política de publicação](../CONTRIBUTING.md#informações-públicas). Comparações com outras engines exigem condições e recursos visuais equivalentes.
+
+O [ensaio de regressão conduzido por agente](AGENT_VALIDATION.md) complementa as medições de runtime com tempo para encontrar e reproduzir a falha, chamadas, intervenções humanas e verificação independente da correção.
 
 ## Critérios quantitativos
 
