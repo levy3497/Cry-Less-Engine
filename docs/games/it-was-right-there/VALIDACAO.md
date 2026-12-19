@@ -40,7 +40,7 @@ O passo conta pulsos válidos de simulação, inclusive quando o movimento do pu
 | Replay local sem janela e sem Node | Entrada, estado estruturado nos pontos de controle e comando executado. Verificar o mesmo roteiro duas vezes |
 | Teclado no Windows | Capturas ou clipe curto de contato, passagem, vitória e reset, junto ao estado consultado quando disponível |
 | SDK no Windows | Resultado da sequência e captura em Vulkan e D3D12, com backend, IDs da execução e da rodada |
-| SDK em Wayland e X11 | Sequência, captura e reinício, com compositor, backend, hardware ou informação de virtualização |
+| SDK em Wayland e X11 | Sequência, captura e reinício, com compositor, backend e tipo de ambiente |
 | Regressões da engine | Suite Rust, testes MCP, Orbit e demonstração T4.2 continuam passando |
 
 Imagens servem para identificar jogador, barreira, meta e feedback. Igualdade de partida é conferida por posição, passo e estado. Um hash PPM idêntico entre máquinas não é critério.
@@ -103,7 +103,7 @@ No Linux, após preparar as [dependências gráficas](../../DEVELOPMENT.md#integ
 
 | Ambiente | Evidência desta implementação |
 | --- | --- |
-| Windows build 26300 · AMD Radeon(TM) Graphics · Vulkan e D3D12 | A suíte Rust teve 46 testes automáticos e duas regressões gráficas executadas à parte. rustfmt, Clippy, cinco testes Node de transporte, SDK sem janela, SDK gráfico nos dois backends e demonstração T4.2 passaram. O ensaio de teclado foi feito em Vulkan. |
+| Windows · Vulkan e D3D12 | A suíte Rust teve 46 testes automáticos e duas regressões gráficas executadas à parte. rustfmt, Clippy, cinco testes Node de transporte, SDK sem janela, SDK gráfico nos dois backends e demonstração T4.2 passaram. O ensaio de teclado foi feito em Vulkan. |
 | Wayland · Weston 10 · Vulkan por software | Passaram Orbit, Pair, as duas regressões de sessão com janela, a partida completa pelo SDK com capturas e a demonstração T4.2. |
 | X11 · Xvfb · Vulkan por software | Passaram Orbit, Pair, as duas regressões de sessão com janela e a partida completa pelo SDK com capturas e a demonstração T4.2. |
 

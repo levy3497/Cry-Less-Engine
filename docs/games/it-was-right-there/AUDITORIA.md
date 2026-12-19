@@ -10,7 +10,7 @@ Análise do GPT‑6.3 Astra e conferência local dos contratos da Cry Less Engin
 | P1 · Comandos e reconexão | MCP opera execução, cena, diagnóstico e captura. Há revisionamento da cena e IDs de execução, sem ID de rodada e passo esperado | Repetição de um passo ou reset após timeout, comando antigo aplicado à rodada errada | Simular resposta perdida; consultar antes de reenviar; rejeitar passo, rodada e execução antigos sem progresso |
 | P1 · Execução sem janela | `run.start` abre janela. A inspeção sem GPU lê a cena sem executar regras | Demonstrar só inspeção estática como se fosse uma partida | Ter uma rota de replay com resultado estruturado, compartilhando a simulação com as outras rotas |
 | P2 · Marcadores | O cubo padrão usa painel compartilhado. Cor por objeto ainda precisa de suporte | Meta pouco legível e vitória observável só por captura ou log | Verificar área verde e contorno ou marca, feedback de fim e campo de vitória estruturado |
-| P2 · Plataforma | Esta árvore já tem evidência anterior de Vulkan, D3D12, Wayland e X11 para cenas da T5 | Reutilizar evidência antiga como validação da partida | Executar T5-17 especificamente para o jogo. Identificar hardware, compositor e se Linux foi virtualizado |
+| P2 · Plataforma | Esta árvore já tem evidência anterior de Vulkan, D3D12, Wayland e X11 para cenas da T5 | Reutilizar evidência antiga como validação da partida | Executar T5-17 especificamente para o jogo. Indicar compositor, backend e tipo de ambiente |
 
 ## Limites do contrato de cena
 
