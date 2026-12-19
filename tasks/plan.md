@@ -2,17 +2,17 @@
 
 ## Estado atual
 
-A fase 0 foi concluída com experimentos isolados e o [ADR 0002](../docs/adr/0002-mvp-platform.md). O clone local acompanha `origin/main`; os documentos de visão, requisitos, arquitetura e roadmap já existem no repositório público. A [fundação Rust](../docs/DEVELOPMENT.md) já executa o diagnóstico local.
+**Fechamento do marco jogável da T5 e planejamento da T6.** T5-10 a T5-17 têm evidências na branch do jogo. O [PR #3](https://github.com/levy3497/Cry-Less-Engine/pull/3) está aberto para revisão. As investigações e decisões de [T5-18 a T5-23](../docs/T5.md#t5-18--malha-indexada-e-uvs) foram registradas. A validação complementar em hardware adicional ainda está no [checklist](todo.md#fase-5--capacidades-de-jogo). A T6 fica em planejamento até o fechamento das pendências da T5.
 
 | Área | Situação observada |
 | --- | --- |
-| Repositório | Público, MIT, clone local na branch `main` ligado a `origin` |
+| Repositório | Público, MIT, `main` protegida e branch do jogo em revisão |
 | Linguagem | Rust |
 | Plataformas-alvo | Windows e Linux |
-| Diferencial central | Fluxo estruturado que permita a agentes criar, executar e inspecionar jogos |
+| Diferencial central | Execuções reproduzíveis, observáveis e comparáveis para pessoas, agentes e CI |
 | Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo de cena editável por JSON e inspeção sem GPU. Projetos mínimos e sessões locais por JSON e MCP |
 | Decisões técnicas | winit, wgpu e WGSL aprovados para o MVP. Malhas locais à cena no ADR 0006. ECS, scripting e formatos externos em aberto |
-| Benchmarks | [Medições locais da T5](../docs/T5.md) em Windows. Linux executado em Debian virtualizado no segundo controle. CI desta revisão pendente |
+| Benchmarks | [Medições locais da T5](../docs/T5.md) em Windows. Os controles locais e as verificações hospedadas têm escopos separados |
 | Roadmap existente | Fundação, renderização e modelo mínimo de cena implementados. CI hospedada validada |
 
 ## Objetivo do primeiro marco
@@ -75,6 +75,27 @@ Adicionar assets, física, animação, áudio, iluminação e scripting conforme
 Avaliar resolução, redimensionamento, sombras, efeitos visuais e áudio em casos de uso registrados no [roadmap](../docs/ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável). Definir método reproduzível de profiling e benchmarks e acompanhar memória, CPU e GPU.
 
 **Concluída quando:** os critérios priorizados têm regressões adequadas e os resultados podem ser repetidos e comparados em ambiente documentado.
+
+#### Sequência proposta para a T6
+
+A resolução é a primeira prioridade de implementação. O tamanho de 768 × 512 está fixado na CLI e na sessão, e o shader assume uma proporção de 3:2. A mudança cruza janela, projeção, superfície, profundidade, leitura da GPU e relatório. Preserve a configuração atual como padrão de compatibilidade durante a transição. A qualidade audiovisual entra em entregas verticais, usando o jogo para observar um problema de cada vez.
+
+O [plano técnico da T6](../docs/T6.md) detalha o contrato de abertura, a matriz de aceite, o ciclo de tamanho e DPI, as mudanças audiovisuais e os critérios de profiling. Os itens abaixo mantêm a ordem de integração e o acompanhamento por ID.
+
+| Tarefa | Dependências | Escopo e verificação futura |
+| --- | --- | --- |
+| T6-01 · Preparar a referência · S | Fechamento das pendências da T5 | Rodar Orbit, Pair, T4.2 e o roteiro do jogo na base escolhida, registrar dimensões de referência e oráculos de 191, 192 e reset. Usar a ordem audiovisual e as condições de reavaliação registradas na T5. |
+| T6-02 · Parametrizar projeção e leitura do framebuffer · M | T6-01 | Preservar o padrão atual. Usar a proporção do destino na projeção e preparar leitura com alinhamento de bytes por linha. Testar proporções distintas e uma largura que exija preenchimento de linha. O PPM mantém dimensões e pixels úteis compatíveis com a imagem. |
+| T6-03 · Expor resolução inicial · M | T6-02 | Validar largura e altura antes de aplicar a configuração. Expor a mesma configuração pelas rotas CLI e sessão/MCP, reportar o tamanho efetivo e testar o padrão, resoluções alternativas e solicitações inválidas. Captura e janela usam dimensões coerentes. |
+| T6-04 · Redimensionar durante a execução · M | T6-03 | Tratar alterações de tamanho físico e DPI. Em minimização ou dimensão zero, suspender a apresentação e retomar ao restaurar. Verificar capturas antes e depois, estabilidade do enquadramento e ausência de avanço comandado durante redimensionamento ou captura. Rodar matriz Windows Vulkan/D3D12, Wayland e X11 quando disponíveis. |
+| T6-05 · Calibrar a investigação de regressões · S | T6-01 | Rodar o caso público do [protocolo](../docs/AGENT_VALIDATION.md#dois-tipos-de-caso) e verificar base, defeito e correção. Usar o fluxo atual como referência. Esta calibração pode andar separadamente, sem bloquear resolução ou dirigir a escolha de um framework. |
+| T6-06 · Comparar qualidade e custo visual · S por ensaio | T6-04 e triagem T5-21 | Selecionar um problema observável por entrega, como leitura da barreira, qualidade da sombra, resposta de um material ou feedback visual. Comparar capturas da mesma cena e passo e registrar custo no mesmo perfil. Propor som em entrega própria, com eventos, pausa e reinício verificáveis. |
+| T6-07 · Avaliar um caso desconhecido · M | T6-05 e caso independente com oráculo | Rodar o [ensaio cego](../docs/AGENT_VALIDATION.md#procedimento) e verificar a correção em cópias limpas. Se o teste revelar uma lacuna da engine, propor a menor capacidade capaz de resolvê-la e repetir com casos equivalentes. |
+| T6-08 · Isolar o custo dominante · S por ensaio | Linha de base e custo reproduzível | Medir desenho, segundo passe, leitura e publicação separadamente. Testar uma variante por vez e conferir equivalência de imagem e estado. |
+
+**Controle de apresentação.** Após T6-04, validar que dimensões, enquadramento e captura concordam nas rotas testadas e que o roteiro lógico continua equivalente. Registrar lacunas de backend, DPI e ambiente.
+
+**Controle de autonomia.** Após T6-07, comparar tempo até a reprodução, tempo até a correção, chamadas, intervenções e custo de runtime entre rodadas equivalentes. Um resultado da calibração serve para validar o procedimento. O caso desconhecido avalia a autonomia dentro do escopo do ensaio.
 
 ### Fase 7 — Validação generalista
 

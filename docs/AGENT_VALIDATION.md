@@ -1,0 +1,36 @@
+# Ensaio de regressão conduzido por agente
+
+Proposta para a T6. O objetivo é descobrir se a engine ajuda um agente a encontrar, reproduzir e corrigir uma regressão a partir de um sintoma. A [visão para agentes](AI_SYSTEM.md#visão-proposta) define a direção. O [plano de execução](../tasks/plan.md#sequência-proposta-para-a-t6) define a ordem sugerida.
+
+## Dois tipos de caso
+
+| Caso | Material entregue ao agente | O que demonstra |
+| --- | --- | --- |
+| Calibração pública | It Was Right There, roteiro de referência, critérios conhecidos e uma variante descartável com falha controlada. | O avaliador distingue base, defeito e correção. O agente consegue gerar uma reprodução repetível. |
+| Caso desconhecido pelo agente | Um segundo jogo pequeno com lógica distinta, ou outra cena com uma propriedade independente, uma revisão com defeito, um relato de usuário e os comandos normais de desenvolvimento. | O agente consegue formular hipóteses e investigar uma regressão cuja localização e correção desconhece. |
+
+A calibração pode usar a contenção inclusiva da meta ou o limiar da passagem, já documentados na [validação do jogo](games/it-was-right-there/VALIDACAO.md#casos-obrigatórios). Para o caso desconhecido, um candidato é uma transição de estado que só falha depois de uma sequência de entradas em outro cenário. A natureza exata do defeito e a condição de verificação ficam em material separado, fora do checkout e do contexto entregues ao agente.
+
+A preparação verifica três revisões preservadas: a base passa, a revisão com defeito falha pelo sintoma escolhido e uma correção de referência passa. Isso evita atribuir ao agente uma falha do avaliador. Casos com resultados inconsistentes são descartados ou ajustados antes da rodada.
+
+## Procedimento
+
+1. O avaliador define orçamento de tempo, chamadas e execuções, permissões e ambiente antes do ensaio. O ponto de partida é uma cópia descartável. O agente pode ler e alterar arquivos da cópia e executar testes. Publicação, merge e acesso a credenciais ficam a cargo do mantenedor.
+2. O agente recebe o relato, o contrato observado pelo usuário e a revisão defeituosa. A tarefa pede a menor sequência que consiga verificar, o primeiro ponto de divergência que consiga observar, uma explicação baseada em evidência e uma correção localizada.
+3. O agente entrega uma reprodução que outra pessoa possa executar, um patch, um teste de regressão introduzido e um relatório curto. Se houver escolhas aleatórias, registra a semente. Se identificar uma falha gráfica, inclui critério de imagem e backend, com dados de ambiente sanitizados.
+4. O avaliador reaplica o teste e o patch a cópias limpas. Executa o teste novo sobre o código defeituoso e sobre a correção. Também roda o caso reservado e as regressões existentes. Mantém constantes as entradas, os recursos relevantes e o critério de sucesso.
+5. Compare rodadas equivalentes com o fluxo atual e com qualquer capacidade nova da engine que se queira avaliar. Use o mesmo orçamento e configuração de agente em cada comparação, com sessões novas e casos pareados. Registre separadamente diferenças de escopo e infraestrutura.
+
+## Aceite e evidência
+
+- **Encontrou a regressão.** Identificou uma condição observável e apresentou uma sequência que provoca a falha na revisão defeituosa.
+- **Reproduziu de forma independente.** A sequência falha duas vezes a partir do mesmo estado inicial. O agente registra sequência, revisão e primeiro ponto observado de divergência, ou delimita o intervalo quando a instrumentação só permite observar pontos de controle. Quando couber, reduz a sequência e confirma que ela continua falhando.
+- **Corrigiu a regra afetada.** O teste novo falha sobre o código defeituoso e passa com a correção. O teste reservado e as regressões existentes também passam. O avaliador verifica que o patch preserva o contrato e que o fluxo de teste continua exercitando a funcionalidade. A cópia de referência permanece disponível para repetir o ensaio.
+
+A evidência mínima é revisão, pré-condições, comandos, sequência de entrada, oráculos, resultado antes e depois, patch e métricas da rodada. Registre tempo até a primeira reprodução e até a correção verificada, chamadas, reexecuções, intervenções humanas e, quando disponível, pico de memória do runtime. Registre um sucesso, um resultado parcial ou um bloqueio por etapa. Para avaliar ganho de autonomia, inclua as intervenções substanciais no resultado e use várias rodadas antes de inferir uma melhora.
+
+## Critérios de apresentação e de custo
+
+Para a simulação controlada, compare estado e invariantes nos passos observados. Para resolução, materiais, sombras e efeitos, compare outros sinais apropriados ao caso, como dimensões reais da captura, enquadramento, regiões visíveis ou tolerância de imagem no backend de referência. Para desempenho, compare o mesmo perfil e carga, distinguindo inicialização, simulação, apresentação e captura. [Benchmarks da engine](BENCHMARKS.md)
+
+A referência inicial é a CLI Rust e os testes atuais. Só se propõe uma nova capacidade de observação quando uma falha concreta do ensaio demonstrar sua necessidade. A conclusão de uma rodada descreve o que esse conjunto de ferramentas permitiu ao agente verificar naquele cenário.

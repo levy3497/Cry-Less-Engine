@@ -32,19 +32,22 @@ A [entrega inicial de malhas](T5.md) cobre importação inline, compartilhamento
 
 Integrar assets, física, animação, áudio, iluminação e scripting conforme requisitos e decisões aprovadas.
 
-**Conclusão:** o primeiro jogo de validação, [It Was Right There](games/it-was-right-there/README.md), documenta como executar e verificar a partida.
+**Estado do marco jogável:** [It Was Right There](games/it-was-right-there/README.md) foi implementado e verificado na branch de jogo. A integração na `main` está no [PR #3](https://github.com/levy3497/Cry-Less-Engine/pull/3). As investigações de [T5-18 a T5-23](T5.md#t5-18--malha-indexada-e-uvs) foram concluídas. A validação complementar em hardware adicional segue aberta. A T6 está em planejamento.
 
 ## Fase 6 — Evolução audiovisual e eficiência verificável
 
-Frentes propostas para discussão e medição. Use o primeiro jogo de validação como cenário de referência quando a mudança afetar a apresentação.
+A primeira entrega técnica proposta configura a resolução de abertura e mantém janela, projeção e captura coerentes. O redimensionamento em execução, o DPI e a retomada entram na entrega seguinte. O [plano técnico](T6.md) define a matriz de aceite com It Was Right There e os controles de desempenho.
 
 | Frente | Critério proposto |
 | --- | --- |
 | Resolução e redimensionamento | Variar o espaço da janela sem distorcer a câmera ou interromper a partida. Conferir dimensões e enquadramento da captura. |
 | Sombras | Comparar a legibilidade da cena e o custo gráfico em um conjunto de condições reproduzíveis. |
+| Iluminação e materiais | Melhorar o contraste da abertura e distinguir as superfícies de jogo com custo medido. |
 | Efeitos visuais | Acrescentar feedback de jogo e verificar sua consistência nas capturas e seu custo em tempo de quadro. |
 | Áudio | Tocar sinais de jogo em eventos definidos e verificar o comportamento durante pausa, vitória e reinício. |
 | Profiling e recursos | Registrar ambiente, carga, tempo de quadro e uso de recursos. Usar os resultados para priorizar limites e streaming. |
+
+A [validação por agente](AGENT_VALIDATION.md) é uma frente experimental. Ela avalia se um agente consegue descobrir, reproduzir e corrigir um defeito que recebeu apenas pelo sintoma. Use as etapas e as dependências do [plano da T6](../tasks/plan.md#sequência-proposta-para-a-t6) para ordenar o trabalho.
 
 Abra uma issue por frente quando houver um caso concreto de implementação. O [plano de execução](../tasks/plan.md#fase-6--evolução-audiovisual-e-eficiência-verificável) registra os critérios de conclusão.
 
