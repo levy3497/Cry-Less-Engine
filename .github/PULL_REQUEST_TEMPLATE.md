@@ -13,7 +13,7 @@ Descreva o problema ou resultado esperado. Vincule a issue correspondente, quand
 
 ## Validação
 
-Liste os comandos executados, os resultados e as lacunas de cobertura. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe adaptador, driver e backend. Para mudanças em contratos públicos, explique o impacto e a migração.
+Liste os comandos executados, os resultados e as lacunas de cobertura. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe backend, compositor quando aplicável e tipo de ambiente. Revise logs e capturas antes de anexar e retire dados de máquinas pessoais. Para mudanças em contratos públicos, explique o impacto e a migração.
 
 ## Documentação relacionada
 

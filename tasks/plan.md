@@ -333,7 +333,7 @@ Os IDs originais e os oito controles continuam válidos. As evidências reproduz
 
 ### Prompt para delegar o primeiro bloco (histórico)
 
-> Você é o agente de implementação da próxima entrega da T5 da Cry Less Engine. Trabalhe em C:\Users\Levy\Documents\Cry Less Engine. Leia tasks/plan.md na seção T5, tasks/todo.md, docs/T5.md e os contratos e ADRs relacionados. Confira o Git e preserve as alterações locais, inclusive arquivos novos.
+> Você é o agente de implementação da próxima entrega da T5 da Cry Less Engine. Trabalhe na raiz do repositório. Leia tasks/plan.md na seção T5, tasks/todo.md, docs/T5.md e os contratos e ADRs relacionados. Confira o Git e preserve as alterações locais, inclusive arquivos novos.
 >
 > Execute T5-01 a T5-03. Reproduza primeiro a cena de 500 faces que a CLI aceita, mas cujo estado devolvido excede 65.536 bytes no reenvio. Escreva a regressão, isole a causa e corrija a continuidade da edição sem perder precisão, quebrar cenas antigas ou simplesmente elevar o teto. Teste ciclos de consulta e edição, expansão por operações e limites de CLI, sessão Rust e MCP. Verifique se a sessão permanece utilizável após falha. Investigue casos vizinhos e diferencie defeitos confirmados de hipóteses.
 >

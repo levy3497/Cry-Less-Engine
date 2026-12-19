@@ -23,6 +23,12 @@ A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar
 
 Cada mudança deve indicar como foi validada. Use testes, builds, benchmarks e inspeções visuais adequados ao escopo; registre comandos, ambiente e resultados relevantes. Não esconda falhas conhecidas.
 
+## Informações públicas
+
+Issues, pull requests, commits, logs e anexos do GitHub são públicos. Compartilhe a versão da engine, os passos de reprodução e apenas o contexto técnico necessário, como Windows ou Linux, backend gráfico, compositor e tipo de ambiente. Use caminhos relativos ou marcadores como `<workspace>`.
+
+Revise o diff, a mensagem do commit e os anexos antes de publicar. Retire caminhos absolutos, nomes de contas locais, nomes de máquinas, identificadores de dispositivos, dados de configuração pessoal e segredos. Prefira logs e métricas de CI ou de um ambiente de referência autorizado. Ao registrar um benchmark local, publique a carga, o método e resultados agregados. Use o endereço `noreply` do GitHub como autor se quiser manter seu e-mail privado.
+
 ## Pull requests
 
 1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
@@ -41,6 +47,8 @@ Cada mudança deve indicar como foi validada. Use testes, builds, benchmarks e i
 [@levy3497](https://github.com/levy3497) é o mantenedor responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. A decisão de integrar uma mudança cabe ao mantenedor.
 
 A regra da `main` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
+
+O [guia de manutenção](MAINTAINERS.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
 
 Para a T6, abra issues separadas para propostas de resolução e redimensionamento, sombras, efeitos visuais e áudio. Vincule cada implementação à sua issue e registre um critério observável de aceite.
 

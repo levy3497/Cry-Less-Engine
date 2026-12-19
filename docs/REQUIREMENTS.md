@@ -23,7 +23,7 @@ Os requisitos abaixo descrevem o alvo do projeto, não funcionalidades já imple
 | NFR-02 | Uso de RAM e VRAM deve ser observado por subsistema e otimizado com base em medições. |
 | NFR-03 | Interfaces entre módulos devem ser explícitas e documentadas. |
 | NFR-04 | A camada de ferramentas para agentes deve ser independente de um único fornecedor de modelos. |
-| NFR-05 | Benchmarks devem documentar hardware, configuração, carga e método. |
+| NFR-05 | Benchmarks devem documentar carga, método e ambiente de referência. Resultados públicos de máquinas pessoais usam dados agregados e contexto técnico necessário. |
 | NFR-06 | A arquitetura deve permitir substituir dependências sem acoplar o projeto inteiro a uma implementação. |
 
 ## Critérios transversais
