@@ -4,7 +4,7 @@ use crate::{
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{HEIGHT, Result, Snapshot, WIDTH, error, success},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -27,6 +27,18 @@ struct Manifest {
 #[serde(rename_all = "snake_case")]
 enum Control {
     Commanded,
+}
+
+fn text_enum<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<T, D::Error> {
+    T::deserialize(String::deserialize(deserializer)?.into_deserializer())
+}
+
+fn explicit_control<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Control>, D::Error> {
+    text_enum(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -67,6 +79,7 @@ enum Op {
     Start {
         project_id: String,
         scene_id: String,
+        #[serde(default, deserialize_with = "explicit_control")]
         control: Option<Control>,
     },
     #[serde(rename = "game.state")]
@@ -76,6 +89,7 @@ enum Op {
         run_id: String,
         round_id: u64,
         expected_step: u64,
+        #[serde(deserialize_with = "text_enum")]
         direction: Direction,
         steps: u32,
     },
@@ -110,6 +124,12 @@ struct Request {
 #[derive(Deserialize)]
 struct Tag {
     op: String,
+}
+
+#[derive(Deserialize)]
+struct EditTags {
+    #[serde(rename = "ops")]
+    _ops: Vec<Tag>,
 }
 #[derive(Deserialize)]
 struct Correlation {
@@ -165,6 +185,14 @@ impl Incoming {
             }
             id = Value::String(request.request_id);
             if request.schema != 1 || op.is_null() {
+                return Err(invalid());
+            }
+            // The flattened envelope buffers values before decoding Op. In
+            // this path Serde also accepts numeric variant tags inside edit
+            // operations. Check those tags on the original JSON as strings.
+            if matches!(request.command, Op::Edit { .. })
+                && serde_json::from_slice::<EditTags>(&line).is_err()
+            {
                 return Err(invalid());
             }
             Ok(request.command)
@@ -255,11 +283,15 @@ impl Session {
     }
 
     fn open(&mut self) -> Result<Value> {
-        if self.project.is_some() {
-            return Err(error(
-                "already_open",
-                "Project already open",
-                "Reuse the project ID",
+        if let Some(project) = &self.project {
+            return Err(reference(
+                error(
+                    "already_open",
+                    "Project already open",
+                    "Reuse the project ID",
+                ),
+                "project_id",
+                project,
             ));
         }
         let bad = || {

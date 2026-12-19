@@ -41,7 +41,7 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 
 | Ferramenta | Argumentos | Efeito |
 | --- | --- | --- |
-| `project_open` | `{}` | Abre o manifesto e devolve `project_id`. |
+| `project_open` | `{}` | Abre o manifesto e devolve `project_id`. A segunda abertura retorna `already_open` com `error.project_id` para recuperar uma resposta inicial perdida. |
 | `scene_create` | `project_id` e `state` | Usa apenas o campo `state` do [exemplo](../examples/scenes/pair.json), sem aplicar `ops`. Devolve o estado e a revisão da cena instalada. |
 | `asset_list` | `project_id` | Lista metadados das malhas da cena, inclusive sem execução. Sem cena retorna `assets: []`. |
 | `scene_state` | `project_id` | Consulta a cena instalada, a revisão e os assets. Com janela aberta, inclui o ID da execução. O status é `empty`, `stopped` ou `running`. |

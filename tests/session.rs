@@ -71,6 +71,58 @@ fn open_recovers_after_bad_line() {
     assert_eq!(c.raw(&"x".repeat(65537))["error"]["code"], "input_limit");
     c.open();
 }
+
+#[test]
+fn session_contract_recovers_project_id_when_open_reply_is_lost() {
+    let mut c = Client::new("open-reply");
+    c.open();
+    let retry = c.call(json!({"op":"project.open"}));
+    assert_eq!(retry["error"]["code"], "already_open");
+    assert_eq!(retry["error"]["project_id"], "demo");
+    assert_eq!(
+        c.call(json!({"op":"scene.state","project_id":retry["error"]["project_id"]}))["ok"],
+        true
+    );
+}
+
+#[test]
+fn session_contract_rejects_numeric_edit_tags_without_mutating() {
+    let mut c = Client::new("edit-tag");
+    c.open();
+    let created = c.create();
+    let scene = &created["data"];
+    let edit = c.call(
+        json!({"op":"scene.edit","project_id":"demo","scene_id":scene["scene_id"],
+        "expected_revision":scene["revision"],"ops":[{"op":1,"id":"left"}]}),
+    );
+    assert_eq!(edit["error"]["code"], "invalid_request");
+    assert_eq!(
+        c.call(json!({"op":"scene.state","project_id":"demo"}))["data"],
+        *scene
+    );
+}
+
+#[test]
+fn session_contract_requires_textual_game_modes_and_directions() {
+    let mut c = Client::new("game-shape");
+    for control in [json!({"commanded":null}), Value::Null, json!(0)] {
+        let reply = c.call(
+            json!({"op":"run.start","project_id":"missing","scene_id":"missing","control":control}),
+        );
+        assert_eq!(reply["request_id"], "a");
+        assert_eq!(reply["error"]["code"], "invalid_request");
+    }
+    for direction in [json!({"W":null}), Value::Null, json!(0)] {
+        let reply = c.call(json!({"op":"game.step","run_id":"missing","round_id":1,"expected_step":0,"direction":direction,"steps":1}));
+        assert_eq!(reply["error"]["code"], "invalid_request");
+    }
+    let reply = c.call(
+        json!({"op":"run.start","project_id":"missing","scene_id":"missing","control":"commanded"}),
+    );
+    assert_eq!(reply["error"]["code"], "project_not_found");
+    let reply = c.call(json!({"op":"game.step","run_id":"missing","round_id":1,"expected_step":0,"direction":"W","steps":1}));
+    assert_eq!(reply["error"]["code"], "run_not_found");
+}
 #[test]
 fn invalid_manifest() {
     let mut c = Client::new("manifest");

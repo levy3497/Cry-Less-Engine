@@ -669,11 +669,21 @@ fn surface_recovery(status: &CurrentSurfaceTexture, reconfigured: bool) -> Resul
             Ok(SurfaceRecovery::Retry)
         }
         CurrentSurfaceTexture::Outdated if !reconfigured => Ok(SurfaceRecovery::Configure),
-        _ => Err(error(
-            "surface",
-            format!("{status:?}"),
-            "Check display or restart the run",
-        )),
+        _ => {
+            let mut fault = error(
+                "surface",
+                format!("{status:?}"),
+                "Check display or restart the run",
+            );
+            fault["stage"] = json!("acquire");
+            fault["reason"] = json!(match status {
+                CurrentSurfaceTexture::Lost => "lost",
+                CurrentSurfaceTexture::Outdated => "still_outdated",
+                CurrentSurfaceTexture::Validation => "validation",
+                _ => "unexpected_status",
+            });
+            Err(fault)
+        }
     }
 }
 
@@ -819,11 +829,15 @@ mod tests {
             surface_recovery(&Outdated, false),
             Ok(SurfaceRecovery::Configure)
         );
-        for status in [Lost, Outdated, Validation] {
-            assert_eq!(
-                surface_recovery(&status, true).unwrap_err()["code"],
-                "surface"
-            );
+        for (status, reason) in [
+            (Lost, "lost"),
+            (Outdated, "still_outdated"),
+            (Validation, "validation"),
+        ] {
+            let error = surface_recovery(&status, true).unwrap_err();
+            assert_eq!(error["code"], "surface");
+            assert_eq!(error["stage"], "acquire");
+            assert_eq!(error["reason"], reason);
         }
     }
 
