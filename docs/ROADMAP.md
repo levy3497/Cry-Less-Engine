@@ -36,6 +36,8 @@ Integrar assets, física, animação, áudio, iluminação e scripting conforme 
 
 ## Fase 6 — Evolução audiovisual e eficiência verificável
 
+A [T5 Nightly](T5_NIGHTLY.md) antecede a primeira entrega da T6. Ela mede e otimiza o marco jogável atual, corrige regressões reproduzíveis e prepara a base de comparação. A validação externa da T5 continua aberta.
+
 A primeira entrega técnica proposta configura a resolução de abertura e mantém janela, projeção e captura coerentes. O redimensionamento em execução, o DPI e a retomada entram na entrega seguinte. O [plano técnico](T6.md) define a matriz de aceite com It Was Right There e os controles de desempenho.
 
 | Frente | Critério proposto |

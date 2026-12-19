@@ -15,6 +15,18 @@
 | Benchmarks | [Medições locais da T5](../docs/T5.md) em Windows. Os controles locais e as verificações hospedadas têm escopos separados |
 | Roadmap existente | Fundação, renderização e modelo mínimo de cena implementados. CI hospedada validada |
 
+## Próxima etapa · T5 Nightly
+
+A [T5 Nightly](../docs/T5_NIGHTLY.md) estende a T5 com medições, correções e otimizações compatíveis com o marco jogável atual. O [checklist da Nightly](todo.md#t5-nightly--fila-de-execução) mantém as tarefas de implementação. A T6 continua planejada e começa com resolução configurável quando as pendências da T5 forem fechadas.
+
+| Ordem | Entrega | Dependência e decisão |
+| --- | --- | --- |
+| T5N-01 e T5N-02 | Linha de base em release e medição por fase | Fixar carga, dispersão e critérios de comparação antes de mudar o caminho de renderização. |
+| T5N-03 | Lacunas e correções da captura | Reproduzir os defeitos, completar as imagens de referência e testar cada correção isoladamente. |
+| T5N-04 | Cópia direta com fallback | Comparar com o segundo passe e adotar somente com paridade visual e ganho medido. |
+| T5N-05 | Otimização seguinte condicionada ao perfil | Escolher uma intervenção estreita ou adiar se o custo observado não justificar mudança. |
+| T5N-06 e T5N-07 | Compatibilidade, memória e fechamento | Rodar a matriz disponível na base e na variante, guardar lacunas externas e indicar a revisão de referência para T6-01. |
+
 ## Objetivo do primeiro marco
 
 **Escopo confirmado:** demonstrar o ciclo principal em Windows e Linux, abrindo um projeto, criando ou carregando uma cena mínima por interface estruturada, executando-a, consultando estado e diagnósticos e obtendo uma captura. Os [critérios da T0.1](../docs/PROOF_OF_CONCEPT.md) exigem Windows, Wayland nativo e X11 separadamente.
@@ -84,14 +96,14 @@ O [plano técnico da T6](../docs/T6.md) detalha o contrato de abertura, a matriz
 
 | Tarefa | Dependências | Escopo e verificação futura |
 | --- | --- | --- |
-| T6-01 · Preparar a referência · S | Fechamento das pendências da T5 | Rodar Orbit, Pair, T4.2 e o roteiro do jogo na base escolhida, registrar dimensões de referência e oráculos de 191, 192 e reset. Usar a ordem audiovisual e as condições de reavaliação registradas na T5. |
+| T6-01 · Preparar a referência · S | Fechamento das pendências da T5 e resultado da T5 Nightly | Rodar Orbit, Pair, T4.2 e o roteiro do jogo na base escolhida, registrar dimensões de referência e oráculos de 191, 192 e reset. Reusar o método de medição da Nightly. |
 | T6-02 · Parametrizar projeção e leitura do framebuffer · M | T6-01 | Preservar o padrão atual. Usar a proporção do destino na projeção e preparar leitura com alinhamento de bytes por linha. Testar proporções distintas e uma largura que exija preenchimento de linha. O PPM mantém dimensões e pixels úteis compatíveis com a imagem. |
 | T6-03 · Expor resolução inicial · M | T6-02 | Validar largura e altura antes de aplicar a configuração. Expor a mesma configuração pelas rotas CLI e sessão/MCP, reportar o tamanho efetivo e testar o padrão, resoluções alternativas e solicitações inválidas. Captura e janela usam dimensões coerentes. |
 | T6-04 · Redimensionar durante a execução · M | T6-03 | Tratar alterações de tamanho físico e DPI. Em minimização ou dimensão zero, suspender a apresentação e retomar ao restaurar. Verificar capturas antes e depois, estabilidade do enquadramento e ausência de avanço comandado durante redimensionamento ou captura. Rodar matriz Windows Vulkan/D3D12, Wayland e X11 quando disponíveis. |
 | T6-05 · Calibrar a investigação de regressões · S | T6-01 | Rodar o caso público do [protocolo](../docs/AGENT_VALIDATION.md#dois-tipos-de-caso) e verificar base, defeito e correção. Usar o fluxo atual como referência. Esta calibração pode andar separadamente, sem bloquear resolução ou dirigir a escolha de um framework. |
 | T6-06 · Comparar qualidade e custo visual · S por ensaio | T6-04 e triagem T5-21 | Selecionar um problema observável por entrega, como leitura da barreira, qualidade da sombra, resposta de um material ou feedback visual. Comparar capturas da mesma cena e passo e registrar custo no mesmo perfil. Propor som em entrega própria, com eventos, pausa e reinício verificáveis. |
 | T6-07 · Avaliar um caso desconhecido · M | T6-05 e caso independente com oráculo | Rodar o [ensaio cego](../docs/AGENT_VALIDATION.md#procedimento) e verificar a correção em cópias limpas. Se o teste revelar uma lacuna da engine, propor a menor capacidade capaz de resolvê-la e repetir com casos equivalentes. |
-| T6-08 · Isolar o custo dominante · S por ensaio | Linha de base e custo reproduzível | Medir desenho, segundo passe, leitura e publicação separadamente. Testar uma variante por vez e conferir equivalência de imagem e estado. |
+| T6-08 · Isolar o custo dominante · S por ensaio | Linha de base e custo reproduzível | Reaplicar as medições da Nightly às resoluções e aos recursos da T6. Testar uma variante por vez quando a carga exceder o orçamento e conferir equivalência de imagem e estado. |
 
 **Controle de apresentação.** Após T6-04, validar que dimensões, enquadramento e captura concordam nas rotas testadas e que o roteiro lógico continua equivalente. Registrar lacunas de backend, DPI e ambiente.
 

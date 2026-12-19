@@ -212,9 +212,30 @@ T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07-
 - [x] T5-23 · P3 · [Reavaliar arquitetura de grande porte](../docs/T5.md#t5-23--decisões-por-evidência)
 - [x] **Controle depois de T5-23** — Feedback de vitória lidera o trabalho audiovisual. Reavaliar captura e arquitetura conforme as cargas registradas.
 
+## T5 Nightly — Fila de execução
+
+A [T5 Nightly](../docs/T5_NIGHTLY.md) mantém a referência jogável da T5 e prepara uma base mais estável e mensurável para T6. Os itens abaixo estão em planejamento.
+
+- [ ] T5N-01 · Fixar a linha de base em release para as cargas de 512 e 32.768 triângulos.
+  - Parcial: séries de captura, cinco pares A/A por condição e uma execução contínua por condição em Vulkan e D3D12; [resultados e limites do método](../docs/T5_NIGHTLY_BASELINE.md). Faltam repetição suficiente para limites de regressão e medições separadas dos estágios.
+- [ ] T5N-02 · Medir quadro comum e captura por fase, com métricas de GPU quando disponíveis.
+  - Parcial: [instrumentação experimental CPU](../docs/T5_NIGHTLY_STAGES.md) registra fases e passes, com evidência em Windows; medição de interferência e timestamps GPU continuam pendentes.
+- [ ] T5N-03 · Capturar o passo 191 e corrigir defeitos de captura com reprodução.
+  - Parcial: o SDK em release capturou 191, 192 e reset no Windows com Vulkan e D3D12, sobre `e909287` com a alteração local de teste; evidências locais em `target/evidence/nightly-vulkan` e `target/evidence/nightly-dx12`. As reproduções de falhas de captura seguem pendentes.
+  - Expiração injetada após `flush`: a verificação antes da publicação evita o link tardio e mantém a limpeza e o destino existente. Teste unitário e SDK em release passaram; evidências gráficas posteriores em `target/evidence/nightly-after-deadline-vulkan` e `target/evidence/nightly-after-deadline-dx12`. O prazo permanece cooperativo; outras reproduções seguem pendentes.
+  - Destino ocupado por arquivo: teste gráfico em Vulkan e D3D12 confirma erro na preparação do diretório, preservação do arquivo e estado, e captura posterior válida. Testes existentes cobrem callback tardio e fechamento durante captura; seguem pendentes reproduções adicionais de falhas no fluxo completo.
+- [ ] **Controle 1** · Conferir linha de base repetida, oráculos 191/192/reset e cobertura de medições por fase.
+- [ ] T5N-04 · Comparar cópia da superfície com segundo passe e validar fallback.
+  - Parcial: [comparação exploratória](../docs/T5_NIGHTLY_SURFACE.md) passou oráculos gráficos locais e mediu captura nas cargas de 512 e 32768 triângulos; auditoria independente confirmou os cálculos, mas benefício permanece inconclusivo.
+- [ ] T5N-05 · Testar uma otimização guiada pelo gargalo ou registrar o adiamento justificado.
+- [ ] **Controle 2** · Conferir resultados A/B, caminho de retorno e regressões disponíveis.
+- [ ] T5N-06 · Registrar compatibilidade e pressão de memória na matriz AMD, Intel e NVIDIA disponível.
+  - Parcial: [matriz local](../docs/T5_NIGHTLY_MATRIZ.md) registra Windows AMD e amostras de memória; outras células e regressões permanecem pendentes.
+- [ ] T5N-07 · Consolidar correções, resultados e pendências externas para a passagem à T6.
+
 ## T6 — Planejamento
 
-O [marco jogável da T5](plan.md#estado-atual) está verificado na branch de jogo e em revisão. A fila T5-01 a T5-23 foi executada. A validação complementar em hardware adicional segue aberta. A T6 permanece em planejamento enquanto essa pendência estiver aberta.
+O [marco jogável da T5](plan.md#estado-atual) está verificado na branch de jogo e em revisão. A fila T5-01 a T5-23 foi executada. A Nightly prepara a próxima base enquanto a validação complementar em hardware adicional segue aberta. A T6 permanece em planejamento.
 
 - [ ] T6-01 · Revalidar o jogo na base de integração após fechar as pendências da T5.
 - [ ] T6-02 · Parametrizar projeção e leitura do framebuffer.
