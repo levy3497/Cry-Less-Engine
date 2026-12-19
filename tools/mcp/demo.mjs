@@ -21,9 +21,10 @@ async function call(name, args = {}, expectedError = false) {
   const response = await client.callTool(request);
   const reply = response.structuredContent;
   await appendFile(join(dir, "calls.jsonl"), JSON.stringify({request, reply}) + "\n");
+  assert.ok(reply, name + ": " + JSON.stringify(response.content));
   assert.equal(reply.schema, 1);
   assert.equal(reply.op, name.replace("_", "."));
-  assert.equal(reply.ok, !expectedError);
+  assert.equal(reply.ok, !expectedError, name + ": " + JSON.stringify(reply.error ?? reply));
   assert.equal(response.isError, expectedError);
   return expectedError ? reply : reply.data;
 }

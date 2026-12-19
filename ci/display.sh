@@ -11,42 +11,88 @@ export VK_ICD_FILENAMES="$1"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 dir=$(mktemp -d)
 export XDG_RUNTIME_DIR="$dir"
-cleanup() {
-    if [ -n "${server:-}" ]; then
+server=
+server_log=
+phase=
+
+stop_display() {
+    if [ -n "$server" ]; then
         kill "$server" 2>/dev/null || :
-        wait "$server" || :
+        wait "$server" 2>/dev/null || :
+        server=
     fi
+}
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ "$status" -ne 0 ] && [ -n "$server_log" ]; then
+        echo "Display log ($display / $phase):" >&2
+        tail -n 80 "$server_log" >&2 || :
+    fi
+    stop_display
     rm -rf "$dir"
+    exit "$status"
 }
 trap cleanup EXIT
+
+check_display() {
+    if ! kill -0 "$server" 2>/dev/null; then
+        status=0
+        wait "$server" || status=$?
+        server=
+        echo "$display exited during $phase (status $status)" >&2
+        return 1
+    fi
+}
+
+start_display() {
+    phase=$1
+    echo "Starting $display for $phase"
+    server_log="$dir/$phase.log"
+    case "$display" in
+        wayland)
+            export WAYLAND_DISPLAY="wayland-$phase"
+            socket="$dir/$WAYLAND_DISPLAY"
+            case "$(weston --version)" in
+                "weston 10."*) renderer=--use-pixman ;;
+                *) renderer=--renderer=pixman ;;
+            esac
+            weston --no-config --backend=headless-backend.so "$renderer" --shell=desktop-shell.so \
+                --socket="$WAYLAND_DISPLAY" --width=768 --height=512 --idle-time=0 \
+                >"$server_log" 2>&1 &
+            ;;
+        x11)
+            export DISPLAY=:91
+            socket=/tmp/.X11-unix/X91
+            test ! -e "$socket" || { echo "Display $DISPLAY busy" >&2; exit 1; }
+            Xvfb "$DISPLAY" -screen 0 1024x768x24 -nolisten tcp >"$server_log" 2>&1 &
+            ;;
+        *) echo "Expected wayland or x11" >&2; exit 2 ;;
+    esac
+    server=$!
+    attempt=0
+    until [ -S "$socket" ]; do
+        check_display
+        attempt=$((attempt + 1))
+        [ "$attempt" -le 20 ] || { echo "No socket for $display / $phase" >&2; exit 1; }
+        sleep 1
+    done
+    check_display
+}
+
+next_phase() {
+    check_display
+    if [ "$display" = wayland ]; then
+        # Give independent clients a fresh compositor and socket.
+        stop_display
+        start_display "$1"
+    else
+        phase=$1
+    fi
+}
+
 cd "$dir"
-case "$display" in
-    wayland)
-        export WAYLAND_DISPLAY=wayland-ci
-        socket="$dir/$WAYLAND_DISPLAY"
-        case "$(weston --version)" in
-            "weston 10."*) renderer=--use-pixman ;;
-            *) renderer=--renderer=pixman ;;
-        esac
-        weston --no-config --backend=headless-backend.so "$renderer" --shell=kiosk-shell.so \
-            --socket="$WAYLAND_DISPLAY" --width=768 --height=512 --idle-time=0 &
-        ;;
-    x11)
-        export DISPLAY=:91
-        socket=/tmp/.X11-unix/X91
-        test ! -e "$socket" || { echo "Display $DISPLAY busy" >&2; exit 1; }
-        Xvfb "$DISPLAY" -screen 0 1024x768x24 -nolisten tcp &
-        ;;
-    *) echo "Expected wayland or x11" >&2; exit 2 ;;
-esac
-server=$!
-attempt=0
-until [ -S "$socket" ]; do
-    kill -0 "$server"
-    attempt=$((attempt + 1))
-    [ "$attempt" -le 20 ] || { echo "No socket for $display" >&2; exit 1; }
-    sleep 1
-done
+start_display scenes
 
 timeout 60 "$engine" scene --backend vulkan --frames 3 --capture orbit.ppm >result.json || { cat result.json; exit 1; }
 cat result.json
@@ -78,11 +124,15 @@ test "$1" -gt 160 && test "$3" -lt 100 || exit 1
 sha256sum pair.ppm
 
 cd "$repo"
+next_phase rust-session
 # A cross-built Linux test harness can also run on a minimal Linux guest.
 if [ -n "${CRYLESS_SESSION_TEST:-}" ]; then
     timeout 120 "$CRYLESS_SESSION_TEST" --ignored
 else
     timeout 120 cargo +stable test --locked --test session -- --ignored
 fi
+next_phase sdk-tests
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/test.mjs "$engine" --live
+next_phase sdk-demo
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs "${CRYLESS_REVISION:-$(git rev-parse HEAD)}"
+check_display
