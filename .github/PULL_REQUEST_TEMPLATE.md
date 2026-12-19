@@ -1,6 +1,6 @@
 ## Objetivo
 
-Descreva o problema ou resultado esperado.
+Descreva o problema ou resultado esperado. Vincule a issue correspondente, quando houver.
 
 ## Mudanças
 

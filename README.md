@@ -12,6 +12,10 @@
   <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?style=flat-square&label=build&color=D94E28" alt="Build status"></a>
 </p>
 
+## Project status
+
+Cry Less Engine is in early alpha. See [CONTRIBUTING.md](CONTRIBUTING.md) for the maintainer, review process, and required CI checks.
+
 ## Features
 
 - Rust game runtime with a modular foundation.
