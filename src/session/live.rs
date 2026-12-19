@@ -1,4 +1,5 @@
 use crate::{
+    game::{self, Game},
     render::Renderer,
     runtime::State,
     scene::{HEIGHT, Result, WIDTH, error},
@@ -21,6 +22,8 @@ use winit::{
 pub(super) struct Live {
     pub backend: Option<&'static str>,
     pub state: Option<State>,
+    pub game: Option<Game>,
+    pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
     starting: bool,
@@ -30,6 +33,24 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn rendered_state(&self) -> Option<&State> {
+        self.presentation.as_ref().or(self.state.as_ref())
+    }
+
+    pub fn present_game(&mut self) {
+        self.game
+            .as_ref()
+            .unwrap()
+            .present(self.presentation.as_mut().unwrap());
+        self.renderer.as_ref().unwrap().window.request_redraw();
+    }
+
+    pub fn stop(&mut self) {
+        self.renderer = None;
+        self.game = None;
+        self.presentation = None;
+    }
+
     pub fn pump(&mut self, events: &mut EventLoop<()>) -> Result<()> {
         if self.retry_at.is_some_and(|due| Instant::now() >= due) {
             self.retry_at = None;
@@ -65,7 +86,7 @@ impl Live {
                 self.starting = false;
                 if self.frame == 0 {
                     self.retry_at = None;
-                    self.renderer = None;
+                    self.stop();
                 }
                 let mut failure = error(
                     "unavailable",
@@ -81,7 +102,7 @@ impl Live {
     }
     fn fail(&mut self, e: Value) {
         if e["code"] != "capture" {
-            self.renderer = None;
+            self.stop();
             self.retry_at = None;
         }
         self.capture = None;
@@ -95,14 +116,24 @@ impl ApplicationHandler for Live {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Cry Less Engine")
+            .with_title(if self.game.is_some() {
+                game::TITLE
+            } else {
+                "Cry Less Engine"
+            })
             .with_inner_size(PhysicalSize::new(WIDTH, HEIGHT))
             .with_resizable(false);
         match events
             .create_window(attrs)
             .map_err(|_| error("window", "Cannot create window", "Check desktop session"))
-            .and_then(|w| Renderer::new(Arc::new(w), self.backend, self.state.as_ref().unwrap()))
-        {
+            .and_then(|w| {
+                Renderer::new(
+                    Arc::new(w),
+                    self.backend,
+                    self.rendered_state().unwrap(),
+                    self.game.is_some(),
+                )
+            }) {
             Ok(r) => {
                 r.window.request_redraw();
                 self.renderer = Some(r);
@@ -121,8 +152,9 @@ impl ApplicationHandler for Live {
             }
             WindowEvent::RedrawRequested => {
                 match r.draw(
-                    self.state.as_ref().unwrap(),
+                    self.presentation.as_ref().or(self.state.as_ref()).unwrap(),
                     &mut self.frame,
+                    self.game.as_ref().is_some_and(Game::won),
                     self.capture
                         .as_ref()
                         .map(|(path, deadline)| (path.as_str(), *deadline)),

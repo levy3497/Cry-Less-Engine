@@ -1,6 +1,6 @@
 # Auditoria do plano
 
-Análise do GPT‑6.3 Astra e conferência local dos contratos da Cry Less Engine. Os achados são lacunas e riscos de integração para a partida proposta. Só a cena estática e a consistência do roteiro têm verificação nesta etapa.
+Análise do GPT‑6.3 Astra e conferência local dos contratos da Cry Less Engine. Os achados são lacunas e riscos de integração para a partida proposta. Esta tabela registra o estado anterior à implementação. Os resultados posteriores estão na [validação](VALIDACAO.md#execução).
 
 | Prioridade | Evidência ou limite atual | Risco para o jogo | Critério para fechar |
 | --- | --- | --- | --- |
@@ -15,6 +15,10 @@ Análise do GPT‑6.3 Astra e conferência local dos contratos da Cry Less Engin
 ## Limites do contrato de cena
 
 `project.open` abre o manifesto. Em sessão, `scene.create` recebe `state` e as operações em lote pertencem à rota CLI existente. Por isso o cenário de referência traz todos os objetos em `state`. Regras de partida e comandos futuros ficam fora desse envelope até a engine oferecer contrato próprio. A cena usa três cubos e uma câmera oblíqua dentro dos limites atuais.
+
+## Auditoria da implementação
+
+O GPT‑6.3 Astra revisou o ponto de controle T5-10 a T5-16. A revisão encontrou dois casos de teclado. A simulação local agora aguarda uma nova direção após reset ou retorno de foco, sem avançar o contador. O fechamento da janela sincroniza o objeto com a simulação antes de devolver o relatório.
 
 ## Escolhas revisadas
 

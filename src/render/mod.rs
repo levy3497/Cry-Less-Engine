@@ -1,4 +1,4 @@
-use crate::runtime::{MAX_OBJECTS, State, face_normal};
+use crate::runtime::{Camera, MAX_OBJECTS, Object, State, Transform, face_normal};
 use crate::scene::{HEIGHT, Result, WIDTH, error};
 use serde_json::{Value, json};
 use std::{
@@ -33,7 +33,7 @@ pub(super) struct Renderer {
     pipeline: RenderPipeline,
     group: BindGroup,
     uniform: Buffer,
-    camera: Option<[f32; 4]>,
+    uniforms: Uniforms,
     uniform_writes: u64,
     uniform_bytes: u64,
     geometry: Geometry,
@@ -96,42 +96,105 @@ fn panel() -> Vec<u8> {
 
 // WGSL uniform layout: two camera vec4s, then three vec4s per object.
 const SCENE_BYTES: u64 = (2 + 3 * MAX_OBJECTS) as u64 * 16;
-fn encode(state: &State) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(SCENE_BYTES as usize);
-    let mut push = |v: [f32; 3], w: f32| {
-        bytes.extend(v.into_iter().chain([w]).flat_map(f32::to_le_bytes));
+fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
+    std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
+}
+
+fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
+    let t = &obj.transform;
+    let angles = t.rotation_degrees.map(f32::to_radians);
+    // Project onto world Y using the shader's XYZ rotation. Buried
+    // geometry must not cast a shadow on the upper side of the floor.
+    let [x, y, z] = angles;
+    let (sx, cx) = x.sin_cos();
+    let (sy, cy) = y.sin_cos();
+    let (sz, cz) = z.sin_cos();
+    let row = [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx];
+    let [u, v, w] = std::array::from_fn(|i| row[i] * t.scale[i]);
+    let above = if let Some(id) = &obj.mesh {
+        state
+            .meshes
+            .iter()
+            .find(|m| m.id == *id)
+            .expect("validated mesh")
+            .triangles
+            .iter()
+            .flatten()
+            .any(|&[a, b, c]| t.position[1] + a * u + b * v + c * w > -1.)
+    } else {
+        t.position[1] + u.abs() + v.abs() + w.abs() > -1.
     };
-    push(state.camera.position, state.camera.fov_y_degrees);
-    push(state.camera.target, state.objects.len() as f32);
-    for obj in &state.objects {
-        let t = &obj.transform;
-        let angles = t.rotation_degrees.map(f32::to_radians);
-        // Project onto world Y using the shader's XYZ rotation. Buried
-        // geometry must not cast a shadow on the upper side of the floor.
-        let [x, y, z] = angles;
-        let (sx, cx) = x.sin_cos();
-        let (sy, cy) = y.sin_cos();
-        let (sz, cz) = z.sin_cos();
-        let row = [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx];
-        let [u, v, w] = std::array::from_fn(|i| row[i] * t.scale[i]);
-        let above = if let Some(id) = &obj.mesh {
-            state
-                .meshes
-                .iter()
-                .find(|m| m.id == *id)
-                .expect("validated mesh")
-                .triangles
-                .iter()
-                .flatten()
-                .any(|&[a, b, c]| t.position[1] + a * u + b * v + c * w > -1.)
-        } else {
-            t.position[1] + u.abs() + v.abs() + w.abs() > -1.
-        };
-        push(t.position, if above { 1. } else { 0. });
-        push(angles, 0.);
-        push(t.scale, 0.);
+    [
+        vector(t.position, if above { 1. } else { 0. }),
+        vector(angles, style),
+        vector(t.scale, 0.),
+    ]
+    .as_flattened()
+    .try_into()
+    .unwrap()
+}
+
+// Object slots and mesh references belong to Geometry for the lifetime of
+// a renderer. Only camera values and per-slot presentation can change here.
+struct Uniforms {
+    camera: Option<Camera>,
+    transforms: Vec<Transform>,
+    game: bool,
+    won: bool,
+}
+
+impl Uniforms {
+    fn new(state: &State, game: bool) -> Self {
+        Self {
+            camera: None,
+            transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
+            game,
+            won: false,
+        }
     }
-    bytes
+
+    fn write_changes(&mut self, state: &State, won: bool, mut write: impl FnMut(u64, &[u8])) {
+        let eye = vector(state.camera.position, state.camera.fov_y_degrees);
+        let count = state.objects.len() as f32;
+        let target = vector(state.camera.target, if self.game { -count } else { count });
+        let game = self.game;
+        let style = |index| match (game, index, won) {
+            (true, 0, true) => 3.,
+            (true, 1, _) => 1.,
+            (true, 2, _) => 2.,
+            _ => 0.,
+        };
+        if let Some(camera) = self.camera {
+            if camera.position != state.camera.position
+                || camera.fov_y_degrees != state.camera.fov_y_degrees
+            {
+                write(0, &eye);
+            }
+            if camera.target != state.camera.target {
+                write(16, &target);
+            }
+            for (i, obj) in state.objects.iter().enumerate() {
+                if self.transforms[i] != obj.transform || (i == 0 && self.won != won) {
+                    write(32 + i as u64 * 48, &encode_object(state, obj, style(i)));
+                    self.transforms[i] = obj.transform.clone();
+                }
+            }
+        } else {
+            let mut initial = Vec::with_capacity(32 + 48 * state.objects.len());
+            initial.extend(eye);
+            initial.extend(target);
+            for (i, obj) in state.objects.iter().enumerate() {
+                initial.extend(encode_object(state, obj, style(i)));
+            }
+            write(0, &initial);
+            for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
+                *saved = obj.transform.clone();
+            }
+        }
+
+        self.won = won;
+        self.camera = Some(state.camera);
+    }
 }
 
 struct Geometry {
@@ -204,7 +267,7 @@ impl Geometry {
 }
 
 impl Renderer {
-    pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State) -> Result<Self> {
+    pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State, game: bool) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
         let display = match win
             .display_handle()
@@ -389,7 +452,7 @@ impl Renderer {
         Ok(Self {
             window: win,
             uniform,
-            camera: None,
+            uniforms: Uniforms::new(state, game),
             uniform_writes: 0,
             uniform_bytes: 0,
             geometry,
@@ -414,7 +477,7 @@ impl Renderer {
             "backend":format!("{:?}",self.adapter.backend),
             "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
             "driver":self.adapter.driver,"frame":frame,"width":WIDTH,"height":HEIGHT,
-            "assets":state.assets(self.camera.is_some()),
+            "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
             "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
@@ -425,6 +488,7 @@ impl Renderer {
         &mut self,
         state: &State,
         frame: &mut u32,
+        won: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
         self.check_gpu()?;
@@ -453,23 +517,7 @@ impl Renderer {
                 TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             )
         });
-        // Only eye/FOV can change during a run (Orbit). A new scene always
-        // creates a new renderer, including after run.stop.
-        let [x, y, z] = state.camera.position;
-        let eye = [x, y, z, state.camera.fov_y_degrees];
-        if self.camera != Some(eye) {
-            if self.camera.is_none() {
-                let initial = encode(state);
-                self.queue.write_buffer(&self.uniform, 0, &initial);
-                self.uniform_bytes += initial.len() as u64;
-            } else {
-                self.queue
-                    .write_buffer(&self.uniform, 0, eye.map(f32::to_le_bytes).as_flattened());
-                self.uniform_bytes += 16;
-            }
-            self.uniform_writes += 1;
-            self.camera = Some(eye);
-        }
+        self.upload(state, won);
         for dest in std::iter::once(&screen.texture).chain(output.iter()) {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
@@ -527,6 +575,21 @@ impl Renderer {
             self.save(&buffer, path, deadline)?;
         }
         Ok(true)
+    }
+
+    fn upload(&mut self, state: &State, won: bool) {
+        if self.uniforms.game && self.uniforms.won != won {
+            self.window.set_title(if won {
+                "It Was Right There — You win! · R to restart"
+            } else {
+                crate::game::TITLE
+            });
+        }
+        self.uniforms.write_changes(state, won, |offset, bytes| {
+            self.queue.write_buffer(&self.uniform, offset, bytes);
+            self.uniform_bytes += bytes.len() as u64;
+            self.uniform_writes += 1;
+        });
     }
 
     fn check_gpu(&self) -> Result<()> {
@@ -606,11 +669,21 @@ fn surface_recovery(status: &CurrentSurfaceTexture, reconfigured: bool) -> Resul
             Ok(SurfaceRecovery::Retry)
         }
         CurrentSurfaceTexture::Outdated if !reconfigured => Ok(SurfaceRecovery::Configure),
-        _ => Err(error(
-            "surface",
-            format!("{status:?}"),
-            "Check display or restart the run",
-        )),
+        _ => {
+            let mut fault = error(
+                "surface",
+                format!("{status:?}"),
+                "Check display or restart the run",
+            );
+            fault["stage"] = json!("acquire");
+            fault["reason"] = json!(match status {
+                CurrentSurfaceTexture::Lost => "lost",
+                CurrentSurfaceTexture::Outdated => "still_outdated",
+                CurrentSurfaceTexture::Validation => "validation",
+                _ => "unexpected_status",
+            });
+            Err(fault)
+        }
     }
 }
 
@@ -682,6 +755,41 @@ mod tests {
     use crate::runtime::Runtime;
 
     #[test]
+    fn incremental_uniforms_match_a_fresh_upload() {
+        let mut state = crate::game::scene().state;
+        let original = state.clone();
+        let mut updates = Uniforms::new(&state, true);
+        let mut buffer = Vec::new();
+        let mut writes = Vec::new();
+        updates.write_changes(&state, false, |offset, bytes| {
+            writes.push((offset, bytes.len()));
+            buffer.extend_from_slice(bytes);
+        });
+        let initial = buffer.clone();
+        assert_eq!(writes, [(0, 176)]);
+
+        state.objects[0].transform.position[2] = 1.;
+        state.camera.target[0] = 1.;
+        writes.clear();
+        updates.write_changes(&state, false, |offset, bytes| {
+            writes.push((offset, bytes.len()));
+            let i = offset as usize;
+            buffer[i..i + bytes.len()].copy_from_slice(bytes);
+        });
+        assert_eq!(writes, [(16, 16), (32, 48)]);
+        Uniforms::new(&state, true).write_changes(&state, false, |offset, bytes| {
+            assert_eq!(offset, 0);
+            assert_eq!(bytes, buffer);
+        });
+        updates.write_changes(&state, false, |_, _| panic!("unchanged frame"));
+        updates.write_changes(&original, false, |offset, bytes| {
+            let i = offset as usize;
+            buffer[i..i + bytes.len()].copy_from_slice(bytes);
+        });
+        assert_eq!(buffer, initial);
+    }
+
+    #[test]
     fn capture_write_failure_cleans_temporary_and_preserves_final_name() {
         let dir = std::env::temp_dir().join(format!("cryless-capture-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -721,11 +829,15 @@ mod tests {
             surface_recovery(&Outdated, false),
             Ok(SurfaceRecovery::Configure)
         );
-        for status in [Lost, Outdated, Validation] {
-            assert_eq!(
-                surface_recovery(&status, true).unwrap_err()["code"],
-                "surface"
-            );
+        for (status, reason) in [
+            (Lost, "lost"),
+            (Outdated, "still_outdated"),
+            (Validation, "validation"),
+        ] {
+            let error = surface_recovery(&status, true).unwrap_err();
+            assert_eq!(error["code"], "surface");
+            assert_eq!(error["stage"], "acquire");
+            assert_eq!(error["reason"], reason);
         }
     }
 

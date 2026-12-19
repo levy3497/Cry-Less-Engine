@@ -54,18 +54,19 @@ function tool(op, description, schema) {
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vec = z.array(z.number()).length(3);
+const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
+const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
+const object = z.strictObject({ id, mesh: id.optional(), transform });
 const state = z.strictObject({
   id,
-  camera: z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() }),
+  camera,
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1).max(1024),
       z.string().max(6 + 48 * 1024),
     ]),
   })).max(32).optional(),
-  objects: z.array(z.strictObject({ id, mesh: id.optional(), transform: z.strictObject({
-    position: vec, rotation_degrees: vec, scale: vec,
-  }) })).max(32),
+  objects: z.array(object).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
 tool("asset.list", "Inspect loaded meshes, reference counts and graphics preparation.", { project_id: id });
@@ -74,9 +75,26 @@ tool("scene.release", "Unload a stopped scene if expected_revision matches scene
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
 tool("scene.create", "Load triangle arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
-tool("run.start", "Open a window and report the first rendered frame.", { project_id: id, scene_id: id });
+tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is lost, read scene_state before retrying.", {
+  project_id: id, scene_id: id, expected_revision: id,
+  ops: z.array(z.discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("add"), object }),
+    z.strictObject({ op: z.literal("remove"), id }),
+    z.strictObject({ op: z.literal("transform"), id, transform }),
+    z.strictObject({ op: z.literal("camera"), camera }),
+  ])).max(128),
+});
+tool("run.start", "Open a window and report the first rendered frame. Set control=commanded for the reference game.", {
+  project_id: id, scene_id: id, control: z.literal("commanded").optional(),
+});
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
+const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };
+tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
+tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
+  ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
+});
+tool("game.reset", "Start a new round if the run, round and expected step match.", progress);
 tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.optional() });
 await server.connect(new StdioServerTransport());

@@ -2,6 +2,18 @@
 
 A capacidade de agentes controlarem a engine é parte central do projeto, não um complemento de editor.
 
+## Visão proposta
+
+Uma execução da Cry Less deve poder virar um experimento que uma pessoa, outro agente ou a CI consiga repetir e verificar. O agente usa a engine para observar as regras em ação, encontrar uma falha, reproduzi-la com poucas entradas e comparar uma correção com o comportamento anterior. O resultado inclui o caso de reprodução, os dados observados e a mudança proposta.
+
+- **Reprodução independente.** Identificar revisão, estado inicial, entradas, passos e semente quando relevante. Guardar propriedades verificáveis e a primeira divergência observada.
+- **Observação seletiva.** Consultar estado e eventos por entidade, sistema ou intervalo de passos. Explicações de colisão, transição ou vitória devem se apoiar em dados emitidos pelo sistema responsável. Registrar quando falta observação para identificar a causa.
+- **Experimentação isolada.** Comparar variantes a partir de condições equivalentes, com limites de passos, tempo e recursos. As tentativas usam cópias descartáveis. As mudanças para integrar passam pelo fluxo de revisão do projeto.
+- **Runtime leve.** Usar simulação sem janela para regras de jogo, projeções resumidas para consultas frequentes e captura quando a pergunta depender de pixels. Começar com reexecução a partir da origem. Avaliar pontos de restauração onde a reexecução se mostrar cara.
+- **Evidência que sobrevive à sessão.** Um caso reduzido pode virar uma regressão em CI. CLI e MCP são caminhos para o mesmo resultado verificável. Modelos e orquestração permanecem na camada de ferramentas.
+
+O jogo de referência demonstra parte dessa direção em um cenário específico. A reprodução geral, a inspeção por sistema e os experimentos com variantes são propostas. O [ensaio de regressão conduzido por agente](AGENT_VALIDATION.md) descreve como testar a visão com uma falha desconhecida.
+
 ## Implementação atual
 
 [O contrato local de cenas](SCENES.md) permite validar, editar, inspecionar e renderizar objetos e câmera. No modo em lote, o estado é passado explicitamente entre processos. A [sessão MCP](MCP.md) mantém o estado em memória enquanto o cliente está conectado. Veja o [guia de instalação](GETTING_STARTED.md) e a [demonstração reproduzível](PROOF_OF_CONCEPT.md).

@@ -1,6 +1,6 @@
 # Plano de execução
 
-Use o [design](../DESIGN.md) como contrato de partida e a [validação](../VALIDACAO.md) como referência de testes. Os arquivos sugeridos pertencem à Cry Less Engine. As entregas futuras começam com regressões pequenas e fecham com build e evidência. A pasta de planejamento não precisa virar um segundo repositório.
+Use o [design](../DESIGN.md) como contrato de partida e a [validação](../VALIDACAO.md) como referência de testes. Os arquivos sugeridos pertencem à Cry Less Engine. Os resultados de execução e os comandos de verificação estão na [validação](../VALIDACAO.md#execução).
 
 ## Ordem e frentes
 
@@ -26,11 +26,11 @@ Priorizar um caminho de teste sem janela. T5-10 e T5-11 podem ser planejadas ou 
 | T5-16 · M | Expor consulta, lotes de passos, reset e modo de controle no protocolo e no adaptador | T5-11/15 | Sessão e SDK. Roteiro válido, pedido inválido, comando antigo e resposta perdida. Estado inválido ou obsoleto preserva posição, passo e rodada |
 | T5-17 · M | Demonstrar localmente e pelo SDK a partida inteira, a captura e a nova rodada | T5-06/08/16 | Testes de integração e relatório com Windows, Wayland e X11. Preservar T4.2 e registrar ambientes sem cobertura |
 
-## Proposta de contrato para T5-16
+## Contrato de partida
 
-Os nomes seguintes são provisórios e precisam ser ajustados ao estilo da sessão antes de implementar. A versão atual ainda não expõe essas operações.
+O comando de início recebe o modo comandado. Consulte o [guia MCP](../../../MCP.md#partida-comandada) para os argumentos, códigos de erro e recuperação.
 
-| Operação proposta | Entrada mínima | Verificação |
+| Operação | Entrada mínima | Verificação |
 | --- | --- | --- |
 | `game.state` | ID da execução | Retorna ID da rodada, passo atual, posição XZ, status e modo de controle |
 | `game.step` | ID da execução, ID da rodada, passo esperado, direção e quantidade de 1 a 120 | Validar tudo antes de executar. Retornar quantos passos ocorreram e interromper o lote na vitória |

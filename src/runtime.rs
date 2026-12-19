@@ -27,7 +27,7 @@ pub(crate) fn named<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d.deserialize_map(Record(std::marker::PhantomData))
 }
 
-fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<T>, D::Error> {
     #[derive(Deserialize)]
@@ -39,7 +39,7 @@ fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub id: String,
@@ -52,7 +52,7 @@ pub struct State {
     pub meshes: Vec<Mesh>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
     pub id: String,
@@ -60,7 +60,7 @@ pub struct Mesh {
     pub triangles: Vec<[[f32; 3]; 3]>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Camera {
     pub position: [f32; 3],
@@ -68,7 +68,7 @@ pub struct Camera {
     pub fov_y_degrees: f32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
     pub id: String,
@@ -82,7 +82,7 @@ pub struct Object {
     pub transform: Transform,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Transform {
     pub position: [f32; 3],
@@ -103,7 +103,7 @@ struct Request {
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Operation {
+pub(crate) enum Operation {
     Add {
         #[serde(deserialize_with = "named")]
         object: Object,
@@ -384,6 +384,24 @@ impl State {
         }
         self.validate_objects()
     }
+    pub(crate) fn edited(&self, ops: Vec<Operation>) -> Result<Self> {
+        let mut candidate = self.clone();
+        candidate.apply_batch(ops)?;
+        Ok(candidate)
+    }
+
+    fn apply_batch(&mut self, ops: Vec<Operation>) -> Result<()> {
+        if ops.len() > 128 {
+            return Err(invalid("input_limit", "At most 128 operations per request"));
+        }
+        for (i, op) in ops.into_iter().enumerate() {
+            self.apply(op).map_err(|mut e| {
+                e["operation_index"] = json!(i);
+                e
+            })?;
+        }
+        Ok(())
+    }
 }
 
 pub struct Runtime {
@@ -422,17 +440,9 @@ impl Runtime {
         if request.schema != 1 {
             return Err(invalid("schema", "Expected schema 1"));
         }
-        if request.ops.len() > 128 {
-            return Err(invalid("input_limit", "At most 128 operations per request"));
-        }
         let mut state = request.state;
         state.validate()?;
-        for (i, op) in request.ops.into_iter().enumerate() {
-            state.apply(op).map_err(|mut e| {
-                e["operation_index"] = json!(i);
-                e
-            })?;
-        }
+        state.apply_batch(request.ops)?;
         Ok(Self {
             state,
             orbit: false,

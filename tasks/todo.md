@@ -132,9 +132,9 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
   - [x] Exercitar CLI, MCP, reinício e capturas em Windows. Comparar as cenas anteriores em Vulkan e D3D12.
   - [x] Medir carga, alocações e apresentação. Conferir escritas de uniforme e verificar o alvo Linux com compilação cruzada de metadados.
   - [x] Executar binários Linux no Debian e os dois scripts gráficos com MCP. Ver segundo controle.
-  - [ ] Repetir com toolchain Linux nativa e registrar link de CI quando disponível.
-  - [ ] Medir GPU, VRAM e comportamento sob pressão de memória em hardware adicional.
-- [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.
+  - [x] Repetir com toolchain Linux nativa. [CI do PR #3](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50514583762)
+  - [ ] Medir GPU, VRAM e comportamento sob pressão de memória em hardware adicional. A [rodada Windows com pouca folga de RAM](../docs/T5.md#gpu-e-memória-com-pouca-folga-no-windows) cobre o adaptador já utilizado.
+- [x] **T5+ — Priorizar capacidades adicionais:** registrar a ordem audiovisual e as condições para reavaliar assets, física, animação e scripting. [Resultados da T5](../docs/T5.md#t5-18--malha-indexada-e-uvs)
 - [ ] **T6+ — Evolução audiovisual, profiling e benchmarks:** detalhar em issues as [frentes propostas](../docs/ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável) e registrar medições reproduzíveis.
 - [ ] **T7+ — Casos generalistas:** validar os gêneros previstos na documentação.
 
@@ -176,41 +176,58 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 - [x] T5-09 · P1 · Definir o primeiro jogo de validação
 - [x] **Controle depois de T5-09** — Registrar medições, falhas de recuperação e cenário escolhido. Priorizar qualquer perda de dados comprovada.
 
-T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07--referências-e-ciclos-de-carga) estão registradas. A T5-09 fechou o cenário e o roteiro de [Entrega no Pátio](../docs/games/entrega-no-patio/README.md). A cena foi inspecionada na CLI. A execução da partida fica nas próximas entregas.
+T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07--referências-e-ciclos-de-carga) estão registradas. A T5-09 fechou o cenário e o roteiro de [It Was Right There](../docs/games/it-was-right-there/README.md). A cena foi inspecionada na CLI. A execução da partida e os comandos de verificação estão na [validação](../docs/games/it-was-right-there/VALIDACAO.md#execução).
 
 **Edição de sessão**
 
-- [ ] T5-10 · P1 · Editar a cena parada de forma atômica
-- [ ] T5-11 · P1 · Expor edição e recuperação pelo MCP
-- [ ] **Controle depois de T5-11** — Editar e recuperar uma cena sem perder a definição compartilhada.
+- [x] T5-10 · P1 · Editar a cena parada de forma atômica
+- [x] T5-11 · P1 · Expor edição e recuperação pelo MCP
+- [x] **Controle depois de T5-11** — Editar e recuperar uma cena sem perder a definição compartilhada.
 
 **Tempo, desenho e entrada**
 
-- [ ] T5-12 · P1 · Separar simulação de apresentação
-- [ ] T5-13 · P1 · Atualizar apenas objetos alterados
-- [ ] T5-14 · P1 · Controlar o movimento por entrada reproduzível
-- [ ] **Controle depois de T5-14** — Comparar movimento sem GPU e captura. Repetir a regressão da cena fixa.
+- [x] T5-12 · P1 · Separar simulação de apresentação
+- [x] T5-13 · P1 · Atualizar apenas objetos alterados
+- [x] T5-14 · P1 · Controlar o movimento por entrada reproduzível
+- [x] **Controle depois de T5-14** — Comparar movimento sem GPU e captura. Repetir a regressão da cena fixa.
 
 **Jogo verificável**
 
-- [ ] T5-15 · P1 · Validar colisão e objetivo do jogo
-- [ ] T5-16 · P1 · Executar o jogo por agente
-- [ ] T5-17 · P1 · Demonstrar o ciclo completo pelo SDK
-- [ ] **Controle depois de T5-17** — Demonstrar partida completa, reinício e execução sem SDK. Listar ambientes sem evidência.
+- [x] T5-15 · P1 · Validar colisão e objetivo do jogo
+- [x] T5-16 · P1 · Executar o jogo por agente
+- [x] T5-17 · P1 · Demonstrar o ciclo completo pelo SDK
+- [x] **Controle depois de T5-17** — Demonstrar partida completa, reinício e execução sem SDK. Listar ambientes sem evidência.
 
 **Conteúdo e vida útil**
 
-- [ ] T5-18 · P2 · Comparar malha indexada e UVs
-- [ ] T5-19 · P2 · Planejar persistência e importação de projeto
-- [ ] T5-20 · P2 · Reavaliar descarregamento individual
-- [ ] **Controle depois de T5-20** — Decidir separadamente sobre formato, persistência e retenção. Registrar ADR somente para escolhas adotadas.
+- [x] T5-18 · P2 · [Comparar malha indexada e UVs](../docs/T5.md#t5-18--malha-indexada-e-uvs)
+- [x] T5-19 · P2 · [Planejar persistência e importação de projeto](../docs/T5.md#t5-19--plano-de-persistência-e-importação)
+- [x] T5-20 · P2 · [Reavaliar descarregamento individual](../docs/T5.md#t5-20--retenção-e-descarregamento)
+- [x] **Controle depois de T5-20** — Mantidos esquema 1 e retenção por cena. O contrato proposto de persistência tem cenários de aceite próprios.
 
 **Expansões condicionais**
 
-- [ ] T5-21 · P2 · Priorizar apresentação e som pelo jogo
-- [ ] T5-22 · P3 · Reavaliar custo de desenho e captura
-- [ ] T5-23 · P3 · Reavaliar arquitetura de grande porte
-- [ ] **Controle depois de T5-23** — Reordenar o restante por resultados do jogo e dos ensaios.
+- [x] T5-21 · P2 · [Priorizar apresentação e som pelo jogo](../docs/T5.md#t5-21--prioridades-observadas-no-jogo)
+- [x] T5-22 · P3 · [Reavaliar custo de desenho e captura](../docs/T5.md#t5-22--custo-de-desenho-e-captura)
+- [x] T5-23 · P3 · [Reavaliar arquitetura de grande porte](../docs/T5.md#t5-23--decisões-por-evidência)
+- [x] **Controle depois de T5-23** — Feedback de vitória lidera o trabalho audiovisual. Reavaliar captura e arquitetura conforme as cargas registradas.
+
+## T6 — Planejamento
+
+O [marco jogável da T5](plan.md#estado-atual) está verificado na branch de jogo e em revisão. A fila T5-01 a T5-23 foi executada. A validação complementar em hardware adicional segue aberta. A T6 permanece em planejamento enquanto essa pendência estiver aberta.
+
+- [ ] T6-01 · Revalidar o jogo na base de integração após fechar as pendências da T5.
+- [ ] T6-02 · Parametrizar projeção e leitura do framebuffer.
+- [ ] T6-03 · Configurar resolução inicial pela CLI e pela sessão.
+- [ ] T6-04 · Validar redimensionamento, DPI, captura e retomada.
+- [ ] **Controle de apresentação** · Conferir tamanho, enquadramento e invariantes da partida na matriz gráfica disponível.
+- [ ] T6-05 · Calibrar a investigação de regressões com o jogo de referência.
+- [ ] T6-06 · Comparar uma melhoria audiovisual por vez, com evidência e custo.
+- [ ] T6-07 · Rodar um caso desconhecido pelo agente e verificar a correção de forma independente.
+- [ ] **Controle de autonomia** · Registrar os resultados e decidir quais capacidades adicionais da engine se justificam.
+- [ ] T6-08 · Isolar custo de desenho ou captura quando um cenário exceder o orçamento medido.
+
+Consulte a [sequência proposta](plan.md#sequência-proposta-para-a-t6), o [plano técnico da T6](../docs/T6.md) e o [protocolo de validação](../docs/AGENT_VALIDATION.md).
 
 ## Regras para atualizar esta lista
 
