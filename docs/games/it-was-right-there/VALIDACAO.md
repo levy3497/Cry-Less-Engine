@@ -111,6 +111,6 @@ Os ensaios Linux usam Debian 12 em QEMU por emulação TCG, CPU virtual Nehalem 
 
 A primeira rodada Linux esgotou os 90 segundos do teste SDK na VM. A repetição usou 300 segundos por servidor gráfico. O prazo padrão do script para os demais ambientes continua em 90 segundos.
 
-Lacunas de cobertura desta implementação incluem Linux nativo com GPU física, teclado em janela Linux, teclado no backend D3D12 e CI hospedada. Os testes de temporização e foco exercitam a lógica de teclado com tempo simulado.
+Na [CI hospedada do PR #3](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50514583762), passaram os jobs Rust em Windows e Ubuntu e os jobs gráficos em Wayland e X11 com Vulkan por software. Na revalidação da T5, o roteiro comandado passou também em Vulkan e D3D12 no Windows. As lacunas de cobertura incluem Linux nativo com GPU física, teclado em janela Linux e teclado no backend D3D12. Os testes de temporização e foco exercitam a lógica de teclado com tempo simulado.
 
 Os artefatos locais ficam em `target/evidence/it-was-right-there`. Os diretórios `windows-vulkan`, `windows-dx12`, `linux-qemu/wayland` e `linux-qemu/x11` contêm as capturas e o `result.json` com os IDs da execução e da rodada. `windows-keyboard` guarda as capturas e os relatórios de fechamento. `linux-qemu/matrix.log` registra o ciclo no convidado.
