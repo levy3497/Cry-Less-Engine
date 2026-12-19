@@ -1,53 +1,69 @@
-# Cry Less Engine
+<div align="center">
+  <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
+  <h1>CRY LESS ENGINE</h1>
+  <p><strong>Less engine. More game.</strong></p>
+  <p>A general-purpose Rust game engine with structured tools for developers and AI agents.</p>
+</div>
 
-**Less engine. More game.**
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-stable-D94E28?style=flat-square&logo=rust&logoColor=F4F6F8" alt="Rust stable">
+  <img src="https://img.shields.io/badge/OS-Windows%20%26%20Linux-121417?style=flat-square&labelColor=121417&color=D94E28" alt="Windows and Linux">
+  <img src="https://img.shields.io/badge/License-MIT-F4F6F8?style=flat-square&labelColor=121417&color=F4F6F8" alt="MIT License">
+  <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?style=flat-square&label=build&color=D94E28" alt="Build status"></a>
+</p>
 
-**[Comece aqui — baixar, instalar e conectar seu agente via MCP](docs/GETTING_STARTED.md)** · [Referência das ferramentas](docs/MCP.md)
+## Features
 
-Uma engine de jogos generalista, em desenvolvimento em Rust e concebida para que agentes de IA possam criar, executar, inspecionar e melhorar jogos por meio de ferramentas estruturadas.
+- Rust game runtime with a modular foundation.
+- 3D rendering with wgpu and a desktop window.
+- JSON scene creation and editing for repeatable agent workflows.
+- Local MCP tools to open projects, run scenes, inspect state, and capture frames.
 
-> **Estado atual:** a primeira cena 3D já executa com câmera orbital e captura. Agentes já podem editar [cenas por JSON](docs/SCENES.md) e consultar o estado sem GPU. O [adaptador MCP local](docs/MCP.md) abre um projeto mínimo, cria uma cena e permite executar, consultar, capturar e parar o jogo.
+## Getting started
 
-## Natureza do projeto
+See the **[Getting Started guide](docs/GETTING_STARTED.md)** for prerequisites, setup, and MCP client configuration.
 
-A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e aberto a contribuições. A licença atual é MIT; consulte [LICENSE](LICENSE) para os termos. O nome e a identidade visual são próprios do projeto, que não é afiliado nem endossado pela Epic Games.
+```sh
+cargo build --locked
+cargo run --locked -- info
+cargo run --locked -- scene
+```
 
-## Objetivos
+To capture a few frames:
 
-- Dar prioridade a interfaces que agentes possam operar sem depender de um editor visual.
-- Manter baixo e mensurável o uso de RAM, VRAM, CPU e GPU.
-- Separar o runtime do jogo das ferramentas de desenvolvimento.
-- Manter uma arquitetura modular, com dependências externas escolhidas por justificativa técnica.
-- Validar a generalidade com jogos de gêneros diferentes, incluindo um cenário voxel.
+```sh
+cargo run --locked -- scene --frames 3 --capture orbit.ppm
+```
 
-## Decisões de base
+## Repository structure
 
-- Rust é a linguagem principal.
-- Windows e Linux são as plataformas-alvo.
-- Bibliotecas externas são permitidas quando forem tecnicamente justificáveis.
-- O foco não é construir um editor tradicional primeiro.
+```text
+Cry-Less-Engine/
+├── .github/workflows/  # Continuous integration
+├── assets/             # Project branding
+├── docs/               # Guides, design, and decisions
+├── examples/           # Sample projects and scenes
+├── src/                # Rust engine and runtime
+├── tests/              # Automated tests
+├── Cargo.toml          # Rust package and dependencies
+├── LICENSE             # MIT License
+└── README.md           # Project overview
+```
 
-## Desenvolvimento
+## Documentation
 
-Abra a janela com `cargo run --locked -- scene` ou gere uma captura com `cargo run --locked -- scene --frames 3 --capture orbit.ppm`. Execute `cargo run --locked -- info` para consultar a versão e a plataforma. O [guia de desenvolvimento](docs/DEVELOPMENT.md) descreve a preparação, os testes e a [CI](.github/workflows/ci.yml) para Windows e Linux, incluindo Wayland nativo e X11.
+| Guide | Description |
+| --- | --- |
+| [Getting started](docs/GETTING_STARTED.md) | Install, build, and run your first scene |
+| [Scenes](docs/SCENES.md) | Scene JSON, objects, and operations |
+| [MCP](docs/MCP.md) | Connect an AI agent and use its tools |
+| [Development](docs/DEVELOPMENT.md) | Local development and build commands |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime design and structure |
+| [Project](docs/PROJECT.md) | Goals, scope, and current state |
+| [Roadmap](docs/ROADMAP.md) | Proposed milestones and open work |
+| [Architecture decisions](docs/adr/README.md) | Recorded technical decisions |
+| [Contributing](CONTRIBUTING.md) | Contribution guidelines |
 
-## Documentação
+## License
 
-- [Visão do projeto](docs/PROJECT.md)
-- [Requisitos](docs/REQUIREMENTS.md)
-- [Arquitetura proposta](docs/ARCHITECTURE.md)
-- [Renderização](docs/RENDERING.md)
-- [Orçamento de memória](docs/MEMORY_BUDGET.md)
-- [Ferramentas para agentes](docs/AI_SYSTEM.md)
-- [Animação](docs/ANIMATION.md)
-- [Plataformas](docs/PLATFORM.md)
-- [Benchmarks](docs/BENCHMARKS.md)
-- [Roadmap proposto](docs/ROADMAP.md)
-- [Registros de decisão](docs/adr/README.md)
-- [Como contribuir](CONTRIBUTING.md)
-
-## Estado e decisões
-
-Cada item deve ser entendido como decisão registrada, proposta ou questão aberta. Recomendações técnicas não são escolhas aprovadas. Veja [PROJECT.md](docs/PROJECT.md) e [ROADMAP.md](docs/ROADMAP.md) para o estado e os critérios de conclusão.
-
-Consulte o [checklist](tasks/todo.md) para acompanhar as entregas e as verificações pendentes.
+Open source under the [MIT License](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
