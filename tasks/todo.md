@@ -135,7 +135,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
   - [ ] Repetir com toolchain Linux nativa e registrar link de CI quando disponível.
   - [ ] Medir GPU, VRAM e comportamento sob pressão de memória em hardware adicional.
 - [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.
-- [ ] **T6+ — Profiling e benchmarks:** estabelecer método e resultados reproduzíveis antes de anunciar desempenho.
+- [ ] **T6+ — Evolução audiovisual, profiling e benchmarks:** detalhar em issues as [frentes propostas](../docs/ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável) e registrar medições reproduzíveis.
 - [ ] **T7+ — Casos generalistas:** validar os gêneros previstos na documentação.
 
 ### T5 — Fila de execução

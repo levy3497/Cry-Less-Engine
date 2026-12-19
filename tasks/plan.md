@@ -70,11 +70,11 @@ Adicionar assets, física, animação, áudio, iluminação e scripting conforme
 
 **Concluída quando:** um jogo pequeno usa o núcleo aprovado sem depender de funcionalidades ainda não priorizadas.
 
-### Fase 6 — Eficiência verificável
+### Fase 6 — Evolução audiovisual e eficiência verificável
 
-Definir método reproduzível de profiling e benchmarks, acompanhar memória/CPU/GPU e detectar regressões.
+Avaliar resolução, redimensionamento, sombras, efeitos visuais e áudio em casos de uso registrados no [roadmap](../docs/ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável). Definir método reproduzível de profiling e benchmarks e acompanhar memória, CPU e GPU.
 
-**Concluída quando:** resultados podem ser repetidos e comparados em ambiente documentado.
+**Concluída quando:** os critérios priorizados têm regressões adequadas e os resultados podem ser repetidos e comparados em ambiente documentado.
 
 ### Fase 7 — Validação generalista
 

@@ -35,6 +35,8 @@ A primeira compilação baixa as dependências. O comando `info` deve imprimir J
 
 ## 3. Testar antes de conectar o agente
 
+Para abrir a demonstração Orbit, execute `cargo +stable run --locked -- scene`. Feche a janela antes de iniciar os testes MCP. Se estiver usando apenas a CLI, pode omitir Node e npm.
+
 No Windows execute:
 
 ```powershell
@@ -63,7 +65,7 @@ O comando imprime a configuração **local** com os caminhos absolutos já preen
 
 1. Abra as configurações de MCP do seu cliente de IA. Escolha um servidor local **stdio** chamado `cryless`.
 2. Se o cliente aceitar JSON com `mcpServers`, copie o resultado. Se já houver servidores, acrescente apenas a entrada `cryless` ao objeto existente. Se a interface usar campos separados, copie `command` para o executável, cada item de `args` em ordem como argumento separado e, no Linux, as variáveis de `env`.
-3. Salve e reconecte o cliente. Confira se aparecem as [nove ferramentas](MCP.md). Não execute `server.mjs` à mão. O cliente gerencia a entrada e a saída do processo.
+3. Salve e reconecte o cliente. Confira se aparecem as [ferramentas do servidor](MCP.md), como `project_open`, `scene_create` e `run_start`. Não execute `server.mjs` à mão. O cliente gerencia a entrada e a saída do processo.
 4. Se mover a pasta ou trocar de sessão gráfica, gere a configuração novamente.
 
 ## 5. Pedir a primeira cena
