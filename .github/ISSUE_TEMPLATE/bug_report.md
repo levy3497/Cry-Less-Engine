@@ -24,10 +24,10 @@ O que deveria acontecer?
 
 - Sistema operacional:
 - Branch, commit ou versão
-- GPU e backend
+- Backend gráfico e tipo de ambiente (CI, VM ou desktop)
 - Sessão gráfica no Linux (Wayland ou X11)
 - Configuração relevante:
 
 ## Evidências
 
-Inclua logs, métricas, captura visual ou um caso mínimo. Remova dados pessoais e segredos.
+Inclua um caso mínimo, um link de CI ou um trecho de log revisado. Use caminhos relativos ou marcadores. Retire dados da conta, identificadores da máquina, configurações pessoais e segredos antes de publicar.
