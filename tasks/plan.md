@@ -2,17 +2,17 @@
 
 ## Estado atual
 
-A fase 0 foi concluída com experimentos isolados e o [ADR 0002](../docs/adr/0002-mvp-platform.md). O clone local acompanha `origin/main`; os documentos de visão, requisitos, arquitetura e roadmap já existem no repositório público. A [fundação Rust](../docs/DEVELOPMENT.md) já executa o diagnóstico local.
+**Fechamento do marco jogável da T5 e planejamento da T6.** T5-10 a T5-17 têm evidências na branch do jogo. O [PR #3](https://github.com/levy3497/Cry-Less-Engine/pull/3) está aberto para revisão. As investigações e decisões de [T5-18 a T5-23](../docs/T5.md#t5-18--malha-indexada-e-uvs) foram registradas. A validação complementar em hardware adicional ainda está no [checklist](todo.md#fase-5--capacidades-de-jogo). A T6 fica em planejamento até o fechamento das pendências da T5.
 
 | Área | Situação observada |
 | --- | --- |
-| Repositório | Público, MIT, clone local na branch `main` ligado a `origin` |
+| Repositório | Público, MIT, `main` protegida e branch do jogo em revisão |
 | Linguagem | Rust |
 | Plataformas-alvo | Windows e Linux |
-| Diferencial central | Fluxo estruturado que permita a agentes criar, executar e inspecionar jogos |
+| Diferencial central | Execuções reproduzíveis, observáveis e comparáveis para pessoas, agentes e CI |
 | Código executável | CLI com diagnóstico e cena 3D Orbit. Modelo de cena editável por JSON e inspeção sem GPU. Projetos mínimos e sessões locais por JSON e MCP |
 | Decisões técnicas | winit, wgpu e WGSL aprovados para o MVP. Malhas locais à cena no ADR 0006. ECS, scripting e formatos externos em aberto |
-| Benchmarks | [Medições locais da T5](../docs/T5.md) em Windows. Linux executado em Debian virtualizado no segundo controle. CI desta revisão pendente |
+| Benchmarks | [Medições locais da T5](../docs/T5.md) em Windows. Os controles locais e as verificações hospedadas têm escopos separados |
 | Roadmap existente | Fundação, renderização e modelo mínimo de cena implementados. CI hospedada validada |
 
 ## Objetivo do primeiro marco
@@ -76,6 +76,27 @@ Avaliar resolução, redimensionamento, sombras, efeitos visuais e áudio em cas
 
 **Concluída quando:** os critérios priorizados têm regressões adequadas e os resultados podem ser repetidos e comparados em ambiente documentado.
 
+#### Sequência proposta para a T6
+
+A resolução é a primeira prioridade de implementação. O tamanho de 768 × 512 está fixado na CLI e na sessão, e o shader assume uma proporção de 3:2. A mudança cruza janela, projeção, superfície, profundidade, leitura da GPU e relatório. Preserve a configuração atual como padrão de compatibilidade durante a transição. A qualidade audiovisual entra em entregas verticais, usando o jogo para observar um problema de cada vez.
+
+O [plano técnico da T6](../docs/T6.md) detalha o contrato de abertura, a matriz de aceite, o ciclo de tamanho e DPI, as mudanças audiovisuais e os critérios de profiling. Os itens abaixo mantêm a ordem de integração e o acompanhamento por ID.
+
+| Tarefa | Dependências | Escopo e verificação futura |
+| --- | --- | --- |
+| T6-01 · Preparar a referência · S | Fechamento das pendências da T5 | Rodar Orbit, Pair, T4.2 e o roteiro do jogo na base escolhida, registrar dimensões de referência e oráculos de 191, 192 e reset. Usar a ordem audiovisual e as condições de reavaliação registradas na T5. |
+| T6-02 · Parametrizar projeção e leitura do framebuffer · M | T6-01 | Preservar o padrão atual. Usar a proporção do destino na projeção e preparar leitura com alinhamento de bytes por linha. Testar proporções distintas e uma largura que exija preenchimento de linha. O PPM mantém dimensões e pixels úteis compatíveis com a imagem. |
+| T6-03 · Expor resolução inicial · M | T6-02 | Validar largura e altura antes de aplicar a configuração. Expor a mesma configuração pelas rotas CLI e sessão/MCP, reportar o tamanho efetivo e testar o padrão, resoluções alternativas e solicitações inválidas. Captura e janela usam dimensões coerentes. |
+| T6-04 · Redimensionar durante a execução · M | T6-03 | Tratar alterações de tamanho físico e DPI. Em minimização ou dimensão zero, suspender a apresentação e retomar ao restaurar. Verificar capturas antes e depois, estabilidade do enquadramento e ausência de avanço comandado durante redimensionamento ou captura. Rodar matriz Windows Vulkan/D3D12, Wayland e X11 quando disponíveis. |
+| T6-05 · Calibrar a investigação de regressões · S | T6-01 | Rodar o caso público do [protocolo](../docs/AGENT_VALIDATION.md#dois-tipos-de-caso) e verificar base, defeito e correção. Usar o fluxo atual como referência. Esta calibração pode andar separadamente, sem bloquear resolução ou dirigir a escolha de um framework. |
+| T6-06 · Comparar qualidade e custo visual · S por ensaio | T6-04 e triagem T5-21 | Selecionar um problema observável por entrega, como leitura da barreira, qualidade da sombra, resposta de um material ou feedback visual. Comparar capturas da mesma cena e passo e registrar custo no mesmo perfil. Propor som em entrega própria, com eventos, pausa e reinício verificáveis. |
+| T6-07 · Avaliar um caso desconhecido · M | T6-05 e caso independente com oráculo | Rodar o [ensaio cego](../docs/AGENT_VALIDATION.md#procedimento) e verificar a correção em cópias limpas. Se o teste revelar uma lacuna da engine, propor a menor capacidade capaz de resolvê-la e repetir com casos equivalentes. |
+| T6-08 · Isolar o custo dominante · S por ensaio | Linha de base e custo reproduzível | Medir desenho, segundo passe, leitura e publicação separadamente. Testar uma variante por vez e conferir equivalência de imagem e estado. |
+
+**Controle de apresentação.** Após T6-04, validar que dimensões, enquadramento e captura concordam nas rotas testadas e que o roteiro lógico continua equivalente. Registrar lacunas de backend, DPI e ambiente.
+
+**Controle de autonomia.** Após T6-07, comparar tempo até a reprodução, tempo até a correção, chamadas, intervenções e custo de runtime entre rodadas equivalentes. Um resultado da calibração serve para validar o procedimento. O caso desconhecido avalia a autonomia dentro do escopo do ensaio.
+
 ### Fase 7 — Validação generalista
 
 Validar gêneros diferentes, incluindo os cenários voxel, plataforma 3D e personagens animados previstos na documentação.
@@ -113,7 +134,7 @@ A sequência detalhada e os critérios das próximas tarefas estão em [todo.md]
 1. **Falha reproduzida na CLI.** Copiar em memória [pyramids.json](../examples/scenes/pyramids.json). Substituir as faces da primeira malha por 500 repetições de `[[0.1,0.2,0.3],[1.1,0.2,0.3],[0.1,1.2,0.3]]`. Serializar em JSON compacto UTF-8. Enviar a `cryless scene --stdin --inspect`. Reenviar pelo mesmo comando `{"schema":1,"state":<data.state>}`, também compacto. Na árvore local, a entrada de 22.375 bytes retornou sucesso e a segunda de 92.949 bytes saiu com código 2 e `input_limit`. O teto é 65.536 bytes. Os tamanhos dependem do serializador. A regressão deve verificar o comportamento e a equivalência do estado.
 2. **Causa a isolar.** Rastrear a conversão de f32 em `serde_json::Value`, a geração de decimais e a recodificação pelo cliente. Comparar serialização tipada com representação intermediária e testar o crescimento causado pelas operações. Uma representação menor para esse exemplo não prova fechamento para qualquer documento. Definir qual serialização e qual envelope têm garantia de reenvio. Distinguir o estado sem edições do espaço adicional exigido por `ops`. Avaliar uma rota explícita de continuação se necessário. Preservar precisão, compatibilidade e limites de memória.
 3. **Carga aceita, custo ainda desconhecido.** A inspeção aceitou 32 referências à mesma definição de 1.024 faces em 30.225 bytes. Isso representa 32.768 triângulos lógicos por passe por multiplicação. É um caso de teste, sem medição de GPU. Os dados de [T5 Inicial](../docs/T5.md) medem outras cargas. Crescimento de memória, travamentos e gargalos são hipóteses.
-4. **Cenário escolhido.** Em Entrega no Pátio, um cubo contorna uma barreira e vence quando toda a sua base entra na meta. O agente deve conseguir repetir entradas e consultar o resultado. O [design do jogo](../docs/games/entrega-no-patio/DESIGN.md) define o mapa, a simulação e o reinício.
+4. **Cenário escolhido.** Em It Was Right There, um cubo contorna uma barreira e vence quando toda a sua base entra na meta. O agente deve conseguir repetir entradas e consultar o resultado. O [design do jogo](../docs/games/it-was-right-there/DESIGN.md) define o mapa, a simulação e o reinício.
 
 ### Orientação de execução
 
@@ -171,7 +192,7 @@ Este controle cobre os oito achados da auditoria antes das medições e da ediç
 4. **T4 e T5.** Consultar a cena parada, exigir a revisão esperada para liberar e confirmar que a repetição de uma liberação não altera a substituta. Conferir o diagnóstico de IDs ausentes e faces compactadas com erros, incluindo recuperação no próximo pedido.
 5. **Plataforma e riscos.** Repetir os testes no Windows e no Linux disponível. Verificar o adaptador em Vulkan e D3D12 no Windows. Registrar o prazo e o cancelamento no MCP e reservar falhas nativas de dispositivo e captura para T5-08.
 
-**Controle concluído.** As regressões passaram no Windows e no Debian virtualizado. T5-07 e T5-08 foram executadas em seguida. A T5-09 definiu [Entrega no Pátio](../docs/games/entrega-no-patio/README.md). T5-10 e T5-12 abrem as próximas frentes de implementação. A revisão da cena passa a ser pré-requisito do contrato de edição de T5-10 e T5-11. Resultados e limites constam no [controle](../docs/T5.md#estabilização-t1t5).
+**Controle concluído.** As regressões passaram no Windows e no Debian virtualizado. T5-07 e T5-08 foram executadas em seguida. A T5-09 definiu [It Was Right There](../docs/games/it-was-right-there/README.md). T5-10 e T5-12 abrem as próximas frentes de implementação. A revisão da cena passa a ser pré-requisito do contrato de edição de T5-10 e T5-11. Resultados e limites constam no [controle](../docs/T5.md#estabilização-t1t5).
 
 ### Custo, falhas e cenário
 
@@ -195,7 +216,7 @@ Dependências 03 · M · `src/render/mod.rs`, `src/session/live.rs`, `tests/sess
 
 O critério da fase é um jogo 3D pequeno. Sem um cenário, a lista de subsistemas cresce sem critério de corte. Escolher uma ação controlável, obstáculo, objetivo, condição de término e reinício. Escrever uma sequência de comandos e resultados observáveis. Mapear apenas dependências necessárias e registrar alternativas adiadas.
 
-Sem dependências · S · [planejamento de Entrega no Pátio](../docs/games/entrega-no-patio/README.md)
+Sem dependências · S · [planejamento de It Was Right There](../docs/games/it-was-right-there/README.md)
 
 **Resultado T5-09.** O JSON foi inspecionado no esquema atual e o roteiro foi conferido em uma grade de 1/16. A vitória está prevista no passo 192. A simulação executável é parte da T5-12 a T5-17.
 
@@ -252,6 +273,8 @@ Dependências 11, 15 · M · `src/session/mod.rs`, `tests/session.rs`, `docs/MCP
 A conclusão da fase exige evidência de jogo utilizável nas plataformas previstas. Rodar o cenário pelo SDK, conferir estado, captura e reinício em Windows, Wayland e X11. Repetir a partida local sem Node. Preservar demonstração T4.2 e registrar pendências antes de avaliar a conclusão da fase.
 
 Dependências 06, 08, 16 · M · `tools/mcp/server.mjs`, `tools/mcp/test.mjs`, `docs/T5.md`
+
+**Execução T5-10 a T5-17.** A edição parada usa revisão esperada e aplica o lote na cópia da cena. O teclado, o replay e o modo comandado usam passos fixos. O roteiro alcançou a vitória no passo 192 e o reset iniciou outra rodada no passo 0. Os comandos por tarefa, capturas e ambientes constam na [validação de It Was Right There](../docs/games/it-was-right-there/VALIDACAO.md#execução).
 
 ### Conteúdo e vida útil
 

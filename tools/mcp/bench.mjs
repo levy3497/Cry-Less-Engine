@@ -9,16 +9,25 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { packState } from "../t5/replay.mjs";
+import { linuxGpuCounters, linuxSystemMemory } from "../t5/linux-metrics.mjs";
 
 const [binary, transport, mode, backend = "vulkan", selection = "matrix", count = "100"] = process.argv.slice(2);
 const cycles = Number(count);
-assert.ok(binary && ["matrix", "shared32", "500"].includes(selection) && ["direct", "mcp"].includes(transport) && ["loaded", "live", "capture"].includes(mode)
-  && Number.isInteger(cycles) && cycles > 0, "Usage: bench.mjs ENGINE direct|mcp loaded|live|capture BACKEND matrix|shared32|500 CYCLES");
+assert.ok(binary && ["matrix", "shared32", "shared-max", "500"].includes(selection) && ["direct", "mcp"].includes(transport) && ["loaded", "live", "capture"].includes(mode)
+  && Number.isInteger(cycles) && cycles > 0, "Usage: bench.mjs ENGINE direct|mcp loaded|live|capture BACKEND matrix|shared32|shared-max|500 CYCLES");
 const engine = resolve(binary);
 const project = resolve("examples/projects/minimal");
 const fixture = JSON.parse(await readFile("examples/scenes/pyramids.json", "utf8")).state;
 const powershell = script => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script],
   { encoding: "utf8", timeout: 10000 }).trim();
+
+class RequestFailure extends Error {
+  constructor(reply) {
+    super(JSON.stringify(reply));
+    this.reply = reply;
+  }
+}
+
 const memory = async pid => {
   if (process.platform === "win32") {
     const basic = "$p=Get-Process -Id " + pid +
@@ -34,12 +43,36 @@ const memory = async pid => {
         }
       }
     ` : "";
-    return JSON.parse(powershell(basic + "\n" + graphics + "\n$result | ConvertTo-Json -Compress"));
+    const engines = process.env.CRYLESS_BENCH_GPU_ENGINES === "1" ? `
+      $result.gpuEnginePeakPercent=$null
+      $samples=Get-Counter -Counter "\\GPU Engine(pid_${pid}_*)\\Utilization Percentage" -MaxSamples 2 -ErrorAction SilentlyContinue | Select-Object -Last 1
+      if ($samples) {
+        $valid=@($samples.CounterSamples | Where-Object Status -eq 0)
+        if ($valid.Count) { $result.gpuEnginePeakPercent=($valid | Measure-Object CookedValue -Maximum).Maximum }
+      }
+    ` : "";
+    const system = process.env.CRYLESS_BENCH_SYSTEM_MEMORY === "1" ? `
+      $memory=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction SilentlyContinue
+      $result.systemMemory=$null
+      if ($memory) {
+        $result.systemMemory=@{availableMiB=$memory.AvailableMBytes;commitPercent=$memory.PercentCommittedBytesInUse;pagesInPerSecond=$memory.PagesInputPersec}
+      }
+    ` : "";
+    return JSON.parse(powershell([basic, graphics, engines, system, "$result | ConvertTo-Json -Compress"].join("\n")));
   }
   const status = await readFile("/proc/" + pid + "/status", "utf8");
   const metric = key => Number(status.match(new RegExp("^" + key + ":\\s+(\\d+)", "m"))?.[1]) * 1024;
-  return { rss: metric("VmRSS"), peak: metric("VmHWM") };
+  const result = { rss: metric("VmRSS"), peak: metric("VmHWM") };
+  if (envFlag("SYSTEM_MEMORY")) result.systemMemory = await linuxSystemMemory();
+  if (envFlag("GPU_COUNTERS") || envFlag("GPU_ENGINES")) {
+    Object.assign(result, await linuxGpuCounters(pid, envFlag("GPU_ENGINES")));
+  }
+  return result;
 };
+
+function envFlag(name) {
+  return process.env[`CRYLESS_BENCH_${name}`] === "1";
+}
 
 function scenario(objects, kind, faces) {
   const definitions = kind === "shared" ? 1 : objects;
@@ -70,6 +103,7 @@ async function connect(captures) {
       assert.ok(enginePid > 0, "Could not find the Rust child process");
       return { enginePid, adapterPid: wire.pid, close: () => client.close(), call: async (op, args) => {
         const result = await client.callTool({ name: op.replace(".", "_"), arguments: args });
+        if (result.structuredContent?.ok === false) throw new RequestFailure(result.structuredContent);
         assert.equal(result.structuredContent?.ok, true, JSON.stringify(result));
         return [result.structuredContent.data, Buffer.byteLength(result.content[0].text), Buffer.byteLength(JSON.stringify(result))];
       } };
@@ -97,6 +131,7 @@ async function connect(captures) {
       assert.ok(value, "Engine closed before responding to " + op);
       const reply = JSON.parse(value);
       assert.equal(reply.request_id, request_id);
+      if (reply.ok === false) throw new RequestFailure(reply);
       assert.equal(reply.ok, true, value);
       return [reply.data, Buffer.byteLength(value), null];
     } finally { clearTimeout(deadline); }
@@ -104,6 +139,7 @@ async function connect(captures) {
 }
 
 const cases = selection === "shared32" ? [[32, "shared", 16]]
+  : selection === "shared-max" ? [[32, "shared", 1024]]
   : selection === "500" ? [[1, "shared", 500]] : [
     [1, "shared", 16], ...[8, 32].flatMap(n => ["shared", "copies", "unused"].map(k => [n, k, 16])),
   ];
@@ -141,7 +177,7 @@ for (const [objects, kind, faces] of cases) {
         assert.equal(full.mesh.triangles, objects * faces);
         assert.equal(full.mesh.draws_per_pass, objects + 1);
         assert.equal(full.uploads.mesh_bytes, (kind === "copies" ? objects : 1) * faces * 48);
-        volume = { display: run.display, backend: run.backend, uploads: full.uploads, mesh: full.mesh };
+        volume = { display: run.display, backend: run.backend, deviceType: run.device_type, uploads: full.uploads, mesh: full.mesh };
         if (mode === "capture") {
           const shot = await call("run.capture", args);
           assert.equal((await stat(join(dir, shot.path))).size, 1179663);
@@ -169,6 +205,16 @@ for (const [objects, kind, faces] of cases) {
       idle = await snapshot();
     }
     console.log(JSON.stringify({ transport, mode, objects, kind, faces, before, idle, volume, series }));
+  } catch (failure) {
+    const requestError = failure instanceof RequestFailure ? failure.reply.error : null;
+    if (requestError?.code) console.error(`T5_REQUEST_FAILURE ${JSON.stringify({ code: requestError.code })}`);
+    const runId = requestError?.code === "run_not_found" ? requestError.requested_run_id : null;
+    if (client && runId) {
+      const [history] = await client.call("diagnostics.list", {}).catch(() => []);
+      const fault = history?.events.findLast(event => event.run_id === runId && event.op === "run" && event.code !== "capture");
+      if (fault) console.error(`T5_RUN_FAULT ${JSON.stringify({ code: fault.code, stage: fault.stage, reason: fault.reason })}`);
+    }
+    throw failure;
   } finally {
     try { await client?.close(); }
     finally { await rm(dir, { recursive: true, force: true }); }

@@ -470,3 +470,43 @@ fn cyclic_thin_triangle_and_numeric_edges() {
         "invalid_camera"
     );
 }
+
+#[test]
+fn game_replays_the_reference_twice_without_a_window() {
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_cryless"))
+            .args(["game", "replay"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let first = run();
+    assert_eq!(first, run());
+    let reference: Value = serde_json::from_str(include_str!(
+        "../docs/games/it-was-right-there/roteiro-de-referencia.json"
+    ))
+    .unwrap();
+    let checkpoints = first["data"]["checkpoints"].as_array().unwrap();
+    assert_eq!(checkpoints.len(), 7);
+    for (actual, expected) in checkpoints.iter().zip(
+        std::iter::once(&reference["inicio"]).chain(
+            reference["sequencia"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| &e["esperado"]),
+        ),
+    ) {
+        assert_eq!(actual["xz"][0].as_f64(), expected["xz"][0].as_f64());
+        assert_eq!(actual["xz"][1].as_f64(), expected["xz"][1].as_f64());
+        assert_eq!(actual["step"], expected["passo"]);
+        assert_eq!(actual["status"], expected["status"]);
+    }
+    assert_eq!(checkpoints[0]["round_id"], checkpoints[5]["round_id"]);
+    assert_ne!(checkpoints[5]["round_id"], checkpoints[6]["round_id"]);
+}

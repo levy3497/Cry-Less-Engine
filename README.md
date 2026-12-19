@@ -41,6 +41,15 @@ To capture a few frames:
 cargo run --locked -- scene --frames 3 --capture orbit.ppm
 ```
 
+## First validation game
+
+Play [It Was Right There](docs/games/it-was-right-there/README.md) with WASD or the arrow keys and restart with R.
+
+```sh
+cargo run --locked -- game play
+cargo run --locked -- game replay
+```
+
 ## Repository structure
 
 ```text

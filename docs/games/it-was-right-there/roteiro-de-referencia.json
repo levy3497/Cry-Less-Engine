@@ -1,5 +1,5 @@
 {
-  "descricao": "Roteiro de planejamento para futura implementação. Todas as posições XZ estão em unidades do mundo. Não usa o esquema de cena da engine.",
+  "descricao": "Roteiro de referência de It Was Right There. Todas as posições XZ estão em unidades do mundo. Não usa o esquema de cena da engine.",
   "passos_por_segundo": 60,
   "passo_cardinal": 0.0625,
   "inicio": {

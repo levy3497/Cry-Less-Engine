@@ -50,6 +50,10 @@ Foi sugerido um workspace com crates para core, plataforma, renderização, ECS/
 - Protocolo e modelo de permissões das ferramentas de agentes.
 - Política de compatibilidade de projetos e assets.
 
+## Simulação do jogo de validação
+
+[It Was Right There](games/it-was-right-there/DESIGN.md) mantém a posição XZ em inteiros de 1/16. Teclado, replay e sessão comandada executam a mesma transição a 60 passos por segundo. No teclado, o acumulador aplica até oito passos por atualização, retém a fração de tempo e descarta passos inteiros excedentes. Foco perdido e reset zeram entradas e acumulador. Uma nova pressão inicia o relógio da entrada. Na sessão comandada, as mutações explícitas aguardam a execução, rodada e passo esperados. A apresentação lê a posição da partida e atualiza o slot do jogador sem alterar a cena instalada.
+
 ## Identidade da cena em sessão
 
 Cada instalação de cena recebe uma revisão opaca. Para liberar a cena, o cliente apresenta a revisão que observou. A consulta funciona também sem janela. O [ADR 0009](adr/0009-scene-revision.md) descreve o contrato e sua aplicação a operações futuras.

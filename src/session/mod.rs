@@ -1,9 +1,10 @@
 mod live;
 use crate::{
-    runtime::{State, explain_encoding, named, valid_id},
+    game::{self, Direction, Game, MAX_BATCH},
+    runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{HEIGHT, Result, Snapshot, WIDTH, error, success},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -23,6 +24,24 @@ struct Manifest {
     id: String,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Control {
+    Commanded,
+}
+
+fn text_enum<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<T, D::Error> {
+    T::deserialize(String::deserialize(deserializer)?.into_deserializer())
+}
+
+fn explicit_control<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Control>, D::Error> {
+    text_enum(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Op {
     #[serde(rename = "project.open")]
@@ -36,6 +55,14 @@ enum Op {
         expected_revision: Option<String>,
         project_id: String,
         scene_id: String,
+    },
+    #[serde(rename = "scene.edit")]
+    Edit {
+        project_id: String,
+        scene_id: String,
+        expected_revision: String,
+        #[serde(deserialize_with = "records")]
+        ops: Vec<Operation>,
     },
     #[serde(rename = "scene.create")]
     Create {
@@ -52,6 +79,25 @@ enum Op {
     Start {
         project_id: String,
         scene_id: String,
+        #[serde(default, deserialize_with = "explicit_control")]
+        control: Option<Control>,
+    },
+    #[serde(rename = "game.state")]
+    GameState { run_id: String },
+    #[serde(rename = "game.step")]
+    GameStep {
+        run_id: String,
+        round_id: u64,
+        expected_step: u64,
+        #[serde(deserialize_with = "text_enum")]
+        direction: Direction,
+        steps: u32,
+    },
+    #[serde(rename = "game.reset")]
+    GameReset {
+        run_id: String,
+        round_id: u64,
+        expected_step: u64,
     },
     #[serde(rename = "run.state")]
     State {
@@ -78,6 +124,12 @@ struct Request {
 #[derive(Deserialize)]
 struct Tag {
     op: String,
+}
+
+#[derive(Deserialize)]
+struct EditTags {
+    #[serde(rename = "ops")]
+    _ops: Vec<Tag>,
 }
 #[derive(Deserialize)]
 struct Correlation {
@@ -133,6 +185,14 @@ impl Incoming {
             }
             id = Value::String(request.request_id);
             if request.schema != 1 || op.is_null() {
+                return Err(invalid());
+            }
+            // The flattened envelope buffers values before decoding Op. In
+            // this path Serde also accepts numeric variant tags inside edit
+            // operations. Check those tags on the original JSON as strings.
+            if matches!(request.command, Op::Edit { .. })
+                && serde_json::from_slice::<EditTags>(&line).is_err()
+            {
                 return Err(invalid());
             }
             Ok(request.command)
@@ -200,12 +260,38 @@ impl Session {
         data
     }
 
+    fn check_revision(&self, scene_id: &str, expected: &str) -> Result<()> {
+        if expected != self.revision {
+            return Err(reference(
+                error(
+                    "revision_conflict",
+                    "Scene has changed",
+                    "Read scene.state and verify the current revision",
+                ),
+                "scene_id",
+                scene_id,
+            ));
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, state: State) -> Value {
+        self.generation += 1;
+        self.revision = format!("{}-{:x}", self.instance, self.generation);
+        self.live.state = Some(state);
+        self.scene_info()
+    }
+
     fn open(&mut self) -> Result<Value> {
-        if self.project.is_some() {
-            return Err(error(
-                "already_open",
-                "Project already open",
-                "Reuse the project ID",
+        if let Some(project) = &self.project {
+            return Err(reference(
+                error(
+                    "already_open",
+                    "Project already open",
+                    "Reuse the project ID",
+                ),
+                "project_id",
+                project,
             ));
         }
         let bad = || {
@@ -251,8 +337,36 @@ impl Session {
     fn id(&self) -> String {
         format!("run-{}-{:x}", self.instance, self.serial)
     }
+    fn check_run(&self, run_id: &str) -> Result<()> {
+        if self.live.renderer.is_none() || run_id != self.id() {
+            return Err(reference(
+                error("run_not_found", "Unknown run", "Use the current run ID"),
+                "requested_run_id",
+                run_id,
+            ));
+        }
+        Ok(())
+    }
+
+    fn game(&mut self, run_id: &str) -> Result<&mut Game> {
+        self.check_run(run_id)?;
+        self.live.game.as_mut().ok_or_else(|| {
+            error(
+                "game_not_active",
+                "Run has no commanded game",
+                "Use run.start with control commanded",
+            )
+        })
+    }
+
+    fn game_report(&mut self, run_id: &str) -> Result<Value> {
+        let mut data = self.game(run_id)?.report("commanded");
+        data["run_id"] = json!(run_id);
+        Ok(data)
+    }
+
     fn report(&self) -> Value {
-        let state = self.live.state.as_ref().unwrap();
+        let state = self.live.rendered_state().unwrap();
         let mut data = self
             .live
             .renderer
@@ -263,6 +377,9 @@ impl Session {
         data["project_id"] = json!(self.project);
         data["run_id"] = json!(self.id());
         data["scene_id"] = json!(state.id);
+        if let Some(game) = &self.live.game {
+            data["game"] = game.report("commanded");
+        }
         data
     }
     fn dispatch(&mut self, op: Op) -> Result<Value> {
@@ -301,17 +418,7 @@ impl Session {
                         "Read scene.state and verify the scene before release",
                     )
                 })?;
-                if expected != self.revision {
-                    return Err(reference(
-                        error(
-                            "revision_conflict",
-                            "Scene has changed",
-                            "Read scene.state and review the replacement before release",
-                        ),
-                        "scene_id",
-                        &scene_id,
-                    ));
-                }
+                self.check_revision(&scene_id, &expected)?;
                 self.live.state = None;
                 Ok(json!({"scene_id":scene_id,"status":"released","revision":self.revision}))
             }
@@ -325,17 +432,35 @@ impl Session {
                     ));
                 }
                 state.validate()?;
-                // A revision is an optimistic concurrency check, not a credential.
-                self.generation += 1;
-                self.revision = format!("{}-{:x}", self.instance, self.generation);
-                self.live.state = Some(state);
-                Ok(self.scene_info())
+                Ok(self.install(state))
+            }
+            Op::Edit {
+                project_id,
+                scene_id,
+                expected_revision,
+                ops,
+            } => {
+                self.check_stopped(&project_id, &scene_id)?;
+                self.check_revision(&scene_id, &expected_revision)?;
+                let candidate = self.live.state.as_ref().unwrap().edited(ops)?;
+                Ok(self.install(candidate))
             }
             Op::Start {
                 project_id,
                 scene_id,
+                control,
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
+                if control.is_some()
+                    && (scene_id != game::ID
+                        || *self.live.state.as_ref().unwrap() != game::scene().state)
+                {
+                    return Err(error(
+                        "invalid_game_scene",
+                        "Commanded control requires the reference game scene",
+                        "Load the bundled scene without edits",
+                    ));
+                }
                 if self.events.is_none() {
                     self.events = Some(EventLoop::new().map_err(|_| {
                         error(
@@ -346,21 +471,63 @@ impl Session {
                     })?)
                 }
                 self.live.frame = 0;
-                self.live.next(self.events.as_mut().unwrap(), None)?;
+                if control.is_some() {
+                    self.live.game = Some(Game::default());
+                    self.live.presentation = self.live.state.clone();
+                }
+                if let Err(e) = self.live.next(self.events.as_mut().unwrap(), None) {
+                    self.live.stop();
+                    return Err(e);
+                }
                 self.serial += 1;
                 Ok(self.report())
             }
-            Op::Stop { ref run_id } | Op::State { ref run_id, .. } | Op::Capture { ref run_id } => {
-                if self.live.renderer.is_none() || *run_id != self.id() {
-                    return Err(reference(
-                        error("run_not_found", "Unknown run", "Use the current run ID"),
-                        "requested_run_id",
-                        run_id,
+            Op::GameState { run_id } => self.game_report(&run_id),
+            Op::GameStep {
+                run_id,
+                round_id,
+                expected_step,
+                direction,
+                steps,
+            } => {
+                let game = self.game(&run_id)?;
+                game.check_progress(round_id, expected_step)?;
+                if !(1..=MAX_BATCH).contains(&steps) {
+                    return Err(error(
+                        "invalid_steps",
+                        "Expected 1 to 120 steps",
+                        "Check the game.step batch size",
                     ));
                 }
+                if game.won() {
+                    return Err(error(
+                        "game_finished",
+                        "Round already won",
+                        "Read game.state and reset the round",
+                    ));
+                }
+                let applied = game.advance(direction, steps);
+                self.live.present_game();
+                let mut data = self.game_report(&run_id)?;
+                data["applied_steps"] = json!(applied);
+                Ok(data)
+            }
+            Op::GameReset {
+                run_id,
+                round_id,
+                expected_step,
+            } => {
+                let game = self.game(&run_id)?;
+                game.check_progress(round_id, expected_step)?;
+                game.reset();
+                self.live.present_game();
+                self.game_report(&run_id)
+            }
+            Op::Stop { ref run_id } | Op::State { ref run_id, .. } | Op::Capture { ref run_id } => {
+                self.check_run(run_id)?;
                 match op {
                     Op::Stop { .. } => {
-                        self.live.renderer = None;
+                        self.live.stop();
                         Ok(json!({"run_id":run_id,"frame":self.live.frame,"status":"stopped"}))
                     }
                     Op::Capture { .. } => {
@@ -444,7 +611,7 @@ impl Session {
         let Incoming { id, op, command } = incoming;
         let result = command.and_then(|command| {
             let snapshot = match command {
-                Op::Create { .. } | Op::Inspect { .. } => Snapshot::Scene,
+                Op::Create { .. } | Op::Edit { .. } | Op::Inspect { .. } => Snapshot::Scene,
                 Op::Start { .. } | Op::State { summary: false, .. } => Snapshot::Rendered,
                 _ => Snapshot::Omit,
             };
@@ -453,7 +620,10 @@ impl Session {
             Ok(success(
                 envelope,
                 fields,
-                self.live.state.as_ref(),
+                match snapshot {
+                    Snapshot::Rendered => self.live.rendered_state(),
+                    _ => self.live.state.as_ref(),
+                },
                 snapshot,
             ))
         });

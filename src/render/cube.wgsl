@@ -27,6 +27,7 @@ struct Vertex {
     @location(1) normal: vec3f,
     @location(2) ray: vec3f,
     @location(3) eye: vec3f,
+    @location(4) @interpolate(flat) style: f32,
 }
 
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
@@ -47,12 +48,12 @@ struct Vertex {
         let z = dot(delta,forward);
         let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
         let uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
-        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye);
+        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,obj.angles.w);
     }
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
         let ray = forward + right*p.x*extent.x + up*p.y*extent.y;
-        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye);
+        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye, 0.0);
     }
 
     let obj = scene.objects[(i-3u)/36u];
@@ -68,7 +69,7 @@ struct Vertex {
     let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
     let z = dot(delta,forward);
     let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye);
+    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye,obj.angles.w);
 }
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
@@ -82,7 +83,7 @@ struct Vertex {
         let light = exp(-0.055*r*r);
         // Soft contact shadow plus an offset footprint along the key light.
         var shadow = 0.0;
-        for (var j=0u; j<u32(scene.target_count.w); j++) {
+        for (var j=0u; j<u32(abs(scene.target_count.w)); j++) {
             let obj = scene.objects[j];
             if obj.position.w == 0.0 { continue; }
             let d = p-obj.position.xz;
@@ -92,11 +93,24 @@ struct Vertex {
             shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
         }
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
-        return vec4f((floor + grid*light*0.08)*(1.0-0.9*shadow),1);
+        var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
+        if scene.target_count.w < 0.0 {
+            let side = max(abs(p.x), abs(p.y));
+            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-5.0));
+            surface = surface * select(0.38,1.0,side <= 5.0) + boundary*vec3f(0.22,0.36,0.46);
+        }
+        return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
     if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
-    let color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
+    switch u32(in.style) {
+        case 1u: { color = vec3f(0.22,0.29,0.40); }
+        case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
+        case 3u: { color = vec3f(0.50,0.98,0.24); }
+        default: {}
+    }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);
     let edge = min(in.uv,1.0-in.uv);
