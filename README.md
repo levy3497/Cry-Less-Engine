@@ -25,9 +25,7 @@ A Cry Less Engine é um projeto **open-source**, desenvolvido publicamente e abe
 - Rust é a linguagem principal.
 - Windows e Linux são as plataformas-alvo.
 - Bibliotecas externas são permitidas quando forem tecnicamente justificáveis.
-- Assembly está fora do escopo atual.
 - O foco não é construir um editor tradicional primeiro.
-- Voxel é um caso de validação, não a finalidade exclusiva da engine.
 
 ## Desenvolvimento
 
