@@ -4,7 +4,20 @@ mod runtime;
 mod scene;
 mod session;
 use serde_json::json;
-use std::{env, ffi::OsString, process::ExitCode};
+use std::{
+    env,
+    ffi::OsString,
+    io::{self, Write},
+    process::ExitCode,
+};
+
+fn emit(output: impl std::fmt::Display, status: ExitCode) -> ExitCode {
+    let mut out = io::stdout().lock();
+    match writeln!(out, "{output}").and_then(|_| out.flush()) {
+        Ok(()) => status,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
 
 enum UsageError {
     Command,
@@ -37,7 +50,7 @@ fn main() -> ExitCode {
         && command == "scene"
     {
         let (output, status) = match scene::run(options) {
-            Ok(data) => (json!({"schema":1,"ok":true,"data":data}), ExitCode::SUCCESS),
+            Ok(output) => (output, ExitCode::SUCCESS),
             Err(error) => {
                 let status = if error["code"] == "invalid_config" || error["stage"] == "input" {
                     2
@@ -45,39 +58,48 @@ fn main() -> ExitCode {
                     1
                 };
                 (
-                    json!({"schema":1,"ok":false,"error":error}),
+                    json!({"schema":1,"ok":false,"error":error}).to_string(),
                     ExitCode::from(status),
                 )
             }
         };
-        println!("{output}");
-        return status;
+        return emit(output, status);
     }
     let logging = match parse(&args) {
         Ok(enabled) => enabled,
         Err(error) => {
-            let (code, cause) = match error {
-                UsageError::Command => ("invalid_command", "Expected info or scene"),
+            let (code, cause, action) = match error {
+                UsageError::Command => (
+                    "invalid_command",
+                    "Expected info, scene or session",
+                    "Run cryless info, cryless scene or cryless session --project ROOT --captures DIR",
+                ),
                 UsageError::Config => (
                     "invalid_config",
                     "Expected at most one --log option with off or info",
+                    "Run cryless info [--log off|info]",
                 ),
             };
-            println!(
-                "{}",
-                json!({
-                    "schema": 1, "ok": false,
-                    "error": {"code": code, "cause": cause, "action": "Run cryless info [--log off|info]"}
-                })
+            return emit(
+                json!({"schema":1,"ok":false,"error":{"code":code,"cause":cause,"action":action}}),
+                ExitCode::from(2),
             );
-            return ExitCode::from(2);
         }
     };
-    if logging {
-        eprintln!("{}", json!({"level": "info", "event": "info_requested"}));
+    if logging
+        && writeln!(
+            io::stderr().lock(),
+            "{}",
+            json!({"level":"info","event":"info_requested"})
+        )
+        .is_err()
+    {
+        return emit(
+            json!({"schema":1,"ok":false,"error":{"code":"log_io","cause":"Cannot write diagnostic log","action":"Check stderr or use --log off"}}),
+            ExitCode::FAILURE,
+        );
     }
-    println!(
-        "{}",
+    emit(
         json!({
             "schema": 1, "ok": true,
             "data": {
@@ -86,7 +108,7 @@ fn main() -> ExitCode {
                 "arch": env::consts::ARCH,
                 "log": if logging { "info" } else { "off" }
             }
-        })
-    );
-    ExitCode::SUCCESS
+        }),
+        ExitCode::SUCCESS,
+    )
 }

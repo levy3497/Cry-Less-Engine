@@ -8,6 +8,12 @@ A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo
 
 A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `experiments/`.
 
+A [T5 inicial](adr/0006-scene-meshes.md) mantém as definições de malha no estado validado e os recursos gráficos na execução. A sessão controla o descarregamento da cena.
+
+O [ADR 0007](adr/0007-scene-replay.md) mantém o estado tipado até a escrita da resposta. A sessão lê pedidos na thread de entrada e saída e aplica operações na principal. O formato compacto opcional de triângulos não altera a representação de CPU ou GPU.
+
+A sessão oferece [consulta resumida e histórico de erros](adr/0008-run-summary.md). O resumo lê quadro, objetos e referências diretamente da cena ativa. O renderer continua responsável pelo relatório gráfico completo.
+
 ## Camadas conceituais
 
 1. **Interface para agentes:** CLI com JSON por linha e [adaptador MCP local](MCP.md).
@@ -43,3 +49,7 @@ Foi sugerido um workspace com crates para core, plataforma, renderização, ECS/
 - Interface de scripting e hot reload.
 - Protocolo e modelo de permissões das ferramentas de agentes.
 - Política de compatibilidade de projetos e assets.
+
+## Identidade da cena em sessão
+
+Cada instalação de cena recebe uma revisão opaca. Para liberar a cena, o cliente apresenta a revisão que observou. A consulta funciona também sem janela. O [ADR 0009](adr/0009-scene-revision.md) descreve o contrato e sua aplicação a operações futuras.

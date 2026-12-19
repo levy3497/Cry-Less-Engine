@@ -28,9 +28,11 @@ Adicionar interface estruturada, CLI, inspeção, execução automatizada e diag
 
 ## Fase 5 — Capacidades de jogo
 
+A [entrega inicial de malhas](T5.md) cobre importação inline, compartilhamento, inspeção e descarregamento por cena. O [primeiro controle P0](T5.md#controle-p0) cobre continuidade da edição e limites de transporte. O [segundo controle](T5.md#controle-de-consultas-e-diagnósticos) validou resumo, histórico e gráficos em Windows e Linux virtualizado. Faltam GPU física Linux e CI desta revisão.
+
 Integrar assets, física, animação, áudio, iluminação e scripting conforme requisitos e decisões aprovadas.
 
-**Conclusão:** um jogo 3D pequeno pode ser construído e executado.
+**Conclusão:** um jogo 3D pequeno pode ser construído e executado. O cenário escolhido é [Entrega no Pátio](games/entrega-no-patio/README.md).
 
 ## Fase 6 — Eficiência verificável
 

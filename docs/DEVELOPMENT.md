@@ -93,3 +93,13 @@ sh ci/display.sh x11
 O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. A [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) validou o commit `0d5d5c0` com Rust 1.100.1. Passaram sete testes no Windows MSVC e oito no Ubuntu 24.04 nativo. Os jobs gráficos de Wayland e X11 produziram hashes iguais entre si para cada uma das duas cenas.
+
+### Executar as rotas gráficas com testes já compilados
+
+O caminho normal da CI usa Cargo e Git. Em um convidado Linux mínimo, também é possível fornecer `CRYLESS_SESSION_TEST` com o caminho absoluto do executável Linux do teste de integração session produzido por `cargo test --locked --no-run`. Sem checkout Git, informe `CRYLESS_REVISION` com os 40 dígitos hexadecimais do HEAD usado na preparação. Registre à parte as modificações locais. O script executa o teste ignorado desse binário e passa a revisão à demonstração. As verificações de pixels, display, SDK e reinício continuam ativas.
+
+Mantenha `target/debug/cryless`, exemplos e ferramentas no convidado. O harness de integração usa o caminho de CARGO_BIN_EXE_cryless incorporado ao compilar. Verifique se esse caminho aponta para o mesmo executável no convidado. Rode o teste sem display e depois cada comando `sh ci/display.sh wayland` e `sh ci/display.sh x11` em ambiente isolado. Compilar para Linux ou rodar apenas cargo check não substitui esses comandos.
+
+## Sessão e pipes
+
+A sintaxe é `cryless session --project ROOT --captures DIR [--backend vulkan|dx12]`. Argumentos inválidos retornam código 2 e JSON com `error.code = "invalid_config"`. Quando o consumidor fecha stdout antes da resposta, a CLI termina com código 1. Falha ao escrever os logs solicitados em stderr produz `log_io` em stdout se esse canal continuar aberto. Na sessão direta, EOF normal termina com código 0. Falha de leitura, escrita ou flush do transporte termina com código 1 e um diagnóstico em stderr quando disponível. Consulte o protocolo e os exemplos no [guia MCP](MCP.md).

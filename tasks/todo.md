@@ -22,7 +22,7 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
 
 - [ ] Execução de projetos de jogo independentes.
 - [ ] Ampliar validação gráfica para AMD e NVIDIA em Windows e Linux.
-- [ ] Benchmarks com resultados reproduzíveis.
+- [ ] Ampliar os [benchmarks locais da T5](../docs/T5.md) com cargas representativas.
 
 ## Fase 0 concluída: escopo e decisões
 
@@ -124,9 +124,93 @@ Use este checklist como estado de execução. Itens marcados como **existente** 
   - [x] Expor sete ferramentas por MCP stdio e conectar um cliente do SDK no Windows e no Linux com Wayland e X11.
 - [x] [CI hospedada da T4.1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50405772650) aprovada na revisão `8ebcce4`.
 - [x] **T4.2 — Demonstração ponta a ponta.** [Roteiro e resultados](../docs/PROOF_OF_CONCEPT.md) na revisão `7cc3241` em Windows, Wayland e X11. O cliente do SDK executou 11 chamadas e 12 verificações por ambiente. Capturas e registros detalhados permanecem fora do Git.
+
+## Fase 5 — Capacidades de jogo
+
+- [x] **T5 inicial, fluxo de malhas no Windows** — [ADR 0006](../docs/adr/0006-scene-meshes.md), [exemplo](../examples/scenes/pyramids.json) e [evidências locais](../docs/T5.md).
+  - [x] Validar a entrada atômica, listar referências, compartilhar geometria e textura e liberar a cena parada.
+  - [x] Exercitar CLI, MCP, reinício e capturas em Windows. Comparar as cenas anteriores em Vulkan e D3D12.
+  - [x] Medir carga, alocações e apresentação. Conferir escritas de uniforme e verificar o alvo Linux com compilação cruzada de metadados.
+  - [x] Executar binários Linux no Debian e os dois scripts gráficos com MCP. Ver segundo controle.
+  - [ ] Repetir com toolchain Linux nativa e registrar link de CI quando disponível.
+  - [ ] Medir GPU, VRAM e comportamento sob pressão de memória em hardware adicional.
 - [ ] **T5+ — Capacidades adicionais:** priorizar assets, física, animação, áudio, iluminação e scripting conforme casos de uso reais.
 - [ ] **T6+ — Profiling e benchmarks:** estabelecer método e resultados reproduzíveis antes de anunciar desempenho.
 - [ ] **T7+ — Casos generalistas:** validar os gêneros previstos na documentação.
+
+### T5 — Fila de execução
+
+[Plano, reprodução, dependências e critérios de aceite](plan.md#t5--plano-para-o-próximo-agente). Propostas abertas para o agente seguinte. Cada controle deve registrar comandos, ambiente e evidências. Se uma frente estiver bloqueada, registrar a causa e prosseguir nas independentes.
+
+**Integridade da edição**
+
+- [x] T5-01 · P0 · Reproduzir a perda de edição
+- [x] T5-02 · P0 · Garantir estado reutilizável
+- [x] T5-03 · P0 · Conferir os limites em cada transporte
+- [x] **Controle depois de T5-03** — Revalidar o caso de 500 faces e os limites dos três transportes. Não avançar o contrato se a edição ainda perder dados.
+
+**Evidência de 18/12/2026** — [Controle P0](../docs/T5.md#controle-p0), [diagnóstico](plan.md#diagnóstico-do-primeiro-controle) e [ADR 0007](../docs/adr/0007-scene-replay.md). Reenvio Rust de 92.949 para 22.421 bytes. Recuperação por f32le, limites dos três transportes e manifesto, rejeição de campos duplicados antes de liberar a cena. Windows passou em 24 testes automáticos, sessão gráfica, SDK, demonstração e capturas. Linux somente check cruzado. Próximo item T5-04. T5-07 deve investigar o pico mediano adicional de 88 KiB na carga de 500 faces.
+
+**Operação por agentes e plataformas**
+
+- [x] T5-04 · P1 · Consultar uma execução sem retransmitir geometria
+- [x] T5-05 · P1 · Preservar a causa de erros
+- [x] T5-06 · P1 · Fechar a validação de plataforma
+- [x] **Controle depois de T5-06** — Conferir custo da consulta, qualidade dos diagnósticos e resultados separados por sistema.
+
+**Evidência de 18/12/2026** — [Segundo controle](../docs/T5.md#controle-de-consultas-e-diagnósticos) e [ADR 0008](../docs/adr/0008-run-summary.md). Em Windows, 500 faces produziram 24.571 / 318 bytes na sessão e 40.320 / 780 no SDK (completo / resumo). Histórico correlacionado e descarte do evento mais antigo verificados. Windows passou em 25 testes automáticos, sessão e SDK com Vulkan e capturas Vulkan e D3D12. Os executáveis compilados no Windows para Linux rodaram em Debian sob QEMU, com 26 testes automáticos, SDK, Weston e Xvfb com lavapipe. Pendências separadas de build nativo, CI hospedada e GPU física.
+
+**Estabilização entre T5-06 e T5-07**
+
+- [x] T1 e T4 · Tratar pipes fechados, argumentos de sessão e diagnósticos recuperáveis.
+- [x] T2 · Validar a opacidade do piso e as capturas de referência em Vulkan e D3D12.
+- [x] T3 e T5 · Alinhar registros e limites em f32, validar geometria fina e preservar a orientação.
+- [x] T4 e T5 · Consultar a revisão da cena e impedir liberações obsoletas na sessão direta e no MCP.
+- [x] MCP · Verificar prazo, cancelamento e consumo de resposta atrasada.
+- [x] **Controle de estabilização** — Verificações por plataforma registradas em [T5](../docs/T5.md#estabilização-t1t5).
+
+**Custo, falhas e cenário**
+
+- [x] T5-07 · P1 · Medir custo de referências e ciclos de carga
+- [x] T5-08 · P1 · Testar falhas durante desenho e captura
+- [x] T5-09 · P1 · Definir o primeiro jogo de validação
+- [x] **Controle depois de T5-09** — Registrar medições, falhas de recuperação e cenário escolhido. Priorizar qualquer perda de dados comprovada.
+
+T5-07 e T5-08 concluídas. As [medições e verificações](../docs/T5.md#t5-07--referências-e-ciclos-de-carga) estão registradas. A T5-09 fechou o cenário e o roteiro de [Entrega no Pátio](../docs/games/entrega-no-patio/README.md). A cena foi inspecionada na CLI. A execução da partida fica nas próximas entregas.
+
+**Edição de sessão**
+
+- [ ] T5-10 · P1 · Editar a cena parada de forma atômica
+- [ ] T5-11 · P1 · Expor edição e recuperação pelo MCP
+- [ ] **Controle depois de T5-11** — Editar e recuperar uma cena sem perder a definição compartilhada.
+
+**Tempo, desenho e entrada**
+
+- [ ] T5-12 · P1 · Separar simulação de apresentação
+- [ ] T5-13 · P1 · Atualizar apenas objetos alterados
+- [ ] T5-14 · P1 · Controlar o movimento por entrada reproduzível
+- [ ] **Controle depois de T5-14** — Comparar movimento sem GPU e captura. Repetir a regressão da cena fixa.
+
+**Jogo verificável**
+
+- [ ] T5-15 · P1 · Validar colisão e objetivo do jogo
+- [ ] T5-16 · P1 · Executar o jogo por agente
+- [ ] T5-17 · P1 · Demonstrar o ciclo completo pelo SDK
+- [ ] **Controle depois de T5-17** — Demonstrar partida completa, reinício e execução sem SDK. Listar ambientes sem evidência.
+
+**Conteúdo e vida útil**
+
+- [ ] T5-18 · P2 · Comparar malha indexada e UVs
+- [ ] T5-19 · P2 · Planejar persistência e importação de projeto
+- [ ] T5-20 · P2 · Reavaliar descarregamento individual
+- [ ] **Controle depois de T5-20** — Decidir separadamente sobre formato, persistência e retenção. Registrar ADR somente para escolhas adotadas.
+
+**Expansões condicionais**
+
+- [ ] T5-21 · P2 · Priorizar apresentação e som pelo jogo
+- [ ] T5-22 · P3 · Reavaliar custo de desenho e captura
+- [ ] T5-23 · P3 · Reavaliar arquitetura de grande porte
+- [ ] **Controle depois de T5-23** — Reordenar o restante por resultados do jogo e dos ensaios.
 
 ## Regras para atualizar esta lista
 

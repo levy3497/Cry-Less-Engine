@@ -31,8 +31,6 @@ npm ci --prefix tools/mcp --ignore-scripts
 node --version
 ```
 
-Se estiver lendo a prévia do [PR #2](https://github.com/levy3497/Cry-Less-Engine/pull/2) antes da integração na branch principal, execute `git fetch origin pull/2/head` e `git switch --detach FETCH_HEAD` logo após `cd Cry-Less-Engine`. Para o ZIP, baixe a partir da branch do PR. Após a integração, use a branch principal normalmente.
-
 A primeira compilação baixa as dependências. O comando `info` deve imprimir JSON com `"ok":true`. Se preferir **Code → Download ZIP**, extraia o arquivo e abra o terminal na pasta que contém `Cargo.toml`. Comece em `rustup update stable`.
 
 ## 3. Testar antes de conectar o agente
@@ -65,7 +63,7 @@ O comando imprime a configuração **local** com os caminhos absolutos já preen
 
 1. Abra as configurações de MCP do seu cliente de IA. Escolha um servidor local **stdio** chamado `cryless`.
 2. Se o cliente aceitar JSON com `mcpServers`, copie o resultado. Se já houver servidores, acrescente apenas a entrada `cryless` ao objeto existente. Se a interface usar campos separados, copie `command` para o executável, cada item de `args` em ordem como argumento separado e, no Linux, as variáveis de `env`.
-3. Salve e reconecte o cliente. Confira se aparecem as [sete ferramentas](MCP.md). Não execute `server.mjs` à mão. O cliente gerencia a entrada e a saída do processo.
+3. Salve e reconecte o cliente. Confira se aparecem as [nove ferramentas](MCP.md). Não execute `server.mjs` à mão. O cliente gerencia a entrada e a saída do processo.
 4. Se mover a pasta ou trocar de sessão gráfica, gere a configuração novamente.
 
 ## 5. Pedir a primeira cena

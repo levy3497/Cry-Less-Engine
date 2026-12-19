@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "state": {
+    "id": "twins",
+    "camera": {"position": [0, 2, 7], "target": [0, 0, 0], "fov_y_degrees": 40},
+    "meshes": [
+      {"id": "pyramid", "triangles": [
+        [[-1,-1,1], [1,-1,1], [0,1,0]],
+        [[1,-1,1], [1,-1,-1], [0,1,0]],
+        [[1,-1,-1], [-1,-1,-1], [0,1,0]],
+        [[-1,-1,-1], [-1,-1,1], [0,1,0]],
+        [[-1,-1,-1], [1,-1,-1], [1,-1,1]],
+        [[-1,-1,-1], [1,-1,1], [-1,-1,1]]
+      ]}
+    ],
+    "objects": [
+      {"id":"west","mesh":"pyramid","transform":{"position":[-1.4,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
+      {"id":"east","mesh":"pyramid","transform":{"position":[1.4,0,0],"rotation_degrees":[0,25,0],"scale":[1,1,1]}}
+    ]
+  }
+}

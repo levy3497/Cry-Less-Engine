@@ -64,7 +64,10 @@ impl Client {
 #[test]
 fn open_recovers_after_bad_line() {
     let mut c = Client::new("bad");
-    assert_eq!(c.raw("{")["ok"], false);
+    assert_eq!(c.raw("{")["error"]["code"], "invalid_json");
+    let extra = c.call(json!({"op":"project.open","extra":1}));
+    assert_eq!(extra["request_id"], "a");
+    assert_eq!(extra["error"]["code"], "invalid_request");
     assert_eq!(c.raw(&"x".repeat(65537))["error"]["code"], "input_limit");
     c.open();
 }
@@ -98,15 +101,19 @@ fn missing_scene_keeps_state() {
     let mut c = Client::new("missing");
     c.open();
     assert_eq!(c.create()["ok"], true);
-    for _ in 0..129 {
+    for i in 0..129 {
         assert_eq!(
-            c.call(json!({"op":"run.start","project_id":"demo","scene_id":"absent"}))["error"]["code"],
+            c.raw(&json!({"schema":1,"request_id":format!("q{i}"),"op":"run.start","project_id":"demo","scene_id":"absent"}).to_string())["error"]["code"],
             "scene_not_found"
         );
     }
     let v = c.call(json!({"op":"diagnostics.list","project_id":"demo"}));
     assert_eq!(v["data"]["events"].as_array().unwrap().len(), 128);
     assert_eq!(v["data"]["dropped"], 1);
+    for (i, event) in v["data"]["events"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(event["request_id"], format!("q{}", i + 1));
+        assert_eq!(event["op"], "run.start");
+    }
     assert_eq!(c.create()["ok"], false);
     assert_eq!(c.call(json!({"op":"project.open"}))["ok"], false);
     assert_eq!(
@@ -120,7 +127,8 @@ fn closed_reader_exits() {
     drop(c.child.stdout.take());
     writeln!(c.child.stdin.as_mut().unwrap(), "bad").unwrap();
     for _ in 0..200 {
-        if c.child.try_wait().unwrap().is_some() {
+        if let Some(status) = c.child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1));
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -128,21 +136,29 @@ fn closed_reader_exits() {
     panic!("engine did not exit")
 }
 #[test]
+fn reader_eof_is_successful() {
+    let mut c = Client::new("eof");
+    drop(c.child.stdin.take());
+    assert!(c.child.wait().unwrap().success());
+}
+#[test]
 #[ignore]
 fn live_session() {
     let mut c = Client::new("live");
     c.open();
     let scene = c.create()["data"]["state"]["id"].clone();
+    let mut previous_id = Value::Null;
     for n in 1..=2 {
         let r = c.call(json!({"op":"run.start","project_id":"demo","scene_id":scene}));
         assert_eq!(r["ok"], true, "{r}");
-        let id = format!("run-{n}");
-        assert_eq!(r["data"]["run_id"], id);
+        let id = &r["data"]["run_id"];
+        assert!(id.as_str().unwrap().starts_with("run-"));
+        assert_ne!(id, &previous_id);
         assert_eq!(r["data"]["status"], "running");
         assert!(r["data"]["frame"].as_u64().unwrap() > 0);
         if n == 2 {
             assert_eq!(
-                c.call(json!({"op":"run.stop","run_id":"run-1"}))["ok"],
+                c.call(json!({"op":"run.stop","run_id":previous_id}))["ok"],
                 false
             );
         }
@@ -151,12 +167,27 @@ fn live_session() {
             .as_u64()
             .unwrap();
         assert!(a > 1);
+        let summary = c.call(json!({"op":"run.state","run_id":id,"summary":true}));
+        assert_eq!(summary["ok"], true, "{summary}");
+        let data = &summary["data"];
+        assert_eq!(&data["run_id"], id);
+        assert_eq!(data["status"], "running");
+        assert_eq!(data["scene_id"], scene);
+        assert_eq!(data["assets"], json!([]));
+        assert!(data.get("state").is_none());
+        assert!(data["frame"].as_u64().unwrap() >= a);
         if n == 1 {
             let dest = c.root.join("shots");
             fs::write(&dest, "keep").unwrap();
-            assert_eq!(
-                c.call(json!({"op":"run.capture","run_id":id}))["error"]["code"],
-                "capture"
+            let failure = c.call(json!({"op":"run.capture","run_id":id}));
+            assert_eq!(failure["error"]["code"], "capture");
+            assert_eq!(failure["error"]["stage"], "file");
+            let event = last_event(&mut c, &failure);
+            assert_eq!(&event["run_id"], id);
+            assert!(
+                !event
+                    .to_string()
+                    .contains(&format!("cle-{}", std::process::id()))
             );
             assert_eq!(fs::read_to_string(&dest).unwrap(), "keep");
             fs::remove_file(dest).unwrap();
@@ -187,8 +218,228 @@ fn live_session() {
         );
         if n == 1 {
             assert_eq!(c.call(json!({"op":"run.stop","run_id":id}))["ok"], true);
+            previous_id = id.clone();
         }
     }
     drop(c.child.stdin.take());
     assert!(c.child.wait().unwrap().success());
+
+    let mut replacement = Client::new("reconnect");
+    replacement.open();
+    assert_eq!(replacement.create()["ok"], true);
+    let start = replacement.call(json!({"op":"run.start","project_id":"demo","scene_id":scene}));
+    assert_eq!(start["ok"], true, "{start}");
+    assert_ne!(start["data"]["run_id"], previous_id);
+    let stale = replacement.call(json!({"op":"run.stop","run_id":previous_id}));
+    assert_eq!(stale["error"]["code"], "run_not_found");
+    assert_eq!(
+        replacement.call(json!({"op":"run.state","run_id":start["data"]["run_id"]}))["ok"],
+        true
+    );
+}
+
+#[test]
+fn line_limits_preserve_loaded_scene_and_correlation() {
+    let mut c = Client::new("limits");
+    c.open();
+    let mut doc: Value =
+        serde_json::from_str(include_str!("../examples/scenes/pyramids.json")).unwrap();
+    let face = json!([[0.1, 0.2, 0.3], [1.1, 0.2, 0.3], [0.1, 1.2, 0.3]]);
+    doc["state"]["meshes"][0]["triangles"] = json!(vec![face; 500]);
+    let mut create = json!({"op":"scene.create","project_id":"demo","state":doc["state"]});
+    let loaded = c.call(create.clone());
+    assert_eq!(loaded["ok"], true);
+    let assets = &loaded["data"]["assets"];
+    let list = json!({"op":"asset.list","project_id":"demo"});
+    for suffix in ["", "\r"] {
+        for size in [65535, 65536, 65537, 131072] {
+            let mut line =
+                json!({"schema":1,"request_id":"q","op":"asset.list","project_id":"demo"})
+                    .to_string();
+            line.push_str(&" ".repeat(size - line.len()));
+            line.push_str(suffix);
+            let reply = c.raw(&line);
+            if size > 65536 {
+                assert_eq!(reply["error"]["code"], "input_limit");
+                assert_eq!(reply["request_id"], Value::Null);
+            } else {
+                assert_eq!(reply["request_id"], "q");
+                assert_eq!(reply["data"]["assets"], *assets);
+            }
+            let next = c.call(list.clone());
+            assert_eq!(next["request_id"], "a");
+            assert_eq!(next["data"]["assets"], *assets);
+        }
+    }
+    create["state"] = loaded["data"]["state"].clone();
+    assert!(json!({"schema":1,"request_id":"a","op":"scene.create","project_id":"demo","state":create["state"]}).to_string().len() <= 65536);
+    let failure = c.call(create.clone());
+    assert_eq!(failure["error"]["code"], "scene_exists");
+    assert_eq!(failure["request_id"], "a");
+    assert_eq!(
+        c.call(json!({"op":"scene.release","project_id":"demo","scene_id":"twins","expected_revision":loaded["data"]["revision"]}))["ok"],
+        true
+    );
+    let recreated = c.call(create);
+    assert_eq!(recreated["data"]["state"], loaded["data"]["state"]);
+    assert_ne!(recreated["data"]["revision"], loaded["data"]["revision"]);
+}
+
+#[test]
+fn manifest_byte_limit_allows_retry() {
+    for limit in [65536, 65535] {
+        let mut c = Client::new("manifest-size");
+        for size in [65537, limit] {
+            let mut doc = r#"{"schema":1,"id":"demo"}"#.to_owned();
+            doc.push_str(&" ".repeat(size - doc.len()));
+            fs::write(c.root.join("cryless.json"), doc).unwrap();
+            let reply = c.call(json!({"op":"project.open"}));
+            assert_eq!(reply["request_id"], "a");
+            if size > 65536 {
+                assert_eq!(reply["error"]["code"], "invalid_project");
+            } else {
+                assert_eq!(reply["ok"], true);
+            }
+        }
+    }
+}
+
+#[test]
+fn ambiguous_fields_cannot_create_or_release_a_scene() {
+    let mut c = Client::new("duplicates");
+    c.open();
+    let state = include_str!("../examples/scenes/pyramids.json");
+    let state = serde_json::from_str::<Value>(state).unwrap()["state"].to_string();
+    let invalid = state.replace(r#""id":"twins""#, r#""id":"first","id":"twins""#);
+    let create = format!(
+        r#"{{"schema":1,"request_id":"b","op":"scene.create","project_id":"demo","state":{invalid}}}"#
+    );
+    let reply = c.raw(&create);
+    assert_eq!(reply["request_id"], "b");
+    assert_eq!(reply["error"]["code"], "invalid_request");
+    assert_eq!(c.raw(&create.replace(&invalid, &state))["ok"], true);
+    for fields in [
+        r#""op":"asset.list","op":"scene.release""#,
+        r#""op":"scene.release","scene_id":"absent""#,
+    ] {
+        let reply = c.raw(&format!(
+            r#"{{"schema":1,"request_id":"c",{fields},"project_id":"demo","scene_id":"twins"}}"#
+        ));
+        assert_eq!(reply["request_id"], "c");
+        assert_eq!(reply["error"]["code"], "invalid_request");
+    }
+    let ambiguous=c.raw(r#"{"schema":1,"request_id":"a","request_id":"b","op":"scene.release","project_id":"demo","scene_id":"twins"}"#);
+    assert_eq!(ambiguous["request_id"], Value::Null);
+    assert_eq!(ambiguous["error"]["code"], "invalid_request");
+    assert_eq!(
+        c.call(json!({"op":"asset.list","project_id":"demo"}))["data"]["assets"][0]["references"],
+        2
+    );
+}
+
+fn last_event(c: &mut Client, reply: &Value) -> Value {
+    let history = c.call(json!({"op":"diagnostics.list"}));
+    let event = history["data"]["events"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(event["request_id"], reply["request_id"]);
+    assert_eq!(event["op"], reply["op"]);
+    assert_eq!(event["message"], reply["error"]["cause"]);
+    for field in ["code", "stage", "action", "asset_id", "triangle_index"] {
+        assert_eq!(event.get(field), reply["error"].get(field), "{field}");
+    }
+    event.clone()
+}
+
+#[test]
+fn asset_diagnostics_and_summary_validation() {
+    let mut c = Client::new("details");
+    c.open();
+    let mut request: Value =
+        serde_json::from_str(include_str!("../examples/scenes/pyramids.json")).unwrap();
+    request["op"] = json!("scene.create");
+    request["project_id"] = json!("demo");
+    request["request_id"] = json!("face");
+    request["state"]["meshes"][0]["triangles"][2] = json!([[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+    let failure = c.raw(&request.to_string());
+    assert_eq!(failure["error"]["triangle_index"], 2);
+    assert_eq!(failure["error"]["asset_id"], "pyramid");
+    last_event(&mut c, &failure);
+    request["request_id"] = json!("ref");
+    request["state"]["meshes"] = json!([]);
+    let missing = c.raw(&request.to_string());
+    assert_eq!(missing["error"]["code"], "asset_not_found");
+    assert_eq!(missing["error"]["asset_id"], "pyramid");
+    last_event(&mut c, &missing);
+    for (summary, expected) in [
+        (json!(true), "run_not_found"),
+        (json!(false), "run_not_found"),
+        (json!("true"), "invalid_request"),
+        (Value::Null, "invalid_request"),
+    ] {
+        assert_eq!(
+            c.call(json!({"op":"run.state","run_id":"none","summary":summary}))["error"]["code"],
+            expected
+        );
+    }
+    assert_eq!(c.create()["ok"], true);
+}
+
+#[test]
+fn stale_release_cannot_remove_replacement() {
+    let mut c = Client::new("revision");
+    c.open();
+    let query = json!({"op":"scene.state","project_id":"demo"});
+    let old = c.create()["data"].take();
+    let id = &old["scene_id"];
+    let mut release = json!({"op":"scene.release","project_id":"demo","scene_id":id});
+    assert_eq!(
+        c.call(release.clone())["error"]["code"],
+        "revision_required"
+    );
+    assert!(old["revision"].is_string());
+    release["expected_revision"] = old["revision"].clone();
+    assert_eq!(c.call(release.clone())["ok"], true);
+    assert_eq!(c.call(query.clone())["data"]["status"], "empty");
+    let mut state = old["state"].clone();
+    state["objects"] = json!([]);
+    let new = c.call(json!({"op":"scene.create","project_id":"demo","state":state}));
+    assert_ne!(new["data"]["revision"], old["revision"]);
+    assert_eq!(
+        c.call(release.clone())["error"]["code"],
+        "revision_conflict"
+    );
+    let snapshot = c.call(query);
+    assert_eq!(snapshot["data"]["state"], state);
+    assert_eq!(snapshot["data"]["status"], "stopped");
+    release["expected_revision"] = snapshot["data"]["revision"].clone();
+    assert_eq!(c.call(release)["ok"], true);
+}
+
+#[test]
+fn session_rejects_positional_records_and_identifies_bad_input() {
+    let mut c = Client::new("schema");
+    c.open();
+    let missing = c.call(json!({"op":"run.start","project_id":"demo","scene_id":"absent"}));
+    assert_eq!(missing["error"]["scene_id"], "absent");
+    assert_eq!(last_event(&mut c, &missing)["scene_id"], "absent");
+    let bad = c.call(
+        json!({"op":"scene.create","project_id":"demo","state":["x",[[0,0,1],[0,0,0],40],[]]}),
+    );
+    assert_eq!(bad["error"]["code"], "invalid_request");
+    let mut doc: Value =
+        serde_json::from_str(include_str!("../examples/scenes/pyramids.json")).unwrap();
+    for (text, reason) in [
+        ("f32le:Oops".to_owned(), "incomplete_triangle"),
+        (format!("f32le:{}", "?".repeat(48)), "invalid_base64"),
+    ] {
+        doc["state"]["meshes"][0]["triangles"] = json!(text);
+        let reply = c.call(json!({"op":"scene.create","project_id":"demo","state":doc["state"]}));
+        assert_eq!(reply["error"]["reason"], reason);
+        assert_eq!(reply["error"]["asset_id"], "pyramid");
+        assert_eq!(last_event(&mut c, &reply)["triangle_index"], 0);
+    }
+    assert_eq!(c.create()["ok"], true);
 }

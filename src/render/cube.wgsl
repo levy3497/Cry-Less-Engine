@@ -29,12 +29,26 @@ struct Vertex {
     @location(3) eye: vec3f,
 }
 
-@vertex fn vs(@builtin(vertex_index) i: u32) -> Vertex {
+@group(0) @binding(3) var<storage, read> positions: array<vec4f>;
+
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     let eye = scene.eye_fov.xyz;
     let forward = normalize(scene.target_count.xyz-eye);
     let right = normalize(cross(forward, vec3f(0,1,0)));
     let up = cross(right, forward);
     let extent = vec2f(1.5,1.0) * tan(radians(scene.eye_fov.w*0.5));
+    if instance != 0u {
+        let obj = scene.objects[instance-1u];
+        let first = i - i%3u;
+        let n = vec3f(positions[first].w, positions[first+1u].w, positions[first+2u].w);
+        let normal = normalize(n / obj.size.xyz);
+        let local = positions[i].xyz * obj.size.xyz;
+        let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
+        let z = dot(delta,forward);
+        let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
+        let uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
+        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye);
+    }
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
         let ray = forward + right*p.x*extent.x + up*p.y*extent.y;
@@ -59,8 +73,9 @@ struct Vertex {
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
-        if in.ray.y >= -0.0001 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
-        let p = (in.eye - in.ray*((in.eye.y+1.0)/in.ray.y)).xz;
+        if in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
+        let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
+        let p = (in.eye + in.ray*distance_to_plane).xz;
         let r = length(p);
         let distance = abs(fract(p+0.5)-0.5);
         let grid = 1.0-smoothstep(0.0,0.015,min(distance.x,distance.y));
@@ -69,6 +84,7 @@ struct Vertex {
         var shadow = 0.0;
         for (var j=0u; j<u32(scene.target_count.w); j++) {
             let obj = scene.objects[j];
+            if obj.position.w == 0.0 { continue; }
             let d = p-obj.position.xz;
             let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
             let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -78,6 +94,8 @@ struct Vertex {
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         return vec4f((floor + grid*light*0.08)*(1.0-0.9*shadow),1);
     }
+    // The floor is opaque from above. ray is the interpolated world delta.
+    if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     let color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);

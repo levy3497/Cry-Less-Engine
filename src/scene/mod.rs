@@ -1,11 +1,18 @@
-use crate::{render::Renderer, runtime::Runtime};
+use crate::{
+    render::Renderer,
+    runtime::{Camera, Runtime, State},
+};
 use serde_json::{Value, json};
-use std::{ffi::OsString, sync::Arc};
+use std::{
+    ffi::OsString,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
     event::WindowEvent,
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
@@ -15,6 +22,67 @@ pub(crate) type Result<T> = std::result::Result<T, Value>;
 
 pub(crate) fn error(code: &str, cause: impl ToString, action: &str) -> Value {
     json!({"code":code,"cause":cause.to_string(),"action":action})
+}
+
+// Keep f32 fields typed through the final JSON writer. json!(state) would
+// first widen every coordinate to f64 and expand its decimal representation.
+#[derive(serde::Serialize)]
+struct Projection<'a> {
+    projection: &'static str,
+    #[serde(flatten)]
+    camera: &'a Camera,
+}
+
+#[derive(serde::Serialize)]
+struct Data<'a> {
+    #[serde(flatten)]
+    fields: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a State>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera: Option<Projection<'a>>,
+}
+
+pub(crate) enum Snapshot {
+    Omit,
+    Scene,
+    Rendered,
+}
+
+impl<'a> Data<'a> {
+    fn new(fields: Value, state: Option<&'a State>, snapshot: Snapshot) -> Self {
+        let state = state.filter(|_| !matches!(snapshot, Snapshot::Omit));
+        let camera = state
+            .filter(|_| matches!(snapshot, Snapshot::Rendered))
+            .map(|s| Projection {
+                projection: "perspective",
+                camera: &s.camera,
+            });
+        Self {
+            fields,
+            state,
+            camera,
+        }
+    }
+}
+
+pub(crate) fn success(
+    envelope: Value,
+    fields: Value,
+    state: Option<&State>,
+    snapshot: Snapshot,
+) -> String {
+    #[derive(serde::Serialize)]
+    struct Reply<'a> {
+        #[serde(flatten)]
+        envelope: Value,
+        data: Data<'a>,
+    }
+    serde_json::to_string(&Reply {
+        envelope,
+        data: Data::new(fields, state, snapshot),
+    })
+    .expect("validated scene response")
 }
 
 #[derive(Default)]
@@ -86,6 +154,8 @@ struct Scene {
     options: Options,
     renderer: Option<Renderer>,
     frame: u32,
+    retry_at: Option<Instant>,
+    last_progress: Instant,
     result: Option<Result<Value>>,
 }
 
@@ -108,21 +178,59 @@ impl ApplicationHandler for Scene {
         let renderer = events
             .create_window(attrs)
             .map_err(|e| error("window", e, "Check window system"))
-            .and_then(|win| Renderer::new(Arc::new(win), self.options.backend));
+            .and_then(|win| {
+                Renderer::new(Arc::new(win), self.options.backend, &self.runtime.state)
+            });
         match renderer {
             Ok(r) => {
                 r.window.request_redraw();
+                self.last_progress = Instant::now();
                 self.renderer = Some(r);
             }
             Err(e) => self.finish(events, Err(e)),
         }
     }
 
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.result.is_some() || self.renderer.is_none() {
+            return;
+        }
+        if self.renderer.is_some()
+            && self.options.frames.is_some()
+            && self.last_progress.elapsed() >= Duration::from_secs(10)
+        {
+            self.finish(
+                events,
+                Err(error(
+                    "unavailable",
+                    "No frame presented before deadline",
+                    "Uncover the window and retry",
+                )),
+            );
+            return;
+        }
+        if self.retry_at.is_some_and(|due| Instant::now() >= due) {
+            self.retry_at = None;
+            if let Some(renderer) = &self.renderer {
+                renderer.window.request_redraw();
+            }
+        }
+        let progress_deadline = self
+            .options
+            .frames
+            .map(|_| self.last_progress + Duration::from_secs(10));
+        let next = match (self.retry_at, progress_deadline) {
+            (Some(retry), Some(progress)) => Some(retry.min(progress)),
+            (one, two) => one.or(two),
+        };
+        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if self.result.is_some() {
             return;
         }
-        let Some(r) = &self.renderer else { return };
+        let Some(r) = &mut self.renderer else { return };
         match event {
             WindowEvent::CloseRequested => {
                 let result = if self.options.frames.is_some() {
@@ -144,8 +252,41 @@ impl ApplicationHandler for Scene {
                     None
                 };
                 self.runtime.prepare(self.frame);
-                if let Err(mut e) = r.draw(&self.runtime.state, &mut self.frame, capture) {
-                    e["state"] = r.report(&self.runtime.state, self.frame, None);
+                let outcome = r.draw(
+                    &self.runtime.state,
+                    &mut self.frame,
+                    capture.map(|path| (path, Instant::now() + Duration::from_secs(10))),
+                );
+                let failed = match outcome {
+                    Ok(true) => {
+                        self.last_progress = Instant::now();
+                        None
+                    }
+                    Ok(false)
+                        if self.options.frames.is_none()
+                            || self.last_progress.elapsed() < Duration::from_secs(10) =>
+                    {
+                        let retry = Instant::now() + Duration::from_millis(32);
+                        self.retry_at = Some(retry);
+                        events.set_control_flow(ControlFlow::WaitUntil(retry));
+                        return;
+                    }
+                    Ok(false) => Some(error(
+                        "unavailable",
+                        "Surface did not present a frame",
+                        "Uncover the window and retry",
+                    )),
+                    Err(e) => Some(e),
+                };
+                if let Some(mut e) = failed {
+                    let state = &self.runtime.state;
+                    let report = Data::new(
+                        r.report(state, self.frame, None),
+                        Some(state),
+                        Snapshot::Rendered,
+                    );
+                    let bytes = serde_json::to_vec(&report).expect("validated scene report");
+                    e["state"] = serde_json::from_slice(&bytes).expect("serialized report");
                     self.finish(events, Err(e));
                     return;
                 }
@@ -161,7 +302,7 @@ impl ApplicationHandler for Scene {
     }
 }
 
-pub fn run(args: &[OsString]) -> Result<Value> {
+pub fn run(args: &[OsString]) -> Result<String> {
     let options = parse(args)?;
     let runtime = if options.stdin {
         Runtime::read(std::io::stdin().lock()).map_err(|mut e| {
@@ -171,14 +312,23 @@ pub fn run(args: &[OsString]) -> Result<Value> {
     } else {
         Runtime::orbit()
     };
+    let envelope = json!({"schema":1,"ok":true});
     if options.inspect {
-        return Ok(json!({"state":runtime.state,"frame":0}));
+        let data = json!({"frame":0,"assets":runtime.state.assets(false)});
+        return Ok(success(
+            envelope,
+            data,
+            Some(&runtime.state),
+            Snapshot::Scene,
+        ));
     }
     let mut scene = Scene {
         runtime,
         options,
         renderer: None,
         frame: 0,
+        retry_at: None,
+        last_progress: Instant::now(),
         result: None,
     };
     let events = EventLoop::new().map_err(|_| {
@@ -191,11 +341,17 @@ pub fn run(args: &[OsString]) -> Result<Value> {
     events
         .run_app(&mut scene)
         .map_err(|e| error("events", e, "Check desktop session"))?;
-    scene.result.unwrap_or_else(|| {
+    let data = scene.result.unwrap_or_else(|| {
         Err(error(
             "interrupted",
             "Event loop ended",
             "Restart the scene",
         ))
-    })
+    })?;
+    Ok(success(
+        envelope,
+        data,
+        Some(&scene.runtime.state),
+        Snapshot::Rendered,
+    ))
 }

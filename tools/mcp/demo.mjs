@@ -50,16 +50,16 @@ try {
   check("scene created", scene_id === state.id && created.project_id === project_id);
 
   const bad = await call("run_start", {project_id, scene_id:"ausente"}, true);
-  check("missing scene refused", bad.error.code === "scene_not_found" && bad.error.action.length > 0 && !bad.data);
+  check("missing scene refused", bad.error.code === "scene_not_found" && bad.error.scene_id === "ausente" && bad.error.action.length > 0 && !bad.data);
   const history = await call("diagnostics_list", {project_id});
   const event = history.events[0];
   check("correlated failure", history.events.length === 1 && event.request_id === bad.request_id &&
-    event.code === bad.error.code && event.run_id === null && event.severity === "error");
+    event.code === bad.error.code && event.scene_id === "ausente" && event.run_id === null && event.severity === "error");
 
   const start = await call("run_start", {project_id, scene_id});
   const {run_id, display, backend, adapter} = start;
   const args = {run_id};
-  check("first frame", run_id === "run-1" && start.frame > 0 && !!backend && !!adapter);
+  check("first frame", /^run-[a-f0-9-]+$/.test(run_id) && start.frame > 0 && !!backend && !!adapter);
   check("display", display === (process.env.EXPECT_DISPLAY ?? (process.platform === "win32" ? "windows" : display)));
   const inspect = async () => {
     const data = await call("run_state", args);

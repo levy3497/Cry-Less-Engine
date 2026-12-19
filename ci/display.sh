@@ -78,6 +78,11 @@ test "$1" -gt 160 && test "$3" -lt 100 || exit 1
 sha256sum pair.ppm
 
 cd "$repo"
-timeout 120 cargo +stable test --locked --test session -- --ignored
+# A cross-built Linux test harness can also run on a minimal Linux guest.
+if [ -n "${CRYLESS_SESSION_TEST:-}" ]; then
+    timeout 120 "$CRYLESS_SESSION_TEST" --ignored
+else
+    timeout 120 cargo +stable test --locked --test session -- --ignored
+fi
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/test.mjs "$engine" --live
-EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs
+EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs "${CRYLESS_REVISION:-$(git rev-parse HEAD)}"

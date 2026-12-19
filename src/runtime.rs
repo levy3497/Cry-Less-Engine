@@ -6,12 +6,58 @@ const MAX_BYTES: usize = 65536;
 pub const MAX_OBJECTS: usize = 32;
 type Result<T> = std::result::Result<T, Value>;
 
+// Derived struct visitors also accept positional sequences. Delegate only
+// maps, keeping field order out of the protocol and detecting duplicates.
+pub(crate) fn named<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    struct Record<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Record<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a named JSON object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            map: A,
+        ) -> std::result::Result<T, A::Error> {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_map(Record(std::marker::PhantomData))
+}
+
+fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
+    struct Named<T>(#[serde(deserialize_with = "named")] T);
+    Ok(Vec::<Named<T>>::deserialize(d)?
+        .into_iter()
+        .map(|v| v.0)
+        .collect())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub id: String,
+    #[serde(deserialize_with = "named")]
     pub camera: Camera,
+    #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "records")]
+    pub meshes: Vec<Mesh>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mesh {
+    pub id: String,
+    #[serde(deserialize_with = "triangles")]
+    pub triangles: Vec<[[f32; 3]; 3]>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -26,6 +72,13 @@ pub struct Camera {
 #[serde(deny_unknown_fields)]
 pub struct Object {
     pub id: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "mesh_id"
+    )]
+    pub mesh: Option<String>,
+    #[serde(deserialize_with = "named")]
     pub transform: Transform,
 }
 
@@ -41,18 +94,32 @@ pub struct Transform {
 #[serde(deny_unknown_fields)]
 struct Request {
     schema: u32,
+    #[serde(deserialize_with = "named")]
     state: State,
     #[serde(default)]
+    #[serde(deserialize_with = "records")]
     ops: Vec<Operation>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
-    Add { object: Object },
-    Remove { id: String },
-    Transform { id: String, transform: Transform },
-    Camera { camera: Camera },
+    Add {
+        #[serde(deserialize_with = "named")]
+        object: Object,
+    },
+    Remove {
+        id: String,
+    },
+    Transform {
+        id: String,
+        #[serde(deserialize_with = "named")]
+        transform: Transform,
+    },
+    Camera {
+        #[serde(deserialize_with = "named")]
+        camera: Camera,
+    },
 }
 
 fn invalid(code: &str, cause: &str) -> Value {
@@ -70,8 +137,182 @@ fn bounded(v: [f32; 3], min: f32, max: f32) -> bool {
     v.iter().all(|x| (min..=max).contains(x))
 }
 
+// The compact input is only a transport encoding. Both forms go through
+// validate_meshes, including the aggregate face limit and finite bounds.
+fn triangles<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<[[f32; 3]; 3]>, D::Error> {
+    use serde::de::{SeqAccess, Visitor, value::SeqAccessDeserializer};
+    struct Faces;
+    impl<'de> Visitor<'de> for Faces {
+        type Value = Vec<[[f32; 3]; 3]>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("triangle array or f32le: base64")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            seq: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            Deserialize::deserialize(SeqAccessDeserializer::new(seq))
+        }
+        fn visit_str<E: serde::de::Error>(self, text: &str) -> std::result::Result<Self::Value, E> {
+            decode_faces(text).map_err(|(reason, _)| E::custom(reason))
+        }
+    }
+    d.deserialize_any(Faces)
+}
+
+fn decode_faces(text: &str) -> std::result::Result<Vec<[[f32; 3]; 3]>, (&'static str, usize)> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let encoded = text.strip_prefix("f32le:").ok_or(("missing_prefix", 0))?;
+    let (chunks, tail) = encoded.as_bytes().as_chunks::<48>();
+    if !tail.is_empty() {
+        return Err(("incomplete_triangle", chunks.len()));
+    }
+    let mut faces = Vec::with_capacity(chunks.len());
+    for (index, chunk) in chunks.iter().enumerate() {
+        let mut bytes = [0; 36];
+        if BASE64_STANDARD.decode_slice(chunk, &mut bytes) != Ok(36) {
+            return Err(("invalid_base64", index));
+        }
+        let (words, _) = bytes.as_chunks::<4>();
+        faces.push(std::array::from_fn(|i| {
+            std::array::from_fn(|j| f32::from_le_bytes(words[3 * i + j]))
+        }));
+    }
+    Ok(faces)
+}
+
+// On a rejected document only. Never dispatch the diagnostic Value map:
+// a map can collapse duplicate keys, unlike typed deserialization.
+pub(crate) fn explain_encoding(input: &[u8], error: &mut Value) {
+    let Ok(doc) = serde_json::from_slice::<Value>(input) else {
+        return;
+    };
+    let Some(meshes) = doc.pointer("/state/meshes").and_then(Value::as_array) else {
+        return;
+    };
+    for (i, m) in meshes.iter().enumerate() {
+        if let Some(text) = m["triangles"].as_str()
+            && let Err((reason, index)) = decode_faces(text)
+        {
+            error["cause"] = json!("Malformed packed triangle data");
+            error["action"] = json!("Use f32le: and 48 standard Base64 characters per triangle");
+            error["stage"] = json!("input");
+            error["reason"] = json!(reason);
+            error["mesh_index"] = json!(i);
+            error["triangle_index"] = json!(index);
+            if let Some(id) = m["id"].as_str().filter(|id| valid_id(id)) {
+                error["asset_id"] = json!(id);
+            }
+            break;
+        }
+    }
+}
+
+fn mesh_id<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn asset_error(code: &str, id: &str, cause: &str) -> Value {
+    let mut e = invalid(code, cause);
+    if valid_id(id) {
+        e["asset_id"] = json!(id);
+    }
+    e
+}
+
+// Choose a stable origin for all cyclic permutations. Promote before
+// subtraction and multiplication, then round only the unit normal.
+pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
+    if !face.iter().all(|&point| bounded(point, -1000., 1000.)) {
+        return None;
+    }
+    let mut first = 0;
+    for i in 1..3 {
+        if face[i] < face[first] {
+            first = i;
+        }
+    }
+    face.rotate_left(first);
+    let [a, b, c] = face.map(|point| point.map(f64::from));
+    let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+    let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
+    let n = [y * w - z * v, z * u - x * w, x * v - y * u];
+    let length2 = n.iter().map(|v| v * v).sum::<f64>();
+    if length2 < 1e-12 {
+        return None;
+    }
+    let length = length2.sqrt();
+    Some(n.map(|v| (v / length) as f32))
+}
+
 impl State {
+    pub fn assets(&self, prepared: bool) -> Vec<Value> {
+        self.meshes
+            .iter()
+            .map(|mesh| {
+                let references = self
+                    .objects
+                    .iter()
+                    .filter(|o| o.mesh.as_ref() == Some(&mesh.id))
+                    .count();
+                let status = if prepared && references > 0 {
+                    "prepared"
+                } else {
+                    "loaded"
+                };
+                json!({
+                    "id":mesh.id, "kind":"mesh", "triangles":mesh.triangles.len(),
+                    "references":references, "status":status
+                })
+            })
+            .collect()
+    }
+
+    fn validate_meshes(&self) -> Result<()> {
+        if self.meshes.len() > 32
+            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > 1024
+        {
+            return Err(invalid(
+                "asset_limit",
+                "At most 32 meshes and 1024 triangles per scene",
+            ));
+        }
+        for (i, m) in self.meshes.iter().enumerate() {
+            if !valid_id(&m.id) || self.meshes[..i].iter().any(|other| other.id == m.id) {
+                return Err(asset_error(
+                    "invalid_asset_id",
+                    &m.id,
+                    "Expected a valid unique mesh ID",
+                ));
+            }
+            if m.triangles.is_empty() {
+                return Err(asset_error("invalid_mesh", &m.id, "Mesh is empty"));
+            }
+            for (index, &face) in m.triangles.iter().enumerate() {
+                if face_normal(face).is_none() {
+                    let mut e = asset_error(
+                        "invalid_mesh",
+                        &m.id,
+                        "Triangle outside bounds or degenerate",
+                    );
+                    e["triangle_index"] = json!(index);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_meshes()?;
+        self.validate_objects()
+    }
+
+    fn validate_objects(&self) -> Result<()> {
         if !valid_id(&self.id) || self.objects.len() > MAX_OBJECTS {
             return Err(invalid(
                 "invalid_scene",
@@ -91,6 +332,15 @@ impl State {
             ));
         }
         for (index, object) in self.objects.iter().enumerate() {
+            if let Some(id) = &object.mesh
+                && !self.meshes.iter().any(|m| m.id == *id)
+            {
+                return Err(asset_error(
+                    "asset_not_found",
+                    id,
+                    "Object references an undefined mesh",
+                ));
+            }
             let t = &object.transform;
             if !valid_id(&object.id)
                 || self.objects[..index]
@@ -132,7 +382,7 @@ impl State {
             }
             Operation::Camera { camera } => self.camera = camera,
         }
-        self.validate()
+        self.validate_objects()
     }
 }
 
@@ -150,17 +400,25 @@ impl Runtime {
             .read_to_end(&mut bytes)
             .map_err(|_| invalid("input", "Could not read standard input"))?;
         if bytes.len() > MAX_BYTES {
-            return Err(invalid("input_limit", "Request exceeds 65536 bytes"));
-        }
-        let request: Request = serde_json::from_slice(&bytes).map_err(|e| {
-            let mut err = invalid(
-                "invalid_json",
-                "Expected a complete scene request with known fields and types",
+            let mut e = invalid("input_limit", "Request exceeds 65536 bytes");
+            e["action"] = json!(
+                "Compact JSON, encode triangles with f32le: or reduce ops. See docs/SCENES.md"
             );
-            err["line"] = json!(e.line());
-            err["column"] = json!(e.column());
-            err
-        })?;
+            return Err(e);
+        }
+        let mut parser = serde_json::Deserializer::from_slice(&bytes);
+        let request: Request = named(&mut parser)
+            .and_then(|request| parser.end().map(|_| request))
+            .map_err(|e| {
+                let mut err = invalid(
+                    "invalid_json",
+                    "Expected a complete scene request with known fields and types",
+                );
+                explain_encoding(&bytes, &mut err);
+                err["line"] = json!(e.line());
+                err["column"] = json!(e.column());
+                err
+            })?;
         if request.schema != 1 {
             return Err(invalid("schema", "Expected schema 1"));
         }
@@ -191,7 +449,9 @@ impl Runtime {
                     target: [0.; 3],
                     fov_y_degrees: 40.,
                 },
+                meshes: vec![],
                 objects: vec![Object {
+                    mesh: None,
                     id: "cube".into(),
                     transform: Transform {
                         position: [0.; 3],

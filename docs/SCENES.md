@@ -49,7 +49,8 @@ Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devol
 
 - `ops` é opcional. A ordem é significativa. `add` exige um ID livre. `transform` substitui a transformação completa. `camera` substitui a câmera completa. `{"op":"remove","id":"alvo"}` remove pelo ID. Índices da lista não são identificadores.
 - IDs da cena e dos objetos aceitam 1 a 64 caracteres ASCII alfanuméricos, hífen e sublinhado. IDs de objetos são únicos por cena e distinguem maiúsculas de minúsculas.
-- Vetores XYZ usam f32, com Y para cima. Cada objeto é um cubo texturizado com lado inicial 2 e origem no centro. Aplica-se escala local, rotações em graus nos eixos X, Y e Z nessa ordem e, por último, translação. Posições e alvo aceitam componentes entre −1000 e 1000, rotações entre −360 e 360 e escalas entre 0,001 e 100.
+- Registros como cena, câmera, transformação e malha exigem objetos JSON com campos nomeados. Use listas para coleções, vetores e faces.
+- Vetores XYZ usam f32, com Y para cima. Os limites numéricos se aplicam após converter o número para f32. A CLI, a sessão e o MCP delegam essa validação à engine. Sem `mesh`, cada objeto é um cubo texturizado com lado inicial 2 e origem no centro. Aplica-se escala local, rotações em graus nos eixos X, Y e Z nessa ordem e, por último, translação. Posições e alvo aceitam componentes entre −1000 e 1000, rotações entre −360 e 360 e escalas entre 0,001 e 100.
 - A câmera é perspectiva. O campo vertical aceita de 10 a 120 graus. A distância no plano XZ entre posição e alvo deve ser pelo menos 0,001 para definir o eixo horizontal.
 - Cada pedido admite até 65.536 bytes, 128 operações e 32 objetos em qualquer passo. Campos desconhecidos, referências ausentes e estados inválidos interrompem o lote inteiro antes da criação da janela. Nenhuma operação lê caminhos, executa comandos ou carrega shaders externos.
 
@@ -58,3 +59,46 @@ Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devol
 Em sucesso, saída 0, `data.state` é o estado efetivo. A inspeção devolve `frame: 0`. Na renderização, a resposta inclui o último quadro e os [diagnósticos gráficos](DEVELOPMENT.md#cena-orbit). A captura é definida pelo chamador na CLI, fora do JSON. O arquivo deve ser novo e estar em diretório confiável.
 
 Falhas de entrada saem com código 2 e `error.stage` igual a `input`. Verifique `error.code` (input, input_limit, invalid_json, schema, invalid_scene, invalid_id, invalid_transform, invalid_camera ou not_found), causa e ação. Erros de leitura do JSON incluem linha e coluna. Erros semânticos de operação incluem `operation_index` a partir de zero. Reenvie o pedido corrigido com o último estado válido. Nenhum estado parcial é devolvido.
+
+## Malhas opcionais da T5 inicial
+
+Em `state.meshes`, declare até 32 definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
+
+- IDs únicos entre malhas seguem a sintaxe dos objetos. Cada triângulo usa três posições locais XYZ de −1000 a 1000. A frente segue a ordem anti-horária vista de fora. A engine calcula o produto vetorial em f64 a partir das posições f32, com a mesma origem para as três permutações cíclicas. O quadrado do comprimento deve ser pelo menos 1e−12. A normal plana é normalizada na CPU e enviada à GPU.
+- Exige-se pelo menos um triângulo por malha e no máximo 1024 no total das definições. O teto de 65.536 bytes continua valendo, inclusive ao reenviar o estado. A representação decimal da resposta pode ser maior que a entrada. Veja a [recuperação sem perda](#continuar-uma-edição-perto-do-limite).
+- `invalid_asset_id` sinaliza ID inválido ou duplicado, `asset_not_found` indica referência ausente, `invalid_mesh` sinaliza lista vazia ou face inválida e `asset_limit` indica excesso de definições ou faces. Quando aplicável, consulte `asset_id` e `triangle_index` a partir de zero. Tipos e dimensões incorretos seguem os erros de estrutura do transporte.
+- `data.assets` traz ID, tipo, triângulos por definição, referências e estado. `loaded` indica dados validados em CPU. `prepared` indica preparação das malhas usadas pela execução. `data.mesh.triangles` conta as faces desenhadas com multiplicidade, sem o piso. `data.mesh.draws_per_pass` conta os desenhos por passe, incluindo o piso. `data.uploads` informa bytes lógicos de posições e escritas e bytes do uniforme acumulados por execução. A textura não integra esses contadores.
+
+No PowerShell, após compilar, execute na raiz com um destino novo.
+
+```powershell
+$doc = Get-Content examples/scenes/pyramids.json -Raw
+$doc | target/debug/cryless.exe scene --stdin --inspect
+$doc | target/debug/cryless.exe scene --stdin --frames 3 --capture twins.ppm
+```
+
+No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyramids.json`. Para renderizar substitua `--inspect` por `--frames 3 --capture twins.ppm`.
+
+## Continuar uma edição perto do limite
+
+O limite de 65.536 bytes vale para o **pedido inteiro**. Na CLI conte o JSON UTF-8, inclusive espaços e quebras de linha até EOF. Uma resposta pode ser maior. Conserve o último estado válido até receber sucesso. Para reenviar, use somente `{"schema":1,"state":...}` e, quando necessário, acrescente `ops`. Não inclua os metadados da resposta.
+
+A saída continua usando listas. Os decimais recuperam o valor f32 armazenado. A escrita original e a precisão extra de um número de entrada f64 não fazem parte do estado. Preserve o sinal de zero se precisar de igualdade bit a bit. Por exemplo, JSON.stringify converte −0 em 0. Uma reescrita de expoentes também pode aumentar o documento.
+
+Se o pedido exceder o teto, use a opção de entrada `"triangles":"f32le:..."` em cada malha. Após o prefixo, envie Base64 padrão sem espaços dos nove f32 little-endian por face, em ordem de face, vértice e componente XYZ. Cada face ocupa exatamente 36 bytes binários ou 48 caracteres, sem padding. Continuam valendo os limites agregados, finitude, área e referências. O formato usa posições explícitas. Um bloco malformado indica etapa `input` e pode identificar `asset_id`, `mesh_index`, `triangle_index` e `reason`. Os motivos incluem `missing_prefix`, `incomplete_triangle` e `invalid_base64`.
+
+Exemplo Node.js na raiz, com `state` retirado de uma resposta bem-sucedida. O [helper](../tools/t5/replay.mjs) recebe o estado com listas e preserva o original.
+
+```js
+import { packState } from "./tools/t5/replay.mjs";
+
+function request(state, ops = []) {
+  const encode = state => JSON.stringify({ schema: 1, state, ...(ops.length ? { ops } : {}) });
+  let text = encode(state);
+  if (Buffer.byteLength(text) > 65536) text = encode(packState(state));
+  if (Buffer.byteLength(text) > 65536) throw Error("Reduza o lote de operações");
+  return text; // enviar sem acrescentar LF
+}
+```
+
+O [ADR 0007](adr/0007-scene-replay.md) delimita a garantia para estado sem operações. Nenhum cliente deve presumir que 128 edições cabem. Se faltar espaço, reduza o lote. Dividir um lote muda a fronteira de atomicidade. Se todas as operações precisam ser indivisíveis, mantenha o original e reformule o pedido. Um erro de entrada não instala estado nem inicia renderização. Se uma escrita excessiva encontrar o pipe fechado, leia também stdout e o código de saída.

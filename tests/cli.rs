@@ -98,7 +98,13 @@ fn inspect(input: &[u8], code: i32) -> Value {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    if let Err(e) = child.stdin.take().unwrap().write_all(input) {
+        // The bounded reader may close before an oversized write finishes.
+        assert!(
+            input.len() > 65536 && code == 2 && e.kind() == std::io::ErrorKind::BrokenPipe,
+            "{e}"
+        );
+    }
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(code), "{out:?}");
     assert!(out.stderr.is_empty());
@@ -193,5 +199,274 @@ fn reject_invalid_scene_inputs() {
     assert_eq!(
         inspect(&vec![b' '; 65537], 2)["error"]["code"],
         "input_limit"
+    );
+}
+
+const TWINS: &[u8] = include_bytes!("../examples/scenes/pyramids.json");
+
+#[test]
+fn shared_mesh_replays_and_counts_references() {
+    let data = inspect(TWINS, 0)["data"].take();
+    assert_eq!(
+        data["assets"],
+        json!([{"id":"pyramid","kind":"mesh","triangles":6,"references":2,"status":"loaded"}])
+    );
+    let mut request = json!({"schema":1,"state":data["state"],"ops":[]});
+    for (remaining, id) in [(1, "west"), (0, "east")] {
+        request["ops"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"op":"remove","id":id}));
+        assert_eq!(
+            inspect(request.to_string().as_bytes(), 0)["data"]["assets"][0]["references"],
+            remaining
+        );
+    }
+}
+
+#[test]
+fn invalid_meshes_fail_before_drawing() {
+    let original: Value = serde_json::from_slice(TWINS).unwrap();
+    for (path, bad, code) in [
+        ("/objects/1/mesh", json!("unknown"), "asset_not_found"),
+        ("/objects/0/mesh", Value::Null, "invalid_json"),
+        ("/meshes/0/id", json!("../x"), "invalid_asset_id"),
+        ("/meshes/0/triangles", json!([]), "invalid_mesh"),
+        ("/meshes/0/triangles/0/0", json!([1, -1, 1]), "invalid_mesh"),
+        (
+            "/meshes/0/triangles/1/2",
+            json!([1001, 0, 0]),
+            "invalid_mesh",
+        ),
+        (
+            "/meshes",
+            json!(vec![&original["state"]["meshes"][0]; 2]),
+            "invalid_asset_id",
+        ),
+        (
+            "/meshes/0/triangles",
+            json!(vec![[[0, 0, 0], [1, 0, 0], [0, 1, 0]]; 1025]),
+            "asset_limit",
+        ),
+    ] {
+        let mut request = original.clone();
+        *request["state"].pointer_mut(path).unwrap() = bad;
+        let result = inspect(request.to_string().as_bytes(), 2);
+        assert_eq!(result["error"]["code"], code, "{result}");
+    }
+}
+
+#[test]
+fn decimal_mesh_replays_without_drift() {
+    let mut doc: Value = serde_json::from_slice(TWINS).unwrap();
+    let face = json!([[0.1, 0.2, 0.3], [1.1, 0.2, 0.3], [0.1, 1.2, 0.3]]);
+    doc["state"]["meshes"][0]["triangles"] = json!(vec![face; 500]);
+    let input = serde_json::to_vec(&doc).unwrap();
+    let first = inspect(&input, 0);
+    let replay = serde_json::to_vec(&json!({"schema":1,"state":first["data"]["state"]})).unwrap();
+    eprintln!("input={} replay={}", input.len(), replay.len());
+    let mut result = inspect(&replay, 0);
+    assert_eq!(result, first);
+    for _ in 1..10 {
+        let input = json!({"schema":1,"state":result["data"]["state"]});
+        result = inspect(input.to_string().as_bytes(), 0);
+        assert_eq!(result, first);
+    }
+    for i in 0..10 {
+        let state = &result["data"]["state"];
+        let mut camera = state["camera"].clone();
+        camera["position"][1] = json!(i as f32 + 0.125);
+        let edit = json!({"schema":1,"state":state,"ops":[{"op":"camera","camera":camera}]});
+        result = inspect(edit.to_string().as_bytes(), 0);
+        assert_eq!(result["data"]["state"]["camera"], camera);
+        assert_eq!(
+            result["data"]["state"]["meshes"],
+            first["data"]["state"]["meshes"]
+        );
+    }
+    let faces = |state: &Value| {
+        serde_json::from_value::<Vec<[[f32; 3]; 3]>>(state["meshes"][0]["triangles"].clone())
+            .unwrap()
+    };
+    assert_eq!(faces(&result["data"]["state"]), faces(&doc["state"]));
+}
+
+#[test]
+fn cli_counts_every_byte_including_newlines() {
+    for size in [65535, 65536, 65537] {
+        let mut input = TWINS.to_vec();
+        input.resize(size - 2, b' ');
+        input.extend(b"\r\n");
+        if size > 65536 {
+            let failure = inspect(&input, 2);
+            assert_eq!(failure["error"]["code"], "input_limit");
+            assert!(failure.get("data").is_none());
+        } else {
+            assert_eq!(inspect(&input, 0), inspect(TWINS, 0));
+        }
+    }
+}
+
+fn pack_faces(state: &mut Value) {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let field = &mut state["meshes"][0]["triangles"];
+    let faces: Vec<[[f32; 3]; 3]> = serde_json::from_value(field.take()).unwrap();
+    let bytes: Vec<_> = faces
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    *field = json!(format!("f32le:{}", BASE64_STANDARD.encode(bytes)));
+}
+
+#[test]
+fn expanded_state_can_be_recovered_and_edited() {
+    let mut doc: Value = serde_json::from_slice(TWINS).unwrap();
+    let face = json!([[1e-5, 1e-5, 1e-5], [1, 1e-5, 1e-5], [1e-5, 1, 1e-5]]);
+    doc["state"]["meshes"][0]["triangles"] = json!(vec![face; 1000]);
+    let compact = doc.to_string().replace("0.00001", "1e-5");
+    assert!(compact.len() <= 65536);
+    let mut state = inspect(compact.as_bytes(), 0)["data"]["state"].take();
+    let original = state["meshes"].clone();
+    let expanded = json!({"schema":1,"state":state}).to_string();
+    assert!(expanded.len() > 65536);
+    assert_eq!(
+        inspect(expanded.as_bytes(), 2)["error"]["code"],
+        "input_limit"
+    );
+    pack_faces(&mut state);
+    let edit = json!({"schema":1,"state":state,"ops":[{"op":"remove","id":"west"}]});
+    let result = inspect(edit.to_string().as_bytes(), 0);
+    assert_eq!(result["data"]["state"]["meshes"], original);
+    assert_eq!(result["data"]["assets"][0]["references"], 1);
+}
+
+#[test]
+fn packed_faces_still_require_valid_geometry() {
+    let mut doc: Value = serde_json::from_slice(TWINS).unwrap();
+    for (text, code) in [
+        ("f32le:AAAA".into(), "invalid_json"),
+        ("f32le:".to_owned() + &"?".repeat(48), "invalid_json"),
+        ("f32le:".to_owned() + &"A".repeat(48), "invalid_mesh"),
+        ("f32le:".to_owned() + &"/".repeat(48), "invalid_mesh"),
+        ("f32le:".to_owned() + &"A".repeat(48 * 1025), "asset_limit"),
+    ] {
+        doc["state"]["meshes"][0]["triangles"] = json!(text);
+        let failure = inspect(doc.to_string().as_bytes(), 2);
+        assert_eq!(failure["error"]["code"], code);
+        assert!(failure.get("data").is_none());
+    }
+}
+
+#[test]
+fn repeated_edits_preserve_f32_bits() {
+    let mut doc: Value = serde_json::from_slice(TWINS).unwrap();
+    let xyz = [f32::from_bits(1), -1.2345678e-20, -0.0];
+    doc["state"]["camera"]["target"] = json!(xyz);
+    doc["state"]["meshes"][0]["triangles"][0][0] = json!(xyz);
+    for i in 0..10 {
+        let mut transform = doc["state"]["objects"][0]["transform"].clone();
+        transform["position"] = json!([xyz[0], xyz[1], i]);
+        doc["ops"] = json!([{"op":"transform","id":"west","transform":transform}]);
+        let state = inspect(doc.to_string().as_bytes(), 0)["data"]["state"].take();
+        for (index, value) in [
+            &state["camera"]["target"],
+            &state["meshes"][0]["triangles"][0][0],
+            &state["objects"][0]["transform"]["position"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let actual: [f32; 3] = serde_json::from_value(value.clone()).unwrap();
+            let mut expected = xyz;
+            if index == 2 {
+                expected[2] = i as f32;
+            }
+            assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+        doc["state"] = state;
+    }
+}
+
+#[test]
+fn session_usage_is_structured() {
+    for args in [
+        &["session"][..],
+        &["session", "--bad"],
+        &["session", "--project", "", "--captures", "x"],
+    ] {
+        let (reply, _) = run(args, 2);
+        assert_eq!(reply["error"]["code"], "invalid_config");
+        assert!(
+            reply["error"]["action"]
+                .as_str()
+                .unwrap()
+                .contains("--project")
+        );
+    }
+    assert!(
+        run(&["unknown"], 2).0["error"]["action"]
+            .as_str()
+            .unwrap()
+            .contains("session")
+    );
+}
+
+#[test]
+fn closed_output_does_not_panic() {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cryless"))
+        .args(["scene", "--stdin", "--inspect"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child.stdin.take().unwrap().write_all(TWINS).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn scene_records_must_be_maps() {
+    let doc: Value = serde_json::from_slice(TWINS).unwrap();
+    let state = &doc["state"];
+    let camera = json!([[0, 2, 7], [0, 0, 0], 40]);
+    let transform = json!([[0, 0, 0], [0, 0, 0], [1, 1, 1]]);
+    for bad in [
+        json!([1, state, []]),
+        json!({"schema":1,"state":["x",state["camera"],[]]}),
+        json!({"schema":1,"state":{"id":"x","camera":camera,"objects":[]}}),
+        json!({"schema":1,"state":{"id":"x","camera":state["camera"],"objects":[["a","pyramid",state["objects"][0]["transform"]]],"meshes":state["meshes"]}}),
+        json!({"schema":1,"state":{"id":"x","camera":state["camera"],"objects":[],"meshes":[["pyramid",state["meshes"][0]["triangles"]]]}}),
+        json!({"schema":1,"state":state,"ops":[{"op":"camera","camera":camera}]}),
+        json!({"schema":1,"state":state,"ops":[{"op":"transform","id":"west","transform":transform}]}),
+        json!({"schema":1,"state":state,"ops":[{"op":"add","object":["new","pyramid",state["objects"][0]["transform"]]}]}),
+    ] {
+        assert_eq!(
+            inspect(bad.to_string().as_bytes(), 2)["error"]["code"],
+            "invalid_json"
+        );
+    }
+}
+
+#[test]
+fn cyclic_thin_triangle_and_numeric_edges() {
+    let mut doc: Value = serde_json::from_slice(TWINS).unwrap();
+    let mut face = [[0., 0., 0.], [999., 998.9375, 0.], [999.0625, 999., 0.]];
+    for _ in 0..3 {
+        doc["state"]["meshes"][0]["triangles"] = json!([face]);
+        doc["state"]["camera"]["fov_y_degrees"] = json!(120.000001);
+        let out = inspect(doc.to_string().as_bytes(), 0);
+        assert_eq!(out["data"]["state"]["camera"]["fov_y_degrees"], 120.0);
+        face.rotate_left(1);
+    }
+    doc["state"]["camera"]["fov_y_degrees"] = json!(120.00001);
+    assert_eq!(
+        inspect(doc.to_string().as_bytes(), 2)["error"]["code"],
+        "invalid_camera"
     );
 }

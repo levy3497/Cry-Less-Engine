@@ -16,6 +16,11 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0003 — Fundação Rust e diagnóstico local](0003-rust-foundation.md)
 - [0004 — Estado de cena e edições locais](0004-scene-state.md)
 - [0005 — Sessão local de projetos e execuções](0005-local-session.md)
+- [0006 — Malhas locais à cena](0006-scene-meshes.md)
+- [0007 — Reenvio do estado e integridade dos pedidos](0007-scene-replay.md)
+- [0008 — Consulta resumida e histórico de erros](0008-run-summary.md)
+- [0009 — Revisão da cena em memória](0009-scene-revision.md)
+- [0010 — Recuperação de execução e publicação de captura](0010-run-recovery.md)
 
 ## Modelo
 

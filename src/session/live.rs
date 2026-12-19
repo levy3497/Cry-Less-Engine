@@ -19,16 +19,24 @@ use winit::{
 
 #[derive(Default)]
 pub(super) struct Live {
+    pub backend: Option<&'static str>,
     pub state: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
     starting: bool,
-    capture: Option<String>,
+    capture: Option<(String, Instant)>,
+    retry_at: Option<Instant>,
     fault: Option<Value>,
 }
 
 impl Live {
     pub fn pump(&mut self, events: &mut EventLoop<()>) -> Result<()> {
+        if self.retry_at.is_some_and(|due| Instant::now() >= due) {
+            self.retry_at = None;
+            if let Some(renderer) = &self.renderer {
+                renderer.window.request_redraw();
+            }
+        }
         events.pump_app_events(Some(Duration::from_millis(8)), self);
         if let Some(e) = self.fault.take() {
             return Err(e);
@@ -37,10 +45,12 @@ impl Live {
     }
     pub fn next(&mut self, events: &mut EventLoop<()>, capture: Option<String>) -> Result<()> {
         self.starting = self.renderer.is_none();
-        self.capture = capture;
-        self.wait_for_frame(Instant::now() + Duration::from_secs(10), |app| {
-            app.pump(events)
-        })
+        if self.starting {
+            self.retry_at = None;
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        self.capture = capture.map(|path| (path, deadline));
+        self.wait_for_frame(deadline, |app| app.pump(events))
     }
 
     fn wait_for_frame(
@@ -52,13 +62,18 @@ impl Live {
         while self.frame == before {
             if Instant::now() >= deadline {
                 self.capture = None;
-                self.renderer = None;
                 self.starting = false;
-                return Err(error(
+                if self.frame == 0 {
+                    self.retry_at = None;
+                    self.renderer = None;
+                }
+                let mut failure = error(
                     "unavailable",
-                    "No redraw received",
-                    "Check the display and restart the run",
-                ));
+                    "No frame received before deadline",
+                    "Check the display, then retry or stop the run",
+                );
+                failure["stage"] = serde_json::json!("redraw");
+                return Err(failure);
             }
             pump(self)?;
         }
@@ -67,6 +82,7 @@ impl Live {
     fn fail(&mut self, e: Value) {
         if e["code"] != "capture" {
             self.renderer = None;
+            self.retry_at = None;
         }
         self.capture = None;
         self.fault = Some(e);
@@ -85,7 +101,7 @@ impl ApplicationHandler for Live {
         match events
             .create_window(attrs)
             .map_err(|_| error("window", "Cannot create window", "Check desktop session"))
-            .and_then(|w| Renderer::new(Arc::new(w), None))
+            .and_then(|w| Renderer::new(Arc::new(w), self.backend, self.state.as_ref().unwrap()))
         {
             Ok(r) => {
                 r.window.request_redraw();
@@ -95,7 +111,7 @@ impl ApplicationHandler for Live {
         }
     }
     fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let Some(r) = &self.renderer else { return };
+        let Some(r) = &mut self.renderer else { return };
         if r.window.id() != id {
             return;
         }
@@ -104,14 +120,25 @@ impl ApplicationHandler for Live {
                 self.fail(error("interrupted", "Window closed", "Start another run"))
             }
             WindowEvent::RedrawRequested => {
-                let capture = self.capture.take();
-                r.window.request_redraw();
-                if let Err(e) = r.draw(
+                match r.draw(
                     self.state.as_ref().unwrap(),
                     &mut self.frame,
-                    capture.as_deref(),
+                    self.capture
+                        .as_ref()
+                        .map(|(path, deadline)| (path.as_str(), *deadline)),
                 ) {
-                    self.fail(e)
+                    Ok(true) => {
+                        self.capture = None;
+                        self.retry_at = None;
+                        r.window.request_redraw();
+                    }
+                    Ok(false) => self.retry_at = Some(Instant::now() + Duration::from_millis(32)),
+                    Err(e) => {
+                        if e["code"] == "capture" {
+                            r.window.request_redraw();
+                        }
+                        self.fail(e)
+                    }
                 }
             }
             _ => (),
@@ -124,15 +151,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closing_during_capture_clears_pending_work_and_reports_once() {
+        let mut app = Live {
+            frame: 3,
+            capture: Some(("unused.ppm".into(), Instant::now())),
+            retry_at: Some(Instant::now()),
+            ..Live::default()
+        };
+        let fault = app
+            .wait_for_frame(Instant::now() + Duration::from_secs(1), |app| {
+                app.fail(error("interrupted", "Window closed", "Start another run"));
+                Err(app.fault.take().unwrap())
+            })
+            .unwrap_err();
+        assert_eq!(fault["code"], "interrupted");
+        assert!(app.capture.is_none() && app.retry_at.is_none() && app.fault.is_none());
+        assert_eq!(app.frame, 3);
+        assert!(
+            app.wait_for_frame(Instant::now() + Duration::from_secs(1), |app| {
+                assert!(app.capture.is_none());
+                app.frame += 1;
+                Ok(())
+            })
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn stalled_redraw_cancels_pending_capture() {
         let mut app = Live {
-            capture: Some("unused.ppm".into()),
+            capture: Some(("unused.ppm".into(), Instant::now())),
             ..Live::default()
         };
         let error = app
             .wait_for_frame(Instant::now(), |_| panic!("expired deadline"))
             .unwrap_err();
         assert_eq!(error["code"], "unavailable");
+        assert_eq!(error["stage"], "redraw");
         assert!(app.capture.is_none());
     }
 }

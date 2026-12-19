@@ -1,9 +1,16 @@
-use crate::runtime::{MAX_OBJECTS, State};
+use crate::runtime::{MAX_OBJECTS, State, face_normal};
 use crate::scene::{HEIGHT, Result, WIDTH, error};
 use serde_json::{Value, json};
 use std::{
-    io::Write,
-    sync::{Arc, mpsc},
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 use wgpu::*;
 use winit::window::Window;
@@ -19,11 +26,17 @@ const _: () = assert!(ROW.is_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT));
 pub(super) struct Renderer {
     pub window: Arc<Window>,
     surface: Surface<'static>,
+    surface_config: SurfaceConfiguration,
+    reconfigured: bool,
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
     group: BindGroup,
     uniform: Buffer,
+    camera: Option<[f32; 4]>,
+    uniform_writes: u64,
+    uniform_bytes: u64,
+    geometry: Geometry,
     depth: TextureView,
     format: TextureFormat,
     display: &'static str,
@@ -92,15 +105,106 @@ fn encode(state: &State) -> Vec<u8> {
     push(state.camera.target, state.objects.len() as f32);
     for obj in &state.objects {
         let t = &obj.transform;
-        push(t.position, 0.);
-        push(t.rotation_degrees.map(f32::to_radians), 0.);
+        let angles = t.rotation_degrees.map(f32::to_radians);
+        // Project onto world Y using the shader's XYZ rotation. Buried
+        // geometry must not cast a shadow on the upper side of the floor.
+        let [x, y, z] = angles;
+        let (sx, cx) = x.sin_cos();
+        let (sy, cy) = y.sin_cos();
+        let (sz, cz) = z.sin_cos();
+        let row = [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx];
+        let [u, v, w] = std::array::from_fn(|i| row[i] * t.scale[i]);
+        let above = if let Some(id) = &obj.mesh {
+            state
+                .meshes
+                .iter()
+                .find(|m| m.id == *id)
+                .expect("validated mesh")
+                .triangles
+                .iter()
+                .flatten()
+                .any(|&[a, b, c]| t.position[1] + a * u + b * v + c * w > -1.)
+        } else {
+            t.position[1] + u.abs() + v.abs() + w.abs() > -1.
+        };
+        push(t.position, if above { 1. } else { 0. });
+        push(angles, 0.);
         push(t.scale, 0.);
     }
     bytes
 }
 
+struct Geometry {
+    // Instance zero selects the procedural floor and cubes. Mesh instances
+    // address the original object slot plus one, preserving depth tie order.
+    draws: Vec<(std::ops::Range<u32>, u32)>,
+    bytes: usize,
+    triangles: u32,
+}
+
+impl Geometry {
+    fn prepare(state: &State) -> (Self, Vec<u8>) {
+        let mut ranges = Vec::new();
+        let mut count = 0;
+        for mesh in &state.meshes {
+            let start = count;
+            if state
+                .objects
+                .iter()
+                .any(|o| o.mesh.as_ref() == Some(&mesh.id))
+            {
+                count += mesh.triangles.len() as u32 * 3;
+            }
+            ranges.push(start..count);
+        }
+        let mut vertices = Vec::with_capacity(count as usize * 16);
+        for (mesh, range) in state.meshes.iter().zip(&ranges) {
+            if !range.is_empty() {
+                for &face in &mesh.triangles {
+                    // Three spare W slots hold the validated face normal.
+                    let normal = face_normal(face).expect("validated triangle");
+                    for ([x, y, z], w) in face.into_iter().zip(normal) {
+                        vertices.extend([x, y, z, w].into_iter().flat_map(f32::to_le_bytes));
+                    }
+                }
+            }
+        }
+        let mut draws = vec![(0..3, 0)];
+        let mut triangles = 0;
+        for (index, object) in state.objects.iter().enumerate() {
+            if let Some(id) = &object.mesh {
+                let slot = state
+                    .meshes
+                    .iter()
+                    .position(|m| m.id == *id)
+                    .expect("validated mesh");
+                let range = ranges[slot].clone();
+                triangles += range.len() as u32 / 3;
+                draws.push((range, index as u32 + 1));
+            } else {
+                let start = 3 + 36 * index as u32;
+                let last = draws.last_mut().unwrap();
+                if last.1 == 0 {
+                    last.0.end += 36;
+                } else {
+                    draws.push((start..start + 36, 0));
+                }
+                triangles += 12;
+            }
+        }
+        (
+            Self {
+                draws,
+                bytes: vertices.len(),
+                triangles,
+            },
+            vertices,
+        )
+    }
+}
+
 impl Renderer {
-    pub fn new(win: Arc<Window>, backend: Option<&str>) -> Result<Self> {
+    pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
         let display = match win
             .display_handle()
@@ -143,13 +247,14 @@ impl Renderer {
             .into_iter()
             .find(|f| matches!(f, TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm))
             .ok_or_else(|| error("format", "No linear RGBA/BGRA", "Check driver"))?;
-        let (sender, errors) = mpsc::channel();
+        // First fault terminates the renderer. Never block a driver callback.
+        let (sender, errors) = mpsc::sync_channel(1);
         let lost = sender.clone();
         device.set_device_lost_callback(move |reason, message| {
-            let _ = lost.send(format!("{reason:?}: {message}"));
+            let _ = lost.try_send(format!("{reason:?}: {message}"));
         });
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
-            let _ = sender.send(e.to_string());
+            let _ = sender.try_send(e.to_string());
         }));
         surface.configure(&device, &cfg);
 
@@ -246,10 +351,26 @@ impl Renderer {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let (geometry, vertices) = Geometry::prepare(state);
+        // One binding per renderer. Even a procedural-only scene needs the
+        // minimum binding size for the shader's runtime-sized array.
+        let positions = device.create_buffer(&BufferDescriptor {
+            label: Some("mesh positions"),
+            size: vertices.len().max(16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !vertices.is_empty() {
+            q.write_buffer(&positions, 0, &vertices);
+        }
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 3,
+                    resource: positions.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
@@ -268,13 +389,19 @@ impl Renderer {
         Ok(Self {
             window: win,
             uniform,
+            camera: None,
+            uniform_writes: 0,
+            uniform_bytes: 0,
+            geometry,
             depth,
             device,
             surface,
+            format: cfg.format,
+            surface_config: cfg,
+            reconfigured: false,
             queue: q,
             pipeline,
             group,
-            format: cfg.format,
             display,
             adapter: info,
             errors,
@@ -283,25 +410,38 @@ impl Renderer {
 
     pub fn report(&self, state: &State, frame: u32, capture: Option<&str>) -> Value {
         json!({
-            "scene":state.id,"state":state,"display":self.display,
+            "scene":state.id,"display":self.display,
             "backend":format!("{:?}",self.adapter.backend),
             "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
             "driver":self.adapter.driver,"frame":frame,"width":WIDTH,"height":HEIGHT,
-            "camera":{"projection":"perspective","fov_y_degrees":state.camera.fov_y_degrees,"target":state.camera.target,"position":state.camera.position},
-            "mesh":{"triangles":12*state.objects.len(),"texture":[128,128]},
+            "assets":state.assets(self.camera.is_some()),
+            "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
+            "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         })
     }
 
-    pub fn draw(&self, state: &State, frame: &mut u32, capture: Option<&str>) -> Result<()> {
+    pub fn draw(
+        &mut self,
+        state: &State,
+        frame: &mut u32,
+        capture: Option<(&str, Instant)>,
+    ) -> Result<bool> {
+        self.check_gpu()?;
         let screen = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(s) | CurrentSurfaceTexture::Suboptimal(s) => s,
+            CurrentSurfaceTexture::Success(s) | CurrentSurfaceTexture::Suboptimal(s) => {
+                self.reconfigured = false;
+                s
+            }
             status => {
-                return Err(error(
-                    "surface",
-                    format!("{status:?}"),
-                    "Check display or reopen window",
-                ));
+                match surface_recovery(&status, self.reconfigured)? {
+                    SurfaceRecovery::Retry => {}
+                    SurfaceRecovery::Configure => {
+                        self.reconfigured = true;
+                        self.surface.configure(&self.device, &self.surface_config);
+                    }
+                }
+                return Ok(false);
             }
         };
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -313,7 +453,23 @@ impl Renderer {
                 TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             )
         });
-        self.queue.write_buffer(&self.uniform, 0, &encode(state));
+        // Only eye/FOV can change during a run (Orbit). A new scene always
+        // creates a new renderer, including after run.stop.
+        let [x, y, z] = state.camera.position;
+        let eye = [x, y, z, state.camera.fov_y_degrees];
+        if self.camera != Some(eye) {
+            if self.camera.is_none() {
+                let initial = encode(state);
+                self.queue.write_buffer(&self.uniform, 0, &initial);
+                self.uniform_bytes += initial.len() as u64;
+            } else {
+                self.queue
+                    .write_buffer(&self.uniform, 0, eye.map(f32::to_le_bytes).as_flattened());
+                self.uniform_bytes += 16;
+            }
+            self.uniform_writes += 1;
+            self.camera = Some(eye);
+        }
         for dest in std::iter::once(&screen.texture).chain(output.iter()) {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
@@ -337,7 +493,9 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            pass.draw(0..3 + 36 * state.objects.len() as u32, 0..1);
+            for (range, instance) in &self.geometry.draws {
+                pass.draw(range.clone(), *instance..*instance + 1);
+            }
         }
 
         let readback = output.map(|image| {
@@ -364,38 +522,48 @@ impl Renderer {
         // Leave frame pacing to the swapchain rather than waiting on a second callback.
         self.queue.present(screen);
         *frame += 1;
-        if let Ok(cause) = self.errors.try_recv() {
-            return Err(error("gpu", cause, "Check graphics driver"));
+        self.check_gpu()?;
+        if let (Some(buffer), Some((path, deadline))) = (readback, capture) {
+            self.save(&buffer, path, deadline)?;
         }
-        if let (Some(buffer), Some(path)) = (readback, capture) {
-            self.save(&buffer, path).map_err(|e| {
-                error(
-                    "capture",
-                    e,
-                    "Choose a new writable .ppm file and check GPU readback",
-                )
-            })?;
-        }
-        Ok(())
+        Ok(true)
     }
 
-    fn save(
-        &self,
-        buf: &Buffer,
-        path: &str,
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn check_gpu(&self) -> Result<()> {
+        check_graphics_errors(&self.errors)
+    }
+
+    fn save(&self, buf: &Buffer, path: &str, deadline: Instant) -> Result<()> {
+        if Instant::now() >= deadline {
+            return Err(readback_error("poll"));
+        }
         let (tx, rx) = mpsc::channel();
         buf.slice(..).map_async(MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        let timeout = std::time::Duration::from_secs(10);
-        self.device.poll(PollType::Wait {
-            submission_index: None,
-            timeout: Some(timeout),
-        })?;
-        rx.recv_timeout(timeout)??;
+        let readback = wait_readback(
+            deadline,
+            |remaining| {
+                self.device
+                    .poll(PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(remaining),
+                    })
+                    .map(|_| ())
+            },
+            |remaining| rx.recv_timeout(remaining),
+        );
+        self.check_gpu()?;
+        readback?;
         let mut ppm = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-        for px in buf.slice(..).get_mapped_range()?.as_chunks::<4>().0 {
+        ppm.reserve_exact((WIDTH * HEIGHT * 3) as usize);
+        for px in buf
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|_| readback_error("range"))?
+            .as_chunks::<4>()
+            .0
+        {
             if self.format == TextureFormat::Bgra8Unorm {
                 ppm.extend([px[2], px[1], px[0]])
             } else {
@@ -403,7 +571,271 @@ impl Renderer {
             }
         }
 
-        std::fs::File::create_new(path)?.write_all(&ppm)?;
+        publish_capture(Path::new(path), |file| {
+            file.write_all(&ppm)?;
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Capture deadline expired",
+                ));
+            }
+            Ok(())
+        })
+        .map_err(|err| {
+            let mut e = error(
+                "capture",
+                format!("Cannot save capture ({:?})", err.kind()),
+                "Check destination permissions, space and file collisions",
+            );
+            e["stage"] = json!("file");
+            e
+        })?;
         Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum SurfaceRecovery {
+    Retry,
+    Configure,
+}
+
+fn surface_recovery(status: &CurrentSurfaceTexture, reconfigured: bool) -> Result<SurfaceRecovery> {
+    match status {
+        CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
+            Ok(SurfaceRecovery::Retry)
+        }
+        CurrentSurfaceTexture::Outdated if !reconfigured => Ok(SurfaceRecovery::Configure),
+        _ => Err(error(
+            "surface",
+            format!("{status:?}"),
+            "Check display or restart the run",
+        )),
+    }
+}
+
+fn check_graphics_errors(errors: &mpsc::Receiver<String>) -> Result<()> {
+    match errors.try_recv() {
+        Ok(cause) => Err(error(
+            "gpu",
+            cause,
+            "Restart the run and check the graphics driver",
+        )),
+        Err(_) => Ok(()),
+    }
+}
+
+fn readback_error(stage: &str) -> Value {
+    let mut e = error(
+        "capture",
+        "GPU readback failed",
+        "Retry capture or restart the run and check the graphics driver",
+    );
+    e["stage"] = json!(stage);
+    e
+}
+
+fn wait_readback<P, C>(
+    deadline: Instant,
+    poll: impl FnOnce(Duration) -> std::result::Result<(), P>,
+    receive: impl FnOnce(
+        Duration,
+    ) -> std::result::Result<std::result::Result<(), C>, mpsc::RecvTimeoutError>,
+) -> Result<()> {
+    poll(deadline.saturating_duration_since(Instant::now())).map_err(|_| readback_error("poll"))?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(readback_error("callback"));
+    }
+    receive(remaining)
+        .map_err(|_| readback_error("callback"))?
+        .map_err(|_| readback_error("map"))
+}
+
+fn publish_capture(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let (tmp, mut file) = loop {
+        let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".cryless-{}-{id}.part", std::process::id()));
+        match File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = write(&mut file).and_then(|()| file.flush());
+    drop(file);
+    // A hard link publishes the completed bytes without replacing an existing name.
+    let result = result.and_then(|()| fs::hard_link(&tmp, path));
+    if fs::remove_file(&tmp).is_err() {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Could not remove temporary capture file"
+        );
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::Runtime;
+
+    #[test]
+    fn capture_write_failure_cleans_temporary_and_preserves_final_name() {
+        let dir = std::env::temp_dir().join(format!("cryless-capture-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("frame.ppm");
+        let failure = publish_capture(&path, |file| {
+            file.write_all(b"P6 partial")?;
+            assert!(!path.exists(), "partial data published");
+            Err(io::Error::other("injected write failure"))
+        });
+        assert_eq!(failure.unwrap_err().kind(), io::ErrorKind::Other);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        publish_capture(&path, |file| file.write_all(b"complete")).unwrap();
+        assert_eq!(
+            publish_capture(&path, |file| file.write_all(b"replacement"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"complete");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn classify_surface_faults_and_limit_reconfiguration() {
+        use CurrentSurfaceTexture::*;
+        assert_eq!(
+            surface_recovery(&Timeout, false),
+            Ok(SurfaceRecovery::Retry)
+        );
+        assert_eq!(
+            surface_recovery(&Occluded, false),
+            Ok(SurfaceRecovery::Retry)
+        );
+        assert_eq!(
+            surface_recovery(&Outdated, false),
+            Ok(SurfaceRecovery::Configure)
+        );
+        for status in [Lost, Outdated, Validation] {
+            assert_eq!(
+                surface_recovery(&status, true).unwrap_err()["code"],
+                "surface"
+            );
+        }
+    }
+
+    #[test]
+    fn readback_faults_share_deadline_and_discard_late_callback() {
+        let soon = || Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            wait_readback(
+                soon(),
+                |_| Err(()),
+                |_| -> std::result::Result<std::result::Result<(), ()>, _> {
+                    panic!("poll failed")
+                }
+            )
+            .unwrap_err()["stage"],
+            "poll"
+        );
+        let timeout = wait_readback(
+            soon(),
+            |_| Ok::<_, ()>(()),
+            |_| Err::<std::result::Result<(), ()>, _>(mpsc::RecvTimeoutError::Timeout),
+        );
+        assert_eq!(timeout.unwrap_err()["stage"], "callback");
+        let mapping = wait_readback(soon(), |_| Ok::<_, ()>(()), |_| Ok(Err(())));
+        assert_eq!(mapping.unwrap_err()["stage"], "map");
+
+        let deadline = Instant::now() + Duration::from_millis(5);
+        let (tx, rx) = mpsc::channel();
+        let start = Instant::now();
+        let expired = wait_readback(
+            deadline,
+            |_| {
+                while Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+                Ok::<_, ()>(())
+            },
+            |_| rx.try_recv().map_err(|_| mpsc::RecvTimeoutError::Timeout),
+        );
+        assert_eq!(expired.unwrap_err()["stage"], "callback");
+        drop(rx);
+        assert!(
+            tx.send(Ok::<_, ()>(())).is_err(),
+            "late callback has no consumer"
+        );
+        assert!(start.elapsed() >= Duration::from_millis(4));
+        assert_eq!(
+            wait_readback(soon(), |_| Ok::<_, ()>(()), |_| Ok(Ok::<_, ()>(()))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn gpu_fault_queue_consumes_first_error_once() {
+        let (send, errors) = mpsc::sync_channel(1);
+        send.try_send("device lost".into()).unwrap();
+        assert!(send.try_send("duplicate".into()).is_err());
+        assert_eq!(check_graphics_errors(&errors).unwrap_err()["code"], "gpu");
+        assert!(check_graphics_errors(&errors).is_ok());
+    }
+
+    #[test]
+    fn thin_triangle_normal_uses_existing_padding() {
+        let mut doc: Value =
+            serde_json::from_str(include_str!("../../examples/scenes/pyramids.json")).unwrap();
+        let mut face = [[0., 0., 0.], [999., 998.9375, 0.], [999.0625, 999., 0.]];
+        for direction in [1., -1.] {
+            for _ in 0..3 {
+                doc["state"]["meshes"][0]["triangles"] = json!([face]);
+                let runtime = Runtime::read(doc.to_string().as_bytes()).unwrap();
+                let (_, bytes) = Geometry::prepare(&runtime.state);
+                assert_eq!(bytes.len(), 48);
+                let n: [f32; 3] = std::array::from_fn(|i| {
+                    f32::from_le_bytes(bytes[i * 16 + 12..i * 16 + 16].try_into().unwrap())
+                });
+                assert_eq!(n, [0., 0., direction]);
+                face.rotate_left(1);
+            }
+            face.swap(1, 2);
+        }
+    }
+
+    #[test]
+    fn pack_only_referenced_meshes_and_preserve_object_order() {
+        let mut scene: Value =
+            serde_json::from_str(include_str!("../../examples/scenes/pyramids.json")).unwrap();
+        let state = &mut scene["state"];
+        let mut second = state["meshes"][0].clone();
+        second["id"] = json!("single");
+        second["triangles"].as_array_mut().unwrap().truncate(1);
+        state["meshes"].as_array_mut().unwrap().push(second.clone());
+        second["id"] = json!("unused");
+        state["meshes"].as_array_mut().unwrap().push(second);
+        let objects = state["objects"].as_array_mut().unwrap();
+        let mut cube = objects[0].clone();
+        cube["id"] = json!("cube");
+        cube.as_object_mut().unwrap().remove("mesh");
+        objects.insert(1, cube);
+        let mut obj = objects[0].clone();
+        obj["id"] = json!("end");
+        obj["mesh"] = json!("single");
+        objects.push(obj);
+        let runtime = Runtime::read(scene.to_string().as_bytes()).unwrap();
+        let (g, bytes) = Geometry::prepare(&runtime.state);
+        assert_eq!(
+            g.draws,
+            [(0..3, 0), (0..18, 1), (39..75, 0), (0..18, 3), (18..21, 4)]
+        );
+        assert_eq!(bytes.len(), 21 * 16);
+        assert_eq!(g.triangles, 25);
+        assert_eq!(runtime.state.assets(true)[2]["status"], "loaded");
     }
 }

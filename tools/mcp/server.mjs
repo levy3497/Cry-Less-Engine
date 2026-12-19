@@ -3,59 +3,79 @@ import { createInterface } from "node:readline";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { serialExchange } from "./exchange.mjs";
 
-const [binary, project, captures] = process.argv.slice(2);
-if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES");
+const [binary, project, captures, backend] = process.argv.slice(2);
+if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES [vulkan|dx12]");
 const server = new McpServer({ name: "cryless", version: "0.1.0" });
-const engine = spawn(binary, ["session", "--project", project, "--captures", captures],
+const engine = spawn(binary, ["session", "--project", project, "--captures", captures,
+  ...(backend ? ["--backend", backend] : [])],
   { stdio: ["pipe", "pipe", "inherit"] });
 const replies = createInterface({ input: engine.stdout })[Symbol.asyncIterator]();
-const shutdown = () => engine.stdin.end();
+const shutdown = () => {
+  if (engine.stdin.writableEnded) return;
+  engine.stdin.end();
+  const deadline = setTimeout(() => engine.kill("SIGKILL"), 5000);
+  deadline.unref();
+  engine.once("close", () => clearTimeout(deadline));
+};
 process.stdin.on("end", shutdown);
-process.stdout.on("error", shutdown);
+const hostPipeError = () => {
+  process.exitCode = 1;
+  shutdown();
+  void server.close().catch(() => {});
+};
+process.stdin.on("error", hostPipeError);
+process.stdout.on("error", hostPipeError);
 engine.stdin.on("error", () => engine.kill());
 engine.on("error", err => console.error(err.message));
 engine.on("close", code => {
-  process.exitCode = code ?? 1;
-  process.stdin.pause();
+  if (process.exitCode !== 1) process.exitCode = code ?? 1;
 });
 
 let serial = 0;
-let busy = false;
+const exchange = serialExchange(async (op, args) => {
+  const request_id = String(++serial);
+  const line = JSON.stringify({ ...args, schema: 1, request_id, op });
+  if (Buffer.byteLength(line) > 65536) throw Error("Request exceeds 65536 bytes. For large meshes use f32le: (docs/SCENES.md).");
+  if (!engine.stdin.writable) throw Error("Engine session ended. Reconnect to start another session.");
+  engine.stdin.write(line + "\n");
+  const { done, value } = await replies.next();
+  if (done) throw Error("Engine closed before replying. Reconnect to start another session.");
+  const result = JSON.parse(value);
+  if (result.request_id !== request_id) throw Error("Unexpected engine reply ID");
+  return { isError: !result.ok, structuredContent: result,
+    content: [{ type: "text", text: value }] };
+}, { onStall: () => engine.kill("SIGKILL") });
 function tool(op, description, schema) {
   server.registerTool(op.replace(".", "_"), { description, inputSchema: z.strictObject(schema) },
-    async args => {
-      if (busy) throw Error("Session busy. Retry after the pending call.");
-      busy = true;
-      try {
-        const request_id = String(++serial);
-        const line = JSON.stringify({ ...args, schema: 1, request_id, op });
-        if (Buffer.byteLength(line) > 65536) throw Error("Request exceeds 65536 bytes");
-        engine.stdin.write(line + "\n");
-        const { value } = await replies.next();
-        const result = JSON.parse(value);
-        if (result.request_id !== request_id) throw Error("Unexpected reply ID");
-        return { isError: !result.ok, structuredContent: result,
-          content: [{ type: "text", text: value }] };
-      } finally {
-        busy = false;
-      }
-    });
+    (args, { signal }) => exchange(signal, op, args));
 }
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vec = z.array(z.number()).length(3);
 const state = z.strictObject({
   id,
-  camera: z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number().min(10).max(120) }),
-  objects: z.array(z.strictObject({ id, transform: z.strictObject({
+  camera: z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() }),
+  meshes: z.array(z.strictObject({
+    id, triangles: z.union([
+      z.array(z.array(vec).length(3)).min(1).max(1024),
+      z.string().max(6 + 48 * 1024),
+    ]),
+  })).max(32).optional(),
+  objects: z.array(z.strictObject({ id, mesh: id.optional(), transform: z.strictObject({
     position: vec, rotation_degrees: vec, scale: vec,
   }) })).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
-tool("scene.create", "Create the session's one in-memory scene of textured cubes.", { project_id: id, state });
+tool("asset.list", "Inspect loaded meshes, reference counts and graphics preparation.", { project_id: id });
+tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
+  project_id: id, scene_id: id, expected_revision: id.optional(),
+});
+tool("scene.create", "Load triangle arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
 tool("run.start", "Open a window and report the first rendered frame.", { project_id: id, scene_id: id });
-tool("run.state", "Inspect camera, objects, frame and graphics device.", { run_id: id });
+tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.optional() });

@@ -29,3 +29,9 @@ Registrar commit, sistema operacional, CPU, GPU, memória, versão do driver, re
 ## Critérios quantitativos
 
 Metas e limiares de regressão estão pendentes até existirem protótipos e medições iniciais. Não publicar números estimados como resultados.
+
+A [rodada local da T5 inicial](T5.md) registra carga de cenas, alocações, uploads e intervalos de apresentação em Windows.
+
+O [controle P0](T5.md#medição-de-sessão-sem-gpu) mede bytes, duração de criação e liberação e pico do processo Rust no Windows com [session.ps1](../tools/t5/session.ps1). Compare binários da T5 inicial e do P0 no mesmo perfil. O HEAD anterior às malhas não atende à carga. Em builds com revisão de cena, a sonda copia a revisão da criação para a liberação. O tempo inclui essa extração pelo cliente e os bytes de criação incluem a revisão. Para medir o volume de consultas completas e resumidas na sessão e no SDK, veja o [segundo controle](T5.md#controle-de-consultas-e-diagnósticos).
+
+A T5-07 compara malhas compartilhadas, cópias e definições sem referência e separa os processos Rust e Node.js. Consulte os [comandos e medidas por cenário](T5.md#t5-07--referências-e-ciclos-de-carga). As amostras de reserva privada e conjunto de trabalho incluem componentes carregados no processo, como o driver. A opção `CRYLESS_BENCH_GPU_COUNTERS=1` coleta separadamente os contadores de memória gráfica por PID quando o Windows oferece essa informação.
