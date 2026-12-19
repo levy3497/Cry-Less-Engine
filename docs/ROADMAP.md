@@ -1,6 +1,6 @@
-# Roadmap proposto
+# Roadmap da Cry Less Engine
 
-O [checklist](../tasks/todo.md) registra o estado verificado de cada entrega. A fundação passou na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616). O [guia para agentes](GETTING_STARTED.md) explica a instalação e a conexão com uma sessão local.
+A engine está em alfa inicial. O [checklist](../tasks/todo.md) registra as entregas verificadas. Os [pull requests abertos](https://github.com/levy3497/Cry-Less-Engine/pulls) mostram o trabalho em revisão e as [issues](https://github.com/levy3497/Cry-Less-Engine/issues) são o lugar para propostas e problemas. A fundação passou na [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616). O [guia para agentes](GETTING_STARTED.md) explica a instalação e a conexão com uma sessão local.
 
 ## Fase 1 — Fundação
 
@@ -28,17 +28,25 @@ Adicionar interface estruturada, CLI, inspeção, execução automatizada e diag
 
 ## Fase 5 — Capacidades de jogo
 
-A [entrega inicial de malhas](T5.md) cobre importação inline, compartilhamento, inspeção e descarregamento por cena. O [primeiro controle P0](T5.md#controle-p0) cobre continuidade da edição e limites de transporte. O [segundo controle](T5.md#controle-de-consultas-e-diagnósticos) validou resumo, histórico e gráficos em Windows e Linux virtualizado. Faltam GPU física Linux e CI desta revisão.
+A [entrega inicial de malhas](T5.md) cobre importação inline, compartilhamento, inspeção e descarregamento por cena. O [primeiro controle P0](T5.md#controle-p0) cobre continuidade da edição e limites de transporte. O [segundo controle](T5.md#controle-de-consultas-e-diagnósticos) validou resumo, histórico e gráficos em Windows e Linux virtualizado. A validação em GPU física Linux segue pendente.
 
 Integrar assets, física, animação, áudio, iluminação e scripting conforme requisitos e decisões aprovadas.
 
-**Conclusão:** um jogo 3D pequeno pode ser construído e executado. O cenário escolhido é [Entrega no Pátio](games/entrega-no-patio/README.md).
+**Conclusão:** um jogo 3D pequeno pode ser construído e executado. O primeiro jogo de validação, **It Was Right There**, tem implementação e evidências no [PR #3](https://github.com/levy3497/Cry-Less-Engine/pull/3).
 
-## Fase 6 — Eficiência verificável
+## Fase 6 — Evolução audiovisual e eficiência verificável
 
-Adicionar profiling, benchmarks reproduzíveis, limites de recursos, streaming e testes de regressão.
+Frentes propostas para discussão e medição. Use o primeiro jogo de validação como cenário de referência quando a mudança afetar a apresentação.
 
-**Conclusão:** custos por subsistema são observáveis e regressões podem ser detectadas.
+| Frente | Critério proposto |
+| --- | --- |
+| Resolução e redimensionamento | Variar o espaço da janela sem distorcer a câmera ou interromper a partida. Conferir dimensões e enquadramento da captura. |
+| Sombras | Comparar a legibilidade da cena e o custo gráfico em um conjunto de condições reproduzíveis. |
+| Efeitos visuais | Acrescentar feedback de jogo e verificar sua consistência nas capturas e seu custo em tempo de quadro. |
+| Áudio | Tocar sinais de jogo em eventos definidos e verificar o comportamento durante pausa, vitória e reinício. |
+| Profiling e recursos | Registrar ambiente, carga, tempo de quadro e uso de recursos. Usar os resultados para priorizar limites e streaming. |
+
+Abra uma issue por frente quando houver um caso concreto de implementação. O [plano de execução](../tasks/plan.md#fase-6--evolução-audiovisual-e-eficiência-verificável) registra os critérios de conclusão.
 
 ## Fase 7 — Validação generalista
 

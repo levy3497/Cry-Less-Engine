@@ -18,6 +18,10 @@ Quem precisa da capacidade e em qual contexto?
 
 Descreva resultados observáveis e verificáveis.
 
+## Cenário e medição
+
+Para mudanças visuais, de áudio ou de desempenho, indique a cena, a plataforma e a comparação esperada.
+
 ## Restrições e alternativas
 
 Consumo de recursos, plataformas, compatibilidade e opções consideradas.

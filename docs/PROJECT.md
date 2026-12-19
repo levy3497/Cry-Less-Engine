@@ -28,7 +28,7 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 
 ## Papéis
 
-- **Pessoa responsável pelo projeto:** define objetivos e aprova mudanças estratégicas ou trocas de tecnologias fundamentais.
+- **Mantenedor:** [@levy3497](https://github.com/levy3497) define prioridades, avalia mudanças estratégicas e integra PRs pelo [fluxo de contribuição](../CONTRIBUTING.md).
 - **Contribuidores:** podem propor e implementar mudanças conforme [CONTRIBUTING.md](../CONTRIBUTING.md), respeitando contratos e registros de decisão.
 - **Agentes:** podem implementar, testar e revisar tarefas delimitadas, respeitando contratos e registros de decisão.
 - **IA coordenadora:** proposta para esclarecer requisitos, planejar tarefas e revisar resultados; modelo e orquestrador não foram escolhidos.
@@ -50,6 +50,6 @@ O [ADR 0002](adr/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A e
 
 ## Estado do repositório
 
-A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A [cena Orbit](DEVELOPMENT.md#cena-orbit) faz parte do executável. O [runtime mínimo](SCENES.md) recebe cenas e edições por JSON. A [sessão local](MCP.md) abre projetos mínimos por CLI e MCP. Benchmarks seguem pendentes.
+A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A [cena Orbit](DEVELOPMENT.md#cena-orbit) faz parte do executável. O [runtime mínimo](SCENES.md) recebe cenas e edições por JSON. A [sessão local](MCP.md) abre projetos mínimos por CLI e MCP. A [T5](T5.md) registra medições iniciais. A [fase 6](ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável) propõe ampliar a medição conforme novas capacidades entram no runtime.
 
 O nome do projeto é **Cry Less Engine**. A marca e a identidade visual pertencem ao projeto.
