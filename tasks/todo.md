@@ -18,7 +18,8 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [ ] Revisar e integrar a mudança de tela cheia quando o trabalho local for publicado.
 - [ ] T6-05 · Calibração pública independente.
 - [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
-- [ ] T6-06b–d e T6-06f · Avaliar sombras, iluminação, materiais e áudio por critérios independentes.
+- [x] T6-06b · A meta deixou de escurecer o piso. Os ensaios compararam início, contato e passagem, com medição em duas cargas.
+- [ ] T6-06c–d e T6-06f · Avaliar iluminação, materiais e áudio por critérios independentes.
 - [ ] T6-06e · Considerar animação somente se a solução estática apresentar uma lacuna observável.
 - [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.
 - [ ] T6-08 · Medição exploratória condicionada a hipótese e carga reproduzível. Consulte a [especificação](../docs/T6.md).

@@ -358,7 +358,12 @@ try {
       if (evidence) await copyFile(src, join(evidence, label + ".ppm"));
       shots[label] = { path: label + ".ppm", frame: shot.frame, width: shot.width, height: shot.height, uploads: after.uploads };
       const pixels = await readFile(src);
-      validatePpm(pixels, shot, start);
+      const offset = validatePpm(pixels, shot, start);
+      if (["start", "contact", "passage"].includes(label)) {
+        const [x, y] = referencePoint(410, 205, shot.width, shot.height);
+        assert.ok(pixels[offset + 3 * (y * shot.width + x) + 2] > 60,
+          "the floor beside the goal is not darkened by the marker");
+      }
       return pixels;
     };
     let game = await gameState();

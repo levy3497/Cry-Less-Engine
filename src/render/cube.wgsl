@@ -86,7 +86,8 @@ struct Vertex {
         var shadow = 0.0;
         for (var j=0u; j<u32(abs(scene.target_count.w)); j++) {
             let obj = scene.objects[j];
-            if obj.position.w == 0.0 { continue; }
+            // The floor marker does not represent a solid obstacle.
+            if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
             let d = p-obj.position.xz;
             let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
             let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
