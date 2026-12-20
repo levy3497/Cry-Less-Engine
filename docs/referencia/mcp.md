@@ -150,9 +150,9 @@ A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id
 
 O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obter contagens e limites mundiais. Use `scene_import` com `project_id` e `asset_id` para instalar o modelo quando a sessão estiver vazia. O ID da cena é o do asset. O sistema preserva uma malha por primitiva, cria objetos por nó e primitiva e compõe as transformações dos pais em Y vertical. O carregamento valida todo o candidato antes da instalação.
 
-O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O limite é de 1.024 nós, 256 primitivas, 32.768 vértices de origem, 32.768 faces únicas, 1.024 objetos gerados e um milhão de faces instanciadas. O orçamento de saída do decodificador também se aplica. O formato legado de cena mantém seus limites.
+O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O decodificador isolado limita cada GLB a 32.768 vértices e 32.768 faces de origem, com limites próprios de bytes, memória e trabalho. Cenas convencionais e importadas compartilham os [orçamentos de cena](cenas.md#orçamento-de-cena).
 
-Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (até 2 MiB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
+Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (limitado em bytes por CRYLESS_SCENE_MIB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
 
 ### Caminhada comandada
 
@@ -167,3 +167,20 @@ O campo opcional `walk.surfaces` aceita até 32 retângulos em milímetros, como
 Para GLB com uma skin, asset.inspect inclui animation.samples com até oito posições da primeira primitiva em 0, 0,5 e 1 segundo. O subconjunto aceita até 128 juntas, matrizes inversas de ligação, JOINTS_0 u8, WEIGHTS_0 float, normais e um canal de rotação LINEAR com 2 a 4096 chaves iniciando em zero. A malha deve estar numa raiz identidade. Os pesos são normalizados e a pose usa interpolação esférica de quaternions.
 
 Também é aceito COLOR_0 VEC4 float com normais e canais de 0 a 1. O renderizador multiplica RGB pela cor base e mantém o material opaco. A [rua de teste](rua.md) exemplifica materiais, controle predefinido em startup.walk e os eventos de áudio. Em projetos com controlador predefinido e ID correspondente, control commanded sem walk usa a configuração do projeto. Os perfis restritos não podem substituí-la.
+
+### Cenas em lotes
+
+Crie uma cena com câmera e objects vazio ou com o primeiro conjunto de objetos. Em uma sessão de autor parada, use scene_batch (JSON scene.batch) para acrescentar objetos e malhas. Cada pedido exige project_id, scene_id e a última expected_revision. A linha completa deve caber em 65.536 bytes. O exemplo abaixo usa a revisão ilustrativa r1.
+
+```json
+{"schema":1,"request_id":"b","op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":"r1","meshes":[{"id":"tile","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}],"objects":[{"id":"a","mesh":"tile","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]}
+```
+
+A resposta informa revision, objects e meshes como contagens, estimated_bytes e triangles. Encadeie a nova revisão a cada lote. Uma falha conserva os lotes anteriores. Se perder a resposta, consulte scene_state antes de repetir. Salve um snapshot para persistir entre processos.
+
+- Envie meshes com extend=true para acrescentar faces a malhas existentes. Sem extend, os IDs precisam estar livres. A geometria de GLB é imutável. Seus objetos podem ser instanciados por ID de malha.
+- keep_objects e keep_meshes preservam os primeiros N elementos de cada lista, na ordem de inserção atual, antes de acrescentar o conteúdo enviado. Omitir preserva todos. Zero remove toda a lista correspondente. Qualquer referência pendente rejeita a transação. O carregamento em lotes exige a cena parada.
+- Acima de 512 objetos, 512 malhas ou 4.096 faces únicas, respostas da sessão que incluíam state passam a trazer paged, revision, object_count e mesh_count. A lista assets inclui no máximo as primeiras 512 definições. Para detalhes use scene_page (JSON scene.page) com project_id, offset a partir de zero e limit de 1 a 128. A resposta inclui total e next, nulo ao final. Use expected_revision em todas as páginas para detectar edições concorrentes.
+- Por padrão a página contém objects da cena de autoria. Use catalog=true para metadados de malhas ou mesh com o ID para obter triangles. Com run_id a consulta lê a apresentação da execução atual. A revisão identifica a cena de autoria, não congela o avanço da partida. Evite avançar a simulação entre páginas.
+
+Consulte os [orçamentos do operador](cenas.md#orçamento-de-cena).

@@ -203,14 +203,11 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
     }
     let scene = array(&doc, "scenes")?.get(field(&doc, "scene", 0)?)?;
     let roots = scene["nodes"].as_array()?;
-    if nodes.len() > 1024 || roots.is_empty() {
+    if roots.is_empty() || roots.len() > nodes.len() {
         return None;
     }
     let materials = array(&doc, "materials")?;
     let meshes = array(&doc, "meshes")?;
-    if materials.len() > 256 || meshes.len() > 256 {
-        return None;
-    }
     let mut primitives = Vec::new();
     let mut vertex_budget = 32768usize;
     let mut index_budget = 98304usize;
@@ -220,8 +217,7 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
             return None;
         }
         for p in parts {
-            if primitives.len() >= 256
-                || field(p, "mode", 4)? != 4
+            if field(p, "mode", 4)? != 4
                 || p.get("targets").is_some()
                 || p.get("extensions").is_some()
             {

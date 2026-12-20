@@ -7,15 +7,16 @@ pub(super) fn bounds(state: &State) -> [u8; 16] {
     let direction = state.sun.as_ref().unwrap().direction;
     let length = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
     let dir = direction.map(|x| x / length(direction));
+    let slots = state
+        .meshes
+        .iter()
+        .map(|m| (&m.id, m))
+        .collect::<std::collections::HashMap<_, _>>();
     for obj in &state.objects {
         let t = &obj.transform;
         let radius = match &obj.mesh {
             None => length(t.scale),
-            Some(id) => state
-                .meshes
-                .iter()
-                .find(|m| &m.id == id)
-                .unwrap()
+            Some(id) => slots[id]
                 .triangles
                 .iter()
                 .flatten()
@@ -154,7 +155,7 @@ impl Shadow {
         }
         for coat in coats.iter().filter(|c| c.layers > 0) {
             let layer = if coat.cards { 4 } else { coat.layers.min(2) };
-            let inst = coat.object as u32 + 1 + layer * 2048;
+            let inst = coat.object as u32 + 1 + layer * INSTANCE_STRIDE;
             if coat.cards {
                 pass.draw(
                     coat.vertices.start * 6..coat.vertices.end * 6,

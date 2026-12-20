@@ -217,7 +217,11 @@ impl Source {
         if !valid_id(snapshot) {
             return Err(bad());
         }
-        let bytes = read(&self.root, &format!("scene-{snapshot}.json"), 2 << 20)?;
+        let bytes = read(
+            &self.root,
+            &format!("scene-{snapshot}.json"),
+            crate::runtime::budget::limits().bytes as u64,
+        )?;
         let saved: Snapshot = serde_json::from_slice(&bytes).map_err(|_| bad())?;
         let legacy = saved.schema == 1 && saved.project_id.is_empty() && saved.model.is_none();
         if !legacy && (saved.schema != 2 || saved.project_id != project_id) {
@@ -295,7 +299,7 @@ impl Source {
             state: stored,
         })
         .map_err(|_| conflict())?;
-        if payload.len() > 2 << 20 {
+        if payload.len() > crate::runtime::budget::limits().bytes {
             return Err(conflict());
         }
         let name = format!("scene-{revision}.json");

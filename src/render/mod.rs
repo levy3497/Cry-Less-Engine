@@ -261,7 +261,7 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
 
-fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
+fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -> [u8; 48] {
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -272,12 +272,8 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
     let (sz, cz) = z.sin_cos();
     let row = [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx];
     let [u, v, w] = std::array::from_fn(|i| row[i] * t.scale[i]);
-    let above = if let Some(id) = &obj.mesh {
-        state
-            .meshes
-            .iter()
-            .find(|m| m.id == *id)
-            .expect("validated mesh")
+    let above = if let Some(i) = slot {
+        state.meshes[i]
             .triangles
             .iter()
             .flatten()
@@ -298,6 +294,7 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
 // Object slots and mesh references belong to Geometry for the lifetime of
 // a renderer. Camera, projection and per-slot presentation can change here.
 struct Uniforms {
+    slots: Vec<Option<usize>>,
     camera: Option<Camera>,
     aspect: Option<f32>,
     transforms: Vec<Transform>,
@@ -307,7 +304,18 @@ struct Uniforms {
 
 impl Uniforms {
     fn new(state: &State, presentation: Option<Presentation>) -> Self {
+        let slots = state
+            .meshes
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.as_str(), i))
+            .collect::<std::collections::HashMap<_, _>>();
         Self {
+            slots: state
+                .objects
+                .iter()
+                .map(|o| o.mesh.as_deref().map(|id| slots[id]))
+                .collect(),
             camera: None,
             aspect: None,
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
@@ -365,7 +373,7 @@ impl Uniforms {
                 if self.transforms[i] != obj.transform || (highlighted(obj) && self.won != won) {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
-                        &encode_object(state, obj, style(i)),
+                        &encode_object(state, self.slots[i], obj, style(i)),
                     );
                     self.transforms[i] = obj.transform.clone();
                 }
@@ -377,7 +385,7 @@ impl Uniforms {
             initial.extend(target);
             initial.extend(projection);
             for (i, obj) in state.objects.iter().enumerate() {
-                initial.extend(encode_object(state, obj, style(i)));
+                initial.extend(encode_object(state, self.slots[i], obj, style(i)));
             }
             write(0, &initial);
             if let Some(sun) = &state.sun {
@@ -439,23 +447,25 @@ impl Geometry {
     }
 
     fn prepare(state: &State) -> (Self, Vec<u8>) {
-        let mut ranges = Vec::new();
+        let mut ranges = std::collections::HashMap::new();
+        let used = state
+            .objects
+            .iter()
+            .filter_map(|o| o.mesh.as_deref())
+            .collect::<std::collections::HashSet<_>>();
         let mut count = 0;
         for mesh in &state.meshes {
             let start = count;
-            if state
-                .objects
-                .iter()
-                .any(|o| o.mesh.as_ref() == Some(&mesh.id))
-            {
+            if used.contains(mesh.id.as_str()) {
                 count += mesh.triangles.len() as u32 * 3;
             }
-            ranges.push(start..count);
+            ranges.insert(mesh.id.as_str(), start..count);
         }
         let mut vertices = Vec::new();
         if !use_indices(state) {
             vertices.reserve(count as usize * 16);
-            for (mesh, range) in state.meshes.iter().zip(&ranges) {
+            for mesh in &state.meshes {
+                let range = &ranges[mesh.id.as_str()];
                 if !range.is_empty() {
                     for &face in &mesh.triangles {
                         // Three spare W slots hold the validated face normal.
@@ -471,12 +481,7 @@ impl Geometry {
         let mut triangles = 0;
         for (index, object) in state.objects.iter().enumerate() {
             if let Some(id) = &object.mesh {
-                let slot = state
-                    .meshes
-                    .iter()
-                    .position(|m| m.id == *id)
-                    .expect("validated mesh");
-                let range = ranges[slot].clone();
+                let range = ranges[id.as_str()].clone();
                 triangles += range.len() as u32 / 3;
                 let instance = index as u32 + 1;
                 let last = draws.last_mut().unwrap();
@@ -509,6 +514,8 @@ impl Geometry {
 }
 
 mod indexed;
+mod visibility;
+use crate::runtime::budget::INSTANCE_STRIDE;
 mod shadow;
 
 struct Coat {
@@ -524,6 +531,7 @@ struct PoseTrack {
     phase: u64,
 }
 struct ScenePass {
+    visibility: visibility::Visibility,
     coats: Vec<Coat>,
     positions: Buffer,
     tracks: Vec<PoseTrack>,
@@ -641,9 +649,14 @@ impl ScenePass {
             expanded.meshes.clear();
             let mut offset = 0u64;
             let mut faces = 0;
+            let slots = state
+                .meshes
+                .iter()
+                .map(|m| (&m.id, m))
+                .collect::<std::collections::HashMap<_, _>>();
             for (i, obj) in expanded.objects.iter_mut().enumerate() {
                 let Some(id) = &mut obj.mesh else { continue };
-                let src = state.meshes.iter().find(|m| m.id == *id).unwrap();
+                let src = slots[&*id];
                 let p = src.primitive.as_ref().unwrap();
                 if matches!(obj.material, Some(Material::FurCards | Material::FurShell)) {
                     let start = (offset / 48) as u32;
@@ -662,7 +675,12 @@ impl ScenePass {
                     phase: (tracks.len() as u64 * 30) % 60,
                 });
                 offset += 48 * p.vertices.len() as u64;
-                if offset > 48 * 131072 || faces > 131072 {
+                if offset
+                    > device
+                        .limits()
+                        .max_storage_buffer_binding_size
+                        .min(device.limits().max_buffer_size)
+                {
                     return Err(error(
                         "asset_limit",
                         "Too many animated instances",
@@ -741,6 +759,7 @@ impl ScenePass {
             group,
             uniform,
             positions,
+            visibility: visibility::Visibility::new(state, &geometry),
             coats,
             tracks,
             geometry,
@@ -778,7 +797,7 @@ impl ScenePass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        for (range, instance) in &self.geometry.draws {
+        for (range, instance) in &self.visibility.draws {
             self.geometry
                 .draw(&mut pass, range.clone(), instance.clone());
         }
@@ -788,14 +807,14 @@ impl ScenePass {
             }
             let id = coat.object as u32 + 1;
             if coat.cards {
-                let inst = id + 4 * 2048;
+                let inst = id + 4 * INSTANCE_STRIDE;
                 pass.draw(
                     coat.vertices.start * 6..coat.vertices.end * 6,
                     inst..inst + 1,
                 );
             } else {
                 for layer in 1..=coat.layers {
-                    let inst = id + 2048 * layer;
+                    let inst = id + INSTANCE_STRIDE * layer;
                     self.geometry
                         .draw(&mut pass, coat.indices.clone(), inst..inst + 1);
                 }
@@ -970,7 +989,7 @@ impl Renderer {
             "fullscreen":self.fullscreen_drawn,
             "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.scene.geometry.bytes},
-            "mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
+            "visibility":{"submitted":self.scene.visibility.count,"total":state.objects.len(),"color_draws":self.scene.visibility.draws.len()},"mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         });
         if !self.scene.coats.is_empty() {
@@ -1284,6 +1303,19 @@ impl Renderer {
         }
     }
     fn upload(&mut self, state: &State, won: bool) {
+        if self.uniforms.camera != Some(state.camera)
+            || self.uniforms.aspect != Some(self.layout.aspect)
+            || self
+                .uniforms
+                .transforms
+                .iter()
+                .zip(&state.objects)
+                .any(|(t, o)| *t != o.transform)
+        {
+            self.scene
+                .visibility
+                .update(state, self.layout.aspect, &self.scene.geometry);
+        }
         for coat in &mut self.scene.coats {
             let p = state.objects[coat.object].transform.position;
             let d =

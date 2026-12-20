@@ -98,9 +98,8 @@ fn transform(world: Mat4) -> Result<Transform> {
 pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
     let model: Model = serde_json::from_value(output).map_err(|_| invalid())?;
     if model.nodes.is_empty()
-        || model.nodes.len() > 1024
-        || model.primitives.len() > 256
-        || model.meshes > 256
+        || model.meshes > model.primitives.len()
+        || model.roots.len() > model.nodes.len()
     {
         return Err(invalid());
     }
@@ -210,6 +209,10 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
             primitive: Some(Arc::new(p)),
         });
     }
+    let mut parts = vec![Vec::new(); model.meshes];
+    for (i, m) in meshes.iter().enumerate() {
+        parts[m.primitive.as_ref().unwrap().mesh].push(i);
+    }
     let mut stack: Vec<_> = model.roots.iter().map(|&i| (i, Mat4::IDENTITY)).collect();
     let mut seen = vec![false; model.nodes.len()];
     let mut min = Vec3::splat(f32::MAX);
@@ -226,7 +229,7 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         let world = parent * node.local()?;
         let trs = transform(world)?;
         stack.extend(node.children.iter().rev().map(|&child| (child, world)));
-        if stack.len() > 1024 {
+        if stack.len() > model.nodes.len() {
             return Err(invalid());
         }
         let Some(slot) = node.mesh else {
@@ -234,14 +237,13 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         };
         mesh_nodes += 1;
         let before = objects.len();
-        for (j, mesh) in meshes.iter().enumerate() {
-            if mesh.primitive.as_ref().unwrap().mesh != slot {
-                continue;
-            }
+        for &j in &parts[slot] {
+            let mesh = &meshes[j];
             total += mesh.triangles.len();
-            if total > 1_000_000 || objects.len() >= 1024 {
-                return Err(invalid());
-            }
+            crate::runtime::budget::check(
+                crate::runtime::budget::charge(objects.len() + 1, meshes.len(), unique),
+                total,
+            )?;
             for &v in mesh.triangles.iter().flatten() {
                 let point = world.transform_point3(Vec3::from_array(v));
                 min = min.min(point);

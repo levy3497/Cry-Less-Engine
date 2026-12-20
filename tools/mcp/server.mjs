@@ -54,7 +54,7 @@ const exchange = serialExchange(async (op, args) => {
   return { isError: !result.ok, structuredContent: result,
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
-const allowed = new Set(["project.open", "scene.state", "run.start", "run.state", "run.stop",
+const allowed = new Set(["project.open", "scene.state", "scene.page", "run.start", "run.state", "run.stop",
   "game.state", "game.step", "game.reset"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
@@ -82,17 +82,26 @@ const state = z.strictObject({
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
-      z.array(z.array(vec).length(3)).min(1).max(1024),
-      z.string().max(6 + 48 * 1024),
+      z.array(z.array(vec).length(3)).min(1),
+      z.string().max(65536),
     ]),
-  })).max(32).optional(),
-  objects: z.array(object).max(32),
+  })).optional(),
+  objects: z.array(object),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
 tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: id, asset_id: id});
 tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+const offset = z.int().nonnegative();
+tool("scene.page", "Read a revision-pinned page of scene objects, mesh metadata (catalog=true), or triangles (mesh ID).", {
+  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset, limit: z.int().min(1).max(128),
+  mesh: id.optional(), catalog: z.boolean().optional(),
+});
+tool("scene.batch", "Atomically retain optional prefixes then append objects or meshes. extend=true appends triangles to existing meshes.", {
+  project_id: id, scene_id: id, expected_revision: id, objects: state.shape.objects.optional(),
+  meshes: state.shape.meshes, extend: z.boolean().optional(), keep_objects: offset.optional(), keep_meshes: offset.optional(),
+});
 tool("scene.load", "Load an immutable snapshot into an empty session.", {project_id: id, snapshot: id});
 tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
   project_id: id, scene_id: id, expected_revision: id,

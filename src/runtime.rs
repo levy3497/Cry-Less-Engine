@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 const MAX_BYTES: usize = 65536;
-pub const MAX_OBJECTS: usize = 32;
+pub mod budget;
 type Result<T> = std::result::Result<T, Value>;
 
 // Derived struct visitors also accept positional sequences. Delegate only
@@ -307,15 +307,26 @@ pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
 }
 
 impl State {
+    pub fn large(&self) -> bool {
+        self.objects.len() > 512 || self.meshes.len() > 512 || self.faces() > 4096
+    }
+    pub fn faces(&self) -> usize {
+        self.meshes.iter().map(|m| m.triangles.len()).sum()
+    }
     pub fn assets(&self, prepared: bool) -> Vec<Value> {
+        self.asset_page(prepared, 0, 512)
+    }
+    pub fn asset_page(&self, prepared: bool, offset: usize, limit: usize) -> Vec<Value> {
+        let mut counts = std::collections::HashMap::new();
+        for id in self.objects.iter().filter_map(|o| o.mesh.as_deref()) {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
         self.meshes
             .iter()
+            .skip(offset)
+            .take(limit)
             .map(|mesh| {
-                let references = self
-                    .objects
-                    .iter()
-                    .filter(|o| o.mesh.as_ref() == Some(&mesh.id))
-                    .count();
+                let references = counts.get(mesh.id.as_str()).copied().unwrap_or_default();
                 let status = if prepared && references > 0 {
                     "prepared"
                 } else {
@@ -330,18 +341,13 @@ impl State {
     }
 
     fn validate_meshes(&self) -> Result<()> {
-        let imported = self.source_asset.is_some();
-        if self.meshes.len() > if imported { 256 } else { 32 }
-            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>()
-                > if imported { 32768 } else { 1024 }
-        {
-            return Err(invalid(
-                "asset_limit",
-                "At most 32 meshes and 1024 triangles per scene",
-            ));
-        }
-        for (i, m) in self.meshes.iter().enumerate() {
-            if !valid_id(&m.id) || self.meshes[..i].iter().any(|other| other.id == m.id) {
+        budget::check(
+            budget::charge(self.objects.len(), self.meshes.len(), self.faces()),
+            0,
+        )?;
+        let mut names = std::collections::HashSet::new();
+        for m in &self.meshes {
+            if !valid_id(&m.id) || !names.insert(&m.id) {
                 return Err(asset_error(
                     "invalid_asset_id",
                     &m.id,
@@ -384,19 +390,13 @@ impl State {
     }
 
     fn validate_objects(&self) -> Result<()> {
-        if !valid_id(&self.id)
-            || self.objects.len()
-                > if self.source_asset.is_some() {
-                    1024
-                } else {
-                    MAX_OBJECTS
-                }
-        {
-            return Err(invalid(
-                "invalid_scene",
-                "Invalid scene ID or more than 32 objects",
-            ));
+        if !valid_id(&self.id) {
+            return Err(invalid("invalid_scene", "Invalid scene ID"));
         }
+        self.validate_camera()?;
+        budget::Index::build(self).map(|_| ())
+    }
+    fn validate_camera(&self) -> Result<()> {
         let c = self.camera;
         let horizontal = (c.position[0] - c.target[0]).hypot(c.position[2] - c.target[2]);
         if !bounded(c.position, -1000., 1000.)
@@ -409,51 +409,8 @@ impl State {
                 "Check camera bounds, horizontal direction and vertical field of view",
             ));
         }
-        let mut instanced = 0;
-        for (index, object) in self.objects.iter().enumerate() {
-            if let Some(mesh) = object
-                .mesh
-                .as_ref()
-                .and_then(|id| self.meshes.iter().find(|m| m.id == *id))
-            {
-                instanced += mesh.triangles.len();
-                if instanced > 1_000_000 {
-                    return Err(invalid(
-                        "invalid_scene",
-                        "Instanced triangle budget exceeded",
-                    ));
-                }
-            }
-            if let Some(id) = &object.mesh
-                && !self.meshes.iter().any(|m| m.id == *id)
-            {
-                return Err(asset_error(
-                    "asset_not_found",
-                    id,
-                    "Object references an undefined mesh",
-                ));
-            }
-            let t = &object.transform;
-            if !valid_id(&object.id)
-                || self.objects[..index]
-                    .iter()
-                    .any(|other| other.id == object.id)
-            {
-                return Err(invalid("invalid_id", "Object IDs must be valid and unique"));
-            }
-            if !bounded(t.position, -1000., 1000.)
-                || !bounded(t.rotation_degrees, -360., 360.)
-                || !bounded(t.scale, 0.001, 100.)
-            {
-                return Err(invalid(
-                    "invalid_transform",
-                    "Check position, rotation and positive scale bounds",
-                ));
-            }
-        }
         Ok(())
     }
-
     fn index(&self, id: &str) -> Result<usize> {
         self.objects
             .iter()
@@ -461,20 +418,27 @@ impl State {
             .ok_or_else(|| invalid("not_found", "Object ID does not exist"))
     }
 
-    fn apply(&mut self, op: Operation) -> Result<()> {
+    fn apply(&mut self, op: Operation, index: &mut budget::Index) -> Result<()> {
         match op {
-            Operation::Add { object } => self.objects.push(object),
+            Operation::Add { object } => {
+                index.admit(std::slice::from_ref(&object))?;
+                self.objects.push(object)
+            }
             Operation::Remove { id } => {
                 let i = self.index(&id)?;
-                self.objects.remove(i);
+                index.remove(&self.objects.remove(i));
             }
             Operation::Transform { id, transform } => {
                 let i = self.index(&id)?;
+                budget::validate_transform(&transform)?;
                 self.objects[i].transform = transform;
             }
-            Operation::Camera { camera } => self.camera = camera,
+            Operation::Camera { camera } => {
+                self.camera = camera;
+                self.validate_camera()?;
+            }
         }
-        self.validate_objects()
+        Ok(())
     }
     pub(crate) fn edited(&self, ops: Vec<Operation>) -> Result<Self> {
         let mut candidate = self.clone();
@@ -486,8 +450,12 @@ impl State {
         if ops.len() > 128 {
             return Err(invalid("input_limit", "At most 128 operations per request"));
         }
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let mut index = budget::Index::build(self)?;
         for (i, op) in ops.into_iter().enumerate() {
-            self.apply(op).map_err(|mut e| {
+            self.apply(op, &mut index).map_err(|mut e| {
                 e["operation_index"] = json!(i);
                 e
             })?;

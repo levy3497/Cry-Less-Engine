@@ -21,6 +21,9 @@ impl Client {
         Self::with_options(name, &[])
     }
     fn with_options(name: &str, options: &[&str]) -> Self {
+        Self::configured(name, options, &[])
+    }
+    fn configured(name: &str, options: &[&str], env: &[(&str, &str)]) -> Self {
         let root = std::env::temp_dir().join(format!("cle-{}-{name}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_cryless"))
@@ -30,6 +33,7 @@ impl Client {
             .arg("--captures")
             .arg(root.join("shots"))
             .args(options)
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -984,4 +988,118 @@ fn walk_ticks_are_independent_of_presentation() {
         assert_eq!(c.call(step)["error"]["code"], "game_conflict");
         c.call(json!({"op":"run.stop","run_id":id}));
     }
+}
+
+#[test]
+fn progressive_scene_is_atomic_and_paged() {
+    let mut c = Client::new("progressive");
+    c.open();
+    let mut state: Value = serde_json::from_str::<Value>(include_str!(
+        "../examples/scenes/pair.json"
+    ))
+    .unwrap()["state"]
+        .take();
+    let obj = state["objects"][0].clone();
+    let batch = |base: usize| {
+        (base..base + 100)
+            .map(|i| {
+                let mut o = obj.clone();
+                o["id"] = json!(format!("item{i}"));
+                o
+            })
+            .collect::<Vec<_>>()
+    };
+    state["objects"] = json!(batch(0));
+    let created = c.call(json!({"op":"scene.create","project_id":"demo","state":state}));
+    assert_eq!(created["ok"], true, "{created}");
+    let mut rev = created["data"]["revision"].clone();
+    for b in 1..=21 {
+        let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":batch(b*100)}));
+        assert_eq!(r["ok"], true, "{r}");
+        rev = r["data"]["revision"].clone();
+    }
+    let mut bad = batch(2200);
+    bad[99]["id"] = json!("item2");
+    let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":bad}));
+    assert_eq!(r["error"]["code"], "invalid_id");
+    let page=c.call(json!({"op":"scene.page","project_id":"demo","offset":2199,"limit":10,"expected_revision":rev}));
+    assert_eq!(page["data"]["objects"][0]["id"], "item2199");
+    assert_eq!(page["data"]["total"], 2200);
+    let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":batch(2200)}));
+    assert_eq!(r["data"]["objects"], 2300, "{r}");
+    assert_eq!(c.call(json!({"op":"scene.page","project_id":"demo","offset":0,"limit":10,"expected_revision":rev}))["error"]["code"],"revision_conflict");
+}
+
+#[test]
+fn security_scene_budgets_are_operator_owned_and_atomic() {
+    for (name, env, n) in [
+        ("tiny-faces", ("CRYLESS_TRIANGLES", "1200"), 100usize),
+        ("tiny-memory", ("CRYLESS_SCENE_MIB", "1"), 2048usize),
+    ] {
+        let mut c = Client::configured(name, &[], &[env]);
+        c.open();
+        let mut rev = c.create()["data"]["revision"].clone();
+        let state =
+            serde_json::from_str::<Value>(include_str!("../examples/scenes/pair.json")).unwrap();
+        let object = |i| {
+            let mut o = state["state"]["objects"][0].clone();
+            o["id"] = json!(format!("o{i}"));
+            o
+        };
+        for i in (1..n).step_by(200) {
+            let objects = (i..n.min(i + 200)).map(object).collect::<Vec<_>>();
+            let response=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":objects}));
+            assert_eq!(response["ok"], true, "{response}");
+            rev = response["data"]["revision"].clone();
+        }
+        let fail=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":[object(n)]}));
+        assert_eq!(fail["error"]["code"], "asset_limit", "{fail}");
+        let page=c.call(json!({"op":"scene.page","project_id":"demo","expected_revision":rev,"offset":0,"limit":1}));
+        assert_eq!(page["data"]["total"], n);
+        let wrong=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"keep_objects":0,"max_bytes":9000}));
+        assert_eq!(wrong["ok"], false);
+    }
+}
+
+#[test]
+fn glb_shared_nodes_use_scene_budget() {
+    let mut c = Client::new("glb-shared-budget");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    fs::write(
+        c.root.join("cryless.json"),
+        r#"{"schema":2,"id":"demo","assets":[{"id":"grid","path":"assets/grid.glb","version":1}]}"#,
+    )
+    .unwrap();
+    let count = 2050;
+    let doc = json!({
+    "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":(0..count).collect::<Vec<_>>()}],
+    "nodes":vec![json!({"mesh":0});count],
+    "buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
+    "accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126,"min":[0,0,0],"max":[1,1,0]}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]
+    });
+    let mut header = serde_json::to_vec(&doc).unwrap();
+    header.resize(header.len().next_multiple_of(4), b' ');
+    let mut bytes = Vec::new();
+    for n in [
+        0x46546c67u32,
+        2,
+        28 + 36 + header.len() as u32,
+        header.len() as u32,
+        0x4e4f534a,
+    ] {
+        bytes.extend(n.to_le_bytes());
+    }
+    bytes.extend(header);
+    bytes.extend(36u32.to_le_bytes());
+    bytes.extend(0x004e4942u32.to_le_bytes());
+    for f in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        bytes.extend(f.to_le_bytes());
+    }
+    fs::write(c.root.join("assets/grid.glb"), bytes).unwrap();
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let r = c.call(json!({"op":"scene.import","project_id":"demo","asset_id":"grid"}));
+    assert_eq!(r["data"]["object_count"], count, "{r}");
+    assert_eq!(r["data"]["model"]["triangles_unique"], 1);
+    assert_eq!(r["data"]["model"]["triangles_instanced"], count);
 }

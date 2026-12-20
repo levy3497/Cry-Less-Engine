@@ -93,8 +93,8 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let up = cross(right, forward);
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
-        let layer = instance / 2048u;
-        let obj = scene.objects[instance%2048u-1u];
+        let layer = instance / 16777216u;
+        let obj = scene.objects[instance%16777216u-1u];
         let index = select(i, i/6u, layer == 4u);
         var base_color = vec4f(0.0);
         var n: vec3f;
@@ -167,7 +167,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         var shadow = 0.0;
         if lighting().bounds.w > 0.0 && lighting().direction.y < 0.0 && lighting().color.w > 0.0 {
             shadow = 0.8 * occluded(vec3f(p.x,-1.0,p.y));
-        } else if lighting().direction.w == 0.0 {
+        } else if lighting().direction.w == 0.0 && scene.target_count.w <= 128.0 {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
