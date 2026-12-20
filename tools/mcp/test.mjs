@@ -315,6 +315,34 @@ try {
   assert.equal((await readScene()).status, "empty");
   replacement.camera.fov_y_degrees = 120.00001;
   assert.equal((await call("scene_create", { project_id, state: replacement })).structuredContent.error.code, "invalid_camera");
+  const pairFixture = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
+  const materialScene = { ...pairFixture.state, id: "material-test",
+    objects: [{ ...pairFixture.state.objects[0], material: "barrier" },
+      { ...pairFixture.ops[0].object, material: "goal" }] };
+  const materials = await call("scene_create", { project_id, state: materialScene });
+  assert.equal(materials.structuredContent?.ok, true, materials.content[0].text);
+  assert.deepEqual((await readScene()).state, materialScene);
+  if (process.argv.includes("--live")) {
+    const started = await call("run_start", { project_id, scene_id: materialScene.id });
+    assert.equal(started.structuredContent?.ok, true, started.content[0].text);
+    const run = started.structuredContent.data;
+    assert.equal(run.uploads.uniform_bytes, 144);
+    assert.equal(run.uploads.mesh_bytes, 0);
+    const shot = (await call("run_capture", { run_id: run.run_id })).structuredContent.data;
+    const pixels = await readFile(join(captures, shot.path));
+    const offset = validatePpm(pixels, shot, run);
+    const pixel = (x, y) => {
+      const [px, py] = referencePoint(x, y, shot.width, shot.height);
+      const index = offset + 3 * (shot.width * py + px);
+      return pixels.subarray(index, index + 3);
+    };
+    const [wallR, , wallB] = pixel(220, 270);
+    const [goalR, goalG, goalB] = pixel(480, 330);
+    assert.ok(wallB > wallR + 20, "the barrier material is blue");
+    assert.ok(goalG > goalR + 50 && goalG > goalB + 50, "the goal material is green");
+    assert.equal((await call("run_stop", { run_id: run.run_id })).structuredContent.ok, true);
+  }
+  assert.equal((await release(materialScene.id)).structuredContent.ok, true);
   if (process.argv.includes("--live")) {
     const gameDir = "docs/games/it-was-right-there";
     const fixture = async name => JSON.parse(await readFile(join(gameDir, name), "utf8"));
@@ -358,7 +386,17 @@ try {
       if (evidence) await copyFile(src, join(evidence, label + ".ppm"));
       shots[label] = { path: label + ".ppm", frame: shot.frame, width: shot.width, height: shot.height, uploads: after.uploads };
       const pixels = await readFile(src);
-      validatePpm(pixels, shot, start);
+      const offset = validatePpm(pixels, shot, start);
+      if (["start", "contact", "passage"].includes(label)) {
+        const [x, y] = referencePoint(410, 205, shot.width, shot.height);
+        assert.ok(pixels[offset + 3 * (y * shot.width + x) + 2] > 60,
+          "the floor beside the goal is not darkened by the marker");
+      }
+      if (label === "start") {
+        const [x, y] = referencePoint(486, 257, shot.width, shot.height);
+        assert.ok(pixels[offset + 3 * (y * shot.width + x)] > 45,
+          "the opening receives the floor fill light");
+      }
       return pixels;
     };
     let game = await gameState();
@@ -372,6 +410,15 @@ try {
       if (g > r + 50 && g > b + 50) green++;
     }
     assert.ok(green > 100, "green goal is visible from the initial camera");
+    const victoryPixels = pixels => {
+      let count = 0;
+      for (let i = initialHeader; i < pixels.length; i += 3) {
+        const [r, g, b] = pixels.subarray(i, i + 3);
+        if (r >= 245 && g >= 177 && g <= 200 && b >= 235) count++;
+      }
+      return count;
+    };
+    assert.equal(victoryPixels(initial), 0);
     let threshold;
     for (const segment of script.sequencia) {
       const progress = { run_id, round_id: game.round_id, expected_step: game.step };
@@ -380,6 +427,8 @@ try {
         assert.notDeepEqual(won, initial);
         assert.ok(threshold, "threshold capture exists");
         assert.notDeepEqual(won, threshold);
+        assert.ok(victoryPixels(won) >= 12, "the victory diamond is visible");
+        assert.equal(victoryPixels(threshold), 0);
         assert.equal((await call("game_step", { ...progress, direction: "neutral", steps: 1 })).structuredContent.error.code,
           "game_finished");
         await loseReply("game_reset", progress);

@@ -92,6 +92,8 @@ enum Op {
         width: Option<u32>,
         #[serde(default, deserialize_with = "explicit_dimension")]
         height: Option<u32>,
+        #[serde(default)]
+        fullscreen: bool,
     },
     #[serde(rename = "game.state")]
     GameState { run_id: String },
@@ -462,6 +464,7 @@ impl Session {
                 control,
                 width,
                 height,
+                fullscreen,
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 let resolution = Resolution::request(width, height)?;
@@ -486,6 +489,7 @@ impl Session {
                 }
                 self.live.frame = 0;
                 self.live.resolution = resolution;
+                self.live.fullscreen = fullscreen;
                 if control.is_some() {
                     self.live.game = Some(Game::default());
                     self.live.presentation = self.live.state.clone();

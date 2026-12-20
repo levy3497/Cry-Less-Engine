@@ -9,12 +9,12 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
 pub(crate) type Result<T> = std::result::Result<T, Value>;
@@ -89,6 +89,7 @@ struct Options {
     stdin: bool,
     resolution: Resolution,
     inspect: bool,
+    fullscreen: bool,
     frames: Option<u32>,
     capture: Option<String>,
     backend: Option<&'static str>,
@@ -99,7 +100,7 @@ fn parse(args: &[OsString]) -> Result<Options> {
         error(
             "invalid_config",
             "Unknown, repeated or invalid scene option",
-            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--width N --height N] [--backend vulkan|dx12]",
+            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--width N --height N] [--fullscreen] [--backend vulkan|dx12]",
         )
     };
     let mut options = Options::default();
@@ -109,6 +110,10 @@ fn parse(args: &[OsString]) -> Result<Options> {
         match flag.to_str() {
             Some("--stdin") if !options.stdin => {
                 options.stdin = true;
+                continue;
+            }
+            Some("--fullscreen") if !options.fullscreen => {
+                options.fullscreen = true;
                 continue;
             }
             Some("--inspect") if !options.inspect => {
@@ -146,7 +151,8 @@ fn parse(args: &[OsString]) -> Result<Options> {
         }
     }
     if options.inspect
-        && (options.frames.is_some()
+        && (options.fullscreen
+            || options.frames.is_some()
             || options.capture.is_some()
             || options.backend.is_some()
             || width.is_some()
@@ -169,6 +175,7 @@ fn parse_dimension(value: &str) -> Option<u32> {
 }
 
 struct Scene {
+    victory_audio: crate::audio::VictoryAudio,
     runtime: Runtime,
     game: Option<(Game, Keyboard)>,
     tick: Instant,
@@ -207,6 +214,11 @@ impl ApplicationHandler for Scene {
                 "Cry Less Engine • Orbit"
             })
             .with_inner_size(self.options.resolution.physical())
+            .with_fullscreen(
+                self.options
+                    .fullscreen
+                    .then_some(Fullscreen::Borderless(None)),
+            )
             .with_resizable(true);
         let renderer = events
             .create_window(attrs)
@@ -218,6 +230,7 @@ impl ApplicationHandler for Scene {
                     &self.runtime.state,
                     self.game.is_some(),
                     self.options.resolution,
+                    self.options.fullscreen,
                 )
             });
         match renderer {
@@ -237,6 +250,9 @@ impl ApplicationHandler for Scene {
         if let Some(renderer) = &mut self.renderer {
             let was_suspended = renderer.suspended();
             renderer.poll_minimized();
+            if renderer.suspended() {
+                self.victory_audio.pause();
+            }
             if was_suspended != renderer.suspended() {
                 reset_keyboard(
                     &mut self.game,
@@ -307,6 +323,9 @@ impl ApplicationHandler for Scene {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if !focused {
+                    self.victory_audio.pause();
+                }
                 reset_keyboard(&mut self.game, &mut self.tick, focused && !r.suspended());
             }
             WindowEvent::Resized(size) => {
@@ -365,6 +384,17 @@ impl ApplicationHandler for Scene {
                         self.focused && !r.suspended(),
                     );
                 }
+                if event.logical_key == Key::Named(NamedKey::F11) {
+                    if event.state.is_pressed() && !event.repeat {
+                        reset_keyboard(
+                            &mut self.game,
+                            &mut self.tick,
+                            self.focused && !r.suspended(),
+                        );
+                        r.toggle_fullscreen();
+                    }
+                    return;
+                }
                 if r.suspended() {
                     return;
                 }
@@ -375,6 +405,7 @@ impl ApplicationHandler for Scene {
                     keyboard.update(game, now - self.tick);
                     self.tick = now;
                     keyboard.key(game, key, event.state.is_pressed(), event.repeat);
+                    self.victory_audio.observe(game.won(), !self.focused);
                     r.window.request_redraw();
                 }
             }
@@ -407,6 +438,7 @@ impl ApplicationHandler for Scene {
                 } else {
                     false
                 };
+                self.victory_audio.observe(won, !self.focused);
                 let outcome = r.draw(
                     &self.runtime.state,
                     &mut self.frame,
@@ -508,6 +540,7 @@ fn run_window(
 ) -> Result<String> {
     let envelope = json!({"schema":1,"ok":true});
     let mut scene = Scene {
+        victory_audio: Default::default(),
         runtime,
         game,
         tick: Instant::now(),

@@ -67,6 +67,9 @@ fn invalid_scene_options_fail_before_opening_a_window() {
         &["scene", "--capture", "image.png"],
         &["scene", "--backend", "unknown"],
         &["scene", "--frames"],
+        &["scene", "--inspect", "--fullscreen"],
+        &["scene", "--fullscreen", "--fullscreen"],
+        &["game", "replay", "--fullscreen"],
     ] {
         let (response, out) = run(args, 2);
         assert_eq!(response["error"]["code"], "invalid_config");

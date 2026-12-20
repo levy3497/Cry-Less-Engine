@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod audio;
 mod game;
 mod render;
 mod runtime;

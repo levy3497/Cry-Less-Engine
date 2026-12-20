@@ -86,7 +86,8 @@ struct Vertex {
         var shadow = 0.0;
         for (var j=0u; j<u32(abs(scene.target_count.w)); j++) {
             let obj = scene.objects[j];
-            if obj.position.w == 0.0 { continue; }
+            // The floor marker does not represent a solid obstacle.
+            if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
             let d = p-obj.position.xz;
             let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
             let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -96,6 +97,9 @@ struct Vertex {
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
         if scene.target_count.w < 0.0 {
+            // A fill light separates the open passage from the dark wall.
+            let opening = (p - vec2f(3.25, 0.0)) / vec2f(0.92, 1.35);
+            surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
             let side = max(abs(p.x), abs(p.y));
             let boundary = 1.0-smoothstep(0.04,0.085,abs(side-5.0));
             surface = surface * select(0.38,1.0,side <= 5.0) + boundary*vec3f(0.22,0.36,0.46);
@@ -109,7 +113,14 @@ struct Vertex {
     switch u32(in.style) {
         case 1u: { color = vec3f(0.22,0.29,0.40); }
         case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        case 3u: { color = vec3f(0.50,0.98,0.24); }
+        case 3u: {
+            // A bright diamond on the player reads separately from the green goal.
+            let diamond = abs(in.uv.x - 0.5) + abs(in.uv.y - 0.5);
+            if diamond < 0.31 {
+                return vec4f(1.0, 0.74, 0.96, 1.0);
+            }
+            color = vec3f(0.18, 0.09, 0.42);
+        }
         default: {}
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));

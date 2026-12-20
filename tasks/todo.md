@@ -14,10 +14,21 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com Linux em GPU física.
 - [x] T6-04 · Redimensionamento e retomada foram implementados e ensaiados no Windows, Wayland e X11.
 - [ ] Ampliar a cobertura T6-04 com troca física entre monitores e proporções extremas.
-- [ ] T6-05 · Calibração pública independente.
-- [ ] T6-06a–d e T6-06f · Avaliar cada entrega por critério independente; considerar 06e somente se 06a demonstrar necessidade.
-- [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.
-- [ ] T6-08 · Medição exploratória condicionada a hipótese e carga reproduzível. Consulte a [especificação](../docs/T6.md).
+- [x] Tela cheia sem bordas foi implementada localmente e ensaiada em Windows, Wayland e X11. Os ensaios verificaram estado da partida, tamanho da janela ao sair e dimensões das capturas.
+- [x] O ensaio inicial da engine foi documentado com critérios de tela cheia, retomada, vitória e reset.
+- [x] T6-05 · A preparação do caso público verificou base, falha repetida e referência corrigida.
+- [ ] Executar a rodada de calibração pública com avaliação independente.
+- [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
+- [x] T6-06b · A meta deixou de escurecer o piso. Os ensaios compararam início, contato e passagem, com medição em duas cargas.
+- [x] T6-06c · A abertura da barreira recebeu iluminação de preenchimento. Os ensaios preservaram a leitura da meta e as capturas de Orbit e Pair.
+- [x] T6-06d · O esquema passou a aceitar materiais por objeto, com padrões compatíveis e regressão de captura e de recursos.
+- [x] T6-06f · O sinal de vitória foi ligado à transição da rodada e verificado com saída em memória.
+- [ ] Medir latência e custo do sinal em um dispositivo real.
+- [x] T6-06e · A avaliação da solução estática distinguiu o jogador da meta. A proposta de animação ficou condicionada a uma lacuna observável.
+- [x] T6-07 · A preparação verificou base, defeito reproduzível e referência corrigida em uma segunda cena.
+- [ ] Executar o ensaio reservado com um agente sem acesso ao oráculo e avaliar o patch de forma independente.
+- [x] T6-08 · A coleta exploratória distinguiu desenho, cópia, espera, conversão e publicação em duas cargas.
+- [ ] Repetir a coleta em release e hardware de referência antes de propor uma otimização da captura.
 
 ## Em aberto
 

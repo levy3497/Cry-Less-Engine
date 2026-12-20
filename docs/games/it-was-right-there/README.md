@@ -8,7 +8,7 @@ A meta verde está logo ali, do outro lado da parede. Contorne a parede pela dir
 | [Plano de execução](tasks/plan.md) | Entregas da T5-09 à T5-17, dependências e pontos de controle |
 | [Checklist](tasks/todo.md) | Critérios e evidências por tarefa |
 | [Critérios de revisão](AUDITORIA.md) | Contratos que o jogo exercita |
-| [Validação](VALIDACAO.md) | Roteiro de referência, casos de teste e matriz de ambiente |
+| [Validação](VALIDACAO.md) | Ensaio inicial da engine, roteiro de referência e matriz de ambiente |
 | [Cena de referência](cena-de-referencia.json) | Geometria e câmera da partida |
 | [Roteiro de referência](roteiro-de-referencia.json) | Entradas e pontos de controle usados pelos testes |
 
@@ -21,6 +21,10 @@ cargo run --locked -- game play
 ```
 
 Para ajustar a janela de abertura, acrescente `--width 1280 --height 720` ao comando `game play`. O [contrato de resolução](../../DEVELOPMENT.md#cena-orbit) também vale para a partida.
+
+A opção `--fullscreen` foi acrescentada para abrir a partida em tela cheia. Use **F11** para alternar entre os modos.
+
+A partida recebeu um sinal sonoro curto ao vencer, tanto com teclado quanto em modo comandado. O sinal foi cancelado ao suspender a apresentação ou reiniciar a rodada. Na ausência de saída de áudio, a partida pôde continuar.
 
 Para reproduzir o roteiro e obter os sete estados em JSON, execute o replay sem janela.
 

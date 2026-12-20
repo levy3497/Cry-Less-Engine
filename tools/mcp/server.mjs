@@ -56,7 +56,9 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
-const object = z.strictObject({ id, mesh: id.optional(), transform });
+const object = z.strictObject({
+  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal"]).optional(), transform,
+});
 const state = z.strictObject({
   id,
   camera,
@@ -85,8 +87,8 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
   ])).max(128),
 });
 const dimension = z.int().min(1).max(4096).optional();
-tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.literal("commanded").optional(), width: dimension, height: dimension,
+tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
+  project_id: id, scene_id: id, control: z.literal("commanded").optional(), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });

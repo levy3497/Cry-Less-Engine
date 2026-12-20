@@ -6,7 +6,7 @@ O workspace contém um pacote executável, `cryless`. O [experimento gráfico hi
 
 ## Preparação
 
-Instale [Rust estável com rustup](https://rustup.rs/) e um linker nativo. No Windows, use o ambiente MSVC com Visual Studio Build Tools, ferramentas C++ e Windows SDK ou um ambiente GNU com MinGW-w64. Em Debian ou Ubuntu, instale `build-essential`. Abra um novo terminal na raiz do repositório.
+Instale [Rust estável com rustup](https://rustup.rs/) e um linker nativo. No Windows, use o ambiente MSVC com Visual Studio Build Tools, ferramentas C++ e Windows SDK ou um ambiente GNU com MinGW-w64. Em Debian ou Ubuntu, instale `build-essential` e `libasound2-dev`. Abra um novo terminal na raiz do repositório.
 
 ```sh
 rustup default stable
@@ -56,6 +56,7 @@ cargo run --locked -- scene --width 641 --height 480 --frames 3 --capture orbit-
 - `--frames N` aceita de 1 a 1.000.000 quadros. A câmera avança a cada quadro. A velocidade em tempo real varia com o computador.
 - `--capture caminho.ppm` grava PPM binário RGB8 no último quadro. Sem contagem explícita, a captura usa o quadro 3. O diretório deve existir e o arquivo deve estar livre.
 - `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela passou a aceitar redimensionamento durante a execução, dentro dos mesmos limites de área e do dispositivo. Uma área vazia ou fora desses limites passou a suspender a apresentação até retornar a um tamanho válido.
+- A opção `--fullscreen` foi acrescentada a `scene` e `game play` para abrir em tela cheia sem bordas. O atalho **F11** passou a alternar entre tela cheia e janela. O par `--width` e `--height` continuou a configurar a área de abertura em modo janela.
 - `--backend vulkan` restringe a seleção a Vulkan. `--backend dx12` está disponível no Windows. Por padrão wgpu escolhe entre as APIs habilitadas, sem filtro de fabricante.
 - No Linux, use uma sessão Wayland ou X11 com bibliotecas do sistema de janelas, libxkbcommon e driver Vulkan. Para testar X11 em sessão mista, remova WAYLAND_DISPLAY e WAYLAND_SOCKET apenas do ambiente do processo. Para confirmar Wayland nativo, retire DISPLAY e confira o campo `data.display`.
 
@@ -78,7 +79,7 @@ Para reproduzir os jobs gráficos em Linux, use a raiz do repositório e instale
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+sudo apt-get install -y weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
 cargo +stable build --locked
 npm ci --prefix tools/mcp --ignore-scripts
 sh ci/display.sh wayland

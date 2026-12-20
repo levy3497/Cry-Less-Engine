@@ -1,4 +1,4 @@
-use crate::runtime::{Camera, MAX_OBJECTS, Object, State, Transform, face_normal};
+use crate::runtime::{Camera, MAX_OBJECTS, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
 use std::{
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wgpu::*;
-use winit::window::Window;
+use winit::window::{Fullscreen, Window};
 mod gpu_timing;
 mod resolution;
 pub(crate) use resolution::Resolution;
@@ -153,6 +153,13 @@ impl FrameLayout {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum FullscreenStartup {
+    Ready,
+    MapWindow,
+    AwaitConfigure,
+}
+
 pub(super) struct Renderer {
     pub window: Arc<Window>,
     surface: Surface<'static>,
@@ -160,12 +167,14 @@ pub(super) struct Renderer {
     requested: Resolution,
     layout: FrameLayout,
     reconfigured: bool,
-    pending_size: Option<winit::dpi::PhysicalSize<u32>>,
+    pending_layout: Option<FrameLayout>,
     suspended: bool,
     occluded: bool,
     minimized: bool,
     resume_configure: bool,
     last_drawn: (u32, u32),
+    fullscreen_drawn: bool,
+    fullscreen_startup: FullscreenStartup,
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
@@ -309,11 +318,20 @@ impl Uniforms {
         let count = state.objects.len() as f32;
         let target = vector(state.camera.target, if self.game { -count } else { count });
         let game = self.game;
-        let style = |index| match (game, index, won) {
-            (true, 0, true) => 3.,
-            (true, 1, _) => 1.,
-            (true, 2, _) => 2.,
-            _ => 0.,
+        let style = |index: usize| {
+            if game && index == 0 && won {
+                return 3.;
+            }
+            let material = state.objects[index].material.or(match (game, index) {
+                (true, 1) => Some(Material::Barrier),
+                (true, 2) => Some(Material::Goal),
+                _ => None,
+            });
+            match material {
+                Some(Material::Barrier) => 1.,
+                Some(Material::Goal) => 2.,
+                Some(Material::Panel) | None => 0.,
+            }
         };
         if let Some(camera) = self.camera {
             if camera.position != state.camera.position
@@ -438,6 +456,7 @@ impl Renderer {
         state: &State,
         game: bool,
         requested: Resolution,
+        start_fullscreen: bool,
     ) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
@@ -481,7 +500,9 @@ impl Renderer {
         }))
         .map_err(|e| error("device", e, "Check device features"))?;
         let limits = device.limits();
-        let effective = Resolution::effective(initial_size, limits.max_texture_dimension_2d)?;
+        let fullscreen = win.fullscreen().is_some();
+        let effective =
+            Resolution::effective(initial_size, limits.max_texture_dimension_2d, fullscreen)?;
         let layout = FrameLayout::new(effective)
             .filter(|layout| layout.readback_bytes <= limits.max_buffer_size)
             .ok_or_else(|| {
@@ -679,12 +700,18 @@ impl Renderer {
             requested,
             layout,
             reconfigured: false,
-            pending_size: None,
+            pending_layout: None,
             suspended: false,
             occluded: false,
             minimized: false,
             resume_configure: false,
             last_drawn: (effective.width, effective.height),
+            fullscreen_drawn: fullscreen,
+            fullscreen_startup: if start_fullscreen && !fullscreen {
+                FullscreenStartup::MapWindow
+            } else {
+                FullscreenStartup::Ready
+            },
             queue: q,
             pipeline,
             group,
@@ -700,6 +727,7 @@ impl Renderer {
             "backend":format!("{:?}",self.adapter.backend),
             "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
             "driver":self.adapter.driver,"frame":frame,"width":self.last_drawn.0,"height":self.last_drawn.1,
+            "fullscreen":self.fullscreen_drawn,
             "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
             "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
@@ -718,14 +746,14 @@ impl Renderer {
 
     pub fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
         let was_suspended = self.suspended();
-        self.pending_size = Some(size);
-        self.suspended = Resolution::effective(size, self.device.limits().max_texture_dimension_2d)
-            .is_err()
-            || FrameLayout::new(Resolution {
-                width: size.width,
-                height: size.height,
-            })
-            .is_none_or(|layout| layout.readback_bytes > self.device.limits().max_buffer_size);
+        let limits = self.device.limits();
+        let fullscreen = self.window.fullscreen().is_some();
+        self.pending_layout =
+            Resolution::effective(size, limits.max_texture_dimension_2d, fullscreen)
+                .ok()
+                .and_then(FrameLayout::new)
+                .filter(|layout| layout.readback_bytes <= limits.max_buffer_size);
+        self.suspended = self.pending_layout.is_none();
         if was_suspended && !self.suspended() {
             self.resume_configure = true;
         }
@@ -759,34 +787,29 @@ impl Renderer {
         self.suspended || self.occluded || self.minimized
     }
 
-    fn apply_size(&mut self) -> Result<()> {
-        let Some(size) = self.pending_size.take() else {
-            return Ok(());
+    pub fn toggle_fullscreen(&mut self) {
+        let entering = self.fullscreen_startup == FullscreenStartup::Ready
+            && self.window.fullscreen().is_none();
+        self.fullscreen_startup = FullscreenStartup::Ready;
+        let mode = entering.then_some(Fullscreen::Borderless(None));
+        self.window.set_fullscreen(mode);
+        self.window.request_redraw();
+    }
+
+    fn apply_size(&mut self) {
+        let Some(layout) = self.pending_layout.take() else {
+            return;
         };
-        if size.width == 0 || size.height == 0 {
-            return Ok(());
-        }
-        let limits = self.device.limits();
-        let size = Resolution::effective(size, limits.max_texture_dimension_2d)?;
-        if (size.width, size.height) == (self.layout.extent.width, self.layout.extent.height) {
+        if layout.extent == self.layout.extent {
             if std::mem::take(&mut self.resume_configure) {
                 self.surface.configure(&self.device, &self.surface_config);
                 self.reconfigured = false;
             }
-            return Ok(());
+            return;
         }
         self.resume_configure = false;
-        let layout = FrameLayout::new(size)
-            .filter(|l| l.readback_bytes <= limits.max_buffer_size)
-            .ok_or_else(|| {
-                error(
-                    "surface_size",
-                    "Capture layout exceeds buffer limits",
-                    "Resize the window and retry",
-                )
-            })?;
-        self.surface_config.width = size.width;
-        self.surface_config.height = size.height;
+        self.surface_config.width = layout.extent.width;
+        self.surface_config.height = layout.extent.height;
         self.surface.configure(&self.device, &self.surface_config);
         self.depth = texture(
             &self.device,
@@ -797,7 +820,6 @@ impl Renderer {
         .create_view(&Default::default());
         self.layout = layout;
         self.reconfigured = false;
-        Ok(())
     }
 
     pub fn draw(
@@ -807,10 +829,22 @@ impl Renderer {
         won: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
+        let fullscreen = self.window.fullscreen().is_some();
+        if fullscreen {
+            self.fullscreen_startup = FullscreenStartup::Ready;
+        }
+        if self.fullscreen_startup == FullscreenStartup::AwaitConfigure {
+            return Ok(false);
+        }
+        let mapping = self.fullscreen_startup == FullscreenStartup::MapWindow;
+        let capture = capture.filter(|_| !mapping);
+        if fullscreen != self.fullscreen_drawn {
+            self.resize(self.window.inner_size());
+        }
         if self.suspended() {
             return Ok(false);
         }
-        self.apply_size()?;
+        self.apply_size();
         let mut timing = StageTiming::new(self.profile.is_some(), frame.saturating_add(1));
         self.check_gpu()?;
         let screen = match self.surface.get_current_texture() {
@@ -955,8 +989,18 @@ impl Renderer {
             gpu.output(&self.device);
         }
         timing.mark("present");
+        if mapping {
+            // Some compositors only honor a fullscreen request after the surface
+            // has a buffer. Keep that mapping frame out of reports and captures.
+            self.fullscreen_startup = FullscreenStartup::AwaitConfigure;
+            self.window
+                .set_fullscreen(Some(Fullscreen::Borderless(None)));
+            self.window.request_redraw();
+            return Ok(false);
+        }
         *frame += 1;
         self.last_drawn = (self.layout.extent.width, self.layout.extent.height);
+        self.fullscreen_drawn = fullscreen;
         self.check_gpu()?;
         if let (Some(buffer), Some((path, deadline))) = (readback, capture) {
             self.save(&buffer, path, deadline, &mut timing)?;
@@ -1304,15 +1348,23 @@ mod tests {
             (768, 512).into()
         );
         let size = Resolution::request(Some(1920), Some(1080)).unwrap();
-        assert_eq!(Resolution::effective(size.physical(), 2048).unwrap(), size);
         assert_eq!(
-            Resolution::effective(size.physical(), 1024).unwrap_err()["code"],
+            Resolution::effective(size.physical(), 2048, false).unwrap(),
+            size
+        );
+        assert_eq!(
+            Resolution::effective(size.physical(), 1024, false).unwrap_err()["code"],
             "surface_size"
         );
         assert_eq!(
-            Resolution::effective((0, 480).into(), 2048).unwrap_err()["code"],
+            Resolution::effective((0, 480).into(), 2048, false).unwrap_err()["code"],
             "surface_size"
         );
+        let uhd = (3840, 2160).into();
+        assert!(Resolution::effective(uhd, 4096, true).is_ok());
+        assert!(Resolution::effective(uhd, 4096, false).is_err());
+        assert!(Resolution::effective(uhd, 2048, true).is_err());
+        assert!(Resolution::effective((3840, 2161).into(), 4096, true).is_err());
         assert!(Resolution::request(Some(1920), Some(1081)).is_err());
         assert!(Resolution::request(Some(u32::MAX), Some(u32::MAX)).is_err());
     }
