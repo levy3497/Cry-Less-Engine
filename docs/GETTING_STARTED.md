@@ -12,7 +12,7 @@ Instale [Git](https://git-scm.com/downloads), [Rust estável pelo rustup](https:
 
 ```sh
 sudo apt update
-sudo apt install git build-essential libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxi6 libxrandr2 libxcursor1 libvulkan1
+sudo apt install git build-essential libasound2-dev libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxi6 libxrandr2 libxcursor1 libvulkan1
 ```
 
 O carregador Vulkan precisa de uma implementação compatível. Use o driver indicado pela distribuição para sua GPU. A validação em diferentes placas físicas continua pendente.

@@ -19,6 +19,7 @@ pollster = "0.4"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 base64 = "0.22.1"
+cpal = { version = "0.18.2", default-features = false }
 
 [profile.dev]
 debug = 0

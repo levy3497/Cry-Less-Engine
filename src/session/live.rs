@@ -25,6 +25,7 @@ pub(super) struct Live {
     pub fullscreen: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
+    victory_audio: crate::audio::VictoryAudio,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -44,12 +45,16 @@ impl Live {
             .as_ref()
             .unwrap()
             .present(self.presentation.as_mut().unwrap());
-        self.renderer.as_ref().unwrap().window.request_redraw();
+        let renderer = self.renderer.as_ref().unwrap();
+        self.victory_audio
+            .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
+        renderer.window.request_redraw();
     }
 
     pub fn stop(&mut self) {
         self.renderer = None;
         self.game = None;
+        self.victory_audio = Default::default();
         self.presentation = None;
     }
 
@@ -64,6 +69,9 @@ impl Live {
         if let Some(renderer) = &mut self.renderer {
             let was_suspended = renderer.suspended();
             renderer.poll_minimized();
+            if renderer.suspended() {
+                self.victory_audio.pause();
+            }
             if was_suspended && !renderer.suspended() {
                 renderer.window.request_redraw();
             }

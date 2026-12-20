@@ -24,6 +24,8 @@ Para ajustar a janela de abertura, acrescente `--width 1280 --height 720` ao com
 
 A opção `--fullscreen` foi acrescentada para abrir a partida em tela cheia. Use **F11** para alternar entre os modos.
 
+A partida recebeu um sinal sonoro curto ao vencer, tanto com teclado quanto em modo comandado. O sinal foi cancelado ao suspender a apresentação ou reiniciar a rodada. Na ausência de saída de áudio, a partida pôde continuar.
+
 Para reproduzir o roteiro e obter os sete estados em JSON, execute o replay sem janela.
 
 ```sh

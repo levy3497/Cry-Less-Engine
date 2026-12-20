@@ -175,6 +175,7 @@ fn parse_dimension(value: &str) -> Option<u32> {
 }
 
 struct Scene {
+    victory_audio: crate::audio::VictoryAudio,
     runtime: Runtime,
     game: Option<(Game, Keyboard)>,
     tick: Instant,
@@ -249,6 +250,9 @@ impl ApplicationHandler for Scene {
         if let Some(renderer) = &mut self.renderer {
             let was_suspended = renderer.suspended();
             renderer.poll_minimized();
+            if renderer.suspended() {
+                self.victory_audio.pause();
+            }
             if was_suspended != renderer.suspended() {
                 reset_keyboard(
                     &mut self.game,
@@ -319,6 +323,9 @@ impl ApplicationHandler for Scene {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if !focused {
+                    self.victory_audio.pause();
+                }
                 reset_keyboard(&mut self.game, &mut self.tick, focused && !r.suspended());
             }
             WindowEvent::Resized(size) => {
@@ -398,6 +405,7 @@ impl ApplicationHandler for Scene {
                     keyboard.update(game, now - self.tick);
                     self.tick = now;
                     keyboard.key(game, key, event.state.is_pressed(), event.repeat);
+                    self.victory_audio.observe(game.won(), !self.focused);
                     r.window.request_redraw();
                 }
             }
@@ -430,6 +438,7 @@ impl ApplicationHandler for Scene {
                 } else {
                     false
                 };
+                self.victory_audio.observe(won, !self.focused);
                 let outcome = r.draw(
                     &self.runtime.state,
                     &mut self.frame,
@@ -531,6 +540,7 @@ fn run_window(
 ) -> Result<String> {
     let envelope = json!({"schema":1,"ok":true});
     let mut scene = Scene {
+        victory_audio: Default::default(),
         runtime,
         game,
         tick: Instant::now(),

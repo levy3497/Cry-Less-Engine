@@ -6,7 +6,7 @@ O workspace contém um pacote executável, `cryless`. O [experimento gráfico hi
 
 ## Preparação
 
-Instale [Rust estável com rustup](https://rustup.rs/) e um linker nativo. No Windows, use o ambiente MSVC com Visual Studio Build Tools, ferramentas C++ e Windows SDK ou um ambiente GNU com MinGW-w64. Em Debian ou Ubuntu, instale `build-essential`. Abra um novo terminal na raiz do repositório.
+Instale [Rust estável com rustup](https://rustup.rs/) e um linker nativo. No Windows, use o ambiente MSVC com Visual Studio Build Tools, ferramentas C++ e Windows SDK ou um ambiente GNU com MinGW-w64. Em Debian ou Ubuntu, instale `build-essential` e `libasound2-dev`. Abra um novo terminal na raiz do repositório.
 
 ```sh
 rustup default stable
@@ -79,7 +79,7 @@ Para reproduzir os jobs gráficos em Linux, use a raiz do repositório e instale
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+sudo apt-get install -y weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
 cargo +stable build --locked
 npm ci --prefix tools/mcp --ignore-scripts
 sh ci/display.sh wayland
