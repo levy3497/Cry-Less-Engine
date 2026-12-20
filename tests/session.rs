@@ -967,6 +967,12 @@ fn walk_ticks_are_independent_of_presentation() {
             assert_eq!(last["ok"], true, "{last}");
         }
         assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
+        if batch == 60 {
+            assert_eq!(
+                last["data"]["audio"],
+                json!([{"id":"street_air","tick":1},{"id":"footstep","tick":30},{"id":"footstep","tick":60}])
+            );
+        }
         assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
         assert_eq!(c.call(json!({"op":"run.capture","run_id":id}))["ok"], false);
         assert_eq!(

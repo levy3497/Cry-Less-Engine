@@ -29,6 +29,7 @@ pub struct Walk {
     round: u64,
     tick: u64,
     events: Vec<Value>,
+    audio: Vec<Value>,
 }
 
 impl Walk {
@@ -40,6 +41,9 @@ impl Walk {
     }
     fn tick(&mut self, direction: Direction) {
         self.tick += 1;
+        if self.tick == 1 {
+            self.audio.push(json!({"id":"street_air","tick":1}));
+        }
         let before = self.offset;
         for (axis, delta) in direction.axes().into_iter().enumerate() {
             let base = self.base[axis];
@@ -52,6 +56,9 @@ impl Walk {
         self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
         self.height = height;
         if before != self.offset {
+            if self.tick.is_multiple_of(30) {
+                self.audio.push(json!({"id":"footstep","tick":self.tick}));
+            }
             self.events
                 .push(json!({"kind":"move","tick":self.tick,"xz":self.position()}));
         }
@@ -89,6 +96,7 @@ impl Simulation {
                 round: 1,
                 tick: 0,
                 events: vec![],
+                audio: vec![],
             }))
         } else if state.id == crate::game::ID && *state == crate::game::scene().state {
             Ok(Self::Reference(Game::default()))
@@ -98,6 +106,12 @@ impl Simulation {
                 "No controller for this scene",
                 "Supply walk or load the reference scene",
             ))
+        }
+    }
+    pub fn footsteps(&self) -> usize {
+        match self {
+            Self::Walking(w) => w.audio.iter().filter(|v| v["id"] == "footstep").count(),
+            _ => 0,
         }
     }
     pub fn tick(&self) -> u64 {
@@ -128,6 +142,7 @@ impl Simulation {
             Self::Reference(g) => g.advance(d, n),
             Self::Walking(w) => {
                 w.events.clear();
+                w.audio.clear();
                 for _ in 0..n {
                     w.tick(d)
                 }
@@ -144,6 +159,7 @@ impl Simulation {
                 w.height = 0;
                 w.offset = [0; 2];
                 w.events.clear();
+                w.audio.clear();
             }
         }
     }
@@ -162,7 +178,7 @@ impl Simulation {
         match self {
             Self::Reference(g) => g.report(control),
             Self::Walking(w) => {
-                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events})
+                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events,"audio":w.audio})
             }
         }
     }

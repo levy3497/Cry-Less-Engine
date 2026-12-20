@@ -27,6 +27,7 @@ pub(super) struct Live {
     pub state: Option<State>,
     pub game: Option<Game>,
     victory_audio: crate::audio::VictoryAudio,
+    walk_audio: crate::audio::WalkAudio,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -49,7 +50,12 @@ impl Live {
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        renderer.pose(self.game.as_ref().unwrap().tick());
+        let game = self.game.as_ref().unwrap();
+        renderer.pose(game.tick());
+        if !game.reference() {
+            self.walk_audio
+                .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
+        }
         self.victory_audio
             .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
         renderer.window.request_redraw();
@@ -59,6 +65,7 @@ impl Live {
         self.renderer = None;
         self.game = None;
         self.victory_audio = Default::default();
+        self.walk_audio = Default::default();
         self.presentation = None;
     }
 
@@ -75,6 +82,7 @@ impl Live {
             renderer.poll_minimized();
             if renderer.suspended() {
                 self.victory_audio.pause();
+                self.walk_audio = Default::default();
             }
             if was_suspended && !renderer.suspended() {
                 renderer.window.request_redraw();

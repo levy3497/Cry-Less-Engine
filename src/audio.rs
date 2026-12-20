@@ -50,10 +50,29 @@ impl Drop for VictoryAudio {
     }
 }
 
+const STREET: u64 = 1 << 63;
+#[derive(Default)]
+pub struct WalkAudio(Option<Output>);
+impl WalkAudio {
+    pub fn play(&mut self, count: usize, paused: bool) {
+        if paused {
+            self.0 = None;
+            return;
+        }
+        if let Some(output) = &self.0 {
+            output.signal.fetch_add(count as u64, Relaxed);
+        } else {
+            self.0 = Output::with_signal(STREET | count as u64);
+        }
+    }
+}
 impl Output {
     fn start() -> Option<Self> {
+        Self::with_signal(1)
+    }
+    fn with_signal(initial: u64) -> Option<Self> {
         let (lifetime, close) = mpsc::channel();
-        let signal = Arc::new(AtomicU64::new(1));
+        let signal = Arc::new(AtomicU64::new(initial));
         let shared = Arc::clone(&signal);
         std::thread::Builder::new()
             .name("victory-audio".into())
@@ -109,6 +128,10 @@ struct Cue {
     samples: Vec<f32>,
     signal: u64,
     cursor: usize,
+    air: Vec<f32>,
+    step: Vec<f32>,
+    pending: u64,
+    clock: usize,
 }
 
 impl Cue {
@@ -130,6 +153,20 @@ impl Cue {
             samples,
             signal: 0,
             cursor: 0,
+            pending: 0,
+            clock: 0,
+            air: (0..rate)
+                .map(|i| {
+                    let t = std::f32::consts::TAU * i as f32 / rate as f32;
+                    0.018 * (90. * t).sin() + 0.008 * (137. * t).sin()
+                })
+                .collect(),
+            step: (0..rate / 2)
+                .map(|i| {
+                    let t = i as f32 / rate as f32;
+                    0.16 * (-35. * t).exp() * (std::f32::consts::TAU * (130. - 90. * t) * t).sin()
+                })
+                .collect(),
         }
     }
 
@@ -139,6 +176,25 @@ impl Cue {
         channels: usize,
         signal: u64,
     ) {
+        if signal & STREET != 0 {
+            self.pending =
+                (self.pending + (signal & !STREET).saturating_sub(self.signal & !STREET)).min(4);
+            self.signal = signal;
+            for frame in output.chunks_mut(channels) {
+                let mut value = self.air[self.clock];
+                self.clock = (self.clock + 1) % self.air.len();
+                if self.pending > 0 {
+                    value += self.step[self.cursor];
+                    self.cursor += 1;
+                    if self.cursor == self.step.len() {
+                        self.cursor = 0;
+                        self.pending -= 1;
+                    }
+                }
+                frame.fill(T::from_sample(value));
+            }
+            return;
+        }
         if self.signal != signal {
             self.signal = signal;
             self.cursor = 0;
@@ -160,6 +216,16 @@ impl Cue {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walk_mixer_does_not_repeat() {
+        let mut cue = super::Cue::new(48000);
+        let mut out = vec![0f32; 48000];
+        cue.fill(&mut out, 1, super::STREET | 2);
+        assert!(out.iter().all(|v| v.abs() < 0.2));
+        assert!(out.iter().any(|v| v.abs() > 0.08));
+        cue.fill(&mut out, 1, super::STREET | 2);
+        assert!(out.iter().all(|v| v.abs() < 0.03));
+    }
     use super::*;
     use crate::game::{Direction, Game};
 
