@@ -13,7 +13,7 @@ Descreva o problema ou resultado esperado. Vincule a issue correspondente, quand
 
 ## Validação
 
-Liste os comandos executados, os resultados e as lacunas de cobertura. Confira os checks de Windows, Ubuntu, Wayland e X11. Em mudanças gráficas, informe backend, compositor quando aplicável e tipo de ambiente. Revise logs e capturas antes de anexar e retire dados de máquinas pessoais. Para mudanças em contratos públicos, explique o impacto e a migração.
+Informe como a mudança foi verificada e quais casos ficaram de fora. Vincule a CI quando aplicável. Não inclua logs brutos, inventários de hardware ou resultados de computadores pessoais. Se houver mudança de contrato público, explique o impacto.
 
 ## Documentação relacionada
 

@@ -15,8 +15,6 @@ A validação é atômica. O runtime retém a geometria na CPU para reiniciar se
 
 O renderer empacota as posições referenciadas uma vez por execução e conserva a ordem dos objetos. Os desenhos compartilham faixas de um buffer e a textura do painel. A fila ordena escritas antes do desenho. O bind group mantém os recursos vivos. Ao parar, o descarte dos handles entrega ao wgpu o controle do trabalho em voo. Não há reciclagem manual de memória nem espera explícita por quadro. Preparação significa que o renderer enviou dados para uso, sem certificação de residência física.
 
-## Evidência e reavaliação
+## Reavaliação
 
-Os estudos locais de wgpu 31.0.1 (F1–F4), Bevy 0.19.1 e sua revisão (D3, D5–D6, D9, D12) motivaram a separação entre carga e preparação, a medição de uploads e a retenção explícita. A imutabilidade da sessão permite escrever o uniforme uma vez. Orbit altera apenas o primeiro vetor. Edição ao vivo exigirá invalidar também alvo, contagem, geometria e transformações. O limite de 32 objetos permite listas simples. Não há medição que justifique ECS, thread extra, alocador, streaming, cache global ou captura assíncrona.
-
-Reavaliar com [medições](../T5.md) de cenas maiores, pressão de memória, materiais próprios ou necessidade de substituir uma malha mantendo a cena. O teste de reinício cobre a recriação voluntária. Recuperação automática de dispositivo continua aberta.
+Reavaliar quando o projeto exigir materiais próprios, importação de arquivos ou substituição individual de malhas em sessão. A recuperação automática do dispositivo não faz parte deste contrato.

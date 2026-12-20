@@ -14,4 +14,4 @@ O histórico registra uma seleção explícita de campos de diagnóstico. Conser
 
 ## Alternativas e consequências
 
-Uma ferramenta separada duplicaria o contrato e a validação de execução. Filtrar no adaptador ainda pagaria o custo da resposta interna. Guardar todo o erro poderia reter dados privados ou grandes. A opção adotada mantém os dois formatos de conteúdo do SDK e ainda percorre objetos e referências a cada consulta. Reavaliar com os ensaios da T5-07, edição da cena ou medição de impacto no quadro. Os [resultados](../T5.md#controle-de-consultas-e-diagnósticos) medem tamanho, sem inferir latência.
+Uma ferramenta separada duplicaria o contrato e a validação de execução. Filtrar no adaptador ainda pagaria o custo da resposta interna. Guardar todo o erro poderia reter dados privados. O [contrato atual](../MCP.md#consultas-frequentes-e-diagnósticos) preserva os dois formatos do SDK e a consulta completa por padrão.

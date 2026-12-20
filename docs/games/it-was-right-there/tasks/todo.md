@@ -14,6 +14,6 @@
 - [x] T5-15 · Executar os testes de colisão, passagem limiar, vitória com a base inteira e reinício.
 - [x] T5-16 · Jogar pela sessão e SDK. Rejeitar comandos inválidos e obsoletos, e consultar após resposta perdida.
 - [x] T5-17 · Executar localmente sem Node e repetir partida, captura e reinício pelo SDK em Windows, Wayland e X11.
-- [x] **Controle 3** · Publicar evidências locais por ambiente e lista de lacunas. Preservar a regressão da demonstração T4.2.
+- [x] **Controle 3** · Verificar o roteiro e documentar as lacunas de cobertura. Preservar a regressão da demonstração T4.2.
 
 Consulte os [comandos e resultados por tarefa](../VALIDACAO.md#execução).
