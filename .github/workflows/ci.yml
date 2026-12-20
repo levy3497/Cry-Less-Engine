@@ -41,6 +41,16 @@ jobs:
       - run: node tools/mcp/roles.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo +stable run --quiet --locked -- info --log info
+      - name: Isolated Parry query study
+        timeout-minutes: 5
+        env:
+          CARGO_TARGET_DIR: target/collision-studies
+        run: cargo +stable test --locked --manifest-path tools/physics-spike/parry/Cargo.toml
+      - name: Isolated Rapier controller study
+        timeout-minutes: 5
+        env:
+          CARGO_TARGET_DIR: target/collision-studies
+        run: cargo +stable test --locked --manifest-path tools/physics-spike/rapier/Cargo.toml
 
   graphics:
     name: Vulkan / ${{ matrix.display }}
