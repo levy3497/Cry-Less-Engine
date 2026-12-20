@@ -12,6 +12,10 @@ BASE = "81424ed"
 TARGET = Path("target/t5-bench").resolve()
 TARGET.mkdir(parents=True, exist_ok=True)
 EXE = ".exe" if os.name == "nt" else ""
+GAME_INPUTS = (
+    "docs/games/it-was-right-there/cena-de-referencia.json",
+    "docs/games/it-was-right-there/roteiro-de-referencia.json",
+)
 
 
 def build(root, version):
@@ -20,7 +24,9 @@ def build(root, version):
     sources = (sp.check_output(["git", "ls-tree", "-r", "--name-only", BASE, "src"],
                                text=True).splitlines() if version == "base" else
                [str(p) for p in Path("src").rglob("*") if p.is_file()])
-    for name in ["Cargo.toml", "Cargo.lock", *sources]:
+    # The candidate embeds the game fixtures via include_str!; BASE predates them.
+    assets = () if version == "base" else GAME_INPUTS
+    for name in ["Cargo.toml", "Cargo.lock", *sources, *assets]:
         path = dest / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(sp.check_output(["git", "show", BASE + ":" + name])
@@ -61,7 +67,8 @@ def build(root, version):
             "--manifest-path", dest / "Cargo.toml"], check=True)
     for binary in ["load", "cryless"]:
         source = binary if binary == "load" else "probe-" + version
-        shutil.copyfile(TARGET / "debug" / (source + EXE), dest / (binary + EXE))
+        # Preserve the executable bit on Unix when staging the benchmark binaries.
+        shutil.copy(TARGET / "debug" / (source + EXE), dest / (binary + EXE))
     return dest
 
 

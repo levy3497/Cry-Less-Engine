@@ -8,12 +8,16 @@ import sys
 import tempfile
 
 
-def capture(engine, output, backend, scene):
+def capture(engine, output, backend, scene, suspended=False):
     args = [engine, "scene", "--backend", backend, "--frames", "3", "--capture", output]
     data = None
     if scene != "orbit":
         args.append("--stdin")
         data = Path(f"examples/scenes/{scene}.json").read_bytes()
+        if suspended:
+            doc = json.loads(data)
+            doc["ops"][0]["object"]["transform"]["position"][1] = -0.30
+            data = json.dumps(doc).encode()
     result = subprocess.run(args, input=data, capture_output=True, timeout=60)
     if result.returncode:
         raise RuntimeError(result.stdout, result.stderr)
@@ -66,6 +70,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert data["uploads"]["mesh_bytes"] == 288
                 left, gap, right = [image[15 + 3 * (270 * 768 + x)] for x in (240, 384, 500)]
                 assert left > 160 and gap < 100 and right > 160
+            elif scene == "pair":
+                old, _ = capture(base, path.with_suffix(".old.ppm"), backend, scene)
+                # CI checks both cubes and the gap; apply that contract to both revisions.
+                for candidate in (old, image):
+                    left, gap, right = [candidate[15 + 3 * (y * 768 + x)] for x, y in ((220, 270), (410, 270), (480, 330))]
+                    assert left > 160 and gap < 100 and right > 160
+                # The original right cube touches the floor, where clipping changes edge
+                # coverage. Lift it in memory to compare the remaining rendering exactly.
+                lifted, _ = capture(current, path.with_suffix(".lifted.ppm"), backend, scene, suspended=True)
+                old_lifted, _ = capture(base, path.with_suffix(".old-lifted.ppm"), backend, scene, suspended=True)
+                assert lifted == old_lifted, (backend, scene, "suspended")
             else:
                 old, _ = capture(base, path.with_suffix(".old.ppm"), backend, scene)
                 assert image == old, (backend, scene)
