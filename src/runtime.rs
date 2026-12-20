@@ -64,6 +64,8 @@ pub struct Sun {
     pub direction: [f32; 3],
     pub color: [f32; 3],
     pub intensity: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadows: bool,
 }
 
 fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun>, D::Error> {

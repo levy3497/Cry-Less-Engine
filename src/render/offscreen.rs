@@ -78,3 +78,54 @@ impl Offscreen {
         layout.ppm(&mapped, false)
     }
 }
+
+pub(super) fn check_shadow(gpu: &Offscreen) {
+    let request: Value =
+        serde_json::from_slice(include_bytes!("../../examples/scenes/solar.json")).unwrap();
+    let samples = |x: i32, angle: i32, enabled: bool, caster: bool| {
+        let mut input = request.clone();
+        let state = &mut input["state"];
+        state["camera"]["position"] = json!([0, 14, 1]);
+        state["camera"]["target"] = json!([0, -1, 0]);
+        state["sun"]["direction"] = json!([x, -1, 0]);
+        state["sun"]["shadows"] = json!(enabled);
+        state["objects"][0]["transform"]["rotation_degrees"][1] = json!(angle);
+        if !caster {
+            state["objects"] = json!([]);
+        }
+        let scene = crate::runtime::Runtime::read(input.to_string().as_bytes())
+            .unwrap()
+            .state;
+        let ppm = gpu.render(&scene, Resolution::default());
+        // Perspective projection onto the ground from (0,14,1), 40 degree vertical FOV.
+        [
+            (1.5, 0.),
+            (-1.5, 0.),
+            (1.5, 0.8),
+            (-1.5, 0.8),
+            (3.5, 0.),
+            (0., 2.),
+        ]
+        .map(|(x, z)| {
+            let f = 256. * 226_f64.sqrt() / ((226. - z) * 20_f64.to_radians().tan());
+            let u = (384. + f * x) as usize;
+            let v = (256. + f * 15. * z / 226_f64.sqrt()) as usize;
+            let i = ppm.len() - 768 * 512 * 3 + 3 * (768 * v + u);
+            ppm[i..i + 3].iter().map(|&v| v as u32).sum::<u32>()
+        })
+    };
+    let clear = samples(1, 0, false, true);
+    assert_eq!(clear, samples(1, 0, true, false));
+    for (x, angle, mask) in [(1, 0, 5), (-1, 0, 10), (1, 90, 1)] {
+        let pixels = samples(x, angle, true, true);
+        eprintln!("angle {angle} light {x} {pixels:?}");
+        for i in 0..6 {
+            assert!(clear[i] > 40);
+            if mask & (1 << i) != 0 {
+                assert!(pixels[i] * 2 < clear[i], "{pixels:?} vs {clear:?}");
+            } else {
+                assert!(pixels[i].abs_diff(clear[i]) < 4, "{pixels:?} vs {clear:?}");
+            }
+        }
+    }
+}

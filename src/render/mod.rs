@@ -245,7 +245,7 @@ fn panel() -> Vec<u8> {
 // WGSL uniform layout: two camera vec4s, projection, then three vec4s per object.
 const OBJECTS_OFFSET: u64 = 48;
 const SUN_OFFSET: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
-const SCENE_BYTES: u64 = SUN_OFFSET + 32;
+const SCENE_BYTES: u64 = SUN_OFFSET + 48;
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -367,9 +367,12 @@ impl Uniforms {
             }
             write(0, &initial);
             if let Some(sun) = &state.sun {
-                let mut light = [0; 32];
+                let mut light = [0; 48];
                 light[..16].copy_from_slice(&vector(sun.direction, 1.));
-                light[16..].copy_from_slice(&vector(sun.color, sun.intensity));
+                light[16..32].copy_from_slice(&vector(sun.color, sun.intensity));
+                if sun.shadows {
+                    light[32..].copy_from_slice(&shadow::bounds(state));
+                }
                 write(SUN_OFFSET, &light);
             }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
@@ -452,7 +455,10 @@ impl Geometry {
     }
 }
 
+mod shadow;
+
 struct ScenePass {
+    shadow: shadow::Shadow,
     pipeline: RenderPipeline,
     group: BindGroup,
     uniform: Buffer,
@@ -513,7 +519,7 @@ impl ScenePass {
             layout: None,
             vertex: VertexState {
                 module: &module,
-                entry_point: None,
+                entry_point: Some("vs"),
                 buffers: &[],
                 compilation_options: Default::default(),
             },
@@ -559,10 +565,21 @@ impl ScenePass {
         if !vertices.is_empty() {
             q.write_buffer(&positions, 0, &vertices);
         }
+        let shadow = shadow::Shadow::new(
+            device,
+            &module,
+            &uniform,
+            &positions,
+            state.sun.as_ref().is_some_and(|s| s.shadows),
+        )?;
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&shadow.view),
+                },
                 BindGroupEntry {
                     binding: 3,
                     resource: positions.as_entire_binding(),
@@ -583,6 +600,7 @@ impl ScenePass {
         });
 
         Ok(Self {
+            shadow,
             pipeline,
             group,
             uniform,
@@ -597,6 +615,7 @@ impl ScenePass {
         depth: &TextureView,
         timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
     ) {
+        self.shadow.encode(enc, &self.geometry);
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: depth,
@@ -1330,6 +1349,7 @@ mod tests {
         let lit = brightness(&solar);
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
+        super::offscreen::check_shadow(&gpu);
         for width in [641, 768] {
             let size = Resolution::request(Some(width), Some(480)).unwrap();
             for x in [0., 1.5] {

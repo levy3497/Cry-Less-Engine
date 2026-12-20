@@ -11,6 +11,7 @@ struct SceneData {
     objects: array<ObjectData,32>,
     sun_direction: vec4f,
     sun_color: vec4f,
+    shadow_bounds: vec4f,
 }
 @group(0) @binding(2) var<uniform> scene: SceneData;
 
@@ -35,7 +36,36 @@ struct Vertex {
 
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
+@group(0) @binding(4) var shadow_map: texture_depth_2d;
+
+fn light_clip(world: vec3f) -> vec4f {
+    let dir = normalize(scene.sun_direction.xyz);
+    let axis = select(vec3f(0,1,0), vec3f(1,0,0), abs(dir.y) > 0.99);
+    let right = normalize(cross(dir, axis));
+    let up = cross(right, dir);
+    let p = (world - scene.shadow_bounds.xyz) / scene.shadow_bounds.w;
+    return vec4f(dot(p,right), dot(p,up), 0.5 + 0.5*dot(p,dir), 1.0);
+}
+
+fn occluded(world: vec3f) -> f32 {
+    let clip = light_clip(world);
+    if any(abs(clip.xy) >= vec2f(1.0)) || clip.z < 0.0 || clip.z > 1.0 { return 0.0; }
+    let uv = clip.xy * vec2f(0.5,-0.5) + 0.5;
+    let pixel = vec2i(uv * vec2f(textureDimensions(shadow_map)));
+    return select(0.0, 1.0, clip.z > textureLoad(shadow_map, pixel, 0) + 0.0005);
+}
+
+@vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
+    let v = vertex_data(i, instance);
+    if v.style == 2.0 { return vec4f(0,0,2,1); }
+    return light_clip(v.eye + v.ray);
+}
+
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
+    return vertex_data(i, instance);
+}
+
+fn vertex_data(i: u32, instance: u32) -> Vertex {
     let eye = scene.eye_fov.xyz;
     let forward = normalize(scene.target_count.xyz-eye);
     let right = normalize(cross(forward, vec3f(0,1,0)));
@@ -86,15 +116,19 @@ struct Vertex {
         let light = exp(-0.055*r*r);
         // Soft contact shadow plus an offset footprint along the key light.
         var shadow = 0.0;
-        for (var j=0u; j<u32(scene.target_count.w); j++) {
-            let obj = scene.objects[j];
-            // The floor marker does not represent a solid obstacle.
-            if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
-            let d = p-obj.position.xz;
-            let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
-            let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
-            let lift = max(0.0,obj.position.y+1.0-obj.size.y);
-            shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
+        if scene.shadow_bounds.w > 0.0 && scene.sun_direction.y < 0.0 && scene.sun_color.w > 0.0 {
+            shadow = 0.8 * occluded(vec3f(p.x,-1.0,p.y));
+        } else if scene.sun_direction.w == 0.0 {
+            for (var j=0u; j<u32(scene.target_count.w); j++) {
+                let obj = scene.objects[j];
+                // The floor marker does not represent a solid obstacle.
+                if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
+                let d = p-obj.position.xz;
+                let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
+                let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
+                let lift = max(0.0,obj.position.y+1.0-obj.size.y);
+                shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
+            }
         }
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);

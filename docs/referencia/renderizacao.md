@@ -58,3 +58,7 @@ O jogo fornece um descritor de apresentação com IDs de objetos, materiais de f
 ### Prova gráfica sem janela
 
 O passe ScenePass prepara geometria e materiais e codifica o desenho para a textura fornecida. A janela continua responsável pela superfície, apresentação e recuperação. O teste de integração interno cria o dispositivo sem display e usa o mesmo passe, layout de linhas e conversão PPM. Rode `cargo test --locked --bin cryless offscreen_pixels -- --ignored --nocapture` com Vulkan ou com WGPU_BACKEND=dx12 no Windows. A ausência de adapter falha o teste. O teste confere cor da meta, fundo após deslocamento e larguras 641 e 768. Essa prova interna não adiciona uma opção à CLI.
+
+### Sombra direcional no piso
+
+Com `sun.shadows` ativo, o passe de profundidade usa projeção ortográfica na base da luz, textura Depth32Float de 1024 × 1024 e a mesma geometria do passe de cor. O volume cobre as esferas dos objetos e as projeções no piso para raios descendentes fora da faixa rasante. O piso e marcadores de meta não projetam sombra. A comparação usa uma amostra, bias constante 2, inclinação 1 e tolerância normalizada 0,0005. Fora do volume não há sombra. Esse primeiro receptor é o piso analítico. A precisão diminui em cenas extensas ou com luz quase horizontal. O teste offscreen_pixels verifica seis pontos do piso sob luz invertida, rotação de 90 graus, sombra desligada e ausência de objeto.
