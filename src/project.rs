@@ -19,6 +19,7 @@ const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    startup: Option<Startup>,
     schema: u32,
     id: String,
     #[serde(default, deserialize_with = "entries")]
@@ -140,7 +141,14 @@ fn read_snapshot(file: &std::fs::File, limit: u64, between: impl FnOnce()) -> Re
     Ok(bytes)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Startup {
+    snapshot: String,
+    walk: crate::simulation::Config,
+}
 pub struct Source {
+    startup: Option<Startup>,
     root: Dir,
     manifest: Vec<u8>,
 }
@@ -183,6 +191,23 @@ fn changed_asset() -> Value {
 }
 
 impl Source {
+    pub fn controller(&self, id: &str) -> Option<crate::simulation::Config> {
+        self.startup
+            .as_ref()
+            .filter(|s| s.snapshot == id)
+            .map(|s| s.walk.clone())
+    }
+    pub fn startup(&self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
+        let Some(start) = &self.startup else {
+            return Ok(None);
+        };
+        let state = self.load(id, &start.snapshot, catalog)?;
+        if state.id != start.snapshot {
+            return Err(bad());
+        }
+        crate::simulation::Simulation::new(&state, Some(start.walk.clone()))?;
+        Ok(Some(state))
+    }
     pub fn load(
         &self,
         project_id: &str,
@@ -326,7 +351,11 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     if !valid_id(&manifest.id) {
         return Err(bad());
     }
+    if manifest.startup.is_some() && manifest.schema != 2 {
+        return Err(bad());
+    }
     let source = Source {
+        startup: manifest.startup,
         root,
         manifest: bytes,
     };

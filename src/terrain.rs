@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 // Configuration uses millimetres. Simulation uses sixtieths of a millimetre.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surface {
     min: [i32; 2],

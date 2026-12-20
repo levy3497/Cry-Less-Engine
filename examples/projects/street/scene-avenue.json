@@ -1,0 +1,276 @@
+{
+  "schema": 2,
+  "project_id": "street",
+  "state": {
+    "id": "avenue",
+    "camera": {
+      "position": [
+        1.6,
+        4,
+        8
+      ],
+      "target": [
+        0,
+        0,
+        -2
+      ],
+      "fov_y_degrees": 55
+    },
+    "sun": {
+      "direction": [
+        -0.4,
+        -1,
+        0.3
+      ],
+      "color": [
+        1,
+        0.92,
+        0.8
+      ],
+      "intensity": 1,
+      "shadows": true
+    },
+    "objects": [
+      {
+        "id": "road",
+        "transform": {
+          "position": [
+            0,
+            -0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            12,
+            0.2,
+            16
+          ]
+        }
+      },
+      {
+        "id": "walker",
+        "transform": {
+          "position": [
+            0,
+            0.6,
+            3
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            0.55,
+            1.2,
+            0.55
+          ]
+        }
+      },
+      {
+        "id": "curb-1",
+        "transform": {
+          "position": [
+            -3.35,
+            0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.3,
+            0.2,
+            16
+          ]
+        }
+      },
+      {
+        "id": "block-1_0",
+        "transform": {
+          "position": [
+            -4,
+            1.5,
+            -6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            3,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block-1_1",
+        "transform": {
+          "position": [
+            -4,
+            2.5,
+            -2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            5,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block-1_2",
+        "transform": {
+          "position": [
+            -4,
+            2.0,
+            2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            4,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block-1_3",
+        "transform": {
+          "position": [
+            -4,
+            1.0,
+            6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            2,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "curb1",
+        "transform": {
+          "position": [
+            3.35,
+            0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.3,
+            0.2,
+            16
+          ]
+        }
+      },
+      {
+        "id": "block1_0",
+        "transform": {
+          "position": [
+            4,
+            1.5,
+            -6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            3,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block1_1",
+        "transform": {
+          "position": [
+            4,
+            2.5,
+            -2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            5,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block1_2",
+        "transform": {
+          "position": [
+            4,
+            2.0,
+            2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            4,
+            3.5
+          ]
+        }
+      },
+      {
+        "id": "block1_3",
+        "transform": {
+          "position": [
+            4,
+            1.0,
+            6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2.5,
+            2,
+            3.5
+          ]
+        }
+      }
+    ]
+  }
+}

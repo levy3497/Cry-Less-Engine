@@ -358,12 +358,22 @@ impl Session {
             ));
         }
         let (id, catalog, source) = crate::project::open(&self.root)?;
+        let initial = if self.role != Role::Author {
+            Some(
+                source
+                    .startup(&id, catalog.as_ref())?
+                    .unwrap_or_else(|| game::scene().state),
+            )
+        } else {
+            None
+        };
         self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;
-        if self.role != Role::Author {
-            self.install(game::scene().state);
-            return Ok(json!({"project_id":self.project,"scenes":[game::ID]}));
+        if let Some(state) = initial {
+            let name = state.id.clone();
+            self.install(state);
+            return Ok(json!({"project_id":self.project,"scenes":[name]}));
         }
         Ok(json!({"project_id":self.project,"scenes":[]}))
     }
@@ -601,7 +611,8 @@ impl Session {
                     ));
                 }
                 let game = if control.is_some() {
-                    Some(Game::new(self.live.state.as_ref().unwrap(), walk)?)
+                    let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
+                    Some(Game::new(self.live.state.as_ref().unwrap(), config)?)
                 } else {
                     None
                 };

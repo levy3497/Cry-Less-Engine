@@ -1,0 +1,24 @@
+# Rua de teste
+
+No Windows, execute `./cryless.exe session --project project --captures shots --role player`. Envie um pedido JSON por linha, começando com
+
+```json
+{"schema":1,"request_id":"1","op":"project.open"}
+{"schema":1,"request_id":"2","op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded"}
+```
+
+Substitua RUN pelo run_id recebido. Cada lote abaixo avança um segundo.
+
+```json
+{"schema":1,"request_id":"3","op":"game.step","run_id":"RUN","round_id":1,"expected_step":0,"steps":60,"direction":"W"}
+{"schema":1,"request_id":"4","op":"game.state","run_id":"RUN"}
+{"schema":1,"request_id":"5","op":"run.stop","run_id":"RUN"}
+```
+
+Depois de um timeout, consulte game.state antes de reenviar uma ação. Para simular sem janela, adicione `"headless":true` ao segundo pedido. O perfil evaluator também admite run.capture.
+
+Para criar uma variante, copie a pasta. Altere speed_mm_s no cryless.json, camera.position e a escala de um bloco em scene-avenue.json. Reabra em processo novo. O nome da cena deve coincidir com startup.snapshot. As colisões são explícitas e precisam acompanhar as alterações de geometria.
+
+A rua usa cubos originais sob a licença MIT do projeto. Consulte LICENSE e THIRD-PARTY.txt. O pacote é local para testes. Para gerá-lo no repositório, execute cargo build --release --locked e python tools/package-street.py PASTA_NOVA.
+
+O operador precisa controlar os arquivos e os argumentos do processo. Forneça ao jogador apenas o canal da sessão, sem escrita no projeto, sem acesso ao avaliador e sem acesso à conta de execução. Uma pessoa com acesso ao binário e ao sistema pode iniciar outra sessão como autor.
