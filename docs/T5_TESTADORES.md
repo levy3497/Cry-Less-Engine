@@ -4,7 +4,7 @@ O teste roda localmente e gera um JSON para você enviar diretamente a quem pedi
 
 ## Preparação
 
-Use Git, Rust estável com Cargo, uma versão LTS do Node.js (20 ou superior) com npm e uma sessão gráfica aberta. Veja [as dependências do sistema](GETTING_STARTED.md) antes de rodar o teste. Use um clone limpo e não altere os arquivos da engine.
+Use Git, Rust estável com Cargo, Node.js LTS (22 ou superior) com npm e uma sessão gráfica aberta. Veja [as dependências do sistema](GETTING_STARTED.md) antes de rodar o teste. Use um clone limpo e não altere os arquivos da engine.
 
 ### Novas coletas: clone sem pacote
 
