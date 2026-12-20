@@ -17,6 +17,10 @@ A preparação verifica três revisões preservadas: a base passa, a revisão co
 
 A preparação da T6-05 usou o replay de It Was Right There e a revisão `ec49946`. A base e a referência corrigida passaram no teste `game_replays_the_reference_twice_without_a_window`. Uma variante descartável com o limite da meta tratado como exclusivo reproduziu duas vezes `em_jogo` no passo 192, onde o roteiro esperava `vitoria`. A preparação verificou o teste existente. A rodada com agente e avaliação independente ficou pendente.
 
+## Preparação do caso reservado
+
+A preparação da T6-07 isolou uma segunda cena em cópias locais. A base e a referência corrigida passaram no oráculo do avaliador, e a revisão defeituosa reproduziu o sintoma duas vezes. A entrada reservada, o oráculo e a variação defeituosa ficaram fora do repositório. A rodada ainda dependerá de um agente que receba apenas o relato e de um avaliador independente que reaplique o teste e o patch.
+
 ## Procedimento
 
 1. O avaliador define orçamento de tempo, chamadas e execuções, permissões e ambiente antes do ensaio. O ponto de partida é uma cópia descartável. O agente pode ler e alterar arquivos da cópia e executar testes. Publicação, merge e acesso a credenciais ficam a cargo do mantenedor.
