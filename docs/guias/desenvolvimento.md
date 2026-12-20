@@ -90,6 +90,8 @@ O [script](../../ci/display.sh) seleciona lavapipe, verifica o backend e a conex
 
 Os resultados atuais estão no [workflow de CI](../../.github/workflows/ci.yml). A cobertura gráfica em Linux usa renderização por software.
 
+Os jobs Rust executam `python -B tools/verify-projects.py target/debug/cryless` (com `.exe` no Windows), com timeout de três minutos. A prova copia o mesmo binário e os projetos Switches/Inspection para fora do checkout, verifica os três papéis, lotes de 1/2/60 ticks, revisão, reset, reabertura e rejeição de recurso alterado. Os jobs Vulkan também executam a opção `vulkan` desse script, com timeout de 180 segundos: dois rigs independentes, dois GLBs e geometria inline atravessam a antiga fronteira de slots, com comparação de capturas após reordenação. O stress de 100 mil instâncias permanece manual.
+
 ### Executar as rotas gráficas com testes já compilados
 
 O caminho normal da CI usa Cargo e Git. Em um convidado Linux mínimo, também é possível fornecer `CRYLESS_SESSION_TEST` com o caminho absoluto do executável Linux do teste de integração session produzido por `cargo test --locked --no-run`. Sem checkout Git, informe `CRYLESS_REVISION` com os 40 dígitos hexadecimais do HEAD usado na preparação. Registre à parte as modificações locais. O script executa o teste ignorado desse binário e passa a revisão à demonstração. As verificações de pixels, display, SDK e reinício continuam ativas.
