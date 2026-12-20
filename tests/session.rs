@@ -62,6 +62,36 @@ impl Client {
     }
 }
 #[test]
+fn rejected_start_dimensions_preserve_the_stopped_scene() {
+    let mut client = Client::new("resolution");
+    client.open();
+    assert_eq!(client.create()["ok"], true);
+    let inspect = json!({"op":"scene.state","project_id":"demo"});
+    let before = client.call(inspect.clone())["data"].clone();
+    for (width, height, code) in [
+        (json!(641), None, "invalid_config"),
+        (json!(0), Some(480), "invalid_config"),
+        (json!(4097), Some(1), "invalid_config"),
+        (json!(1920), Some(1081), "invalid_config"),
+        (json!(-1), Some(480), "invalid_request"),
+        (json!(1.5), Some(480), "invalid_request"),
+        (json!(null), Some(480), "invalid_request"),
+        (json!("641"), Some(480), "invalid_request"),
+        (json!(4294967296_u64), Some(480), "invalid_request"),
+    ] {
+        let mut start =
+            json!({"op":"run.start","project_id":"demo","scene_id":"studio","width":width});
+        if let Some(height) = height {
+            start["height"] = json!(height);
+        }
+        let response = client.call(start);
+        assert_eq!(response["request_id"], "a");
+        assert_eq!(response["error"]["code"], code, "{response}");
+        assert_eq!(client.call(inspect.clone())["data"], before);
+    }
+}
+
+#[test]
 fn open_recovers_after_bad_line() {
     let mut c = Client::new("bad");
     assert_eq!(c.raw("{")["error"]["code"], "invalid_json");
@@ -536,7 +566,13 @@ fn commanded_game_validates_before_mutating_and_restarts() {
         true
     );
     let start = json!({"op":"run.start","project_id":"demo","scene_id":id,"control":"commanded"});
-    let run = c.call(start.clone());
+    let mut invalid = start.clone();
+    invalid["height"] = json!(480);
+    assert_eq!(c.call(invalid)["error"]["code"], "invalid_config");
+    let mut custom = start.clone();
+    custom["width"] = json!(641);
+    custom["height"] = json!(480);
+    let run = c.call(custom);
     assert_eq!(run["ok"], true, "{run}");
     let run_id = &run["data"]["run_id"];
     let query = json!({"op":"game.state","run_id":run_id});
@@ -579,10 +615,26 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let won = c.call(query.clone())["data"].clone();
     step["expected_step"] = json!(192);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_finished");
+    let shot = c.call(json!({"op":"run.capture","run_id":run_id}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let width = run["data"]["width"].as_u64().unwrap();
+    let height = run["data"]["height"].as_u64().unwrap();
     assert_eq!(
-        c.call(json!({"op":"run.capture","run_id":run_id}))["ok"],
-        true
+        (
+            shot["data"]["width"].as_u64(),
+            shot["data"]["height"].as_u64()
+        ),
+        (Some(width), Some(height))
     );
+    let ppm = fs::read(
+        c.root
+            .join("shots")
+            .join(shot["data"]["path"].as_str().unwrap()),
+    )
+    .unwrap();
+    let header = format!("P6\n{width} {height}\n255\n");
+    assert!(ppm.starts_with(header.as_bytes()));
+    assert_eq!(ppm.len() as u64, header.len() as u64 + width * height * 3);
     assert_eq!(c.call(query.clone())["data"], won);
     let reset =
         json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":192});

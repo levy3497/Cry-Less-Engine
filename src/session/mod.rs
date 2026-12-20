@@ -1,8 +1,9 @@
 mod live;
 use crate::{
     game::{self, Direction, Game, MAX_BATCH},
+    render::Resolution,
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
-    scene::{HEIGHT, Result, Snapshot, WIDTH, error, success},
+    scene::{Result, Snapshot, error, success},
 };
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
@@ -39,6 +40,12 @@ fn explicit_control<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<Control>, D::Error> {
     text_enum(deserializer).map(Some)
+}
+
+fn explicit_dimension<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -81,6 +88,10 @@ enum Op {
         scene_id: String,
         #[serde(default, deserialize_with = "explicit_control")]
         control: Option<Control>,
+        #[serde(default, deserialize_with = "explicit_dimension")]
+        width: Option<u32>,
+        #[serde(default, deserialize_with = "explicit_dimension")]
+        height: Option<u32>,
     },
     #[serde(rename = "game.state")]
     GameState { run_id: String },
@@ -449,8 +460,11 @@ impl Session {
                 project_id,
                 scene_id,
                 control,
+                width,
+                height,
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
+                let resolution = Resolution::request(width, height)?;
                 if control.is_some()
                     && (scene_id != game::ID
                         || *self.live.state.as_ref().unwrap() != game::scene().state)
@@ -471,6 +485,7 @@ impl Session {
                     })?)
                 }
                 self.live.frame = 0;
+                self.live.resolution = resolution;
                 if control.is_some() {
                     self.live.game = Some(Game::default());
                     self.live.presentation = self.live.state.clone();
@@ -553,8 +568,9 @@ impl Session {
                             .into_string()
                             .map_err(|_| bad())?;
                         self.live.next(self.events.as_mut().unwrap(), Some(path))?;
+                        let (width, height) = self.live.renderer.as_ref().unwrap().dimensions();
                         Ok(
-                            json!({"run_id":run_id,"scene_id":self.live.state.as_ref().unwrap().id,"frame":self.live.frame,"format":"ppm","width":WIDTH,"height":HEIGHT,"path":name}),
+                            json!({"run_id":run_id,"scene_id":self.live.state.as_ref().unwrap().id,"frame":self.live.frame,"format":"ppm","width":width,"height":height,"path":name}),
                         )
                     }
                     Op::State { summary: true, .. } => {

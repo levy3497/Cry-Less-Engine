@@ -53,6 +53,16 @@ try {
   assert.equal(bad.structuredContent.error.scene_id, "missing");
   const history = (await call("diagnostics_list")).structuredContent.data.events;
   assert.equal(history.at(-1).request_id, bad.structuredContent.request_id);
+  const startArgs = { project_id, scene_id: state.id };
+  const beforeStart = (await call("scene_state", { project_id })).structuredContent.data;
+  for (const dims of [{ width: 641 }, { width: 1920, height: 1081 }]) {
+    const rejected = await call("run_start", { ...startArgs, ...dims });
+    assert.equal(rejected.structuredContent.error.code, "invalid_config");
+  }
+  for (const width of [0, -1, 641.5, 4097, null, "641"]) {
+    assert.equal((await call("run_start", { ...startArgs, width, height: 480 })).isError, true);
+  }
+  assert.deepEqual((await call("scene_state", { project_id })).structuredContent.data, beforeStart);
   if (process.argv.includes("--live")) {
     const start = await call("run_start", { project_id, scene_id: state.id });
     assert.equal(start.structuredContent?.ok, true, start.content[0].text);
@@ -65,6 +75,22 @@ try {
     assert.equal((await readFile(join(captures, shot.path))).length, 1179663);
     assert.ok((await call("run_state", args)).structuredContent.data.frame >= shot.frame);
     assert.equal((await call("run_stop", args)).structuredContent.ok, true);
+    assert.deepEqual([run.width, run.height], [768, 512]);
+
+    const custom = (await call("run_start", { ...startArgs, width: 641, height: 480 })).structuredContent;
+    assert.equal(custom.ok, true, JSON.stringify(custom.error));
+    const customRun = custom.data;
+    const { width, height } = customRun;
+    if (width !== 641 || height !== 480) {
+      assert.deepEqual([customRun.requested_width, customRun.requested_height], [641, 480]);
+    }
+    const capture = (await call("run_capture", { run_id: customRun.run_id })).structuredContent.data;
+    assert.deepEqual([capture.width, capture.height], [width, height]);
+    const ppm = await readFile(join(captures, capture.path));
+    const header = Buffer.from(`P6\n${width} ${height}\n255\n`);
+    assert.deepEqual(ppm.subarray(0, header.length), header);
+    assert.equal(ppm.length, header.length + width * height * 3);
+    assert.equal((await call("run_stop", { run_id: customRun.run_id })).structuredContent.ok, true);
   }
   const readScene = async () => (await call("scene_state", { project_id })).structuredContent.data;
   const release = async scene_id => call("scene_release", {
@@ -112,7 +138,7 @@ try {
       assert.deepEqual(report.state, twins);
       assert.deepEqual(report.camera, { ...twins.camera, projection: "perspective" });
       assert.equal(report.mesh.triangles, 12);
-      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 128, uniform_writes: 1 });
+      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 144, uniform_writes: 1 });
       assert.equal((await call("run_stop", { run_id })).structuredContent.ok, true);
       assert.deepEqual(await assets(), [loaded]);
     }

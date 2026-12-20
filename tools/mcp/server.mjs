@@ -84,8 +84,9 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
     z.strictObject({ op: z.literal("camera"), camera }),
   ])).max(128),
 });
-tool("run.start", "Open a window and report the first rendered frame. Set control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.literal("commanded").optional(),
+const dimension = z.int().min(1).max(4096).optional();
+tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set control=commanded for the reference game.", {
+  project_id: id, scene_id: id, control: z.literal("commanded").optional(), width: dimension, height: dimension,
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });

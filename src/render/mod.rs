@@ -1,5 +1,5 @@
 use crate::runtime::{Camera, MAX_OBJECTS, Object, State, Transform, face_normal};
-use crate::scene::{HEIGHT, Result, WIDTH, error};
+use crate::scene::{Result, error};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -15,6 +15,8 @@ use std::{
 use wgpu::*;
 use winit::window::Window;
 mod gpu_timing;
+mod resolution;
+pub(crate) use resolution::Resolution;
 
 // CPU wall-clock intervals. GPU execution is asynchronous.
 struct StageTiming {
@@ -109,18 +111,54 @@ fn capture_mode(request: Option<&str>, supported: bool) -> CaptureMode {
     }
 }
 
-const SIZE: Extent3d = Extent3d {
-    width: WIDTH,
-    height: HEIGHT,
-    depth_or_array_layers: 1,
-};
-const ROW: u32 = WIDTH * 4;
-const _: () = assert!(ROW.is_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT));
+struct FrameLayout {
+    extent: Extent3d,
+    rgba_row: u32,
+    padded_row: u32,
+    readback_bytes: u64,
+    rgb_bytes: usize,
+    aspect: f32,
+}
+
+impl FrameLayout {
+    fn new(size: Resolution) -> Option<Self> {
+        let rgba_row = size.width.checked_mul(4)?;
+        let alignment = COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = rgba_row.checked_add(alignment - 1)? / alignment * alignment;
+        Some(Self {
+            extent: Extent3d {
+                width: size.width,
+                height: size.height,
+                depth_or_array_layers: 1,
+            },
+            rgba_row,
+            padded_row,
+            readback_bytes: u64::from(padded_row).checked_mul(u64::from(size.height))?,
+            rgb_bytes: usize::try_from(size.width.checked_mul(size.height)?.checked_mul(3)?)
+                .ok()?,
+            aspect: size.aspect(),
+        })
+    }
+
+    fn ppm(&self, readback: &[u8], bgra: bool) -> Vec<u8> {
+        let Extent3d { width, height, .. } = self.extent;
+        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+        ppm.reserve_exact(self.rgb_bytes);
+        for row in readback.chunks_exact(self.padded_row as usize) {
+            for &[r, g, b, _] in row[..self.rgba_row as usize].as_chunks::<4>().0 {
+                ppm.extend(if bgra { [b, g, r] } else { [r, g, b] });
+            }
+        }
+        ppm
+    }
+}
 
 pub(super) struct Renderer {
     pub window: Arc<Window>,
     surface: Surface<'static>,
     surface_config: SurfaceConfiguration,
+    requested: Resolution,
+    layout: FrameLayout,
     reconfigured: bool,
     device: Device,
     queue: Queue,
@@ -191,8 +229,9 @@ fn panel() -> Vec<u8> {
     pixels
 }
 
-// WGSL uniform layout: two camera vec4s, then three vec4s per object.
-const SCENE_BYTES: u64 = (2 + 3 * MAX_OBJECTS) as u64 * 16;
+// WGSL uniform layout: two camera vec4s, projection, then three vec4s per object.
+const OBJECTS_OFFSET: u64 = 48;
+const SCENE_BYTES: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -232,9 +271,10 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
 }
 
 // Object slots and mesh references belong to Geometry for the lifetime of
-// a renderer. Only camera values and per-slot presentation can change here.
+// a renderer. Camera, projection and per-slot presentation can change here.
 struct Uniforms {
     camera: Option<Camera>,
+    aspect: Option<f32>,
     transforms: Vec<Transform>,
     game: bool,
     won: bool,
@@ -244,13 +284,21 @@ impl Uniforms {
     fn new(state: &State, game: bool) -> Self {
         Self {
             camera: None,
+            aspect: None,
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
             game,
             won: false,
         }
     }
 
-    fn write_changes(&mut self, state: &State, won: bool, mut write: impl FnMut(u64, &[u8])) {
+    fn write_changes(
+        &mut self,
+        state: &State,
+        won: bool,
+        aspect: f32,
+        mut write: impl FnMut(u64, &[u8]),
+    ) {
+        let projection = vector([aspect, 0., 0.], 0.);
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let count = state.objects.len() as f32;
         let target = vector(state.camera.target, if self.game { -count } else { count });
@@ -270,16 +318,24 @@ impl Uniforms {
             if camera.target != state.camera.target {
                 write(16, &target);
             }
+            if self.aspect != Some(aspect) {
+                write(32, &projection);
+            }
             for (i, obj) in state.objects.iter().enumerate() {
                 if self.transforms[i] != obj.transform || (i == 0 && self.won != won) {
-                    write(32 + i as u64 * 48, &encode_object(state, obj, style(i)));
+                    write(
+                        OBJECTS_OFFSET + i as u64 * 48,
+                        &encode_object(state, obj, style(i)),
+                    );
                     self.transforms[i] = obj.transform.clone();
                 }
             }
         } else {
-            let mut initial = Vec::with_capacity(32 + 48 * state.objects.len());
+            let mut initial =
+                Vec::with_capacity(OBJECTS_OFFSET as usize + 48 * state.objects.len());
             initial.extend(eye);
             initial.extend(target);
+            initial.extend(projection);
             for (i, obj) in state.objects.iter().enumerate() {
                 initial.extend(encode_object(state, obj, style(i)));
             }
@@ -290,6 +346,7 @@ impl Uniforms {
         }
 
         self.won = won;
+        self.aspect = Some(aspect);
         self.camera = Some(state.camera);
     }
 }
@@ -369,8 +426,16 @@ impl Renderer {
             gpu.finish(&self.device);
         }
     }
-    pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State, game: bool) -> Result<Self> {
+    pub fn new(
+        win: Arc<Window>,
+        backend: Option<&str>,
+        state: &State,
+        game: bool,
+        requested: Resolution,
+    ) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+
+        let initial_size = win.inner_size();
         let display = match win
             .display_handle()
             .map_err(|e| error("display", e, "Check window connection"))?
@@ -409,8 +474,19 @@ impl Renderer {
             ..Default::default()
         }))
         .map_err(|e| error("device", e, "Check device features"))?;
+        let limits = device.limits();
+        let effective = Resolution::effective(initial_size, limits.max_texture_dimension_2d)?;
+        let layout = FrameLayout::new(effective)
+            .filter(|layout| layout.readback_bytes <= limits.max_buffer_size)
+            .ok_or_else(|| {
+                error(
+                    "surface_size",
+                    "Capture layout exceeds buffer limits",
+                    "Request a smaller window and retry",
+                )
+            })?;
         let mut cfg = surface
-            .get_default_config(&adapter, WIDTH, HEIGHT)
+            .get_default_config(&adapter, effective.width, effective.height)
             .ok_or_else(|| error("surface", "No compatible surface", "Check driver"))?;
         if display != "wayland" {
             cfg.present_mode = PresentMode::Fifo;
@@ -522,7 +598,7 @@ impl Renderer {
         }
         let depth = texture(
             &device,
-            SIZE,
+            layout.extent,
             TextureFormat::Depth24Plus,
             TextureUsages::RENDER_ATTACHMENT,
         )
@@ -594,6 +670,8 @@ impl Renderer {
             surface,
             format: cfg.format,
             surface_config: cfg,
+            requested,
+            layout,
             reconfigured: false,
             queue: q,
             pipeline,
@@ -605,16 +683,25 @@ impl Renderer {
     }
 
     pub fn report(&self, state: &State, frame: u32, capture: Option<&str>) -> Value {
-        json!({
+        let mut data = json!({
             "scene":state.id,"display":self.display,
             "backend":format!("{:?}",self.adapter.backend),
             "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
-            "driver":self.adapter.driver,"frame":frame,"width":WIDTH,"height":HEIGHT,
+            "driver":self.adapter.driver,"frame":frame,"width":self.layout.extent.width,"height":self.layout.extent.height,
             "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
             "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
-        })
+        });
+        if (self.requested.width, self.requested.height) != self.dimensions() {
+            data["requested_width"] = self.requested.width.into();
+            data["requested_height"] = self.requested.height.into();
+        }
+        data
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.layout.extent.width, self.layout.extent.height)
     }
 
     pub fn draw(
@@ -650,7 +737,7 @@ impl Renderer {
             .map(|_| {
                 texture(
                     &self.device,
-                    SIZE,
+                    self.layout.extent,
                     self.format,
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
@@ -712,7 +799,7 @@ impl Renderer {
         let readback = source.map(|image| {
             let buffer = self.device.create_buffer(&BufferDescriptor {
                 label: None,
-                size: u64::from(ROW * HEIGHT),
+                size: self.layout.readback_bytes,
                 usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -724,11 +811,11 @@ impl Renderer {
                 TexelCopyBufferInfo {
                     buffer: &buffer,
                     layout: TexelCopyBufferLayout {
-                        bytes_per_row: Some(ROW),
+                        bytes_per_row: Some(self.layout.padded_row),
                         ..Default::default()
                     },
                 },
-                SIZE,
+                self.layout.extent,
             );
             if let Some(base) = copy_query_base {
                 enc.write_timestamp(self.gpu_timing.as_ref().unwrap().query_set(), base + 1);
@@ -802,11 +889,12 @@ impl Renderer {
                 crate::game::TITLE
             });
         }
-        self.uniforms.write_changes(state, won, |offset, bytes| {
-            self.queue.write_buffer(&self.uniform, offset, bytes);
-            self.uniform_bytes += bytes.len() as u64;
-            self.uniform_writes += 1;
-        });
+        self.uniforms
+            .write_changes(state, won, self.layout.aspect, |offset, bytes| {
+                self.queue.write_buffer(&self.uniform, offset, bytes);
+                self.uniform_bytes += bytes.len() as u64;
+                self.uniform_writes += 1;
+            });
     }
 
     fn check_gpu(&self) -> Result<()> {
@@ -842,21 +930,12 @@ impl Renderer {
         self.check_gpu()?;
         readback?;
         timing.mark("readback_wait");
-        let mut ppm = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-        ppm.reserve_exact((WIDTH * HEIGHT * 3) as usize);
-        for px in buf
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|_| readback_error("range"))?
-            .as_chunks::<4>()
-            .0
-        {
-            if self.format == TextureFormat::Bgra8Unorm {
-                ppm.extend([px[2], px[1], px[0]])
-            } else {
-                ppm.extend(&px[..3])
-            }
-        }
+        let ppm = self.layout.ppm(
+            &buf.slice(..)
+                .get_mapped_range()
+                .map_err(|_| readback_error("range"))?,
+            self.format == TextureFormat::Bgra8Unorm,
+        );
 
         timing.mark("convert");
         publish_capture_checked(
@@ -1050,34 +1129,91 @@ mod tests {
         let mut updates = Uniforms::new(&state, true);
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
-        updates.write_changes(&state, false, |offset, bytes| {
+        updates.write_changes(&state, false, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             buffer.extend_from_slice(bytes);
         });
         let initial = buffer.clone();
-        assert_eq!(writes, [(0, 176)]);
+        assert_eq!(writes, [(0, 192)]);
 
         state.objects[0].transform.position[2] = 1.;
         state.camera.target[0] = 1.;
         writes.clear();
-        updates.write_changes(&state, false, |offset, bytes| {
+        updates.write_changes(&state, false, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
-        assert_eq!(writes, [(16, 16), (32, 48)]);
-        Uniforms::new(&state, true).write_changes(&state, false, |offset, bytes| {
+        assert_eq!(writes, [(16, 16), (48, 48)]);
+        Uniforms::new(&state, true).write_changes(&state, false, 1.5, |offset, bytes| {
             assert_eq!(offset, 0);
             assert_eq!(bytes, buffer);
         });
-        updates.write_changes(&state, false, |_, _| panic!("unchanged frame"));
-        updates.write_changes(&original, false, |offset, bytes| {
+        updates.write_changes(&state, false, 1.5, |_, _| panic!("unchanged frame"));
+        writes.clear();
+        updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
+            writes.push((offset, bytes.len()));
+            assert_eq!(bytes, vector([16. / 9., 0., 0.], 0.));
+        });
+        assert_eq!(writes, [(32, 16)]);
+        updates.write_changes(&original, false, 1.5, |offset, bytes| {
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(buffer, initial);
     }
 
+    #[test]
+    fn ppm_skips_aligned_row_padding_and_preserves_channel_order() {
+        let resolution = Resolution::request(Some(641), Some(480)).unwrap();
+        let layout = FrameLayout::new(resolution).unwrap();
+        assert_eq!((layout.rgba_row, layout.padded_row), (2564, 2816));
+        let row = layout.padded_row as usize;
+        let mut data = vec![0xff; layout.readback_bytes as usize];
+        data[0..4].copy_from_slice(&[1, 2, 3, 255]);
+        data[640 * 4..641 * 4].copy_from_slice(&[4, 5, 6, 255]);
+        data[row..row + 4].copy_from_slice(&[7, 8, 9, 255]);
+        let last = 479 * row + 640 * 4;
+        data[last..last + 4].copy_from_slice(&[10, 11, 12, 255]);
+        let header = b"P6\n641 480\n255\n";
+        for bgra in [false, true] {
+            let ppm = layout.ppm(&data, bgra);
+            assert!(ppm.starts_with(header));
+            let rgb = &ppm[header.len()..];
+            assert_eq!(rgb.len(), 641 * 480 * 3);
+            for (pixel, mut expected) in [
+                (0, [1, 2, 3]),
+                (640, [4, 5, 6]),
+                (641, [7, 8, 9]),
+                (641 * 480 - 1, [10, 11, 12]),
+            ] {
+                if bgra {
+                    expected.reverse();
+                }
+                assert_eq!(rgb[pixel * 3..pixel * 3 + 3], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn resolution_respects_the_area_and_device_limits() {
+        assert_eq!(
+            Resolution::request(None, None).unwrap().physical(),
+            (768, 512).into()
+        );
+        let size = Resolution::request(Some(1920), Some(1080)).unwrap();
+        assert_eq!(Resolution::effective(size.physical(), 2048).unwrap(), size);
+        assert_eq!(
+            Resolution::effective(size.physical(), 1024).unwrap_err()["code"],
+            "surface_size"
+        );
+        assert_eq!(
+            Resolution::effective((0, 480).into(), 2048).unwrap_err()["code"],
+            "surface_size"
+        );
+        assert!(Resolution::request(Some(1920), Some(1081)).is_err());
+        assert!(Resolution::request(Some(u32::MAX), Some(u32::MAX)).is_err());
+    }
     #[test]
     fn capture_write_failure_cleans_temporary_and_preserves_final_name() {
         let dir = std::env::temp_dir().join(format!("cryless-capture-{}", std::process::id()));

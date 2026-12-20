@@ -1,6 +1,6 @@
 use crate::game::{self, Game, Keyboard};
 use crate::{
-    render::Renderer,
+    render::{Renderer, Resolution},
     runtime::{Camera, Runtime, State},
 };
 use serde_json::{Value, json};
@@ -12,14 +12,11 @@ use std::{
 use winit::keyboard::PhysicalKey;
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
-pub(crate) const WIDTH: u32 = 768;
-pub(crate) const HEIGHT: u32 = 512;
 pub(crate) type Result<T> = std::result::Result<T, Value>;
 
 pub(crate) fn error(code: &str, cause: impl ToString, action: &str) -> Value {
@@ -90,6 +87,7 @@ pub(crate) fn success(
 #[derive(Default)]
 struct Options {
     stdin: bool,
+    resolution: Resolution,
     inspect: bool,
     frames: Option<u32>,
     capture: Option<String>,
@@ -101,10 +99,11 @@ fn parse(args: &[OsString]) -> Result<Options> {
         error(
             "invalid_config",
             "Unknown, repeated or invalid scene option",
-            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--backend vulkan|dx12]",
+            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--width N --height N] [--backend vulkan|dx12]",
         )
     };
     let mut options = Options::default();
+    let (mut width, mut height) = (None, None);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         match flag.to_str() {
@@ -120,6 +119,12 @@ fn parse(args: &[OsString]) -> Result<Options> {
         }
         let value = args.next().and_then(|s| s.to_str()).ok_or_else(invalid)?;
         match flag.to_str() {
+            Some("--width") if width.is_none() => {
+                width = Some(parse_dimension(value).ok_or_else(invalid)?);
+            }
+            Some("--height") if height.is_none() => {
+                height = Some(parse_dimension(value).ok_or_else(invalid)?);
+            }
             Some("--frames") if options.frames.is_none() => {
                 let n = value.parse().map_err(|_| invalid())?;
                 if !(1..=1_000_000).contains(&n) {
@@ -141,14 +146,26 @@ fn parse(args: &[OsString]) -> Result<Options> {
         }
     }
     if options.inspect
-        && (options.frames.is_some() || options.capture.is_some() || options.backend.is_some())
+        && (options.frames.is_some()
+            || options.capture.is_some()
+            || options.backend.is_some()
+            || width.is_some()
+            || height.is_some())
     {
         return Err(invalid());
     }
+    options.resolution = Resolution::request(width, height)?;
     if options.capture.is_some() {
         options.frames.get_or_insert(3);
     }
     Ok(options)
+}
+
+fn parse_dimension(value: &str) -> Option<u32> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 struct Scene {
@@ -181,7 +198,7 @@ impl ApplicationHandler for Scene {
             } else {
                 "Cry Less Engine • Orbit"
             })
-            .with_inner_size(PhysicalSize::new(WIDTH, HEIGHT))
+            .with_inner_size(self.options.resolution.physical())
             .with_resizable(false);
         let renderer = events
             .create_window(attrs)
@@ -192,6 +209,7 @@ impl ApplicationHandler for Scene {
                     self.options.backend,
                     &self.runtime.state,
                     self.game.is_some(),
+                    self.options.resolution,
                 )
             });
         match renderer {
