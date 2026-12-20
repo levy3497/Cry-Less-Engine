@@ -277,6 +277,8 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples});
     }
     let state = State {
+        resources: vec![],
+        playback: Default::default(),
         program: None,
         rules: None,
         id: id.into(),

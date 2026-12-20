@@ -511,7 +511,12 @@ impl Session {
                     })?;
                 let output = crate::import::inspect(&asset.bytes)?;
                 if output["format"] == "glb" {
-                    return crate::model::build(&asset_id, output).map(|(_, summary)| summary);
+                    return crate::model::build(&asset_id, output).map(|(_, mut summary)| {
+                        use sha2::{Digest, Sha256};
+                        summary["sha256"] = json!(format!("{:x}", Sha256::digest(&asset.bytes)));
+                        summary["version"] = json!(asset.version);
+                        summary
+                    });
                 }
                 Ok(output)
             }
@@ -592,7 +597,10 @@ impl Session {
                 self.live.state = None;
                 Ok(json!({"scene_id":scene_id,"status":"released","revision":self.revision}))
             }
-            Op::Create { project_id, state } => {
+            Op::Create {
+                project_id,
+                mut state,
+            } => {
                 self.check(&project_id)?;
                 if self.live.state.is_some() {
                     return Err(error(
@@ -601,6 +609,10 @@ impl Session {
                         "Reuse the scene or call scene.release",
                     ));
                 }
+                self.source
+                    .as_ref()
+                    .unwrap()
+                    .resolve(&mut state, self.catalog.as_ref())?;
                 state.validate()?;
                 Ok(self.install(state))
             }

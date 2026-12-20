@@ -42,6 +42,10 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<crate::project::Binding>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub playback: std::collections::BTreeMap<String, Playback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Box<crate::actions::Program>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,6 +316,13 @@ pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
     Some(n.map(|v| (v / length) as f32))
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Playback {
+    pub clip: u32,
+    pub phase_ticks: u32,
+    pub rate: f32,
+}
 impl State {
     pub fn large(&self) -> bool {
         self.objects.len() > 512 || self.meshes.len() > 512 || self.faces() > 4096
@@ -399,6 +410,40 @@ impl State {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
         self.validate_meshes()?;
+        let animated = self
+            .meshes
+            .iter()
+            .filter(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+            .map(|m| m.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let mut matched = 0;
+        for o in &self.objects {
+            let player = self.playback.get(&o.id);
+            if player.is_some() {
+                matched += 1;
+            }
+            if (player.is_some()
+                || matches!(o.material, Some(Material::FurShell | Material::FurCards)))
+                && !o.mesh.as_deref().is_some_and(|m| animated.contains(m))
+            {
+                return Err(invalid(
+                    "invalid_animation",
+                    "Animation and fur require a skinned mesh",
+                ));
+            }
+        }
+        if matched != self.playback.len()
+            || self
+                .playback
+                .values()
+                .any(|p| p.clip != 0 || !(0.0..=16.0).contains(&p.rate))
+        {
+            return Err(invalid(
+                "invalid_animation",
+                "Check entity, clip and playback rate",
+            ));
+        }
+
         self.validate_objects()
     }
 
@@ -523,6 +568,8 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                resources: vec![],
+                playback: Default::default(),
                 program: None,
                 rules: None,
                 id: "orbit".into(),

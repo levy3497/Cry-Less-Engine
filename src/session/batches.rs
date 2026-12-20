@@ -37,13 +37,30 @@ impl Session {
         {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
-        if !resizing && b.meshes.is_empty() {
+        if !resizing
+            && b.meshes.is_empty()
+            && b.objects.iter().all(|o| {
+                !matches!(
+                    o.material,
+                    Some(crate::runtime::Material::FurShell | crate::runtime::Material::FurCards)
+                )
+            })
+        {
             if self.index.is_none() {
                 self.index = Some(budget::Index::build(state)?);
             }
             self.index.as_mut().unwrap().admit(&b.objects)?;
             state.objects.extend(b.objects);
         } else {
+            if !state.resources.is_empty()
+                && (b.keep_meshes.is_some()
+                    || b.extend
+                        && b.meshes
+                            .iter()
+                            .any(|m| state.resources.iter().any(|r| r.mesh == m.id)))
+            {
+                return Err(invalid());
+            }
             if state.source_asset.is_some() && (!b.meshes.is_empty() || b.keep_meshes.is_some()) {
                 return Err(error(
                     "immutable_asset",

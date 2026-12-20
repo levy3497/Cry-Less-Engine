@@ -78,6 +78,8 @@ const object = z.strictObject({
 });
 const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+  resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
+  playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
       requires: id.optional(), signal: id.optional(), move_to: z.tuple([id,vec]).optional(),

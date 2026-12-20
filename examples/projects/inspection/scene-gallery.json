@@ -1,0 +1,290 @@
+{
+  "schema": 2,
+  "project_id": "inspection",
+  "state": {
+    "id": "gallery",
+    "camera": {
+      "position": [
+        0,
+        2,
+        7
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "fov_y_degrees": 40
+    },
+    "meshes": [
+      {
+        "id": "pyramid",
+        "triangles": [
+          [
+            [
+              -1,
+              -1,
+              1
+            ],
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              -1,
+              -1,
+              1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              1
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              -1,
+              -1,
+              1
+            ]
+          ]
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "id": "west",
+        "mesh": "pyramid",
+        "transform": {
+          "position": [
+            -1.4,
+            0,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "east",
+        "mesh": "pyramid",
+        "transform": {
+          "position": [
+            1.4,
+            0,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            25,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "amber",
+        "mesh": "amber-part",
+        "transform": {
+          "position": [
+            -1,
+            0,
+            -1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "jade",
+        "mesh": "jade-part",
+        "transform": {
+          "position": [
+            1,
+            0,
+            -1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "plinth",
+        "transform": {
+          "position": [
+            0,
+            -1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            3,
+            0.2,
+            2
+          ]
+        }
+      }
+    ],
+    "resources": [
+      {
+        "mesh": "amber-part",
+        "asset": "amber",
+        "primitive": 0,
+        "version": 1,
+        "sha256": "e38e89d3aa181e5353aa1813fcf0e715449388764f079cec3e666a3190551693"
+      },
+      {
+        "mesh": "jade-part",
+        "asset": "jade",
+        "primitive": 0,
+        "version": 1,
+        "sha256": "bdb9955bcc2f298a19987ecfcec307f3f55e0d5cb6852b98014ac5e6417b50d6"
+      }
+    ],
+    "sun": {
+      "direction": [
+        -1,
+        -1,
+        -1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "intensity": 1,
+      "shadows": true
+    },
+    "program": {
+      "title": "Gallery",
+      "duration": 120,
+      "bindings": {
+        "KeyV": "side"
+      },
+      "actions": {
+        "wait": {},
+        "side": {
+          "camera": {
+            "position": [
+              5,
+              3,
+              4
+            ],
+            "target": [
+              0,
+              0,
+              0
+            ],
+            "fov_y_degrees": 55
+          }
+        }
+      }
+    }
+  }
+}

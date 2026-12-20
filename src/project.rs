@@ -190,7 +190,64 @@ fn changed_asset() -> Value {
     )
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub mesh: String,
+    pub asset: String,
+    pub primitive: usize,
+    pub version: u32,
+    pub sha256: String,
+}
 impl Source {
+    pub fn resolve(&self, state: &mut State, catalog: Option<&Catalog>) -> Result<()> {
+        if state.resources.is_empty() {
+            return Ok(());
+        }
+        if state.source_asset.is_some() || !self.unchanged(catalog) {
+            return Err(changed_asset());
+        }
+        let mut groups = BTreeMap::new();
+        let mut keys = HashSet::new();
+        for (i, r) in state.resources.iter().enumerate() {
+            if !valid_id(&r.mesh) || !keys.insert((&r.asset, r.primitive)) {
+                return Err(bad());
+            }
+            groups.entry(&r.asset).or_insert_with(Vec::new).push(i);
+        }
+        let mut resolved = BTreeMap::new();
+        let mut faces = state.faces();
+        for (id, indices) in groups {
+            let asset = catalog.and_then(|c| c.get(id)).ok_or_else(changed_asset)?;
+            let reference = asset.reference(id);
+            for &i in &indices {
+                let r = &state.resources[i];
+                if r.version != reference.version || r.sha256 != reference.sha256 {
+                    return Err(changed_asset());
+                }
+            }
+            let (model, _) = crate::model::build(id, crate::import::inspect(&asset.bytes)?)?;
+            for i in indices {
+                let r = &state.resources[i];
+                let source = model.meshes.get(r.primitive).ok_or_else(bad)?;
+                faces += source.triangles.len();
+                crate::runtime::budget::check(
+                    crate::runtime::budget::charge(
+                        state.objects.len(),
+                        state.meshes.len() + state.resources.len(),
+                        faces,
+                    ),
+                    0,
+                )?;
+                let mut mesh = source.clone();
+                mesh.id = r.mesh.clone();
+                resolved.insert(i, mesh);
+            }
+        }
+        state.meshes.extend(resolved.into_values());
+        Ok(())
+    }
+
     pub fn controller(&self, id: &str) -> Option<crate::simulation::Config> {
         self.startup
             .as_ref()
@@ -245,6 +302,7 @@ impl Source {
             state.meshes = model.meshes;
             state.source_asset = Some(reference.id);
         }
+        self.resolve(&mut state, catalog)?;
         state.validate()?;
         Ok(state)
     }
@@ -283,6 +341,7 @@ impl Source {
             return Err(changed());
         }
         let mut stored = state.clone();
+        stored.meshes.retain(|m| m.primitive.is_none());
         let model = if let Some(id) = &state.source_asset {
             stored.meshes.clear();
             Some(

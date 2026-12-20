@@ -409,7 +409,7 @@ impl Uniforms {
 }
 
 fn use_indices(state: &State) -> bool {
-    if state.source_asset.is_some() {
+    if state.source_asset.is_some() || !state.resources.is_empty() {
         return true;
     }
     state
@@ -558,7 +558,8 @@ struct Coat {
 struct PoseTrack {
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
-    phase: u64,
+    phase: u32,
+    rate: f32,
 }
 struct ScenePass {
     visibility: visibility::Visibility,
@@ -687,7 +688,9 @@ impl ScenePass {
             for (i, obj) in expanded.objects.iter_mut().enumerate() {
                 let Some(id) = &mut obj.mesh else { continue };
                 let src = slots[&*id];
-                let p = src.primitive.as_ref().unwrap();
+                let Some(p) = src.primitive.as_ref().filter(|p| p.rig.is_some()) else {
+                    continue;
+                };
                 if matches!(obj.material, Some(Material::FurCards | Material::FurShell)) {
                     let start = (offset / 48) as u32;
                     coats.push(Coat {
@@ -702,7 +705,13 @@ impl ScenePass {
                 tracks.push(PoseTrack {
                     source: p.clone(),
                     offset,
-                    phase: (tracks.len() as u64 * 30) % 60,
+                    phase: state.playback.get(&obj.id).map_or(0, |p| p.phase_ticks),
+                    rate: state
+                        .playback
+                        .get(&obj.id)
+                        .map_or(if state.source_asset.is_some() { 1. } else { 0. }, |p| {
+                            p.rate
+                        }),
                 });
                 offset += 48 * p.vertices.len() as u64;
                 if offset
@@ -717,11 +726,18 @@ impl ScenePass {
                         "Reduce animated geometry",
                     ));
                 }
-                *id = format!("pose{i}");
+                *id = format!("@pose{i}");
                 let mut mesh = src.clone();
                 mesh.id = id.clone();
                 expanded.meshes.push(mesh);
             }
+            expanded.meshes.extend(
+                state
+                    .meshes
+                    .iter()
+                    .filter(|m| !m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+                    .cloned(),
+            );
             &expanded
         } else {
             state
@@ -1320,7 +1336,8 @@ impl Renderer {
             let p = &track.source;
             let Some(rig) = &p.rig else { continue };
             let duration = rig.keys.last().unwrap().0;
-            let t = ((tick + track.phase) as f32 / 60.).rem_euclid(2. * duration);
+            let t = (((tick as f64 * f64::from(track.rate) + f64::from(track.phase)) / 60.)
+                .rem_euclid(2. * f64::from(duration))) as f32;
             let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
                 continue;
             };

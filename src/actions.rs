@@ -73,7 +73,7 @@ impl Program {
                         ids.contains(id.as_str())
                             && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
                     })
-                    && a.camera.is_none_or(|c| crate::runtime::valid_camera(c))
+                    && a.camera.is_none_or(crate::runtime::valid_camera)
             })
     }
 }
