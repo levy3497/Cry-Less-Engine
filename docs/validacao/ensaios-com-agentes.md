@@ -47,6 +47,27 @@ O agente registrou 26 operações de terminal, incluindo quatro consultas de pro
 4. O avaliador reaplica o teste e o patch a cópias limpas. Executa o teste novo sobre o código defeituoso e sobre a correção. Também roda o caso reservado e as regressões existentes. Mantém constantes as entradas, os recursos relevantes e o critério de sucesso.
 5. Compare rodadas equivalentes com o fluxo atual e com qualquer capacidade nova da engine que se queira avaliar. Use o mesmo orçamento e configuração de agente em cada comparação, com sessões novas e casos pareados. Registre separadamente diferenças de escopo e infraestrutura.
 
+## Verificador externo de It Was Right There
+
+O comando `game replay` emite os estados observados. Para conferir o resultado sem janela, compile com `cargo build --locked` e execute na raiz do repositório com Python 3. No Linux, remova a extensão `.exe`.
+
+```sh
+python -B tools/replay/verify.py target/debug/cryless.exe examples/games/it-was-right-there/roteiro-de-referencia.json
+python -B -m unittest discover -s tools/replay
+```
+
+A ferramenta inicia dois processos com limite de 30 segundos cada e escreve uma resposta JSON. Ela compara o início e o fim de cada segmento, incluindo o reinício. O índice começa em zero. Uma divergência localiza o primeiro ponto observado, sem determinar em qual passo intermediário o erro começou.
+
+| Saída | Interpretação |
+|---|---|
+| 0 | Os sete pontos coincidem nas duas execuções em rodada, passo, posição XZ e estado. |
+| 1 | O primeiro ponto diferente traz `index`, `expected` e `observed`. Um ponto ausente aparece como `null`. Se as execuções diferirem nesse ponto, `repeated` registra a segunda observação. |
+| 2 | Referência indisponível ou alterada, falha do processo, tempo excedido ou resposta inválida. Consulte `reason`. |
+
+A CLI usa a sequência embutida na compilação. O arquivo passado ao verificador serve apenas para comparação. Como a resposta não inclui as ações, o verificador confere o SHA-256 da referência conhecida após normalizar CRLF para LF. Uma alteração intencional do roteiro requer revisão independente dos valores esperados e atualização de `REFERENCE_SHA256` em `tools/replay/verify.py`. Durante o ensaio, mantenha verificador e referência fora do alcance do patch avaliado.
+
+Na comparação pareada, disponibilize a ferramenta apenas na rodada assistida. Use o mesmo defeito, orçamento e configuração nas duas sessões novas. O avaliador deve repetir a falha e a correção em ambas com a mesma referência. A aprovação técnica do verificador, por si só, não demonstra ganho de produtividade.
+
 ## Aceite e evidência
 
 - **Encontrou a regressão.** Identificou uma condição observável e apresentou uma sequência que provoca a falha na revisão defeituosa.

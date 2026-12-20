@@ -25,6 +25,7 @@ No terminal, entre na pasta onde deseja guardar o projeto. Execute uma linha por
 git clone https://github.com/levy3497/Cry-Less-Engine.git
 cd Cry-Less-Engine
 rustup update stable
+rustup target add wasm32-unknown-unknown
 cargo +stable build --locked
 cargo +stable run --locked -- info
 npm ci --prefix tools/mcp --ignore-scripts

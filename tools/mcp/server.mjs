@@ -5,11 +5,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { serialExchange } from "./exchange.mjs";
 
-const [binary, project, captures, backend] = process.argv.slice(2);
-if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES [vulkan|dx12]");
+const options = process.argv.slice(2);
+let role = "author";
+if (options.length >= 5 && options.at(-2) === "--role") {
+  role = options.pop();
+  options.pop();
+}
+if (!["author", "player", "evaluator"].includes(role) || options.length > 4) throw Error("Invalid session configuration");
+const [binary, project, captures, backend] = options;
+if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES [vulkan|dx12] [--role ROLE]");
 const server = new McpServer({ name: "cryless", version: "0.1.0" });
 const engine = spawn(binary, ["session", "--project", project, "--captures", captures,
-  ...(backend ? ["--backend", backend] : [])],
+  ...(backend ? ["--backend", backend] : []), "--role", role],
   { stdio: ["pipe", "pipe", "inherit"] });
 const replies = createInterface({ input: engine.stdout })[Symbol.asyncIterator]();
 const shutdown = () => {
@@ -47,9 +54,19 @@ const exchange = serialExchange(async (op, args) => {
   return { isError: !result.ok, structuredContent: result,
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
+const allowed = new Set(["project.open", "scene.state", "run.start", "run.state", "run.stop",
+  "game.state", "game.step", "game.reset"]);
+if (role === "evaluator") {
+  allowed.add("run.capture");
+  allowed.add("diagnostics.list");
+}
 function tool(op, description, schema) {
+  if (role !== "author" && !allowed.has(op)) return;
   server.registerTool(op.replace(".", "_"), { description, inputSchema: z.strictObject(schema) },
-    (args, { signal }) => exchange(signal, op, args));
+    (args, { signal }) => {
+      if (op === "diagnostics.list" && args.project_id === null) args = {};
+      return exchange(signal, op, args);
+    });
 }
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -57,11 +74,12 @@ const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
 const object = z.strictObject({
-  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal"]).optional(), transform,
+  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
 });
 const state = z.strictObject({
   id,
   camera,
+  sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1).max(1024),
@@ -71,8 +89,14 @@ const state = z.strictObject({
   objects: z.array(object).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
-tool("asset.list", "Inspect loaded meshes, reference counts and graphics preparation.", { project_id: id });
+tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: id, asset_id: id});
+tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
+tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+tool("scene.load", "Load an immutable snapshot into an empty session.", {project_id: id, snapshot: id});
+tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
+  project_id: id, scene_id: id, expected_revision: id,
+});
 tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
@@ -88,7 +112,7 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
 });
 const dimension = z.int().min(1).max(4096).optional();
 tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.literal("commanded").optional(), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
+  project_id: id, scene_id: id, control: z.literal("commanded").optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
@@ -99,5 +123,5 @@ tool("game.step", "Advance at most 120 steps if the run, round and expected step
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
 });
 tool("game.reset", "Start a new round if the run, round and expected step match.", progress);
-tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.optional() });
+tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.nullish() });
 await server.connect(new StdioServerTransport());

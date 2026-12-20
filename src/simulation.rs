@@ -1,0 +1,185 @@
+use crate::{
+    game::{Direction, Game},
+    runtime::State,
+    scene::{Result, error},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    object: String,
+    speed_mm_s: i64,
+    #[serde(default, deserialize_with = "crate::runtime::records")]
+    surfaces: Vec<crate::terrain::Surface>,
+}
+
+pub enum Simulation {
+    Reference(Game),
+    Walking(Walk),
+}
+pub struct Walk {
+    config: Config,
+    origin: [f32; 3],
+    base: [i64; 2],
+    height: i64,
+    // One unit is 1/60 mm. No fractional remainder is discarded per tick.
+    offset: [i64; 2],
+    round: u64,
+    tick: u64,
+    events: Vec<Value>,
+    audio: Vec<Value>,
+}
+
+impl Walk {
+    fn position(&self) -> [f32; 2] {
+        [
+            self.origin[0] + self.offset[0] as f32 / 60000.,
+            self.origin[2] + self.offset[1] as f32 / 60000.,
+        ]
+    }
+    fn tick(&mut self, direction: Direction) {
+        self.tick += 1;
+        if self.tick == 1 {
+            self.audio.push(json!({"id":"street_air","tick":1}));
+        }
+        let before = self.offset;
+        for (axis, delta) in direction.axes().into_iter().enumerate() {
+            let base = self.base[axis];
+            self.offset[axis] = (self.offset[axis] + i64::from(delta) * self.config.speed_mm_s)
+                .clamp(-60000000 - base, 60000000 - base);
+        }
+        let world = |v: [i64; 2]| [v[0] + self.base[0], v[1] + self.base[1]];
+        let (pos, height) =
+            crate::terrain::slide(&self.config.surfaces, world(before), world(self.offset));
+        self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
+        self.height = height;
+        if before != self.offset {
+            if self.tick.is_multiple_of(30) {
+                self.audio.push(json!({"id":"footstep","tick":self.tick}));
+            }
+            self.events
+                .push(json!({"kind":"move","tick":self.tick,"xz":self.position()}));
+        }
+    }
+}
+impl Simulation {
+    pub fn new(state: &State, config: Option<Config>) -> Result<Self> {
+        if let Some(config) = config {
+            let invalid = || {
+                error(
+                    "invalid_controller",
+                    "Invalid walk configuration",
+                    "Select an existing object and speed 1..60000 mm/s",
+                )
+            };
+            let origin = state
+                .objects
+                .iter()
+                .find(|o| o.id == config.object)
+                .ok_or_else(invalid)?
+                .transform
+                .position;
+            let base = [origin[0], origin[2]].map(|x| (x as f64 * 60000.).round() as i64);
+            if !crate::terrain::valid(&config.surfaces, base, origin[1])
+                || !(1..=60000).contains(&config.speed_mm_s)
+            {
+                return Err(invalid());
+            }
+            Ok(Self::Walking(Walk {
+                config,
+                origin,
+                base,
+                height: 0,
+                offset: [0; 2],
+                round: 1,
+                tick: 0,
+                events: vec![],
+                audio: vec![],
+            }))
+        } else if state.id == crate::game::ID && *state == crate::game::scene().state {
+            Ok(Self::Reference(Game::default()))
+        } else {
+            Err(error(
+                "invalid_game_scene",
+                "No controller for this scene",
+                "Supply walk or load the reference scene",
+            ))
+        }
+    }
+    pub fn footsteps(&self) -> usize {
+        match self {
+            Self::Walking(w) => w.audio.iter().filter(|v| v["id"] == "footstep").count(),
+            _ => 0,
+        }
+    }
+    pub fn tick(&self) -> u64 {
+        match self {
+            Self::Walking(w) => w.tick,
+            Self::Reference(_) => 0,
+        }
+    }
+    pub fn reference(&self) -> bool {
+        matches!(self, Self::Reference(_))
+    }
+    pub fn won(&self) -> bool {
+        matches!(self,Self::Reference(g) if g.won())
+    }
+    pub fn check_progress(&self, round: u64, step: u64) -> Result<()> {
+        match self {
+            Self::Reference(g) => g.check_progress(round, step),
+            Self::Walking(w) if w.round == round && w.tick == step => Ok(()),
+            _ => Err(error(
+                "game_conflict",
+                "Round or step has changed",
+                "Read game.state",
+            )),
+        }
+    }
+    pub fn advance(&mut self, d: Direction, n: u32) -> u32 {
+        match self {
+            Self::Reference(g) => g.advance(d, n),
+            Self::Walking(w) => {
+                w.events.clear();
+                w.audio.clear();
+                for _ in 0..n {
+                    w.tick(d)
+                }
+                n
+            }
+        }
+    }
+    pub fn reset(&mut self) {
+        match self {
+            Self::Reference(g) => g.reset(),
+            Self::Walking(w) => {
+                w.round += 1;
+                w.tick = 0;
+                w.height = 0;
+                w.offset = [0; 2];
+                w.events.clear();
+                w.audio.clear();
+            }
+        }
+    }
+    pub fn present(&self, s: &mut State) {
+        match self {
+            Self::Reference(g) => g.present(s),
+            Self::Walking(w) => {
+                let [x, z] = w.position();
+                if let Some(o) = s.objects.iter_mut().find(|o| o.id == w.config.object) {
+                    o.transform.position = [x, w.origin[1] + w.height as f32 / 60000., z];
+                }
+            }
+        }
+    }
+    pub fn report(&self, control: &str) -> Value {
+        match self {
+            Self::Reference(g) => g.report(control),
+            Self::Walking(w) => {
+                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events,"audio":w.audio})
+            }
+        }
+    }
+}

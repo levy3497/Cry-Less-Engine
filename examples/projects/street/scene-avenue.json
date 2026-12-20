@@ -1,0 +1,315 @@
+{
+  "schema": 2,
+  "project_id": "street",
+  "state": {
+    "id": "avenue",
+    "camera": {
+      "position": [
+        1.05,
+        2.6,
+        7.25
+      ],
+      "target": [
+        0,
+        0.6,
+        1.55
+      ],
+      "fov_y_degrees": 47
+    },
+    "sun": {
+      "direction": [
+        -0.45,
+        -1,
+        -0.85
+      ],
+      "color": [
+        1,
+        0.92,
+        0.8
+      ],
+      "intensity": 1.2,
+      "shadows": true
+    },
+    "objects": [
+      {
+        "id": "road",
+        "transform": {
+          "position": [
+            0,
+            -0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            6.0,
+            0.1,
+            8.0
+          ]
+        },
+        "material": "asphalt"
+      },
+      {
+        "id": "walker",
+        "material": "fur_shell",
+        "transform": {
+          "position": [
+            0,
+            0,
+            3
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "primitive0"
+      },
+      {
+        "id": "curb-1",
+        "transform": {
+          "position": [
+            -3.35,
+            0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.15,
+            0.1,
+            8.0
+          ]
+        },
+        "material": "sidewalk"
+      },
+      {
+        "id": "block-1_0",
+        "transform": {
+          "position": [
+            -4,
+            1.5,
+            -6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            1.5,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block-1_1",
+        "transform": {
+          "position": [
+            -4,
+            2.5,
+            -2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            2.5,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block-1_2",
+        "transform": {
+          "position": [
+            -4,
+            2.0,
+            2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            2.0,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block-1_3",
+        "transform": {
+          "position": [
+            -4,
+            1.0,
+            6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            1.0,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "curb1",
+        "transform": {
+          "position": [
+            3.35,
+            0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.15,
+            0.1,
+            8.0
+          ]
+        },
+        "material": "sidewalk"
+      },
+      {
+        "id": "block1_0",
+        "transform": {
+          "position": [
+            4,
+            1.5,
+            -6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            1.5,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block1_1",
+        "transform": {
+          "position": [
+            4,
+            2.5,
+            -2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            2.5,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block1_2",
+        "transform": {
+          "position": [
+            4,
+            2.0,
+            2
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            2.0,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "block1_3",
+        "transform": {
+          "position": [
+            4,
+            1.0,
+            6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.25,
+            1.0,
+            1.75
+          ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "end",
+        "material": "facade",
+        "transform": {
+          "position": [
+            0,
+            2,
+            -7
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            3,
+            2,
+            0.5
+          ]
+        }
+      }
+    ]
+  },
+  "model": {
+    "id": "avenue",
+    "version": 1,
+    "sha256": "d7e551de4a2851f8ebfa1e9fb9be97bc6dd1a77fa17c01904fdc89828f348b11"
+  }
+}

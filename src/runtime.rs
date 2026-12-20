@@ -42,9 +42,17 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(skip)]
+    pub source_asset: Option<String>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "sun"
+    )]
+    pub sun: Option<Sun>,
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -54,7 +62,23 @@ pub struct State {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Sun {
+    pub direction: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadows: bool,
+}
+
+fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun>, D::Error> {
+    named(d).map(Some)
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Mesh {
+    #[serde(skip)]
+    pub primitive: Option<std::sync::Arc<crate::model::Primitive>>,
     pub id: String,
     #[serde(deserialize_with = "triangles")]
     pub triangles: Vec<[[f32; 3]; 3]>,
@@ -71,9 +95,22 @@ pub struct Camera {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Material {
+    Asphalt,
+    Sidewalk,
+    Facade,
+    FurShell,
+    FurCards,
     Panel,
     Barrier,
     Goal,
+}
+
+#[derive(Clone, Copy)]
+pub struct Presentation {
+    pub highlight: &'static str,
+    pub materials: &'static [(&'static str, Material)],
+    pub titles: [&'static str; 2],
+    pub floor_fill: bool,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(
@@ -293,8 +330,10 @@ impl State {
     }
 
     fn validate_meshes(&self) -> Result<()> {
-        if self.meshes.len() > 32
-            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > 1024
+        let imported = self.source_asset.is_some();
+        if self.meshes.len() > if imported { 256 } else { 32 }
+            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>()
+                > if imported { 32768 } else { 1024 }
         {
             return Err(invalid(
                 "asset_limit",
@@ -328,12 +367,31 @@ impl State {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(sun) = &self.sun {
+            let length_squared: f32 = sun.direction.iter().map(|x| x * x).sum();
+            if !(1e-12..=1e12).contains(&length_squared)
+                || !bounded(sun.color, 0., 1.)
+                || !(0.0..=10000.).contains(&sun.intensity)
+            {
+                return Err(invalid(
+                    "invalid_sun",
+                    "Use direction length 1e-6 to 1e6, RGB 0 to 1 and intensity 0 to 10000",
+                ));
+            }
+        }
         self.validate_meshes()?;
         self.validate_objects()
     }
 
     fn validate_objects(&self) -> Result<()> {
-        if !valid_id(&self.id) || self.objects.len() > MAX_OBJECTS {
+        if !valid_id(&self.id)
+            || self.objects.len()
+                > if self.source_asset.is_some() {
+                    1024
+                } else {
+                    MAX_OBJECTS
+                }
+        {
             return Err(invalid(
                 "invalid_scene",
                 "Invalid scene ID or more than 32 objects",
@@ -351,7 +409,21 @@ impl State {
                 "Check camera bounds, horizontal direction and vertical field of view",
             ));
         }
+        let mut instanced = 0;
         for (index, object) in self.objects.iter().enumerate() {
+            if let Some(mesh) = object
+                .mesh
+                .as_ref()
+                .and_then(|id| self.meshes.iter().find(|m| m.id == *id))
+            {
+                instanced += mesh.triangles.len();
+                if instanced > 1_000_000 {
+                    return Err(invalid(
+                        "invalid_scene",
+                        "Instanced triangle budget exceeded",
+                    ));
+                }
+            }
             if let Some(id) = &object.mesh
                 && !self.meshes.iter().any(|m| m.id == *id)
             {
@@ -474,6 +546,8 @@ impl Runtime {
             orbit: true,
             state: State {
                 id: "orbit".into(),
+                sun: None,
+                source_asset: None,
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],

@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+members = ["importer"]
+default-members = ["."]
 exclude = ["experiments/wgpu-window"]
 
 [package]
@@ -20,6 +22,13 @@ wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 base64 = "0.22.1"
 cpal = { version = "0.18.2", default-features = false }
+cap-std = "4.0.3"
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
+glam = { version = "0.34.3", default-features = false, features = ["std"] }
+sha2 = "0.10.9"
 
 [profile.dev]
 debug = 0
+
+[target."cfg(windows)".dependencies]
+winapi-util = "0.1.11"

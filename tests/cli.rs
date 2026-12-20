@@ -147,6 +147,28 @@ fn inspect(input: &[u8], code: i32) -> Value {
 const PAIR: &[u8] = include_bytes!("../examples/scenes/pair.json");
 
 #[test]
+fn sunlight_roundtrip_and_validation() {
+    let input = include_bytes!("../examples/scenes/solar.json");
+    let mut request: Value = serde_json::from_slice(input).unwrap();
+    assert_eq!(inspect(input, 0)["data"]["state"]["sun"]["intensity"], 1.0);
+    for (key, value) in [
+        ("direction", json!([0, 0, 0])),
+        ("color", json!([-1, 1, 1])),
+        ("intensity", json!(-1)),
+    ] {
+        let old = request["state"]["sun"][key].take();
+        request["state"]["sun"][key] = value;
+        assert_eq!(
+            inspect(request.to_string().as_bytes(), 2)["error"]["code"],
+            "invalid_sun"
+        );
+        request["state"]["sun"][key] = old;
+    }
+    request["state"]["sun"] = Value::Null;
+    inspect(request.to_string().as_bytes(), 2);
+}
+
+#[test]
 fn edit_camera_and_objects_then_replay_state() {
     let initial = inspect(PAIR, 0);
     let state = &initial["data"]["state"];
@@ -521,6 +543,13 @@ fn game_replays_the_reference_twice_without_a_window() {
         "../examples/games/it-was-right-there/roteiro-de-referencia.json"
     ))
     .unwrap();
+    assert_eq!(first["schema"], 1);
+    assert_eq!(first["ok"], true);
+    assert_eq!(first["data"]["game_id"], "it-was-right-there");
+    assert_eq!(
+        first["data"]["steps_per_second"],
+        reference["passos_por_segundo"]
+    );
     let checkpoints = first["data"]["checkpoints"].as_array().unwrap();
     assert_eq!(checkpoints.len(), 7);
     for (actual, expected) in checkpoints.iter().zip(
@@ -537,6 +566,9 @@ fn game_replays_the_reference_twice_without_a_window() {
         assert_eq!(actual["step"], expected["passo"]);
         assert_eq!(actual["status"], expected["status"]);
     }
-    assert_eq!(checkpoints[0]["round_id"], checkpoints[5]["round_id"]);
-    assert_ne!(checkpoints[5]["round_id"], checkpoints[6]["round_id"]);
+    for (point, round) in checkpoints.iter().zip([1, 1, 1, 1, 1, 1, 2]) {
+        assert_eq!(point["round_id"], round);
+        assert_eq!(point["control"], "commanded");
+        assert_eq!(point["game_id"], first["data"]["game_id"]);
+    }
 }

@@ -1,10 +1,16 @@
 #![forbid(unsafe_code)]
+mod animation;
 mod audio;
 mod game;
+mod import;
+mod model;
+mod project;
 mod render;
 mod runtime;
 mod scene;
 mod session;
+mod simulation;
+mod terrain;
 use serde_json::json;
 use std::{
     env,
@@ -43,6 +49,9 @@ fn parse(args: &[OsString]) -> Result<bool, UsageError> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag=="--import-worker") {
+        return import::worker();
+    }
     if let Some((command, options)) = args.split_first()
         && command == "session"
     {

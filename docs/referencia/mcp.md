@@ -121,3 +121,49 @@ O resumo contém `project_id`, `scene_id`, `run_id`, `status`, `frame`, `objects
 Em `diagnostics_list`, correlacione `request_id` e `op` com o pedido. `run_id` identifica a execução ativa ao receber o pedido e pode ser nulo. Quando disponível, `requested_run_id` registra a execução solicitada e `scene_id` identifica a cena mencionada no erro. Use IDs de pedido distintos na sessão direta. O histórico mantém os 128 erros mais recentes em ordem do mais antigo ao mais novo e incrementa `dropped` a cada descarte. Consultas bem-sucedidas não consomem posições.
 
 Cada evento contém `severity`, `code`, `message` e `action`. Quando a engine fornece `stage`, `asset_id`, `mesh_index`, `triangle_index`, `operation_index` ou `reason`, o histórico mantém esses campos. Índices começam em zero. Uma falha ao preparar o destino da captura indica `stage: "file"`. O histórico evita guardar a resposta inteira, caminhos de captura e texto livre de drivers e compiladores. Preserve a resposta imediata para investigar esses erros gráficos. Uma operação que contém caracteres de caminho não é reproduzida no evento.
+
+### Compatibilidade de diagnostics_list
+
+Omitir `project_id` ou enviar `null` consulta o histórico da sessão. O adaptador omite o campo nulo antes de encaminhar o pedido. Essa equivalência vale apenas para esse argumento. Um ID presente precisa identificar o projeto aberto. Erros do domínio trazem `code`, `cause` e `action` em `structuredContent.error`. Se o SDK rejeitar a forma do pedido antes do envio, consulte `isError` e o texto em `content`. Nesse caso não há ID de pedido Rust nem evento na sessão.
+
+### Catálogo local
+
+O manifesto de projeto pode usar o esquema 2 com `{"schema":2,"id":"demo","assets":[{"id":"block","version":1,"path":"assets/block.bin"}]}`. O protocolo da sessão continua no esquema 1. A operação `asset_list` inclui `data.catalog` com ID, versão e tamanho em bytes. Use arquivos regulares independentes, inclusive para cryless.json. Arquivos com múltiplos links físicos são rejeitados mesmo quando todos os nomes estão no projeto. Consulte [limites e riscos](../decisoes/0012-project-catalog.md).
+
+### Papéis e inspeção de assets
+
+Acrescente `--role player`, `--role evaluator` ou `--role author` ao fim dos argumentos da sessão Rust ou de server.mjs, depois da opção de backend. Sem essa opção, permanece o perfil de autoria por compatibilidade. O operador deve fixar explicitamente o perfil ao iniciar uma sessão para terceiros.
+
+| Perfil | Capacidades |
+|---|---|
+| player | Abrir projeto com a cena de referência pré-instalada, consultar cena, iniciar, observar, comandar, reiniciar e parar a partida |
+| evaluator | Capacidades de player mais captura e histórico de diagnósticos |
+| author | Todas as operações, inclusive edição, liberação, catálogo e inspeção |
+
+A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id` e `asset_id`. A primeira versão informa formato, largura e altura para PPM P6 com cabeçalho de três linhas, máximo 255 e comprimento exato. Consulte a [decisão de isolamento](../decisoes/0013-import-isolation.md).
+
+### Salvamento exclusivo
+
+`scene.save` ou `scene_save` recebe `project_id`, `scene_id` e `expected_revision`. Exige uma cena parada e perfil author. A sessão verifica o manifesto e o conteúdo dos assets novamente antes de publicar. O nome relativo devolvido em `file` é escolhido pela engine. A chamada não sobrescreve um destino existente. Uma edição atrasada resulta em `revision_conflict`, uma alteração observada nos arquivos em `project_changed` e um conflito de publicação em `save_conflict`. Se a resposta se perder, confira o resultado antes de repetir. Reserve a pasta de projeto para autores confiáveis.
+
+### GLB estático
+
+O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obter contagens e limites mundiais. Use `scene_import` com `project_id` e `asset_id` para instalar o modelo quando a sessão estiver vazia. O ID da cena é o do asset. O sistema preserva uma malha por primitiva, cria objetos por nó e primitiva e compõe as transformações dos pais em Y vertical. O carregamento valida todo o candidato antes da instalação.
+
+O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O limite é de 1.024 nós, 256 primitivas, 32.768 vértices de origem, 32.768 faces únicas, 1.024 objetos gerados e um milhão de faces instanciadas. O orçamento de saída do decodificador também se aplica. O formato legado de cena mantém seus limites.
+
+Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (até 2 MiB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
+
+### Caminhada comandada
+
+Após criar a cena de pair.json, o autor pode enviar
+```json
+{"schema":1,"request_id":"walk","op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}
+```
+Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. O modo sem walk mantém a partida de referência. Perfis restritos não escolhem o controlador.
+
+O campo opcional `walk.surfaces` aceita até 32 retângulos em milímetros, como `[{"min":[100,-500],"max":[101,500],"heights":[3000,3000]}]`. Min inclui a borda XZ e max a exclui. Expanda a área pelo raio do personagem, pois a consulta usa o ponto de apoio. As alturas nas duas extremidades X definem uma rampa linear ou um patamar sobre o chão inicial. Vale a maior altura sobreposta. A partida exige chão livre. O controlador percorre até 1 mm por subpasso em X e depois Z, sobe até 250 mm e acompanha descidas sem gravidade. Sem superfícies, o chão é plano.
+
+Para GLB com uma skin, asset.inspect inclui animation.samples com até oito posições da primeira primitiva em 0, 0,5 e 1 segundo. O subconjunto aceita até 128 juntas, matrizes inversas de ligação, JOINTS_0 u8, WEIGHTS_0 float, normais e um canal de rotação LINEAR com 2 a 4096 chaves iniciando em zero. A malha deve estar numa raiz identidade. Os pesos são normalizados e a pose usa interpolação esférica de quaternions.
+
+Também é aceito COLOR_0 VEC4 float com normais e canais de 0 a 1. O renderizador multiplica RGB pela cor base e mantém o material opaco. A [rua de teste](rua.md) exemplifica materiais, controle predefinido em startup.walk e os eventos de áudio. Em projetos com controlador predefinido e ID correspondente, control commanded sem walk usa a configuração do projeto. Os perfis restritos não podem substituí-la.

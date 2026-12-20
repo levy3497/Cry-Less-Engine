@@ -1,6 +1,7 @@
 <div align="center">
   <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
   <h1>CRY LESS ENGINE</h1>
+  <p><a href="docs/referencia/rua.md">Street sample and packaging guide</a></p>
   <p><strong>Less engine. More game.</strong></p>
   <p>A general-purpose Rust game engine with structured tools for developers and AI agents.</p>
 </div>
@@ -30,6 +31,7 @@ Contributions go through a pull request to the protected `main` branch. See the 
 See the **[Getting Started guide](docs/guias/instalacao.md)** for prerequisites, setup, and MCP client configuration.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 cargo build --locked
 cargo run --locked -- info
 cargo run --locked -- scene
@@ -49,6 +51,8 @@ Play [It Was Right There](docs/games/it-was-right-there/README.md) with WASD or 
 cargo run --locked -- game play
 cargo run --locked -- game replay
 ```
+
+To check the replay against its expected checkpoints, see the [external replay verifier](docs/validacao/ensaios-com-agentes.md#verificador-externo-de-it-was-right-there).
 
 ## Repository structure
 

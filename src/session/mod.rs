@@ -1,9 +1,10 @@
 mod live;
 use crate::{
-    game::{self, Direction, Game, MAX_BATCH},
+    game::{self, Direction, MAX_BATCH},
     render::Resolution,
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{Result, Snapshot, error, success},
+    simulation::{Config, Simulation as Game},
 };
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
@@ -18,12 +19,6 @@ use std::{
 };
 use winit::event_loop::EventLoop;
 const LIMIT: u64 = 65536;
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    schema: u32,
-    id: String,
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Control {
@@ -53,10 +48,31 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
 enum Op {
     #[serde(rename = "project.open")]
     Open {},
+    #[serde(rename = "scene.import")]
+    Import {
+        project_id: String,
+        asset_id: String,
+    },
+    #[serde(rename = "asset.inspect")]
+    InspectAsset {
+        project_id: String,
+        asset_id: String,
+    },
     #[serde(rename = "asset.list")]
     Assets { project_id: String },
     #[serde(rename = "scene.state")]
     Inspect { project_id: String },
+    #[serde(rename = "scene.load")]
+    Load {
+        project_id: String,
+        snapshot: String,
+    },
+    #[serde(rename = "scene.save")]
+    Save {
+        project_id: String,
+        scene_id: String,
+        expected_revision: String,
+    },
     #[serde(rename = "scene.release")]
     Release {
         expected_revision: Option<String>,
@@ -88,6 +104,9 @@ enum Op {
         scene_id: String,
         #[serde(default, deserialize_with = "explicit_control")]
         control: Option<Control>,
+        walk: Option<Config>,
+        #[serde(default)]
+        headless: bool,
         #[serde(default, deserialize_with = "explicit_dimension")]
         width: Option<u32>,
         #[serde(default, deserialize_with = "explicit_dimension")]
@@ -214,11 +233,42 @@ impl Incoming {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Role {
+    #[default]
+    Author,
+    Player,
+    Evaluator,
+}
+
+impl Role {
+    fn allows(self, op: &Op) -> bool {
+        match self {
+            Self::Author => true,
+            Self::Player | Self::Evaluator => match op {
+                Op::Open {}
+                | Op::Inspect { .. }
+                | Op::Start { walk: None, .. }
+                | Op::State { .. }
+                | Op::GameState { .. }
+                | Op::GameStep { .. }
+                | Op::GameReset { .. }
+                | Op::Stop { .. } => true,
+                Op::Capture { .. } | Op::Diagnostics { .. } => self == Self::Evaluator,
+                _ => false,
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 struct Session {
+    role: Role,
+    source: Option<crate::project::Source>,
     root: PathBuf,
     captures: PathBuf,
     project: Option<String>,
+    catalog: Option<crate::project::Catalog>,
     live: live::Live,
     events: Option<EventLoop<()>>,
     serial: u64,
@@ -255,7 +305,7 @@ impl Session {
                 scene,
             ));
         }
-        if self.live.renderer.is_some() {
+        if self.live.renderer.is_some() || self.live.game.is_some() {
             return Err(error("already_running", "Run active", "Stop it first"));
         }
         Ok(())
@@ -264,9 +314,9 @@ impl Session {
         let Some(state) = &self.live.state else {
             return json!({"project_id":self.project,"status":"empty"});
         };
-        let running = self.live.renderer.is_some();
+        let running = self.live.renderer.is_some() || self.live.game.is_some();
         let mut data = json!({"project_id":self.project,"scene_id":state.id,"revision":self.revision,
-            "status":if running {"running"} else {"stopped"},"assets":state.assets(running)});
+            "status":if running {"running"} else {"stopped"},"assets":state.assets(self.live.renderer.is_some())});
         if running {
             data["run_id"] = json!(self.id());
         }
@@ -307,30 +357,24 @@ impl Session {
                 project,
             ));
         }
-        let bad = || {
-            error(
-                "invalid_project",
-                "Missing or invalid cryless.json",
-                "Check the project manifest and schema 1",
+        let (id, catalog, source) = crate::project::open(&self.root)?;
+        let initial = if self.role != Role::Author {
+            Some(
+                source
+                    .startup(&id, catalog.as_ref())?
+                    .unwrap_or_else(|| game::scene().state),
             )
+        } else {
+            None
         };
-        let path = self.root.join("cryless.json");
-        let meta = fs::symlink_metadata(&path).map_err(|_| bad())?;
-        if !meta.is_file() || meta.len() > LIMIT {
-            return Err(bad());
+        self.source = Some(source);
+        self.project = Some(id);
+        self.catalog = catalog;
+        if let Some(state) = initial {
+            let name = state.id.clone();
+            self.install(state);
+            return Ok(json!({"project_id":self.project,"scenes":[name]}));
         }
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
-            .map_err(|_| bad())?;
-        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-            return Err(bad());
-        }
-        let m: Manifest = serde_json::from_slice(&bytes).map_err(|_| bad())?;
-        if bytes.len() as u64 > LIMIT || m.schema != 1 || !valid_id(&m.id) {
-            return Err(bad());
-        }
-        self.project = Some(m.id);
         Ok(json!({"project_id":self.project,"scenes":[]}))
     }
     fn check(&self, id: &str) -> Result<()> {
@@ -351,7 +395,7 @@ impl Session {
         format!("run-{}-{:x}", self.instance, self.serial)
     }
     fn check_run(&self, run_id: &str) -> Result<()> {
-        if self.live.renderer.is_none() || run_id != self.id() {
+        if (self.live.renderer.is_none() && self.live.game.is_none()) || run_id != self.id() {
             return Err(reference(
                 error("run_not_found", "Unknown run", "Use the current run ID"),
                 "requested_run_id",
@@ -380,12 +424,10 @@ impl Session {
 
     fn report(&self) -> Value {
         let state = self.live.rendered_state().unwrap();
-        let mut data = self
-            .live
-            .renderer
-            .as_ref()
-            .unwrap()
-            .report(state, self.live.frame, None);
+        let mut data = self.live.renderer.as_ref().map_or_else(
+            || json!({"headless":true,"frame":0}),
+            |r| r.report(state, self.live.frame, None),
+        );
         data["status"] = json!("running");
         data["project_id"] = json!(self.project);
         data["run_id"] = json!(self.id());
@@ -396,6 +438,13 @@ impl Session {
         data
     }
     fn dispatch(&mut self, op: Op) -> Result<Value> {
+        if !self.role.allows(&op) {
+            return Err(error(
+                "permission_denied",
+                "Operation unavailable for this session role",
+                "Use an operation allowed by the operator",
+            ));
+        }
         match op {
             Op::Open {} => self.open(),
             Op::Diagnostics { project_id } => {
@@ -403,6 +452,51 @@ impl Session {
                     self.check(&p)?
                 }
                 Ok(json!({"events":self.history,"dropped":self.dropped}))
+            }
+            Op::Import {
+                project_id,
+                asset_id,
+            } => {
+                self.check(&project_id)?;
+                if self.live.state.is_some() {
+                    return Err(error(
+                        "scene_exists",
+                        "Scene already installed",
+                        "Release the previous scene",
+                    ));
+                }
+                let asset = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|c| c.get(&asset_id))
+                    .ok_or_else(|| error("asset_not_found", "Unknown asset", "Check asset.list"))?;
+                let (state, summary) =
+                    crate::model::build(&asset_id, crate::import::inspect(&asset.bytes)?)?;
+                let mut data = self.install(state);
+                data["model"] = summary;
+                Ok(data)
+            }
+            Op::InspectAsset {
+                project_id,
+                asset_id,
+            } => {
+                self.check(&project_id)?;
+                let asset = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|c| c.get(&asset_id))
+                    .ok_or_else(|| {
+                        error(
+                            "asset_not_found",
+                            "Unknown asset",
+                            "Use an ID from asset.list",
+                        )
+                    })?;
+                let output = crate::import::inspect(&asset.bytes)?;
+                if output["format"] == "glb" {
+                    return crate::model::build(&asset_id, output).map(|(_, summary)| summary);
+                }
+                Ok(output)
             }
             Op::Assets { project_id } => {
                 self.check(&project_id)?;
@@ -412,11 +506,48 @@ impl Session {
                     .as_ref()
                     .map(|s| s.assets(self.live.renderer.is_some()))
                     .unwrap_or_default();
-                Ok(json!({"project_id":project_id,"assets":assets}))
+                let mut data = json!({"project_id":project_id,"assets":assets});
+                if let Some(catalog) = &self.catalog {
+                    data["catalog"] = json!(crate::project::summary(catalog));
+                }
+                Ok(data)
             }
             Op::Inspect { project_id } => {
                 self.check(&project_id)?;
                 Ok(self.scene_info())
+            }
+            Op::Load {
+                project_id,
+                snapshot,
+            } => {
+                self.check(&project_id)?;
+                if self.live.state.is_some() {
+                    return Err(error(
+                        "scene_exists",
+                        "Scene already installed",
+                        "Release the previous scene",
+                    ));
+                }
+                let state = self.source.as_ref().unwrap().load(
+                    &project_id,
+                    &snapshot,
+                    self.catalog.as_ref(),
+                )?;
+                Ok(self.install(state))
+            }
+            Op::Save {
+                project_id,
+                scene_id,
+                expected_revision,
+            } => {
+                self.check_stopped(&project_id, &scene_id)?;
+                self.check_revision(&scene_id, &expected_revision)?;
+                self.source.as_ref().unwrap().save(
+                    &project_id,
+                    self.live.state.as_ref().unwrap(),
+                    &self.revision,
+                    self.catalog.as_ref(),
+                )
             }
             Op::Release {
                 project_id,
@@ -462,21 +593,35 @@ impl Session {
                 project_id,
                 scene_id,
                 control,
+                walk,
+                headless,
                 width,
                 height,
                 fullscreen,
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 let resolution = Resolution::request(width, height)?;
-                if control.is_some()
-                    && (scene_id != game::ID
-                        || *self.live.state.as_ref().unwrap() != game::scene().state)
+                if control.is_none() && (walk.is_some() || headless)
+                    || headless && (width.is_some() || fullscreen)
                 {
                     return Err(error(
-                        "invalid_game_scene",
-                        "Commanded control requires the reference game scene",
-                        "Load the bundled scene without edits",
+                        "invalid_controller",
+                        "Incompatible run options",
+                        "Use commanded control and omit display options for headless",
                     ));
+                }
+                let game = if control.is_some() {
+                    let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
+                    Some(Game::new(self.live.state.as_ref().unwrap(), config)?)
+                } else {
+                    None
+                };
+                if headless {
+                    self.live.frame = 0;
+                    self.live.game = game;
+                    self.live.presentation = self.live.state.clone();
+                    self.serial += 1;
+                    return Ok(self.report());
                 }
                 if self.events.is_none() {
                     self.events = Some(EventLoop::new().map_err(|_| {
@@ -491,7 +636,7 @@ impl Session {
                 self.live.resolution = resolution;
                 self.live.fullscreen = fullscreen;
                 if control.is_some() {
-                    self.live.game = Some(Game::default());
+                    self.live.game = game;
                     self.live.presentation = self.live.state.clone();
                 }
                 if let Err(e) = self.live.next(self.events.as_mut().unwrap(), None) {
@@ -550,6 +695,9 @@ impl Session {
                         Ok(json!({"run_id":run_id,"frame":self.live.frame,"status":"stopped"}))
                     }
                     Op::Capture { .. } => {
+                        if self.live.renderer.is_none() {
+                            return Err(error("headless", "No display", "Start a windowed run"));
+                        }
                         let name = format!(
                             "{}-{run_id}-{}.ppm",
                             std::process::id(),
@@ -586,7 +734,7 @@ impl Session {
                             .collect();
                         Ok(
                             json!({"run_id":run_id,"project_id":self.project,"scene_id":state.id,
-                            "frame":self.live.frame,"status":"running","objects":objects,"assets":state.assets(true)}),
+                            "frame":self.live.frame,"status":"running","objects":objects,"assets":state.assets(self.live.renderer.is_some())}),
                         )
                     }
                     _ => Ok(self.report()),
@@ -627,7 +775,7 @@ impl Session {
         self.history.push_back(event);
     }
     fn handle(&mut self, incoming: Incoming) -> String {
-        let active = self.live.renderer.as_ref().map(|_| self.id());
+        let active = (self.live.renderer.is_some() || self.live.game.is_some()).then(|| self.id());
         let Incoming { id, op, command } = incoming;
         let result = command.and_then(|command| {
             let snapshot = match command {
@@ -682,9 +830,21 @@ fn read(input: &mut impl BufRead) -> io::Result<Option<Result<Vec<u8>>>> {
 pub fn run(args: &[OsString]) -> ExitCode {
     let usage = || {
         crate::emit(
-            json!({"schema":1,"ok":false,"error":error("invalid_config","Expected project and capture directories","Run cryless session --project ROOT --captures DIR [--backend vulkan|dx12]")}),
+            json!({"schema":1,"ok":false,"error":error("invalid_config","Expected project and capture directories","Run cryless session --project ROOT --captures DIR [--backend vulkan|dx12] [--role author|player|evaluator]")}),
             ExitCode::from(2),
         )
+    };
+    let (args, role) = match args {
+        [rest @ .., flag, value] if flag == "--role" => (
+            rest,
+            match value.to_str() {
+                Some("player") => Role::Player,
+                Some("evaluator") => Role::Evaluator,
+                Some("author") => Role::Author,
+                _ => return usage(),
+            },
+        ),
+        _ => (args, Role::Author),
     };
     let (args, backend) = match args {
         [_, _, _, _, flag, value] if flag == "--backend" => {
@@ -707,6 +867,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let mut session = Session {
+        role,
         instance: format!("{:x}-{:x}", std::process::id(), now.as_nanos()),
         root: root.into(),
         captures: captures.into(),

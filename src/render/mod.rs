@@ -1,4 +1,5 @@
-use crate::runtime::{Camera, MAX_OBJECTS, Material, Object, State, Transform, face_normal};
+use crate::runtime::Presentation;
+use crate::runtime::{Camera, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
 use std::{
@@ -177,13 +178,10 @@ pub(super) struct Renderer {
     fullscreen_startup: FullscreenStartup,
     device: Device,
     queue: Queue,
-    pipeline: RenderPipeline,
-    group: BindGroup,
-    uniform: Buffer,
+    scene: ScenePass,
     uniforms: Uniforms,
     uniform_writes: u64,
     uniform_bytes: u64,
-    geometry: Geometry,
     depth: TextureView,
     format: TextureFormat,
     display: &'static str,
@@ -244,9 +242,21 @@ fn panel() -> Vec<u8> {
     pixels
 }
 
-// WGSL uniform layout: two camera vec4s, projection, then three vec4s per object.
+// Three camera vectors, one record per object, and one trailing lighting record.
 const OBJECTS_OFFSET: u64 = 48;
-const SCENE_BYTES: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
+fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
+    (count as u64)
+        .checked_mul(48)
+        .and_then(|n| n.checked_add(96))
+        .filter(|&n| n <= limit && count <= 1 << 24)
+        .ok_or_else(|| {
+            error(
+                "instance_limit",
+                "Instance data exceeds the device budget",
+                "Reduce instance count",
+            )
+        })
+}
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -291,17 +301,17 @@ struct Uniforms {
     camera: Option<Camera>,
     aspect: Option<f32>,
     transforms: Vec<Transform>,
-    game: bool,
+    presentation: Option<Presentation>,
     won: bool,
 }
 
 impl Uniforms {
-    fn new(state: &State, game: bool) -> Self {
+    fn new(state: &State, presentation: Option<Presentation>) -> Self {
         Self {
             camera: None,
             aspect: None,
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
-            game,
+            presentation,
             won: false,
         }
     }
@@ -313,24 +323,30 @@ impl Uniforms {
         aspect: f32,
         mut write: impl FnMut(u64, &[u8]),
     ) {
-        let projection = vector([aspect, 0., 0.], 0.);
+        let presentation = self.presentation;
+        let fill = presentation.is_some_and(|p| p.floor_fill);
+        let projection = vector([aspect, f32::from(fill), f32::from(use_indices(state))], 0.);
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
-        let count = state.objects.len() as f32;
-        let target = vector(state.camera.target, if self.game { -count } else { count });
-        let game = self.game;
+        let target = vector(state.camera.target, state.objects.len() as f32);
+        let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
         let style = |index: usize| {
-            if game && index == 0 && won {
+            let obj = &state.objects[index];
+            if highlighted(obj) && won {
                 return 3.;
             }
-            let material = state.objects[index].material.or(match (game, index) {
-                (true, 1) => Some(Material::Barrier),
-                (true, 2) => Some(Material::Goal),
-                _ => None,
+            let material = obj.material.or_else(|| {
+                presentation?
+                    .materials
+                    .iter()
+                    .find_map(|(id, mat)| (obj.id == *id).then_some(*mat))
             });
             match material {
+                Some(Material::Asphalt) => 9.,
+                Some(Material::Sidewalk) => 10.,
+                Some(Material::Facade) => 11.,
                 Some(Material::Barrier) => 1.,
                 Some(Material::Goal) => 2.,
-                Some(Material::Panel) | None => 0.,
+                Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
             }
         };
         if let Some(camera) = self.camera {
@@ -346,7 +362,7 @@ impl Uniforms {
                 write(32, &projection);
             }
             for (i, obj) in state.objects.iter().enumerate() {
-                if self.transforms[i] != obj.transform || (i == 0 && self.won != won) {
+                if self.transforms[i] != obj.transform || (highlighted(obj) && self.won != won) {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(state, obj, style(i)),
@@ -364,6 +380,15 @@ impl Uniforms {
                 initial.extend(encode_object(state, obj, style(i)));
             }
             write(0, &initial);
+            if let Some(sun) = &state.sun {
+                let mut light = [0; 48];
+                light[..16].copy_from_slice(&vector(sun.direction, 1.));
+                light[16..32].copy_from_slice(&vector(sun.color, sun.intensity));
+                if sun.shadows {
+                    light[32..].copy_from_slice(&shadow::bounds(state));
+                }
+                write(OBJECTS_OFFSET + state.objects.len() as u64 * 48, &light);
+            }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
                 *saved = obj.transform.clone();
             }
@@ -375,15 +400,44 @@ impl Uniforms {
     }
 }
 
+fn use_indices(state: &State) -> bool {
+    if state.source_asset.is_some() {
+        return true;
+    }
+    state
+        .meshes
+        .iter()
+        .map(|m| m.triangles.len())
+        .sum::<usize>()
+        > 1024
+}
+
 struct Geometry {
+    indices: Option<Buffer>,
     // Instance zero selects the procedural floor and cubes. Mesh instances
     // address the original object slot plus one, preserving depth tie order.
-    draws: Vec<(std::ops::Range<u32>, u32)>,
+    draws: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
     bytes: usize,
     triangles: u32,
 }
 
 impl Geometry {
+    fn draw(
+        &self,
+        pass: &mut RenderPass<'_>,
+        range: std::ops::Range<u32>,
+        instances: std::ops::Range<u32>,
+    ) {
+        if instances.start != 0
+            && let Some(indices) = &self.indices
+        {
+            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(range, 0, instances);
+        } else {
+            pass.draw(range, instances);
+        }
+    }
+
     fn prepare(state: &State) -> (Self, Vec<u8>) {
         let mut ranges = Vec::new();
         let mut count = 0;
@@ -398,19 +452,22 @@ impl Geometry {
             }
             ranges.push(start..count);
         }
-        let mut vertices = Vec::with_capacity(count as usize * 16);
-        for (mesh, range) in state.meshes.iter().zip(&ranges) {
-            if !range.is_empty() {
-                for &face in &mesh.triangles {
-                    // Three spare W slots hold the validated face normal.
-                    let normal = face_normal(face).expect("validated triangle");
-                    for ([x, y, z], w) in face.into_iter().zip(normal) {
-                        vertices.extend([x, y, z, w].into_iter().flat_map(f32::to_le_bytes));
+        let mut vertices = Vec::new();
+        if !use_indices(state) {
+            vertices.reserve(count as usize * 16);
+            for (mesh, range) in state.meshes.iter().zip(&ranges) {
+                if !range.is_empty() {
+                    for &face in &mesh.triangles {
+                        // Three spare W slots hold the validated face normal.
+                        let normal = face_normal(face).expect("validated triangle");
+                        for ([x, y, z], w) in face.into_iter().zip(normal) {
+                            vertices.extend([x, y, z, w].into_iter().flat_map(f32::to_le_bytes));
+                        }
                     }
                 }
             }
         }
-        let mut draws = vec![(0..3, 0)];
+        let mut draws = vec![(0..3, 0..1)];
         let mut triangles = 0;
         for (index, object) in state.objects.iter().enumerate() {
             if let Some(id) = &object.mesh {
@@ -421,14 +478,20 @@ impl Geometry {
                     .expect("validated mesh");
                 let range = ranges[slot].clone();
                 triangles += range.len() as u32 / 3;
-                draws.push((range, index as u32 + 1));
+                let instance = index as u32 + 1;
+                let last = draws.last_mut().unwrap();
+                if last.1.start != 0 && last.0 == range && last.1.end == instance {
+                    last.1.end += 1;
+                } else {
+                    draws.push((range, instance..instance + 1));
+                }
             } else {
                 let start = 3 + 36 * index as u32;
                 let last = draws.last_mut().unwrap();
-                if last.1 == 0 {
+                if last.1.start == 0 {
                     last.0.end += 36;
                 } else {
-                    draws.push((start..start + 36, 0));
+                    draws.push((start..start + 36, 0..1));
                 }
                 triangles += 12;
             }
@@ -436,6 +499,7 @@ impl Geometry {
         (
             Self {
                 draws,
+                indices: None,
                 bytes: vertices.len(),
                 triangles,
             },
@@ -443,6 +507,305 @@ impl Geometry {
         )
     }
 }
+
+mod indexed;
+mod shadow;
+
+struct Coat {
+    object: usize,
+    vertices: std::ops::Range<u32>,
+    indices: std::ops::Range<u32>,
+    cards: bool,
+    layers: u32,
+}
+struct PoseTrack {
+    source: std::sync::Arc<crate::model::Primitive>,
+    offset: u64,
+    phase: u64,
+}
+struct ScenePass {
+    coats: Vec<Coat>,
+    positions: Buffer,
+    tracks: Vec<PoseTrack>,
+    shadow: shadow::Shadow,
+    pipeline: RenderPipeline,
+    group: BindGroup,
+    uniform: Buffer,
+    geometry: Geometry,
+}
+
+impl ScenePass {
+    fn new(device: &Device, q: &Queue, state: &State, format: TextureFormat) -> Result<Self> {
+        let paint = texture(
+            device,
+            Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            TextureFormat::Rgba8Unorm,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        q.write_texture(
+            paint.as_image_copy(),
+            &panel(),
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(512),
+                ..Default::default()
+            },
+            paint.size(),
+        );
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("cube.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("cube.wgsl").into()),
+        });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            let info = pollster::block_on(module.get_compilation_info());
+            let diagnostics: Vec<_> = info
+                .messages
+                .iter()
+                .map(|m| {
+                    json!({
+                        "message": m.message,
+                        "line": m.location.as_ref().map(|l|l.line_number),
+                        "column": m.location.as_ref().map(|l|l.line_position)
+                    })
+                })
+                .collect();
+
+            return Err(
+                json!({"code":"shader","cause":e.to_string(),"diagnostics":diagnostics,"action":"Check cube.wgsl"}),
+            );
+        }
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(format.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                cull_mode: Some(Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(error("pipeline", e, "Check shader bindings"));
+        }
+        let uniform = device.create_buffer(&BufferDescriptor {
+            label: Some("scene"),
+            size: scene_bytes(
+                state.objects.len(),
+                device
+                    .limits()
+                    .max_buffer_size
+                    .min(device.limits().max_storage_buffer_binding_size),
+            )?,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Split animated instances only in the GPU layout. Authoring IDs stay stable.
+        let mut expanded;
+        let mut tracks = Vec::new();
+        let mut coats = Vec::new();
+        let state = if state
+            .meshes
+            .iter()
+            .any(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+        {
+            expanded = state.clone();
+            expanded.meshes.clear();
+            let mut offset = 0u64;
+            let mut faces = 0;
+            for (i, obj) in expanded.objects.iter_mut().enumerate() {
+                let Some(id) = &mut obj.mesh else { continue };
+                let src = state.meshes.iter().find(|m| m.id == *id).unwrap();
+                let p = src.primitive.as_ref().unwrap();
+                if matches!(obj.material, Some(Material::FurCards | Material::FurShell)) {
+                    let start = (offset / 48) as u32;
+                    coats.push(Coat {
+                        object: i,
+                        vertices: start..start + p.vertices.len() as u32,
+                        indices: faces as u32 * 3..faces as u32 * 3 + p.indices.len() as u32,
+                        cards: obj.material == Some(Material::FurCards),
+                        layers: 0,
+                    });
+                }
+                faces += src.triangles.len();
+                tracks.push(PoseTrack {
+                    source: p.clone(),
+                    offset,
+                    phase: (tracks.len() as u64 * 30) % 60,
+                });
+                offset += 48 * p.vertices.len() as u64;
+                if offset > 48 * 131072 || faces > 131072 {
+                    return Err(error(
+                        "asset_limit",
+                        "Too many animated instances",
+                        "Reduce animated geometry",
+                    ));
+                }
+                *id = format!("pose{i}");
+                let mut mesh = src.clone();
+                mesh.id = id.clone();
+                expanded.meshes.push(mesh);
+            }
+            &expanded
+        } else {
+            state
+        };
+        let (mut geometry, mut vertices) = Geometry::prepare(state);
+        if use_indices(state)
+            && geometry
+                .draws
+                .iter()
+                .any(|(_, instances)| instances.start != 0)
+        {
+            let (data, indices) = indexed::prepare(state, device, q)?;
+            geometry.bytes = data.len() + indices.size() as usize;
+            geometry.indices = Some(indices);
+            vertices = data;
+        }
+        // One binding per renderer. Even a procedural-only scene needs the
+        // minimum binding size for the shader's runtime-sized array.
+        let positions = device.create_buffer(&BufferDescriptor {
+            label: Some("mesh positions"),
+            size: vertices.len().max(16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !vertices.is_empty() {
+            q.write_buffer(&positions, 0, &vertices);
+        }
+        let shadow = shadow::Shadow::new(
+            device,
+            &module,
+            &uniform,
+            &positions,
+            state.sun.as_ref().is_some_and(|s| s.shadows),
+        )?;
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&shadow.view),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: positions.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&paint.create_view(&Default::default())),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+
+        Ok(Self {
+            shadow,
+            pipeline,
+            group,
+            uniform,
+            positions,
+            coats,
+            tracks,
+            geometry,
+        })
+    }
+
+    fn encode(
+        &self,
+        enc: &mut CommandEncoder,
+        dest: &Texture,
+        depth: &TextureView,
+        timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
+    ) {
+        self.shadow.encode(enc, &self.geometry, &self.coats);
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.0),
+                    store: StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &dest.create_view(&Default::default()),
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            timestamp_writes,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        for (range, instance) in &self.geometry.draws {
+            self.geometry
+                .draw(&mut pass, range.clone(), instance.clone());
+        }
+        for coat in &self.coats {
+            if coat.layers == 0 {
+                continue;
+            }
+            let id = coat.object as u32 + 1;
+            if coat.cards {
+                let inst = id + 4 * 2048;
+                pass.draw(
+                    coat.vertices.start * 6..coat.vertices.end * 6,
+                    inst..inst + 1,
+                );
+            } else {
+                for layer in 1..=coat.layers {
+                    let inst = id + 2048 * layer;
+                    self.geometry
+                        .draw(&mut pass, coat.indices.clone(), inst..inst + 1);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod offscreen;
 
 impl Renderer {
     pub fn finish_gpu_profile(&mut self) {
@@ -454,7 +817,7 @@ impl Renderer {
         win: Arc<Window>,
         backend: Option<&str>,
         state: &State,
-        game: bool,
+        presentation: Option<Presentation>,
         requested: Resolution,
         start_fullscreen: bool,
     ) -> Result<Self> {
@@ -543,86 +906,7 @@ impl Renderer {
         }));
         surface.configure(&device, &cfg);
 
-        let paint = texture(
-            &device,
-            Extent3d {
-                width: 128,
-                height: 128,
-                depth_or_array_layers: 1,
-            },
-            TextureFormat::Rgba8Unorm,
-            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        );
-        q.write_texture(
-            paint.as_image_copy(),
-            &panel(),
-            TexelCopyBufferLayout {
-                bytes_per_row: Some(512),
-                ..Default::default()
-            },
-            paint.size(),
-        );
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            mag_filter: FilterMode::Linear,
-            ..Default::default()
-        });
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("cube.wgsl"),
-            source: ShaderSource::Wgsl(include_str!("cube.wgsl").into()),
-        });
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            let info = pollster::block_on(module.get_compilation_info());
-            let diagnostics: Vec<_> = info
-                .messages
-                .iter()
-                .map(|m| {
-                    json!({
-                        "message": m.message,
-                        "line": m.location.as_ref().map(|l|l.line_number),
-                        "column": m.location.as_ref().map(|l|l.line_position)
-                    })
-                })
-                .collect();
-
-            return Err(
-                json!({"code":"shader","cause":e.to_string(),"diagnostics":diagnostics,"action":"Check cube.wgsl"}),
-            );
-        }
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None,
-            layout: None,
-            vertex: VertexState {
-                module: &module,
-                entry_point: None,
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: None,
-                targets: &[Some(cfg.format.into())],
-                compilation_options: Default::default(),
-            }),
-            primitive: PrimitiveState {
-                cull_mode: Some(Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth24Plus,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(error("pipeline", e, "Check shader bindings"));
-        }
+        let scene = ScenePass::new(&device, &q, state, cfg.format)?;
         let depth = texture(
             &device,
             layout.extent,
@@ -630,47 +914,6 @@ impl Renderer {
             TextureUsages::RENDER_ATTACHMENT,
         )
         .create_view(&Default::default());
-        let uniform = device.create_buffer(&BufferDescriptor {
-            label: Some("scene"),
-            size: SCENE_BYTES,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let (geometry, vertices) = Geometry::prepare(state);
-        // One binding per renderer. Even a procedural-only scene needs the
-        // minimum binding size for the shader's runtime-sized array.
-        let positions = device.create_buffer(&BufferDescriptor {
-            label: Some("mesh positions"),
-            size: vertices.len().max(16) as u64,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        if !vertices.is_empty() {
-            q.write_buffer(&positions, 0, &vertices);
-        }
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 3,
-                    resource: positions.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: uniform.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&paint.create_view(&Default::default())),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
         let profile = stage_sink(
             adapter.features().contains(Features::TIMESTAMP_QUERY),
             timestamp_supported,
@@ -687,11 +930,10 @@ impl Renderer {
             gpu_timing,
             capture_mode,
             window: win,
-            uniform,
-            uniforms: Uniforms::new(state, game),
+            scene,
+            uniforms: Uniforms::new(state, presentation),
             uniform_writes: 0,
             uniform_bytes: 0,
-            geometry,
             depth,
             device,
             surface,
@@ -713,8 +955,6 @@ impl Renderer {
                 FullscreenStartup::Ready
             },
             queue: q,
-            pipeline,
-            group,
             display,
             adapter: info,
             errors,
@@ -729,10 +969,31 @@ impl Renderer {
             "driver":self.adapter.driver,"frame":frame,"width":self.last_drawn.0,"height":self.last_drawn.1,
             "fullscreen":self.fullscreen_drawn,
             "assets":state.assets(self.uniforms.camera.is_some()),
-            "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
-            "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
+            "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.scene.geometry.bytes},
+            "mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         });
+        if !self.scene.coats.is_empty() {
+            let draws: u32 = self
+                .scene
+                .coats
+                .iter()
+                .map(|c| if c.cards { c.layers.min(1) } else { c.layers })
+                .sum();
+            let triangles: usize = self
+                .scene
+                .coats
+                .iter()
+                .map(|c| {
+                    if c.cards {
+                        c.vertices.len() * 2 * c.layers.min(1) as usize
+                    } else {
+                        c.indices.len() / 3 * c.layers as usize
+                    }
+                })
+                .sum();
+            data["fur"] = json!({"color_draws":draws,"extra_triangles":triangles});
+        }
         if (self.requested.width, self.requested.height) != self.dimensions() {
             data["requested_width"] = self.requested.width.into();
             data["requested_height"] = self.requested.height.into();
@@ -888,32 +1149,8 @@ impl Renderer {
                 beginning_of_pass_write_index: Some(base + pass_index as u32 * 2),
                 end_of_pass_write_index: Some(base + pass_index as u32 * 2 + 1),
             });
-            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &dest.create_view(&Default::default()),
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
-                        store: StoreOp::Store,
-                    },
-                })],
-                timestamp_writes,
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.group, &[]);
-            for (range, instance) in &self.geometry.draws {
-                pass.draw(range.clone(), *instance..*instance + 1);
-            }
+            self.scene
+                .encode(&mut enc, dest, &self.depth, timestamp_writes);
         }
 
         let source = if capture.is_some() && self.capture_mode == CaptureMode::Direct {
@@ -1027,17 +1264,48 @@ impl Renderer {
         Ok(true)
     }
 
+    pub fn pose(&self, tick: u64) {
+        for track in &self.scene.tracks {
+            let p = &track.source;
+            let Some(rig) = &p.rig else { continue };
+            let duration = rig.keys.last().unwrap().0;
+            let t = ((tick + track.phase) as f32 / 60.).rem_euclid(2. * duration);
+            let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
+                continue;
+            };
+
+            let bytes: Vec<_> = vertices
+                .into_iter()
+                .enumerate()
+                .flat_map(|(i, v)| v.into_iter().chain(p.tint(i)).flat_map(f32::to_le_bytes))
+                .collect();
+            self.queue
+                .write_buffer(&self.scene.positions, track.offset, &bytes);
+        }
+    }
     fn upload(&mut self, state: &State, won: bool) {
-        if self.uniforms.game && self.uniforms.won != won {
-            self.window.set_title(if won {
-                "It Was Right There — You win! · R to restart"
+        for coat in &mut self.scene.coats {
+            let p = state.objects[coat.object].transform.position;
+            let d =
+                glam::Vec3::from_array(p).distance(glam::Vec3::from_array(state.camera.position));
+            coat.layers = if d < 5. {
+                3
+            } else if d < 10. {
+                1
             } else {
-                crate::game::TITLE
-            });
+                0
+            };
+        }
+        if let Some(p) = self
+            .uniforms
+            .presentation
+            .filter(|_| self.uniforms.won != won)
+        {
+            self.window.set_title(p.titles[usize::from(won)]);
         }
         self.uniforms
             .write_changes(state, won, self.layout.aspect, |offset, bytes| {
-                self.queue.write_buffer(&self.uniform, offset, bytes);
+                self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
             });
@@ -1211,13 +1479,26 @@ fn publish_capture_with_flush(
             Err(e) => return Err(e),
         }
     };
-    let result = write(&mut file).and_then(|()| flush(&mut file));
+    let identity = crate::project::identity(&file)?;
+    let same_temp = || -> io::Result<bool> {
+        if !fs::symlink_metadata(&tmp)?.is_file() {
+            return Ok(false);
+        }
+        let current = crate::project::identity(&File::open(&tmp)?)?;
+        Ok(current.0 == identity.0 && current.1 == identity.1)
+    };
+    let result = (|| {
+        file.try_lock()?;
+        write(&mut file)?;
+        flush(&mut file)?;
+        before_link()?;
+        if !same_temp()? || crate::project::identity(&file)?.2 != 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        fs::hard_link(&tmp, path)
+    })();
     drop(file);
-    // A hard link publishes the completed bytes without replacing an existing name.
-    let result = result
-        .and_then(|()| before_link())
-        .and_then(|()| fs::hard_link(&tmp, path));
-    if fs::remove_file(&tmp).is_err() {
+    if !same_temp().unwrap_or(false) || fs::remove_file(&tmp).is_err() {
         let _ = writeln!(
             io::stderr().lock(),
             "Could not remove temporary capture file"
@@ -1269,10 +1550,101 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a GPU adapter, no window"]
+    fn offscreen_pixels() {
+        let mut scene = crate::game::scene().state;
+        scene.objects.truncate(1);
+        scene.camera.position = [0., 0., 6.];
+        scene.camera.target = [0.; 3];
+        let obj = &mut scene.objects[0];
+        obj.transform.position = [0.; 3];
+        obj.transform.scale = [0.5; 3];
+        obj.material = Some(Material::Goal);
+        let gpu = super::offscreen::Offscreen::new();
+        let mut solar =
+            crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+                .unwrap()
+                .state;
+        let brightness = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            ppm[i + 2]
+        };
+        let lit = brightness(&solar);
+        solar.sun.as_mut().unwrap().direction[2] = 1.;
+        assert!(lit > brightness(&solar) + 40);
+        super::offscreen::check_shadow(&gpu);
+        let mut pyramids = crate::runtime::Runtime::read(
+            &include_bytes!("../../examples/scenes/pyramids.json")[..],
+        )
+        .unwrap()
+        .state;
+        let expected = gpu.render(&pyramids, Resolution::default());
+        let faces = &mut pyramids.meshes[0].triangles;
+        *faces = faces.repeat(171);
+        assert!(gpu.render(&pyramids, Resolution::default()) == expected);
+
+        let mut many = scene.clone();
+        for i in 1..100 {
+            let mut next = scene.objects[0].clone();
+            next.id = format!("obj{i}");
+            next.transform.position[0] = 10.;
+            many.objects.push(next);
+        }
+        many.objects.swap(0, 99);
+        assert_eq!(
+            gpu.render(&many, Resolution::default()),
+            gpu.render(&scene, Resolution::default())
+        );
+        for width in [641, 768] {
+            let size = Resolution::request(Some(width), Some(480)).unwrap();
+            for x in [0., 1.5] {
+                scene.objects[0].transform.position[0] = x;
+                let ppm = gpu.render(&scene, size);
+                let header = format!("P6\n{width} 480\n255\n");
+                let rgb = ppm.strip_prefix(header.as_bytes()).unwrap();
+                assert_eq!(rgb.len(), width as usize * 480 * 3);
+                let center = (240 * width + width / 2) as usize * 3;
+                let pixel = &rgb[center..center + 3];
+                if x == 0. {
+                    assert!(pixel[1] > 90 && pixel[0] < 20 && pixel[2] < 40);
+                } else {
+                    assert_eq!(pixel, &rgb[..3]);
+                }
+                assert!(rgb[1] < 40 && rgb[2] > rgb[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn presentation_survives_reordering() {
+        let mut state = crate::game::scene().state;
+        state.objects.swap(0, 2);
+        state.objects[2].transform.position[0] = 5.;
+        let goal = state.objects[0].transform.clone();
+        crate::game::Game::default().present(&mut state);
+        assert_eq!(state.objects[2].transform.position[0], 0.);
+        assert!(state.objects[0].transform == goal);
+        let mut uniforms = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        uniforms.write_changes(&state, false, 1.5, |_, bytes| {
+            for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
+                let start = 48 + slot * 48 + 28;
+                assert_eq!(bytes[start..start + 4], style.to_le_bytes());
+            }
+        });
+        let mut writes = Vec::new();
+        uniforms.write_changes(&state, true, 1.5, |offset, bytes| {
+            writes.push(offset);
+            assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
+        });
+        assert_eq!(writes, [144]);
+    }
+
+    #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
         let mut state = crate::game::scene().state;
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, true);
+        let mut updates = Uniforms::new(&state, Some(crate::game::PRESENTATION));
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
         updates.write_changes(&state, false, 1.5, |offset, bytes| {
@@ -1291,15 +1663,20 @@ mod tests {
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(writes, [(16, 16), (48, 48)]);
-        Uniforms::new(&state, true).write_changes(&state, false, 1.5, |offset, bytes| {
-            assert_eq!(offset, 0);
-            assert_eq!(bytes, buffer);
-        });
+        Uniforms::new(&state, Some(crate::game::PRESENTATION)).write_changes(
+            &state,
+            false,
+            1.5,
+            |offset, bytes| {
+                assert_eq!(offset, 0);
+                assert_eq!(bytes, buffer);
+            },
+        );
         updates.write_changes(&state, false, 1.5, |_, _| panic!("unchanged frame"));
         writes.clear();
         updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 0., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 1., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
         updates.write_changes(&original, false, 1.5, |offset, bytes| {
@@ -1368,6 +1745,29 @@ mod tests {
         assert!(Resolution::request(Some(1920), Some(1081)).is_err());
         assert!(Resolution::request(Some(u32::MAX), Some(u32::MAX)).is_err());
     }
+    #[test]
+    fn security_capture_rejects_an_extra_link_before_publication() {
+        let dir = std::env::temp_dir().join(format!("cryless-publish-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("final.ppm");
+        let alias = dir.join("other.ppm");
+        let result = publish_capture_checked(
+            &path,
+            |file| file.write_all(b"test"),
+            || {
+                let tmp = fs::read_dir(&dir)?.next().unwrap()?.path();
+                fs::hard_link(tmp, &alias)
+            },
+        );
+        let published = path.exists();
+        if published {
+            fs::remove_file(&path).unwrap();
+        }
+        fs::remove_file(alias).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert!(result.is_err() && !published);
+    }
+
     #[test]
     fn capture_write_failure_cleans_temporary_and_preserves_final_name() {
         let dir = std::env::temp_dir().join(format!("cryless-capture-{}", std::process::id()));
@@ -1528,6 +1928,20 @@ mod tests {
     }
 
     #[test]
+    fn indexed_mesh_validates_before_upload() {
+        let face = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let mut mesh = super::indexed::Primitive::from_faces(&vec![face; 1025]).unwrap();
+        assert_eq!(mesh.vertices.len(), 3);
+        assert_eq!(mesh.indices.len(), 3075);
+        assert_eq!(mesh.bounds().unwrap(), [[0., 0., 0.], [1., 1., 0.]]);
+        mesh.indices[0] = 3;
+        assert!(mesh.validate().is_err());
+        let reverse = [face[0], face[2], face[1]];
+        let split = super::indexed::Primitive::from_faces(&[face, reverse]).unwrap();
+        assert_eq!(split.vertices.len(), 6);
+    }
+
+    #[test]
     fn thin_triangle_normal_uses_existing_padding() {
         let mut doc: Value =
             serde_json::from_str(include_str!("../../examples/scenes/pyramids.json")).unwrap();
@@ -1545,6 +1959,32 @@ mod tests {
                 face.rotate_left(1);
             }
             face.swap(1, 2);
+        }
+    }
+
+    #[test]
+    fn shared_instances_batch_without_duplicating_vertices() {
+        assert_eq!(scene_bytes(100, 4896).unwrap(), 4896);
+        assert!(scene_bytes(100, 4895).is_err());
+        assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
+        let mut scene = crate::runtime::Runtime::read(
+            &include_bytes!("../../examples/scenes/pyramids.json")[..],
+        )
+        .unwrap()
+        .state;
+        let template = scene.objects[0].clone();
+        for count in [0, 32, 33, 100] {
+            scene.objects = (0..count)
+                .map(|i| {
+                    let mut obj = template.clone();
+                    obj.id = format!("instance{i}");
+                    obj
+                })
+                .collect();
+            let (geometry, bytes) = Geometry::prepare(&scene);
+            assert_eq!(geometry.draws.len(), if count == 0 { 1 } else { 2 });
+            assert_eq!(geometry.triangles, count * 6);
+            assert_eq!(bytes.len(), if count == 0 { 0 } else { 288 });
         }
     }
 
@@ -1572,7 +2012,13 @@ mod tests {
         let (g, bytes) = Geometry::prepare(&runtime.state);
         assert_eq!(
             g.draws,
-            [(0..3, 0), (0..18, 1), (39..75, 0), (0..18, 3), (18..21, 4)]
+            [
+                (0..3, 0..1),
+                (0..18, 1..2),
+                (39..75, 0..1),
+                (0..18, 3..4),
+                (18..21, 4..5)
+            ]
         );
         assert_eq!(bytes.len(), 21 * 16);
         assert_eq!(g.triangles, 25);

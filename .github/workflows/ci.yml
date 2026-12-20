@@ -28,12 +28,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev
       - run: cargo +stable fmt --all --check
+      - run: rustup target add --toolchain stable wasm32-unknown-unknown
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable build --locked
+      - name: Security boundary tests
+        run: cargo +stable test --locked --workspace security_
       - run: cargo +stable test --workspace --locked
+      - run: python -B -m unittest discover -s tools/replay
       - run: python -B -m unittest discover -s tools/benchmarks -p test_analytics.py
       - run: npm ci --prefix tools/mcp --ignore-scripts
       - run: node --test tools/mcp/exchange.test.mjs
+      - run: node tools/mcp/roles.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo +stable run --quiet --locked -- info --log info
 
@@ -54,6 +59,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+      - run: rustup target add --toolchain stable wasm32-unknown-unknown
       - run: cargo +stable build --locked
       - run: npm ci --prefix tools/mcp --ignore-scripts
       - run: sh ci/display.sh ${{ matrix.display }}

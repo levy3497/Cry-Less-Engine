@@ -1,0 +1,131 @@
+use super::*;
+
+pub(super) struct Offscreen {
+    device: Device,
+    queue: Queue,
+}
+
+impl Offscreen {
+    pub(super) fn new() -> Self {
+        let mut desc = InstanceDescriptor::new_without_display_handle();
+        desc.backends = match std::env::var("WGPU_BACKEND").as_deref() {
+            Ok("dx12") => Backends::DX12,
+            _ => Backends::VULKAN,
+        };
+        let instance = Instance::new(desc);
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("offscreen test requires a real or software adapter");
+        eprintln!("Offscreen backend {:?}", adapter.get_info().backend);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        Self { device, queue }
+    }
+
+    pub(super) fn render(&self, state: &State, size: Resolution) -> Vec<u8> {
+        let layout = FrameLayout::new(size).unwrap();
+        let device = &self.device;
+        let format = TextureFormat::Rgba8Unorm;
+        let scene = ScenePass::new(device, &self.queue, state, format).unwrap();
+        Uniforms::new(state, None).write_changes(state, false, layout.aspect, |offset, bytes| {
+            self.queue.write_buffer(&scene.uniform, offset, bytes);
+        });
+        let color = texture(
+            device,
+            layout.extent,
+            format,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let depth = texture(
+            device,
+            layout.extent,
+            TextureFormat::Depth24Plus,
+            TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        let mut enc = device.create_command_encoder(&Default::default());
+        scene.encode(&mut enc, &color, &depth, None);
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: layout.readback_bytes,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            color.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout {
+                    bytes_per_row: Some(layout.padded_row),
+                    ..Default::default()
+                },
+            },
+            layout.extent,
+        );
+        self.queue.submit([enc.finish()]);
+        let (tx, rx) = mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(MapMode::Read, move |result| tx.send(result).unwrap());
+        let timeout = Duration::from_secs(10);
+        device
+            .poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(timeout),
+            })
+            .unwrap();
+        rx.recv_timeout(timeout).unwrap().unwrap();
+        let mapped = buffer.slice(..).get_mapped_range().unwrap();
+        layout.ppm(&mapped, false)
+    }
+}
+
+pub(super) fn check_shadow(gpu: &Offscreen) {
+    let request: Value =
+        serde_json::from_slice(include_bytes!("../../examples/scenes/solar.json")).unwrap();
+    let samples = |x: i32, angle: i32, enabled: bool, caster: bool| {
+        let mut input = request.clone();
+        let state = &mut input["state"];
+        state["camera"]["position"] = json!([0, 14, 1]);
+        state["camera"]["target"] = json!([0, -1, 0]);
+        state["sun"]["direction"] = json!([x, -1, 0]);
+        state["sun"]["shadows"] = json!(enabled);
+        state["objects"][0]["transform"]["rotation_degrees"][1] = json!(angle);
+        if !caster {
+            state["objects"] = json!([]);
+        }
+        let scene = crate::runtime::Runtime::read(input.to_string().as_bytes())
+            .unwrap()
+            .state;
+        let ppm = gpu.render(&scene, Resolution::default());
+        // Perspective projection onto the ground from (0,14,1), 40 degree vertical FOV.
+        [
+            (1.5, 0.),
+            (-1.5, 0.),
+            (1.5, 0.8),
+            (-1.5, 0.8),
+            (3.5, 0.),
+            (0., 2.),
+        ]
+        .map(|(x, z)| {
+            let f = 256. * 226_f64.sqrt() / ((226. - z) * 20_f64.to_radians().tan());
+            let u = (384. + f * x) as usize;
+            let v = (256. + f * 15. * z / 226_f64.sqrt()) as usize;
+            let i = ppm.len() - 768 * 512 * 3 + 3 * (768 * v + u);
+            ppm[i..i + 3].iter().map(|&v| v as u32).sum::<u32>()
+        })
+    };
+    let clear = samples(1, 0, false, true);
+    assert_eq!(clear, samples(1, 0, true, false));
+    for (x, angle, mask) in [(1, 0, 5), (-1, 0, 10), (1, 90, 1)] {
+        let pixels = samples(x, angle, true, true);
+        eprintln!("angle {angle} light {x} {pixels:?}");
+        for i in 0..6 {
+            assert!(clear[i] > 40);
+            if mask & (1 << i) != 0 {
+                assert!(pixels[i] * 2 < clear[i], "{pixels:?} vs {clear:?}");
+            } else {
+                assert!(pixels[i].abs_diff(clear[i]) < 4, "{pixels:?} vs {clear:?}");
+            }
+        }
+    }
+}
