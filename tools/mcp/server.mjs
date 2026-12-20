@@ -75,7 +75,7 @@ const state = z.strictObject({
   objects: z.array(object).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
-tool("asset.list", "Inspect loaded meshes, reference counts and graphics preparation.", { project_id: id });
+tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
 tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
   project_id: id, scene_id: id, expected_revision: id.optional(),

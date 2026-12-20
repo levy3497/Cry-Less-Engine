@@ -22,6 +22,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0009 — Revisão da cena em memória](0009-scene-revision.md)
 - [0010 — Recuperação de execução e publicação de captura](0010-run-recovery.md)
 - [0011 — Capacidade de instâncias independente do transporte](0011-instance-buffer.md)
+- [0012 — Leitura do catálogo local de projeto](0012-project-catalog.md)
 
 ## Modelo
 

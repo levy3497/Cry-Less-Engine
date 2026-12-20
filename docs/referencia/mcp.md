@@ -125,3 +125,7 @@ Cada evento contém `severity`, `code`, `message` e `action`. Quando a engine fo
 ### Compatibilidade de diagnostics_list
 
 Omitir `project_id` ou enviar `null` consulta o histórico da sessão. O adaptador omite o campo nulo antes de encaminhar o pedido. Essa equivalência vale apenas para esse argumento. Um ID presente precisa identificar o projeto aberto. Erros do domínio trazem `code`, `cause` e `action` em `structuredContent.error`. Se o SDK rejeitar a forma do pedido antes do envio, consulte `isError` e o texto em `content`. Nesse caso não há ID de pedido Rust nem evento na sessão.
+
+### Catálogo local
+
+O manifesto de projeto pode usar o esquema 2 com `{"schema":2,"id":"demo","assets":[{"id":"block","version":1,"path":"assets/block.bin"}]}`. O protocolo da sessão continua no esquema 1. A operação `asset_list` inclui `data.catalog` com ID, versão e tamanho em bytes. Use arquivos regulares independentes, inclusive para cryless.json. Arquivos com múltiplos links físicos são rejeitados mesmo quando todos os nomes estão no projeto. Consulte [limites e riscos](../decisoes/0012-project-catalog.md).

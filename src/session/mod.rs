@@ -19,12 +19,6 @@ use std::{
 use winit::event_loop::EventLoop;
 const LIMIT: u64 = 65536;
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    schema: u32,
-    id: String,
-}
-#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Control {
     Commanded,
@@ -219,6 +213,7 @@ struct Session {
     root: PathBuf,
     captures: PathBuf,
     project: Option<String>,
+    catalog: Option<crate::project::Catalog>,
     live: live::Live,
     events: Option<EventLoop<()>>,
     serial: u64,
@@ -307,30 +302,9 @@ impl Session {
                 project,
             ));
         }
-        let bad = || {
-            error(
-                "invalid_project",
-                "Missing or invalid cryless.json",
-                "Check the project manifest and schema 1",
-            )
-        };
-        let path = self.root.join("cryless.json");
-        let meta = fs::symlink_metadata(&path).map_err(|_| bad())?;
-        if !meta.is_file() || meta.len() > LIMIT {
-            return Err(bad());
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
-            .map_err(|_| bad())?;
-        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-            return Err(bad());
-        }
-        let m: Manifest = serde_json::from_slice(&bytes).map_err(|_| bad())?;
-        if bytes.len() as u64 > LIMIT || m.schema != 1 || !valid_id(&m.id) {
-            return Err(bad());
-        }
-        self.project = Some(m.id);
+        let (id, catalog) = crate::project::open(&self.root)?;
+        self.project = Some(id);
+        self.catalog = catalog;
         Ok(json!({"project_id":self.project,"scenes":[]}))
     }
     fn check(&self, id: &str) -> Result<()> {
@@ -412,7 +386,11 @@ impl Session {
                     .as_ref()
                     .map(|s| s.assets(self.live.renderer.is_some()))
                     .unwrap_or_default();
-                Ok(json!({"project_id":project_id,"assets":assets}))
+                let mut data = json!({"project_id":project_id,"assets":assets});
+                if let Some(catalog) = &self.catalog {
+                    data["catalog"] = json!(crate::project::summary(catalog));
+                }
+                Ok(data)
             }
             Op::Inspect { project_id } => {
                 self.check(&project_id)?;

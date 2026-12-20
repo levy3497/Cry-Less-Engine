@@ -161,6 +161,78 @@ fn session_contract_requires_textual_game_modes_and_directions() {
     assert_eq!(reply["error"]["code"], "run_not_found");
 }
 #[test]
+fn manifest_rejects_shared_file_before_opening_project() {
+    let mut c = Client::new("manifest-links");
+    let source = c.root.join("shared.json");
+    fs::write(&source, r#"{"schema":1,"id":"demo"}"#).unwrap();
+    fs::hard_link(&source, c.root.join("cryless.json")).unwrap();
+    let open = json!({"op":"project.open"});
+    let failed = c.call(open.clone());
+    assert_eq!(failed["error"]["code"], "invalid_project");
+    assert!(!failed.to_string().contains("shared.json"));
+    fs::remove_file(source).unwrap();
+    assert_eq!(c.call(open)["ok"], true);
+}
+
+#[test]
+fn catalog_rejects_files_with_multiple_links() {
+    let mut c = Client::new("catalog-links");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    let source = c.root.join("private.bin");
+    fs::write(&source, b"test-only").unwrap();
+    fs::hard_link(&source, c.root.join("assets/local.bin")).unwrap();
+    let manifest = json!({"schema":2,"id":"demo","assets":[
+        {"id":"sample","path":"assets/local.bin","version":1}
+    ]});
+    fs::write(c.root.join("cryless.json"), manifest.to_string()).unwrap();
+    let open = json!({"op":"project.open"});
+    assert_eq!(c.call(open.clone())["ok"], false);
+    fs::remove_file(source).unwrap();
+    assert_eq!(c.call(open)["ok"], true);
+}
+
+#[test]
+fn project_catalog_retries_without_publishing_partial_assets() {
+    let mut c = Client::new("catalog");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    fs::write(c.root.join("assets/block.bin"), b"abc").unwrap();
+    let item = json!({"id":"block","path":"assets/block.bin","version":1});
+    let open = json!({"op":"project.open"});
+    for path in [
+        "../block.bin",
+        "assets/../block.bin",
+        "assets/CON.bin",
+        "assets/foo:bar",
+        "assets/missing.bin",
+        "assets/block.bin",
+    ] {
+        let mut bad = item.clone();
+        bad["path"] = json!(path);
+        if path != "assets/block.bin" {
+            bad["id"] = json!("other");
+        }
+        fs::write(
+            c.root.join("cryless.json"),
+            json!({"schema":2,"id":"demo","assets":[item,bad]}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(c.call(open.clone())["ok"], false);
+    }
+    fs::write(
+        c.root.join("cryless.json"),
+        json!({"schema":2,"id":"demo","assets":[item]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(c.call(open)["ok"], true);
+    fs::remove_file(c.root.join("assets/block.bin")).unwrap();
+    let list = c.call(json!({"op":"asset.list","project_id":"demo"}));
+    assert_eq!(
+        list["data"]["catalog"][0],
+        json!({"id":"block","version":1,"bytes":3})
+    );
+}
+
+#[test]
 fn invalid_manifest() {
     let mut c = Client::new("manifest");
     for s in ["", r#"[1,"demo"]"#, "{\"schema\":1,\"id\":\"../\"}"] {
