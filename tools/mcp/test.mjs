@@ -15,7 +15,7 @@ try {
     command: process.execPath,
     // The SDK's default environment omits desktop sockets and Vulkan selection.
     env: Object.fromEntries(["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
-      "XAUTHORITY", "VK_ICD_FILENAMES", "LP_NUM_THREADS"]
+      "XAUTHORITY", "VK_ICD_FILENAMES", "LP_NUM_THREADS", "CRYLESS_CAPTURE_MODE"]
       .filter(key => process.env[key]).map(key => [key, process.env[key]])),
     args: [resolve("tools/mcp/server.mjs"), resolve(process.argv[2]),
       resolve("examples/projects/minimal"), captures, ...(process.env.EXPECT_BACKEND ? [process.env.EXPECT_BACKEND] : [])],
@@ -352,11 +352,14 @@ try {
       if (g > r + 50 && g > b + 50) green++;
     }
     assert.ok(green > 100, "green goal is visible from the initial camera");
+    let threshold;
     for (const segment of script.sequencia) {
       const progress = { run_id, round_id: game.round_id, expected_step: game.step };
       if (segment.acao === "R") {
         const won = await snapshot("victory", game);
         assert.notDeepEqual(won, initial);
+        assert.ok(threshold, "threshold capture exists");
+        assert.notDeepEqual(won, threshold);
         assert.equal((await call("game_step", { ...progress, direction: "neutral", steps: 1 })).structuredContent.error.code,
           "game_finished");
         await loseReply("game_reset", progress);
@@ -386,6 +389,10 @@ try {
         }
       }
       verify(game, segment.esperado);
+      if (game.step === 191) {
+        threshold = await snapshot("threshold", game);
+        assert.notDeepEqual(threshold, initial);
+      }
     }
     assert.deepEqual((await readScene()).state, scene.state);
     assert.equal((await readScene()).revision, scene.revision);
