@@ -508,7 +508,14 @@ impl Geometry {
 mod indexed;
 mod shadow;
 
+struct PoseTrack {
+    source: std::sync::Arc<crate::model::Primitive>,
+    offset: u64,
+    phase: u64,
+}
 struct ScenePass {
+    positions: Buffer,
+    tracks: Vec<PoseTrack>,
     shadow: shadow::Shadow,
     pipeline: RenderPipeline,
     group: BindGroup,
@@ -610,6 +617,45 @@ impl ScenePass {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // Split animated instances only in the GPU layout. Authoring IDs stay stable.
+        let mut expanded;
+        let mut tracks = Vec::new();
+        let state = if state
+            .meshes
+            .iter()
+            .any(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+        {
+            expanded = state.clone();
+            expanded.meshes.clear();
+            let mut offset = 0u64;
+            let mut faces = 0;
+            for (i, obj) in expanded.objects.iter_mut().enumerate() {
+                let Some(id) = &mut obj.mesh else { continue };
+                let src = state.meshes.iter().find(|m| m.id == *id).unwrap();
+                let p = src.primitive.as_ref().unwrap();
+                faces += src.triangles.len();
+                tracks.push(PoseTrack {
+                    source: p.clone(),
+                    offset,
+                    phase: (tracks.len() as u64 * 30) % 60,
+                });
+                offset += 48 * p.vertices.len() as u64;
+                if offset > 48 * 131072 || faces > 131072 {
+                    return Err(error(
+                        "asset_limit",
+                        "Too many animated instances",
+                        "Reduce animated geometry",
+                    ));
+                }
+                *id = format!("pose{i}");
+                let mut mesh = src.clone();
+                mesh.id = id.clone();
+                expanded.meshes.push(mesh);
+            }
+            &expanded
+        } else {
+            state
+        };
         let (mut geometry, mut vertices) = Geometry::prepare(state);
         if use_indices(state)
             && geometry
@@ -672,6 +718,8 @@ impl ScenePass {
             pipeline,
             group,
             uniform,
+            positions,
+            tracks,
             geometry,
         })
     }
@@ -1153,6 +1201,28 @@ impl Renderer {
         Ok(true)
     }
 
+    pub fn pose(&self, tick: u64) {
+        for track in &self.scene.tracks {
+            let p = &track.source;
+            let Some(rig) = &p.rig else { continue };
+            let duration = rig.keys.last().unwrap().0;
+            let t = ((tick + track.phase) as f32 / 60.).rem_euclid(2. * duration);
+            let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
+                continue;
+            };
+            let [r, g, b, _] = p.color;
+            let bytes: Vec<_> = vertices
+                .into_iter()
+                .flat_map(|v| {
+                    v.into_iter()
+                        .chain([r, g, b, 1.])
+                        .flat_map(f32::to_le_bytes)
+                })
+                .collect();
+            self.queue
+                .write_buffer(&self.scene.positions, track.offset, &bytes);
+        }
+    }
     fn upload(&mut self, state: &State, won: bool) {
         if let Some(p) = self
             .uniforms

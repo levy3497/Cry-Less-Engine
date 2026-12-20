@@ -184,7 +184,11 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     }
     if lighting().direction.w > 0.0 {
         let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
-        let irradiance = lighting().color.rgb * lighting().color.w * diffuse;
+        var visibility = 1.0;
+        if lighting().bounds.w > 0.0 && diffuse > 0.0 {
+            visibility -= 0.8 * occluded(in.eye + in.ray);
+        }
+        let irradiance = lighting().color.rgb * lighting().color.w * diffuse * visibility;
         return vec4f(color * (vec3f(0.18) + irradiance), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));

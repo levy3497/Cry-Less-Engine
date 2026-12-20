@@ -100,6 +100,12 @@ impl Simulation {
             ))
         }
     }
+    pub fn tick(&self) -> u64 {
+        match self {
+            Self::Walking(w) => w.tick,
+            Self::Reference(_) => 0,
+        }
+    }
     pub fn reference(&self) -> bool {
         matches!(self, Self::Reference(_))
     }

@@ -1,7 +1,13 @@
 {
   "schema": 2,
   "id": "street",
-  "assets": [],
+  "assets": [
+    {
+      "id": "avenue",
+      "version": 1,
+      "path": "assets/bear.glb"
+    }
+  ],
   "startup": {
     "snapshot": "avenue",
     "walk": {

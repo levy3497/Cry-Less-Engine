@@ -49,6 +49,7 @@ impl Live {
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
+        renderer.pose(self.game.as_ref().unwrap().tick());
         self.victory_audio
             .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
         renderer.window.request_redraw();
@@ -168,6 +169,7 @@ impl ApplicationHandler for Live {
                 )
             }) {
             Ok(r) => {
+                r.pose(0);
                 r.window.request_redraw();
                 self.renderer = Some(r);
             }

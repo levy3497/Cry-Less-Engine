@@ -22,3 +22,5 @@ Para criar uma variante, copie a pasta. Altere speed_mm_s no cryless.json, camer
 A rua usa cubos originais sob a licença MIT do projeto. Consulte LICENSE e THIRD-PARTY.txt. O pacote é local para testes. Para gerá-lo no repositório, execute cargo build --release --locked e python tools/package-street.py PASTA_NOVA.
 
 O operador precisa controlar os arquivos e os argumentos do processo. Forneça ao jogador apenas o canal da sessão, sem escrita no projeto, sem acesso ao avaliador e sem acesso à conta de execução. Uma pessoa com acesso ao binário e ao sistema pode iniciar outra sessão como autor.
+
+O urso geométrico original é gerado por tools/street-model.py sob a mesma licença MIT. O modelo contém uma articulação móvel na cabeça. A pose oscila com o tick da simulação, inclusive em neutral. Instâncias consecutivas começam com defasagem de 30 ticks. A malha animada admite até 131072 vértices e 131072 faces somando as instâncias. As coordenadas da CPU alimentam o mesmo buffer para cor e sombra. Para reproduzir a comparação, rode python tools/check-poses.py após cargo build no Windows.
