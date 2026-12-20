@@ -2,7 +2,7 @@
 
 A versão de desenvolvimento é compilada a partir do código-fonte. Você vai abrir uma janela de teste e conectar um cliente de IA que aceite servidores MCP locais por **stdio**. O cliente inicia o servidor quando precisa dele. Não é preciso abrir portas nem cadastrar uma chave na engine.
 
-## 1. Preparar o computador
+## 1. Preparar o ambiente
 
 Instale [Git](https://git-scm.com/downloads), [Rust estável pelo rustup](https://rustup.rs/) e [Node.js LTS](https://nodejs.org/en/download) versão 22 ou superior com npm. Node é necessário apenas para o adaptador MCP. Para abrir a janela use um desktop gráfico com drivers Vulkan ou, no Windows, D3D12.
 
@@ -82,19 +82,7 @@ A imagem fica em `target/captures/`. Abra o arquivo PPM em um visualizador compa
 
 ## 6. Repetir a demonstração completa
 
-Na raiz de um clone Git, execute:
-
-```sh
-node tools/mcp/demo.mjs
-```
-
-Se você baixou **Download ZIP**, informe como argumento o SHA completo de 40 caracteres do commit que você baixou e compilou. Substitua `SHA_DA_REVISAO` pelo valor que aparece no GitHub para esse commit (não use o SHA de uma versão mais recente):
-
-```sh
-node tools/mcp/demo.mjs SHA_DA_REVISAO
-```
-
-Sem o argumento, o script tenta ler o SHA com Git e falha em um ZIP. O cliente inicia outra sessão e salva uma captura e o histórico das chamadas em `target/evidence/`. O resultado esperado é `T4.2 OK`. O [roteiro de validação](PROOF_OF_CONCEPT.md) detalha o teste para cada ambiente.
+No clone Git, execute `node tools/mcp/demo.mjs`. Em um ZIP, use `node tools/mcp/demo.mjs SHA_DA_REVISAO` com o SHA completo do commit compilado. O resultado esperado é `T4.2 OK`. Não publique as saídas brutas. Veja o [roteiro de validação](PROOF_OF_CONCEPT.md).
 
 ## Se algo der errado
 

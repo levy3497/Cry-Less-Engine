@@ -41,14 +41,6 @@ Com `--log info`, stderr recebe uma linha JSON com `level` igual a `info` e `eve
 
 Este contrato cobre a ferramenta de diagnóstico inicial. O protocolo de operação de cenas continua em aberto conforme o [ADR 0002](adr/0002-mvp-platform.md).
 
-## Evidência da T1.1
-
-Em 18/12/2026, com Rust 1.100.1, os três testes de integração de [tests/cli.rs](../tests/cli.rs) passaram no Windows e no Linux x86-64 Debian 6.1.0-50 em QEMU. Exercitam o processo real, os dois canais de saída, a configuração padrão e explícita e seis entradas inválidas. No Windows também foram executados rustfmt e Clippy.
-
-Os executáveis Linux foram compilados no Windows com `cargo test --locked --target x86_64-unknown-linux-gnu --no-run`, rust-lld e bibliotecas Debian. A VM executou o binário e a suíte de integração, com um link para o caminho do binário gravado pelo Cargo. A validação nativa posterior está registrada na seção de integração contínua.
-
-Os testes da fundação não exercitam a GPU. Validar GPUs AMD e NVIDIA, integradas e dedicadas conforme disponíveis, com registro de modelo, driver e backend. Não inferir compatibilidade por fabricante a partir dos testes desta CLI.
-
 ## Cena Orbit
 
 Consulte [cenas por JSON](SCENES.md) para editar objetos, câmera e transformações com `scene --stdin`.
@@ -80,25 +72,26 @@ O [workflow](../.github/workflows/ci.yml) responde a push, pull request e execu�
 | Vulkan / wayland | Weston headless sem DISPLAY, conexão Wayland nativa e captura |
 | Vulkan / x11 | Xvfb sem WAYLAND_DISPLAY, conexão X11 e captura |
 
-Para reproduzir os jobs gráficos em Linux isolado, use a raiz do repositório. O script precisa de um diretório temporário privado e do display :91 livre para X11. Ele cria o diretório e encerra o servidor iniciado pelo teste.
+Para reproduzir os jobs gráficos em Linux, use a raiz do repositório e instale Node.js LTS 22 ou superior com npm conforme o [guia de instalação](GETTING_STARTED.md). O script precisa de um diretório temporário privado e do display :91 livre para X11. Ele cria o diretório e encerra o servidor iniciado pelo teste.
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
 cargo +stable build --locked
+npm ci --prefix tools/mcp --ignore-scripts
 sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
 
 O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
-Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passaram localmente em Windows GNU e a suíte passou em Debian sob QEMU. O script rodou com Weston 10 e Xvfb nessa VM, ambos com saída 0. A [CI do PR #1](https://github.com/levy3497/Cry-Less-Engine/actions/runs/50391570616) validou o commit `0d5d5c0` com Rust 1.100.1. Passaram sete testes no Windows MSVC e oito no Ubuntu 24.04 nativo. Os jobs gráficos de Wayland e X11 produziram hashes iguais entre si para cada uma das duas cenas.
+Os resultados atuais estão no [workflow de CI](../.github/workflows/ci.yml). A cobertura gráfica em Linux usa renderização por software.
 
 ### Executar as rotas gráficas com testes já compilados
 
 O caminho normal da CI usa Cargo e Git. Em um convidado Linux mínimo, também é possível fornecer `CRYLESS_SESSION_TEST` com o caminho absoluto do executável Linux do teste de integração session produzido por `cargo test --locked --no-run`. Sem checkout Git, informe `CRYLESS_REVISION` com os 40 dígitos hexadecimais do HEAD usado na preparação. Registre à parte as modificações locais. O script executa o teste ignorado desse binário e passa a revisão à demonstração. As verificações de pixels, display, SDK e reinício continuam ativas.
 
-Mantenha `target/debug/cryless`, exemplos e ferramentas no convidado. O harness de integração usa o caminho de CARGO_BIN_EXE_cryless incorporado ao compilar. Verifique se esse caminho aponta para o mesmo executável no convidado. Rode o teste sem display e depois cada comando `sh ci/display.sh wayland` e `sh ci/display.sh x11` em ambiente isolado. Compilar para Linux ou rodar apenas cargo check não substitui esses comandos.
+Mantenha `target/debug/cryless`, exemplos e ferramentas no ambiente de teste. Instale as dependências com `npm ci --prefix tools/mcp --ignore-scripts` na raiz. O harness de integração usa o caminho de CARGO_BIN_EXE_cryless incorporado ao compilar. Verifique se esse caminho aponta para o mesmo executável no convidado. Rode o teste sem display e depois cada comando `sh ci/display.sh wayland` e `sh ci/display.sh x11` em ambiente isolado. Compilar para Linux ou rodar apenas cargo check não substitui esses comandos.
 
 ## Sessão e pipes
 
