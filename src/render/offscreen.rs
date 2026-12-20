@@ -25,7 +25,10 @@ impl Offscreen {
         let layout = FrameLayout::new(size).unwrap();
         let device = &self.device;
         let format = TextureFormat::Rgba8Unorm;
-        let scene = ScenePass::new(device, &self.queue, state, format).unwrap();
+        let mut scene = ScenePass::new(device, &self.queue, state, format).unwrap();
+        for coat in &mut scene.coats {
+            coat.layers = 3;
+        }
         Uniforms::new(state, None).write_changes(state, false, layout.aspect, |offset, bytes| {
             self.queue.write_buffer(&scene.uniform, offset, bytes);
         });
@@ -128,4 +131,68 @@ pub(super) fn check_shadow(gpu: &Offscreen) {
             }
         }
     }
+}
+
+pub(super) fn check_slots(gpu: &Offscreen) {
+    let mut scene =
+        crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/pyramids.json")[..])
+            .unwrap()
+            .state;
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [1., -1., -0.2],
+        intensity: 1.,
+        color: [1.; 3],
+        shadows: true,
+    });
+    let mut hidden = scene.objects[0].clone();
+    hidden.transform.position = [0., 0., 0.];
+    hidden.transform.scale = [0.001; 3];
+    let mut right = scene.objects.pop().unwrap();
+    right.material = Some(Material::Barrier);
+    right.transform.position[2] = -0.5;
+    let left = scene.objects.pop().unwrap();
+    scene.objects = (0..2050)
+        .map(|i| Object {
+            id: format!("hidden{i}"),
+            ..hidden.clone()
+        })
+        .collect();
+    scene.objects[2047] = left;
+    scene.objects[2048] = right;
+    scene.validate().unwrap();
+    for shadows in [true, false] {
+        scene.sun.as_mut().unwrap().shadows = shadows;
+        let original = gpu.render(&scene, Resolution::default());
+        scene.objects.swap(0, 2047);
+        scene.objects.swap(1, 2048);
+        assert!(
+            original == gpu.render(&scene, Resolution::default()),
+            "slot remap changed pixels"
+        );
+        scene.objects.swap(0, 2047);
+        scene.objects.swap(1, 2048);
+    }
+
+    let bytes = std::fs::read("examples/projects/street/assets/bear.glb").unwrap();
+    let (mut actor, _) =
+        crate::model::build("actor", crate::import::decode_fixture(&bytes)).unwrap();
+    let mut coat = actor.objects.remove(0);
+    coat.material = Some(Material::FurShell);
+    coat.transform.position = [0., 0., 0.];
+    scene.meshes.extend(actor.meshes);
+    scene.objects.push(coat);
+    scene.sun.as_mut().unwrap().shadows = true;
+    scene.validate().unwrap();
+    let last = scene.objects.len() - 1;
+    let original = gpu.render(&scene, Resolution::default());
+    scene.objects.swap(0, last);
+    assert!(
+        original == gpu.render(&scene, Resolution::default()),
+        "fur slot changed pixels"
+    );
+    scene.objects[0].material = None;
+    assert!(
+        original != gpu.render(&scene, Resolution::default()),
+        "coat not visible"
+    );
 }

@@ -24,6 +24,8 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0011 — Capacidade de instâncias independente do transporte](0011-instance-buffer.md)
 - [0012 — Leitura do catálogo local de projeto](0012-project-catalog.md)
 - [0013 — Fronteiras de importação e sessão](0013-import-isolation.md)
+- [0014 — Orçamento de cena e carregamento em lotes](0014-scene-budget.md)
+- [0015 — Conteúdo, comandos e recursos de projeto](0015-project-runtime.md)
 
 ## Modelo
 

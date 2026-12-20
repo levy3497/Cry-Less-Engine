@@ -54,7 +54,7 @@ const exchange = serialExchange(async (op, args) => {
   return { isError: !result.ok, structuredContent: result,
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
-const allowed = new Set(["project.open", "scene.state", "run.start", "run.state", "run.stop",
+const allowed = new Set(["project.open", "project.capabilities","game.action","scene.state", "scene.page", "run.start", "run.state", "run.stop",
   "game.state", "game.step", "game.reset"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
@@ -76,23 +76,51 @@ const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: 
 const object = z.strictObject({
   id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
 });
+const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+  environment: z.strictObject({
+    floor: z.boolean(),
+    palette: z.record(id, z.strictObject({
+      checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
+    })).optional(),
+    assignments: z.record(id, id).optional(),
+  }).optional(),
+  resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
+  playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
+  program: z.strictObject({
+    actions: z.record(id, z.strictObject({
+      cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
+      camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
+    })),
+    bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
+    title:z.string().max(128).optional(), duration:z.int().positive().optional(),
+  }).optional(),
+ rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_light_mm:z.array(z.int()).length(5).nullable().optional(),completion_audio:z.boolean().optional()})}).optional(),
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
-      z.array(z.array(vec).length(3)).min(1).max(1024),
-      z.string().max(6 + 48 * 1024),
+      z.array(z.array(vec).length(3)).min(1),
+      z.string().max(65536),
     ]),
-  })).max(32).optional(),
-  objects: z.array(object).max(32),
+  })).optional(),
+  objects: z.array(object),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
 tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: id, asset_id: id});
 tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+const offset = z.int().nonnegative();
+tool("scene.page", "Read a revision-pinned page of scene objects, mesh metadata (catalog=true), or triangles (mesh ID).", {
+  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset, limit: z.int().min(1).max(128),
+  mesh: id.optional(), catalog: z.boolean().optional(),
+});
+tool("scene.batch", "Atomically retain optional prefixes then append objects or meshes. extend=true appends triangles to existing meshes.", {
+  project_id: id, scene_id: id, expected_revision: id, objects: state.shape.objects.optional(),
+  meshes: state.shape.meshes, extend: z.boolean().optional(), keep_objects: offset.optional(), keep_meshes: offset.optional(),
+});
 tool("scene.load", "Load an immutable snapshot into an empty session.", {project_id: id, snapshot: id});
 tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
   project_id: id, scene_id: id, expected_revision: id,
@@ -112,12 +140,14 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
 });
 const dimension = z.int().min(1).max(4096).optional();
 tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.literal("commanded").optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
+  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };
+tool("project.capabilities", "Discover actions and control mode for the installed scene.", {project_id:id});
+tool("game.action", "Perform a declared action once and advance logical time.", {...progress,action:id,steps:z.int().min(1).max(120)});
 tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),

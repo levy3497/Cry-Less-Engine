@@ -134,6 +134,11 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
 }
 
 #[cfg(test)]
+pub(crate) fn decode_fixture(bytes: &[u8]) -> Value {
+    serde_json::from_slice(&decode(bytes).unwrap()).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

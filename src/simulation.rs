@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 pub struct Config {
     object: String,
     speed_mm_s: i64,
+    #[serde(default)]
+    walk_audio: bool,
     #[serde(default, deserialize_with = "crate::runtime::records")]
     surfaces: Vec<crate::terrain::Surface>,
 }
 
 pub enum Simulation {
-    Reference(Game),
+    Grid(Game),
+    Actions(Box<crate::actions::World>),
     Walking(Walk),
 }
 pub struct Walk {
@@ -41,7 +44,7 @@ impl Walk {
     }
     fn tick(&mut self, direction: Direction) {
         self.tick += 1;
-        if self.tick == 1 {
+        if self.config.walk_audio && self.tick == 1 {
             self.audio.push(json!({"id":"street_air","tick":1}));
         }
         let before = self.offset;
@@ -53,10 +56,14 @@ impl Walk {
         let world = |v: [i64; 2]| [v[0] + self.base[0], v[1] + self.base[1]];
         let (pos, height) =
             crate::terrain::slide(&self.config.surfaces, world(before), world(self.offset));
+        if pos != world(self.offset) {
+            self.events
+                .push(json!({"kind":"contact","tick":self.tick,"object":self.config.object}));
+        }
         self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
         self.height = height;
         if before != self.offset {
-            if self.tick.is_multiple_of(30) {
+            if self.config.walk_audio && self.tick.is_multiple_of(30) {
                 self.audio.push(json!({"id":"footstep","tick":self.tick}));
             }
             self.events
@@ -65,7 +72,19 @@ impl Walk {
     }
 }
 impl Simulation {
+    pub fn walk_audio(&self) -> bool {
+        matches!(self, Self::Walking(w) if w.config.walk_audio)
+    }
     pub fn new(state: &State, config: Option<Config>) -> Result<Self> {
+        if let Some(program) = &state.program {
+            if config.is_some() || !program.valid(state) {
+                return Err(crate::diagnostic::EngineError::InvalidProgram.into());
+            }
+            return Ok(Self::Actions(Box::new(crate::actions::World::new(
+                *program.clone(),
+                state,
+            ))));
+        }
         if let Some(config) = config {
             let invalid = || {
                 error(
@@ -98,14 +117,14 @@ impl Simulation {
                 events: vec![],
                 audio: vec![],
             }))
-        } else if state.id == crate::game::ID && *state == crate::game::scene().state {
-            Ok(Self::Reference(Game::default()))
         } else {
-            Err(error(
-                "invalid_game_scene",
-                "No controller for this scene",
-                "Supply walk or load the reference scene",
-            ))
+            Game::from_state(state).map(Self::Grid)
+        }
+    }
+    pub fn view(&self) -> Option<&crate::runtime::Presentation> {
+        match self {
+            Self::Grid(g) => Some(&g.rules.view),
+            _ => None,
         }
     }
     pub fn footsteps(&self) -> usize {
@@ -117,18 +136,38 @@ impl Simulation {
     pub fn tick(&self) -> u64 {
         match self {
             Self::Walking(w) => w.tick,
-            Self::Reference(_) => 0,
+            Self::Grid(g) => g.tick(),
+            Self::Actions(w) => w.tick,
         }
     }
-    pub fn reference(&self) -> bool {
-        matches!(self, Self::Reference(_))
+    pub fn finished(&self) -> bool {
+        self.won() || matches!(self,Self::Actions(w) if w.outcome.is_some())
+    }
+    pub fn action(&mut self, id: &str, steps: u32) -> Result<u32> {
+        match self {
+            Self::Actions(w) => Ok(w.advance(id, steps)?),
+            _ => Err(crate::diagnostic::EngineError::UnknownAction.into()),
+        }
+    }
+    pub fn binding(&self, key: &str) -> Option<String> {
+        match self {
+            Self::Actions(w) => w.program.bindings.get(key).cloned(),
+            _ => None,
+        }
+    }
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Actions(w) => w.program.title.as_deref(),
+            _ => self.view().map(|v| v.titles[0].as_str()),
+        }
     }
     pub fn won(&self) -> bool {
-        matches!(self,Self::Reference(g) if g.won())
+        matches!(self,Self::Grid(g) if g.won())
     }
     pub fn check_progress(&self, round: u64, step: u64) -> Result<()> {
         match self {
-            Self::Reference(g) => g.check_progress(round, step),
+            Self::Grid(g) => g.check_progress(round, step),
+            Self::Actions(w) if w.round == round && w.tick == step => Ok(()),
             Self::Walking(w) if w.round == round && w.tick == step => Ok(()),
             _ => Err(error(
                 "game_conflict",
@@ -137,9 +176,10 @@ impl Simulation {
             )),
         }
     }
-    pub fn advance(&mut self, d: Direction, n: u32) -> u32 {
-        match self {
-            Self::Reference(g) => g.advance(d, n),
+    pub fn advance(&mut self, d: Direction, n: u32) -> Result<u32> {
+        Ok(match self {
+            Self::Actions(_) => return Err(crate::diagnostic::EngineError::UnknownAction.into()),
+            Self::Grid(g) => g.advance(d, n),
             Self::Walking(w) => {
                 w.events.clear();
                 w.audio.clear();
@@ -148,11 +188,12 @@ impl Simulation {
                 }
                 n
             }
-        }
+        })
     }
     pub fn reset(&mut self) {
         match self {
-            Self::Reference(g) => g.reset(),
+            Self::Actions(w) => w.reset(),
+            Self::Grid(g) => g.reset(),
             Self::Walking(w) => {
                 w.round += 1;
                 w.tick = 0;
@@ -165,7 +206,8 @@ impl Simulation {
     }
     pub fn present(&self, s: &mut State) {
         match self {
-            Self::Reference(g) => g.present(s),
+            Self::Actions(w) => w.present(s),
+            Self::Grid(g) => g.present(s),
             Self::Walking(w) => {
                 let [x, z] = w.position();
                 if let Some(o) = s.objects.iter_mut().find(|o| o.id == w.config.object) {
@@ -176,7 +218,8 @@ impl Simulation {
     }
     pub fn report(&self, control: &str) -> Value {
         match self {
-            Self::Reference(g) => g.report(control),
+            Self::Actions(w) => w.report(control),
+            Self::Grid(g) => g.report(control),
             Self::Walking(w) => {
                 json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events,"audio":w.audio})
             }

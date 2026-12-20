@@ -77,7 +77,7 @@ Em JSON por linha, consulte a cena após abrir o projeto. Copie o valor de `data
 
 ## Partida comandada
 
-Carregue o campo `state` da [cena de referência](../../examples/games/it-was-right-there/cena-de-referencia.json) com `scene_create` e use `run_start` com `control: "commanded"`. A partida foi definida para essa geometria e câmera. Se a cena tiver sido editada, restaure o estado de referência antes de iniciar. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
+Carregue o campo `state` da [cena de referência](../../examples/games/it-was-right-there/cena-de-referencia.json) com `scene_create` e use `run_start` com `control: "commanded"`. A grade usa o campo `rules` e aceita edições de câmera. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
 
 | Ferramenta | Argumentos | Efeito |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ Acrescente `--role player`, `--role evaluator` ou `--role author` ao fim dos arg
 
 | Perfil | Capacidades |
 |---|---|
-| player | Abrir projeto com a cena de referência pré-instalada, consultar cena, iniciar, observar, comandar, reiniciar e parar a partida |
+| player | Abrir o projeto e usar a inicialização declarada, consultar cena, iniciar, observar, comandar, reiniciar e parar a partida |
 | evaluator | Capacidades de player mais captura e histórico de diagnósticos |
 | author | Todas as operações, inclusive edição, liberação, catálogo e inspeção |
 
@@ -150,9 +150,9 @@ A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id
 
 O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obter contagens e limites mundiais. Use `scene_import` com `project_id` e `asset_id` para instalar o modelo quando a sessão estiver vazia. O ID da cena é o do asset. O sistema preserva uma malha por primitiva, cria objetos por nó e primitiva e compõe as transformações dos pais em Y vertical. O carregamento valida todo o candidato antes da instalação.
 
-O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O limite é de 1.024 nós, 256 primitivas, 32.768 vértices de origem, 32.768 faces únicas, 1.024 objetos gerados e um milhão de faces instanciadas. O orçamento de saída do decodificador também se aplica. O formato legado de cena mantém seus limites.
+O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O decodificador isolado limita cada GLB a 32.768 vértices e 32.768 faces de origem, com limites próprios de bytes, memória e trabalho. Cenas convencionais e importadas compartilham os [orçamentos de cena](cenas.md#orçamento-de-cena).
 
-Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (até 2 MiB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
+Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (limitado em bytes por CRYLESS_SCENE_MIB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
 
 ### Caminhada comandada
 
@@ -160,10 +160,41 @@ Após criar a cena de pair.json, o autor pode enviar
 ```json
 {"schema":1,"request_id":"walk","op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}
 ```
-Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. O modo sem walk mantém a partida de referência. Perfis restritos não escolhem o controlador.
+Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. Sem walk, a simulação depende da configuração do projeto. O preset de som da caminhada exige `walk_audio: true`. Perfis restritos não escolhem o controlador.
 
 O campo opcional `walk.surfaces` aceita até 32 retângulos em milímetros, como `[{"min":[100,-500],"max":[101,500],"heights":[3000,3000]}]`. Min inclui a borda XZ e max a exclui. Expanda a área pelo raio do personagem, pois a consulta usa o ponto de apoio. As alturas nas duas extremidades X definem uma rampa linear ou um patamar sobre o chão inicial. Vale a maior altura sobreposta. A partida exige chão livre. O controlador percorre até 1 mm por subpasso em X e depois Z, sobe até 250 mm e acompanha descidas sem gravidade. Sem superfícies, o chão é plano.
 
 Para GLB com uma skin, asset.inspect inclui animation.samples com até oito posições da primeira primitiva em 0, 0,5 e 1 segundo. O subconjunto aceita até 128 juntas, matrizes inversas de ligação, JOINTS_0 u8, WEIGHTS_0 float, normais e um canal de rotação LINEAR com 2 a 4096 chaves iniciando em zero. A malha deve estar numa raiz identidade. Os pesos são normalizados e a pose usa interpolação esférica de quaternions.
 
 Também é aceito COLOR_0 VEC4 float com normais e canais de 0 a 1. O renderizador multiplica RGB pela cor base e mantém o material opaco. A [rua de teste](rua.md) exemplifica materiais, controle predefinido em startup.walk e os eventos de áudio. Em projetos com controlador predefinido e ID correspondente, control commanded sem walk usa a configuração do projeto. Os perfis restritos não podem substituí-la.
+
+### Cenas em lotes
+
+Crie uma cena com câmera e objects vazio ou com o primeiro conjunto de objetos. Em uma sessão de autor parada, use scene_batch (JSON scene.batch) para acrescentar objetos e malhas. Cada pedido exige project_id, scene_id e a última expected_revision. A linha completa deve caber em 65.536 bytes. O exemplo abaixo usa a revisão ilustrativa r1.
+
+```json
+{"schema":1,"request_id":"b","op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":"r1","meshes":[{"id":"tile","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}],"objects":[{"id":"a","mesh":"tile","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]}
+```
+
+A resposta informa revision, objects e meshes como contagens, estimated_bytes e triangles. Encadeie a nova revisão a cada lote. Uma falha conserva os lotes anteriores. Se perder a resposta, consulte scene_state antes de repetir. Salve um snapshot para persistir entre processos.
+
+- Envie meshes com extend=true para acrescentar faces a malhas existentes. Sem extend, os IDs precisam estar livres. A geometria de GLB é imutável. Seus objetos podem ser instanciados por ID de malha.
+- keep_objects e keep_meshes preservam os primeiros N elementos de cada lista, na ordem de inserção atual, antes de acrescentar o conteúdo enviado. Omitir preserva todos. Zero remove toda a lista correspondente. Qualquer referência pendente rejeita a transação. O carregamento em lotes exige a cena parada.
+- Acima de 512 objetos, 512 malhas ou 4.096 faces únicas, respostas da sessão que incluíam state passam a trazer paged, revision, object_count e mesh_count. A lista assets inclui no máximo as primeiras 512 definições. Para detalhes use scene_page (JSON scene.page) com project_id, offset a partir de zero e limit de 1 a 128. A resposta inclui total e next, nulo ao final. Use expected_revision em todas as páginas para detectar edições concorrentes.
+- Por padrão a página contém objects da cena de autoria. Use catalog=true para metadados de malhas ou mesh com o ID para obter triangles. Com run_id a consulta lê a apresentação da execução atual. A revisão identifica a cena de autoria, não congela o avanço da partida. Evite avançar a simulação entre páginas.
+
+Consulte os [orçamentos do operador](cenas.md#orçamento-de-cena).
+
+## Projetos com ações
+
+Abra [Switches](../../examples/projects/switches) ou [Inspection](../../examples/projects/inspection). Um projeto sem `startup.snapshot` abre vazio. Consulte `project_open` e depois `project_capabilities` com `project_id`. O campo `input` identifica a operação declarada. Os nomes MCP usam sublinhado no lugar do ponto das operações da sessão. Use `listTools` para obter os esquemas e permissões efetivas.
+
+Em Switches, envie `run_start` com `{"project_id":"switches","scene_id":"room","control":"commanded","headless":true}`. Com o `run_id` devolvido, envie `game_action` com `round_id` 1, `expected_step` 0, `action` igual a `select` e `steps` 1. Aplique `open` no passo 1. Use `game_state` após perda de resposta. `game_reset` incrementa a rodada. Encerre com `run_stop`.
+
+Uma ação aplica seu efeito uma vez no primeiro tick e avança até o limite do lote ou término. O relógio usa 60 ticks por segundo. Eventos e áudio se referem ao último lote. Um sinal permanece ativo até reset. `cue` nomeia um evento de áudio e usa um pulso sintetizado compartilhado. Em modo sem janela, só se produz o evento. Para permitir também as teclas declaradas em `bindings`, abra uma janela com `control` igual a `hybrid`. O programa usa códigos físicos do winit como `KeyE`.
+
+Em Inspection, `resources` associa cada malha a um ativo, versão, SHA-256 e índice de primitiva iniciado em zero. Consulte `asset_inspect` para obter o resumo. Os objetos usam o ID local da malha. `playback` seleciona a fase em ticks, a velocidade de 0 a 16 e o clipe 0 de uma entidade animada. Em cenas compostas a velocidade padrão é zero. Em modelos legados é um.
+
+O campo `environment` controla o piso. `palette` define materiais por ID com RGB de 0 a 255, `cast`, `receive` e um xadrez UV opcional em `checker`. `assignments` relaciona IDs de objetos e materiais. Uma ação pode trocar uma atribuição existente com `material` igual a um par de IDs. Os presets da rua permanecem disponíveis. A luz de piso da grade usa `floor_light_mm` com centro X/Z, raios X/Z e meia largura do perímetro em milímetros. `completion_audio` ativa o som de término da grade.
+
+Execute `python -B tools/verify-projects.py target/release/cryless.exe vulkan dx12` a partir da raiz para verificar os dois pacotes. Omita os backends para rodar só a parte sem janela.

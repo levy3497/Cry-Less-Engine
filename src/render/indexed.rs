@@ -73,12 +73,13 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
     let mut indices = Vec::new();
     let limits = device.limits();
     let mut base = 0u32;
+    let used = state
+        .objects
+        .iter()
+        .filter_map(|o| o.mesh.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     for mesh in &state.meshes {
-        if !state
-            .objects
-            .iter()
-            .any(|o| o.mesh.as_ref() == Some(&mesh.id))
-        {
+        if !used.contains(mesh.id.as_str()) {
             continue;
         }
         let primitive = match &mesh.primitive {

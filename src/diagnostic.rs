@@ -1,0 +1,20 @@
+use serde_json::{Value, json};
+#[derive(Debug)]
+pub enum EngineError {
+    UnknownAction,
+    Condition,
+    InvalidProgram,
+}
+impl From<EngineError> for Value {
+    fn from(err: EngineError) -> Self {
+        let (code, cause) = match err {
+            EngineError::UnknownAction => ("unknown_action", "No such action in this project"),
+            EngineError::Condition => ("action_blocked", "Required signal is inactive"),
+            EngineError::InvalidProgram => (
+                "invalid_program",
+                "Invalid action, binding or entity reference",
+            ),
+        };
+        json!({"code":code,"cause":cause,"action":"Check project.capabilities and current game.state"})
+    }
+}

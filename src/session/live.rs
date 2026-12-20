@@ -1,5 +1,4 @@
 use crate::{
-    game,
     render::{Renderer, Resolution},
     runtime::State,
     scene::{Result, error},
@@ -24,10 +23,12 @@ pub(super) struct Live {
     pub backend: Option<&'static str>,
     pub resolution: Resolution,
     pub fullscreen: bool,
+    pub hybrid: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
     victory_audio: crate::audio::VictoryAudio,
     walk_audio: crate::audio::WalkAudio,
+    action_audio: crate::audio::ActionAudio,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -38,6 +39,9 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn control(&self) -> &'static str {
+        if self.hybrid { "hybrid" } else { "commanded" }
+    }
     pub fn rendered_state(&self) -> Option<&State> {
         self.presentation.as_ref().or(self.state.as_ref())
     }
@@ -52,12 +56,19 @@ impl Live {
         };
         let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
-        if !game.reference() {
+        if renderer.suspended() || game.tick() == 0 {
+            self.action_audio = Default::default();
+        } else if matches!(game, Game::Actions(world) if world.cue.is_some()) {
+            self.action_audio.trigger();
+        }
+        if game.walk_audio() {
             self.walk_audio
                 .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
         }
-        self.victory_audio
-            .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
+        self.victory_audio.observe(
+            game.won() && game.view().is_some_and(|v| v.completion_audio),
+            renderer.suspended(),
+        );
         renderer.window.request_redraw();
     }
 
@@ -66,6 +77,7 @@ impl Live {
         self.game = None;
         self.victory_audio = Default::default();
         self.walk_audio = Default::default();
+        self.action_audio = Default::default();
         self.presentation = None;
     }
 
@@ -81,6 +93,7 @@ impl Live {
             let was_suspended = renderer.suspended();
             renderer.poll_minimized();
             if renderer.suspended() {
+                self.action_audio = Default::default();
                 self.victory_audio.pause();
                 self.walk_audio = Default::default();
             }
@@ -152,11 +165,12 @@ impl ApplicationHandler for Live {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title(if self.game.as_ref().is_some_and(Game::reference) {
-                game::TITLE
-            } else {
-                "Cry Less Engine"
-            })
+            .with_title(
+                self.game
+                    .as_ref()
+                    .and_then(Game::title)
+                    .unwrap_or("Cry Less Engine"),
+            )
             .with_inner_size(self.resolution.physical())
             .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_resizable(true);
@@ -168,10 +182,7 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game
-                        .as_ref()
-                        .filter(|g| g.reference())
-                        .map(|_| game::PRESENTATION),
+                    self.game.as_ref().and_then(Game::view).cloned(),
                     self.resolution,
                     self.fullscreen,
                 )
@@ -209,6 +220,26 @@ impl ApplicationHandler for Live {
                 r.occlude(occluded);
                 if !r.suspended() {
                     r.window.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state.is_pressed()
+                && !event.repeat
+                && event.logical_key != Key::Named(NamedKey::F11)
+                && self.hybrid
+                && r.window.has_focus()
+                && matches!(self.game, Some(Game::Actions(_))) =>
+            {
+                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
+                    && let Some(game) = self.game.as_mut()
+                    && !game.finished()
+                    && let Some(action) = game.binding(&format!("{code:?}"))
+                    && game.action(&action, 1).is_ok()
+                {
+                    self.present_game();
                 }
             }
             WindowEvent::KeyboardInput {

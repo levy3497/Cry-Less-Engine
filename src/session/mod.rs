@@ -1,6 +1,7 @@
+mod batches;
 mod live;
 use crate::{
-    game::{self, Direction, MAX_BATCH},
+    game::{Direction, MAX_BATCH},
     render::Resolution,
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{Result, Snapshot, error, success},
@@ -23,6 +24,7 @@ const LIMIT: u64 = 65536;
 #[serde(rename_all = "snake_case")]
 enum Control {
     Commanded,
+    Hybrid,
 }
 
 fn text_enum<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -60,6 +62,10 @@ enum Op {
     },
     #[serde(rename = "asset.list")]
     Assets { project_id: String },
+    #[serde(rename = "scene.batch")]
+    Batch(batches::Batch),
+    #[serde(rename = "scene.page")]
+    Page(batches::Page),
     #[serde(rename = "scene.state")]
     Inspect { project_id: String },
     #[serde(rename = "scene.load")]
@@ -113,6 +119,16 @@ enum Op {
         height: Option<u32>,
         #[serde(default)]
         fullscreen: bool,
+    },
+    #[serde(rename = "project.capabilities")]
+    Capabilities { project_id: String },
+    #[serde(rename = "game.action")]
+    Action {
+        run_id: String,
+        round_id: u64,
+        expected_step: u64,
+        action: String,
+        steps: u32,
     },
     #[serde(rename = "game.state")]
     GameState { run_id: String },
@@ -247,9 +263,12 @@ impl Role {
             Self::Author => true,
             Self::Player | Self::Evaluator => match op {
                 Op::Open {}
+                | Op::Page(_)
                 | Op::Inspect { .. }
                 | Op::Start { walk: None, .. }
                 | Op::State { .. }
+                | Op::Capabilities { .. }
+                | Op::Action { .. }
                 | Op::GameState { .. }
                 | Op::GameStep { .. }
                 | Op::GameReset { .. }
@@ -270,6 +289,7 @@ struct Session {
     project: Option<String>,
     catalog: Option<crate::project::Catalog>,
     live: live::Live,
+    index: Option<crate::runtime::budget::Index>,
     events: Option<EventLoop<()>>,
     serial: u64,
     instance: String,
@@ -317,6 +337,11 @@ impl Session {
         let running = self.live.renderer.is_some() || self.live.game.is_some();
         let mut data = json!({"project_id":self.project,"scene_id":state.id,"revision":self.revision,
             "status":if running {"running"} else {"stopped"},"assets":state.assets(self.live.renderer.is_some())});
+        if state.large() {
+            data["paged"] = json!(true);
+            data["object_count"] = json!(state.objects.len());
+            data["mesh_count"] = json!(state.meshes.len());
+        }
         if running {
             data["run_id"] = json!(self.id());
         }
@@ -341,6 +366,7 @@ impl Session {
     fn install(&mut self, state: State) -> Value {
         self.generation += 1;
         self.revision = format!("{}-{:x}", self.instance, self.generation);
+        self.index = None;
         self.live.state = Some(state);
         self.scene_info()
     }
@@ -358,15 +384,7 @@ impl Session {
             ));
         }
         let (id, catalog, source) = crate::project::open(&self.root)?;
-        let initial = if self.role != Role::Author {
-            Some(
-                source
-                    .startup(&id, catalog.as_ref())?
-                    .unwrap_or_else(|| game::scene().state),
-            )
-        } else {
-            None
-        };
+        let initial = source.startup(&id, catalog.as_ref())?;
         self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;
@@ -417,7 +435,8 @@ impl Session {
     }
 
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
-        let mut data = self.game(run_id)?.report("commanded");
+        let mode = self.live.control();
+        let mut data = self.game(run_id)?.report(mode);
         data["run_id"] = json!(run_id);
         Ok(data)
     }
@@ -433,7 +452,7 @@ impl Session {
         data["run_id"] = json!(self.id());
         data["scene_id"] = json!(state.id);
         if let Some(game) = &self.live.game {
-            data["game"] = game.report("commanded");
+            data["game"] = game.report(self.live.control());
         }
         data
     }
@@ -494,7 +513,12 @@ impl Session {
                     })?;
                 let output = crate::import::inspect(&asset.bytes)?;
                 if output["format"] == "glb" {
-                    return crate::model::build(&asset_id, output).map(|(_, summary)| summary);
+                    return crate::model::build(&asset_id, output).map(|(_, mut summary)| {
+                        use sha2::{Digest, Sha256};
+                        summary["sha256"] = json!(format!("{:x}", Sha256::digest(&asset.bytes)));
+                        summary["version"] = json!(asset.version);
+                        summary
+                    });
                 }
                 Ok(output)
             }
@@ -507,11 +531,19 @@ impl Session {
                     .map(|s| s.assets(self.live.renderer.is_some()))
                     .unwrap_or_default();
                 let mut data = json!({"project_id":project_id,"assets":assets});
+                if let Some(s) = &self.live.state
+                    && s.meshes.len() > 512
+                {
+                    data["mesh_count"] = json!(s.meshes.len());
+                    data["paged"] = json!(true);
+                }
                 if let Some(catalog) = &self.catalog {
                     data["catalog"] = json!(crate::project::summary(catalog));
                 }
                 Ok(data)
             }
+            Op::Batch(batch) => self.batch(batch),
+            Op::Page(page) => self.page(page),
             Op::Inspect { project_id } => {
                 self.check(&project_id)?;
                 Ok(self.scene_info())
@@ -563,10 +595,14 @@ impl Session {
                     )
                 })?;
                 self.check_revision(&scene_id, &expected)?;
+                self.index = None;
                 self.live.state = None;
                 Ok(json!({"scene_id":scene_id,"status":"released","revision":self.revision}))
             }
-            Op::Create { project_id, state } => {
+            Op::Create {
+                project_id,
+                mut state,
+            } => {
                 self.check(&project_id)?;
                 if self.live.state.is_some() {
                     return Err(error(
@@ -575,6 +611,10 @@ impl Session {
                         "Reuse the scene or call scene.release",
                     ));
                 }
+                self.source
+                    .as_ref()
+                    .unwrap()
+                    .resolve(&mut state, self.catalog.as_ref())?;
                 state.validate()?;
                 Ok(self.install(state))
             }
@@ -601,7 +641,10 @@ impl Session {
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 let resolution = Resolution::request(width, height)?;
-                if control.is_none() && (walk.is_some() || headless)
+                let hybrid = matches!(control, Some(Control::Hybrid));
+                if hybrid
+                    && (headless || self.live.state.as_ref().is_none_or(|s| s.program.is_none()))
+                    || control.is_none() && (walk.is_some() || headless)
                     || headless && (width.is_some() || fullscreen)
                 {
                     return Err(error(
@@ -616,6 +659,7 @@ impl Session {
                 } else {
                     None
                 };
+                self.live.hybrid = hybrid;
                 if headless {
                     self.live.frame = 0;
                     self.live.game = game;
@@ -646,6 +690,57 @@ impl Session {
                 self.serial += 1;
                 Ok(self.report())
             }
+            Op::Capabilities { project_id } => {
+                self.check(&project_id)?;
+                let state = self.live.state.as_ref();
+                let actions = state
+                    .and_then(|s| s.program.as_ref())
+                    .map(|p| p.actions.keys().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let program = state.and_then(|s| s.program.as_ref());
+                let input = if program.is_some() {
+                    Some("game.action")
+                } else if state.is_some_and(|s| {
+                    s.rules.is_some()
+                        || self
+                            .source
+                            .as_ref()
+                            .and_then(|p| p.controller(&s.id))
+                            .is_some()
+                }) {
+                    Some("game.step")
+                } else {
+                    None
+                };
+                Ok(
+                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.reset","run.stop"],"input":input}),
+                )
+            }
+            Op::Action {
+                run_id,
+                round_id,
+                expected_step,
+                action,
+                steps,
+            } => {
+                let game = self.game(&run_id)?;
+                game.check_progress(round_id, expected_step)?;
+                if !(1..=MAX_BATCH).contains(&steps) {
+                    return Err(error(
+                        "invalid_steps",
+                        "Invalid batch",
+                        "Use 1 to 120 steps",
+                    ));
+                }
+                if game.finished() {
+                    return Err(error("game_finished", "Terminal state", "Reset the round"));
+                }
+                let n = game.action(&action, steps)?;
+                self.live.present_game();
+                let mut report = self.game_report(&run_id)?;
+                report["applied_steps"] = json!(n);
+                Ok(report)
+            }
             Op::GameState { run_id } => self.game_report(&run_id),
             Op::GameStep {
                 run_id,
@@ -663,14 +758,14 @@ impl Session {
                         "Check the game.step batch size",
                     ));
                 }
-                if game.won() {
+                if game.finished() {
                     return Err(error(
                         "game_finished",
                         "Round already won",
                         "Read game.state and reset the round",
                     ));
                 }
-                let applied = game.advance(direction, steps);
+                let applied = game.advance(direction, steps)?;
                 self.live.present_game();
                 let mut data = self.game_report(&run_id)?;
                 data["applied_steps"] = json!(applied);
@@ -727,6 +822,11 @@ impl Session {
                     }
                     Op::State { summary: true, .. } => {
                         let state = self.live.state.as_ref().unwrap();
+                        if state.large() {
+                            return Ok(
+                                json!({"run_id":run_id,"project_id":self.project,"scene_id":state.id,"frame":self.live.frame,"status":"running","object_count":state.objects.len(),"mesh_count":state.meshes.len(),"paged":true,"revision":self.revision}),
+                            );
+                        }
                         let objects: Vec<_> = state
                             .objects
                             .iter()
@@ -783,7 +883,19 @@ impl Session {
                 Op::Start { .. } | Op::State { summary: false, .. } => Snapshot::Rendered,
                 _ => Snapshot::Omit,
             };
-            let fields = self.dispatch(command)?;
+            let mut fields = self.dispatch(command)?;
+            let snapshot = if !matches!(snapshot, Snapshot::Omit)
+                && let Some(state) = &self.live.state
+                && state.large()
+            {
+                fields["paged"] = json!(true);
+                fields["revision"] = json!(self.revision);
+                fields["object_count"] = json!(state.objects.len());
+                fields["mesh_count"] = json!(state.meshes.len());
+                Snapshot::Omit
+            } else {
+                snapshot
+            };
             let envelope = json!({"schema":1,"request_id":id,"op":op,"ok":true});
             Ok(success(
                 envelope,

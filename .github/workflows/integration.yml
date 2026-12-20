@@ -1,0 +1,39 @@
+name: Fluxo de integração
+
+on:
+  pull_request:
+    branches: [next, main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  route:
+    name: ${{ github.base_ref == 'main' && 'Promote from next' || 'Integration source' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      BASE: ${{ github.base_ref }}
+      SOURCE: ${{ github.head_ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+    steps:
+      - name: Verificar origem sem executar código do PR
+        shell: bash
+        run: |
+          set -eu
+          case "$BASE" in
+            main)
+              if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$SOURCE" != next ]]; then
+                echo "::error::A main só recebe promoções da next deste repositório."
+                exit 1
+              fi ;;
+            next)
+              if [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" && "$SOURCE" == main ]]; then
+                exit 0
+              fi
+              if [[ ! "$SOURCE" =~ ^[a-z][a-z0-9-]*/(feat|fix|docs|test|refactor|ci|chore|perf|build|revert)/[a-z0-9][a-z0-9-]*$ ]]; then
+                echo "::error::Use subsistema/tipo/assunto, por exemplo render/fix/sombras."
+                exit 1
+              fi ;;
+            *) exit 1 ;;
+          esac

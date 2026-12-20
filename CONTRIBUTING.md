@@ -18,6 +18,7 @@ A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar
 - Não introduza dependências sem comparar manutenção, licença, portabilidade, desempenho e custo de substituição.
 - Preserve a separação entre ferramentas de desenvolvimento e runtime.
 - Trate ferramentas de agentes como uma interface pública, validada e documentada.
+- Use as interfaces públicas para criar projetos e conteúdo. Altere o runtime apenas para implementar capacidades gerais ausentes, com contrato e teste de regressão.
 
 ## Código e validação
 
@@ -32,24 +33,26 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 ## Pull requests
 
 1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
-2. Trabalhe em uma branch própria. Se você contribui de fora, use um fork e abra o pull request para a branch `main` deste repositório.
+2. Trabalhe em uma branch própria, a partir da base correta indicada abaixo. Se você contribui de fora, use um fork.
 3. Preencha o modelo do pull request com o objetivo, os testes executados e os links para issues e ADRs relacionados. Mudanças em contratos entre módulos devem identificar consumidores e impacto de compatibilidade.
-4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11. A branch precisa estar em dia com `main` antes do merge.
+4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11. A branch precisa estar em dia com a base do PR antes do merge. Mudanças após a revisão devem ser reavaliadas.
 
 ## Branches
 
-- `main` contém as mudanças integradas. Ela é a base dos pull requests.
-- Crie uma branch por mudança. Use um nome que descreva o assunto, como `feat/game-input`, `fix/wayland-capture` ou `docs/setup`. Use rascunho quando ainda estiver trabalhando e quiser compartilhar o progresso.
-- Se a base avançar, incorpore a versão atual de `main` à sua branch antes do merge. O GitHub remove automaticamente branches internas elegíveis após a integração. Para branches de forks, o autor decide quando removê-las.
+- `main` é a referência integrada e protegida: dela saem as versões destinadas aos projetos.
+- `next` integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
+- Apenas a `next` deste repositório pode promover uma série para `main` por PR. Depois da promoção, sincronize `main` com `next` por PR antes de iniciar outra série.
+- Use `subsistema/tipo/assunto` em minúsculas, por exemplo `physics/feat/colisao`, `render/fix/sombras` ou `infra/ci/promocao-next`. Consulte os tipos em [manutenção](docs/projeto/manutencao.md).
+- Se a base avançar, atualize a branch antes do merge. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.
 
 ## Manutenção na fase alfa
 
-A equipe de manutenção foi responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. A decisão de integrar uma mudança cabe ao mantenedor.
+A manutenção é responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. O autor de uma mudança não é seu único avaliador. O mantenedor decide a integração e promoção de cada série; pode delegar responsabilidades com escopo explícito.
 
-A regra da `main` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
+A proteção de `main` e `next` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
 
 O [guia de manutenção](docs/projeto/manutencao.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
 
-Para a T6, abra issues separadas para propostas de resolução e redimensionamento, sombras, efeitos visuais e áudio. Vincule cada implementação à sua issue e registre um critério observável de aceite.
+Vincule mudanças de comportamento a seus critérios de aceite. Não implemente uma reescrita ampla em um PR de correção ou documentação.
 
 A licença atual do repositório é MIT. Contribuições devem ser compatíveis com essa licença.

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 const MAX_BYTES: usize = 65536;
-pub const MAX_OBJECTS: usize = 32;
+pub mod budget;
 type Result<T> = std::result::Result<T, Value>;
 
 // Derived struct visitors also accept positional sequences. Delegate only
@@ -41,7 +41,37 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Finish {
+    pub rgb: [u8; 3],
+    #[serde(default)]
+    pub checker: bool,
+    pub cast: bool,
+    pub receive: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    pub floor: bool,
+    #[serde(default)]
+    pub palette: std::collections::BTreeMap<String, Finish>,
+    #[serde(default)]
+    pub assignments: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Box<Environment>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<crate::project::Binding>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub playback: std::collections::BTreeMap<String, Playback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Box<crate::actions::Program>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
     pub id: String,
@@ -94,6 +124,7 @@ pub struct Camera {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum Material {
     Asphalt,
     Sidewalk,
@@ -105,12 +136,16 @@ pub enum Material {
     Goal,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Presentation {
-    pub highlight: &'static str,
-    pub materials: &'static [(&'static str, Material)],
-    pub titles: [&'static str; 2],
-    pub floor_fill: bool,
+    pub highlight: String,
+    pub materials: Vec<(String, Material)>,
+    pub titles: [String; 2],
+    #[serde(default)]
+    pub floor_light_mm: Option<[i32; 5]>,
+    #[serde(default)]
+    pub completion_audio: bool,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(
@@ -306,16 +341,34 @@ pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
     Some(n.map(|v| (v / length) as f32))
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Playback {
+    pub clip: u32,
+    pub phase_ticks: u32,
+    pub rate: f32,
+}
 impl State {
+    pub fn large(&self) -> bool {
+        self.objects.len() > 512 || self.meshes.len() > 512 || self.faces() > 4096
+    }
+    pub fn faces(&self) -> usize {
+        self.meshes.iter().map(|m| m.triangles.len()).sum()
+    }
     pub fn assets(&self, prepared: bool) -> Vec<Value> {
+        self.asset_page(prepared, 0, 512)
+    }
+    pub fn asset_page(&self, prepared: bool, offset: usize, limit: usize) -> Vec<Value> {
+        let mut counts = std::collections::HashMap::new();
+        for id in self.objects.iter().filter_map(|o| o.mesh.as_deref()) {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
         self.meshes
             .iter()
+            .skip(offset)
+            .take(limit)
             .map(|mesh| {
-                let references = self
-                    .objects
-                    .iter()
-                    .filter(|o| o.mesh.as_ref() == Some(&mesh.id))
-                    .count();
+                let references = counts.get(mesh.id.as_str()).copied().unwrap_or_default();
                 let status = if prepared && references > 0 {
                     "prepared"
                 } else {
@@ -330,18 +383,13 @@ impl State {
     }
 
     fn validate_meshes(&self) -> Result<()> {
-        let imported = self.source_asset.is_some();
-        if self.meshes.len() > if imported { 256 } else { 32 }
-            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>()
-                > if imported { 32768 } else { 1024 }
-        {
-            return Err(invalid(
-                "asset_limit",
-                "At most 32 meshes and 1024 triangles per scene",
-            ));
-        }
-        for (i, m) in self.meshes.iter().enumerate() {
-            if !valid_id(&m.id) || self.meshes[..i].iter().any(|other| other.id == m.id) {
+        budget::check(
+            budget::charge(self.objects.len(), self.meshes.len(), self.faces()),
+            0,
+        )?;
+        let mut names = std::collections::HashSet::new();
+        for m in &self.meshes {
+            if !valid_id(&m.id) || !names.insert(&m.id) {
                 return Err(asset_error(
                     "invalid_asset_id",
                     &m.id,
@@ -379,81 +427,86 @@ impl State {
                 ));
             }
         }
+        if self
+            .program
+            .as_ref()
+            .is_some_and(|p| self.rules.is_some() || !p.valid(self))
+        {
+            return Err(crate::diagnostic::EngineError::InvalidProgram.into());
+        }
+        if let Some(env) = &self.environment {
+            let ids = self
+                .objects
+                .iter()
+                .map(|o| &o.id)
+                .collect::<std::collections::HashSet<_>>();
+            if env.palette.keys().any(|key| !valid_id(key))
+                || env
+                    .assignments
+                    .iter()
+                    .any(|(id, key)| !ids.contains(id) || !env.palette.contains_key(key))
+            {
+                return Err(invalid(
+                    "invalid_material",
+                    "Check palette names and entity assignments",
+                ));
+            }
+        }
         self.validate_meshes()?;
+        let animated = self
+            .meshes
+            .iter()
+            .filter(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+            .map(|m| m.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let mut matched = 0;
+        for o in &self.objects {
+            let player = self.playback.get(&o.id);
+            if player.is_some() {
+                matched += 1;
+            }
+            if (player.is_some()
+                || matches!(o.material, Some(Material::FurShell | Material::FurCards)))
+                && !o.mesh.as_deref().is_some_and(|m| animated.contains(m))
+            {
+                return Err(invalid(
+                    "invalid_animation",
+                    "Animation and fur require a skinned mesh",
+                ));
+            }
+        }
+        if matched != self.playback.len()
+            || self
+                .playback
+                .values()
+                .any(|p| p.clip != 0 || !(0.0..=16.0).contains(&p.rate))
+        {
+            return Err(invalid(
+                "invalid_animation",
+                "Check entity, clip and playback rate",
+            ));
+        }
+
         self.validate_objects()
     }
 
     fn validate_objects(&self) -> Result<()> {
-        if !valid_id(&self.id)
-            || self.objects.len()
-                > if self.source_asset.is_some() {
-                    1024
-                } else {
-                    MAX_OBJECTS
-                }
-        {
-            return Err(invalid(
-                "invalid_scene",
-                "Invalid scene ID or more than 32 objects",
-            ));
+        if !valid_id(&self.id) {
+            return Err(invalid("invalid_scene", "Invalid scene ID"));
         }
+        self.validate_camera()?;
+        budget::Index::build(self).map(|_| ())
+    }
+    fn validate_camera(&self) -> Result<()> {
         let c = self.camera;
-        let horizontal = (c.position[0] - c.target[0]).hypot(c.position[2] - c.target[2]);
-        if !bounded(c.position, -1000., 1000.)
-            || !bounded(c.target, -1000., 1000.)
-            || horizontal < 0.001
-            || !(10.0..=120.0).contains(&c.fov_y_degrees)
-        {
+        if !valid_camera(c) {
             return Err(invalid(
                 "invalid_camera",
                 "Check camera bounds, horizontal direction and vertical field of view",
             ));
         }
-        let mut instanced = 0;
-        for (index, object) in self.objects.iter().enumerate() {
-            if let Some(mesh) = object
-                .mesh
-                .as_ref()
-                .and_then(|id| self.meshes.iter().find(|m| m.id == *id))
-            {
-                instanced += mesh.triangles.len();
-                if instanced > 1_000_000 {
-                    return Err(invalid(
-                        "invalid_scene",
-                        "Instanced triangle budget exceeded",
-                    ));
-                }
-            }
-            if let Some(id) = &object.mesh
-                && !self.meshes.iter().any(|m| m.id == *id)
-            {
-                return Err(asset_error(
-                    "asset_not_found",
-                    id,
-                    "Object references an undefined mesh",
-                ));
-            }
-            let t = &object.transform;
-            if !valid_id(&object.id)
-                || self.objects[..index]
-                    .iter()
-                    .any(|other| other.id == object.id)
-            {
-                return Err(invalid("invalid_id", "Object IDs must be valid and unique"));
-            }
-            if !bounded(t.position, -1000., 1000.)
-                || !bounded(t.rotation_degrees, -360., 360.)
-                || !bounded(t.scale, 0.001, 100.)
-            {
-                return Err(invalid(
-                    "invalid_transform",
-                    "Check position, rotation and positive scale bounds",
-                ));
-            }
-        }
         Ok(())
     }
-
     fn index(&self, id: &str) -> Result<usize> {
         self.objects
             .iter()
@@ -461,24 +514,32 @@ impl State {
             .ok_or_else(|| invalid("not_found", "Object ID does not exist"))
     }
 
-    fn apply(&mut self, op: Operation) -> Result<()> {
+    fn apply(&mut self, op: Operation, index: &mut budget::Index) -> Result<()> {
         match op {
-            Operation::Add { object } => self.objects.push(object),
+            Operation::Add { object } => {
+                index.admit(std::slice::from_ref(&object))?;
+                self.objects.push(object)
+            }
             Operation::Remove { id } => {
                 let i = self.index(&id)?;
-                self.objects.remove(i);
+                index.remove(&self.objects.remove(i));
             }
             Operation::Transform { id, transform } => {
                 let i = self.index(&id)?;
+                budget::validate_transform(&transform)?;
                 self.objects[i].transform = transform;
             }
-            Operation::Camera { camera } => self.camera = camera,
+            Operation::Camera { camera } => {
+                self.camera = camera;
+                self.validate_camera()?;
+            }
         }
-        self.validate_objects()
+        Ok(())
     }
     pub(crate) fn edited(&self, ops: Vec<Operation>) -> Result<Self> {
         let mut candidate = self.clone();
         candidate.apply_batch(ops)?;
+        candidate.validate()?;
         Ok(candidate)
     }
 
@@ -486,8 +547,12 @@ impl State {
         if ops.len() > 128 {
             return Err(invalid("input_limit", "At most 128 operations per request"));
         }
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let mut index = budget::Index::build(self)?;
         for (i, op) in ops.into_iter().enumerate() {
-            self.apply(op).map_err(|mut e| {
+            self.apply(op, &mut index).map_err(|mut e| {
                 e["operation_index"] = json!(i);
                 e
             })?;
@@ -535,6 +600,7 @@ impl Runtime {
         let mut state = request.state;
         state.validate()?;
         state.apply_batch(request.ops)?;
+        state.validate()?;
         Ok(Self {
             state,
             orbit: false,
@@ -545,6 +611,11 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                resources: vec![],
+                playback: Default::default(),
+                environment: None,
+                program: None,
+                rules: None,
                 id: "orbit".into(),
                 sun: None,
                 source_asset: None,
@@ -576,4 +647,12 @@ impl Runtime {
             self.state.camera.position = [5.4 * yaw.sin(), 3.1, 5.4 * yaw.cos()];
         }
     }
+}
+
+pub fn valid_camera(c: Camera) -> bool {
+    let horizontal = (c.position[0] - c.target[0]).hypot(c.position[2] - c.target[2]);
+    !(!bounded(c.position, -1000., 1000.)
+        || !bounded(c.target, -1000., 1000.)
+        || horizontal < 0.001
+        || !(10.0..=120.0).contains(&c.fov_y_degrees))
 }

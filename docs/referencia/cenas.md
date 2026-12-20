@@ -63,7 +63,7 @@ Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devol
 - Registros como cena, câmera, transformação e malha exigem objetos JSON com campos nomeados. Use listas para coleções, vetores e faces.
 - Vetores XYZ usam f32, com Y para cima. Os limites numéricos se aplicam após converter o número para f32. A CLI, a sessão e o MCP delegam essa validação à engine. Sem `mesh`, cada objeto é um cubo texturizado com lado inicial 2 e origem no centro. Aplica-se escala local, rotações em graus nos eixos X, Y e Z nessa ordem e, por último, translação. Posições e alvo aceitam componentes entre −1000 e 1000, rotações entre −360 e 360 e escalas entre 0,001 e 100.
 - A câmera é perspectiva. O campo vertical aceita de 10 a 120 graus. A distância no plano XZ entre posição e alvo deve ser pelo menos 0,001 para definir o eixo horizontal.
-- Cada pedido admite até 65.536 bytes, 128 operações e 32 objetos em qualquer passo. Campos desconhecidos, referências ausentes e estados inválidos interrompem o lote inteiro antes da criação da janela. Nenhuma operação lê caminhos, executa comandos ou carrega shaders externos.
+- Cada pedido admite até 65.536 bytes, com até 128 operações em `ops`. Campos desconhecidos, referências ausentes e estados inválidos interrompem o lote inteiro antes da criação da janela. Nenhuma operação lê caminhos, executa comandos ou carrega shaders externos.
 
 ## Resultado e recuperação
 
@@ -73,12 +73,12 @@ Falhas de entrada saem com código 2 e `error.stage` igual a `input`. Verifique 
 
 ## Malhas opcionais
 
-Em `state.meshes`, declare até 32 definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
+Em `state.meshes`, declare definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
 
 - IDs únicos entre malhas seguem a sintaxe dos objetos. Cada triângulo usa três posições locais XYZ de −1000 a 1000. A frente segue a ordem anti-horária vista de fora. A engine calcula o produto vetorial em f64 a partir das posições f32, com a mesma origem para as três permutações cíclicas. O quadrado do comprimento deve ser pelo menos 1e−12. A normal plana é normalizada na CPU e enviada à GPU.
-- Exige-se pelo menos um triângulo por malha e no máximo 1024 no total das definições. O teto de 65.536 bytes continua valendo, inclusive ao reenviar o estado. A representação decimal da resposta pode ser maior que a entrada. Veja a [recuperação sem perda](#continuar-uma-edição-perto-do-limite).
+- Exige-se pelo menos um triângulo por malha e a cena deve respeitar o orçamento do operador. O teto de 65.536 bytes continua valendo, inclusive ao reenviar o estado. A representação decimal da resposta pode ser maior que a entrada. Veja a [recuperação sem perda](#continuar-uma-edição-perto-do-limite).
 - `invalid_asset_id` sinaliza ID inválido ou duplicado, `asset_not_found` indica referência ausente, `invalid_mesh` sinaliza lista vazia ou face inválida e `asset_limit` indica excesso de definições ou faces. Quando aplicável, consulte `asset_id` e `triangle_index` a partir de zero. Tipos e dimensões incorretos seguem os erros de estrutura do transporte.
-- `data.assets` traz ID, tipo, triângulos por definição, referências e estado. `loaded` indica dados validados em CPU. `prepared` indica preparação das malhas usadas pela execução. `data.mesh.triangles` conta as faces desenhadas com multiplicidade, sem o piso. `data.mesh.draws_per_pass` conta os desenhos por passe, incluindo o piso. `data.uploads` informa bytes lógicos de posições e escritas e bytes dos parâmetros de cena acumulados por execução. A textura não integra esses contadores.
+- `data.assets` traz ID, tipo, triângulos por definição, referências e estado. `loaded` indica dados validados em CPU. `prepared` indica preparação das malhas usadas pela execução. `data.mesh.triangles` conta as faces da cena com multiplicidade, sem o piso. `data.mesh.draws_per_pass` conta os desenhos de base antes do descarte, incluindo o piso. `data.uploads` informa bytes lógicos de posições e escritas e bytes dos parâmetros de cena acumulados por execução. A textura não integra esses contadores.
 
 No PowerShell, após compilar, execute na raiz com um destino novo.
 
@@ -117,3 +117,16 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 ### Luz direcional opcional
 
 O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
+
+## Orçamento de cena
+
+O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.
+
+| Variável | Padrão | Faixa inteira |
+| --- | ---: | ---: |
+| CRYLESS_SCENE_MIB | 128 MiB | 1 a 512 |
+| CRYLESS_TRIANGLES | 4.000.000 | 1 a 32.000.000 |
+
+A estimativa soma 512 bytes por objeto ou definição de malha e 256 por face única. Por instância animada, acrescente 128 bytes por vértice e 64 por face ou nó da hierarquia. A segunda cota soma as faces das instâncias, com 12 por cubo. As estimativas não garantem consumo máximo de RAM ou VRAM. Os limites reais dos buffers gráficos e do importador continuam independentes. O orçamento de bytes também limita o tamanho do snapshot em disco.
+
+Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
