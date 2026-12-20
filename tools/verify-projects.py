@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 
-def check(binary, root, scene, role, batch, backend=None, invalid=False):
+def check(binary, root, scene, role, batch, backend=None, invalid=False, pixels=None):
     cmd = [binary, "session", "--project", root, "--captures", root/"shots", "--role", role]
     if backend:
         cmd[-2:-2] = ["--backend", backend]
@@ -27,7 +27,10 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
             return
         project = opened["project_id"]
         assert scene in opened["scenes"]
-        assert "wait" in call("project.capabilities", project_id=project)["actions"]
+        caps = call("project.capabilities", project_id=project)
+        assert "wait" in caps["actions"]
+        if root.name == "variant":
+            assert caps["bindings"]["KeyQ"] == "select"
         if role == "author" and batch == 1 and scene == "gallery" and root.name == "inspection":
             info = call("scene.state", project_id=project)
             revision = info["revision"]
@@ -48,8 +51,19 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
             assert len(set(raw[100:])) > 8
             return raw
 
+        if root.name == "variant":
+            result = call("game.action", run_id=run, round_id=1, expected_step=0,
+                          action="open", steps=60)
+            assert result["outcome"] == "failure" and result["step"] == 1
+            call("run.stop", run_id=run)
+            return
+        if role == "author" and scene == "room" and not backend:
+            assert call("game.action", True, run_id=run, round_id=1, expected_step=0,
+                        action="open", steps=1)["code"] == "action_blocked"
         if backend:
             before = capture()
+            if pixels is not None:
+                pixels.append(hashlib.sha256(before).digest())
         for i in range(0, 60, batch):
             state = call("game.action", run_id=run, round_id=1, expected_step=i,
                          action="wait", steps=batch)
@@ -59,7 +73,10 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
         result = call("game.action", **args)
         assert call("game.action", True, **args)["code"] == "game_conflict"
         if backend:
-            assert capture() != before
+            after = capture()
+            assert after != before
+            if pixels is not None:
+                pixels.append(hashlib.sha256(after).digest())
         assert call("game.reset", run_id=run, round_id=1, expected_step=61)["round_id"] == 2
         if backend:
             assert capture() == before
@@ -67,7 +84,7 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
             expired = call("game.action", run_id=run, round_id=2, expected_step=0, action="wait", steps=120)
             assert expired["outcome"] == "duration"
         call("run.stop", run_id=run)
-        return {k: v for k, v in result.items() if k not in ("run_id", "events")}
+        return {k: v for k, v in result.items() if k != "run_id"}
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -83,6 +100,16 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert actual == expected, (expected, actual)
         for backend in sys.argv[2:]:
             assert check(exe, root, scene, "author", 60, backend) == expected
+        if name == "switches":
+            variant = Path(tmp)/"variant"
+            shutil.copytree(root, variant)
+            path = variant/"scene-room.json"
+            data = json.loads(path.read_text())
+            program = data["state"]["program"]
+            program["bindings"] = {"KeyQ":"select"}
+            program["actions"]["open"] = {"outcome":"failure"}
+            path.write_text(json.dumps(data))
+            check(exe, variant, scene, "player", 60)
         if name == "inspection":
             saved = next(p for p in root.glob("scene-*.json") if p.name != "scene-gallery.json")
             moved = Path(tmp)/"relocated"
@@ -102,9 +129,24 @@ with tempfile.TemporaryDirectory() as tmp:
                                          transform=dict(position=[0,0,1], scale=[1,1,1],
                                                         rotation_degrees=[0,0,0])))
             state["playback"] = {"actor": dict(clip=0, phase_ticks=5, rate=1)}
+            # Force the two independent rigs across the old layer boundary.
+            objects = state["objects"]
+            objects.insert(0, dict(id="second", mesh="coat", material="fur_cards",
+                                   transform=dict(position=[-1,0,2], scale=[0.6]*3,
+                                                  rotation_degrees=[0,0,0])))
+            state["playback"]["second"] = dict(clip=0, phase_ticks=22, rate=0)
+            objects[1:1] = [dict(id=f"tiny{i}", mesh="pyramid",
+                                 transform=dict(position=[0,0,0], scale=[0.001]*3,
+                                                rotation_degrees=[0,0,0])) for i in range(2048)]
             snapshot.write_text(json.dumps(document))
-            for backend in [None, *sys.argv[2:]]:
-                assert check(exe, moved, scene, "author", 60, backend) == expected
+            assert check(exe, moved, scene, "author", 60) == expected
+            for backend in sys.argv[2:]:
+                images = []
+                for _ in range(2):
+                    snapshot.write_text(json.dumps(document))
+                    assert check(exe, moved, scene, "author", 60, backend, pixels=images) == expected
+                    objects[0], objects[-1] = objects[-1], objects[0]
+                assert images[:2] == images[2:], "reordering changed rig or shadow pixels"
         print(name, "ok")
     with (root/"assets/jade.glb").open("ab") as asset:
         asset.write(b"edit")

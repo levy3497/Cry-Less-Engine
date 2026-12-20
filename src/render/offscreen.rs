@@ -172,4 +172,27 @@ pub(super) fn check_slots(gpu: &Offscreen) {
         scene.objects.swap(0, 2047);
         scene.objects.swap(1, 2048);
     }
+
+    let bytes = std::fs::read("examples/projects/street/assets/bear.glb").unwrap();
+    let (mut actor, _) =
+        crate::model::build("actor", crate::import::decode_fixture(&bytes)).unwrap();
+    let mut coat = actor.objects.remove(0);
+    coat.material = Some(Material::FurShell);
+    coat.transform.position = [0., 0., 0.];
+    scene.meshes.extend(actor.meshes);
+    scene.objects.push(coat);
+    scene.sun.as_mut().unwrap().shadows = true;
+    scene.validate().unwrap();
+    let last = scene.objects.len() - 1;
+    let original = gpu.render(&scene, Resolution::default());
+    scene.objects.swap(0, last);
+    assert!(
+        original == gpu.render(&scene, Resolution::default()),
+        "fur slot changed pixels"
+    );
+    scene.objects[0].material = None;
+    assert!(
+        original != gpu.render(&scene, Resolution::default()),
+        "coat not visible"
+    );
 }
