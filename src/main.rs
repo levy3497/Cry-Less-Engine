@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod animation;
 mod audio;
 mod game;
 mod import;

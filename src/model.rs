@@ -9,6 +9,10 @@ use std::sync::Arc;
 
 #[derive(Deserialize, Clone, PartialEq)]
 pub struct Primitive {
+    #[serde(default)]
+    pub influences: Vec<([u8; 4], [f32; 4])>,
+    #[serde(skip)]
+    pub rig: Option<Arc<crate::animation::Rig>>,
     mesh: usize,
     pub vertices: Vec<[f32; 8]>,
     pub indices: Vec<u32>,
@@ -17,6 +21,7 @@ pub struct Primitive {
 }
 #[derive(Deserialize)]
 struct Model {
+    rig: Option<crate::animation::Rig>,
     nodes: Vec<Node>,
     roots: Vec<usize>,
     primitives: Vec<Primitive>,
@@ -25,6 +30,7 @@ struct Model {
 }
 #[derive(Deserialize)]
 struct Node {
+    skin: Option<usize>,
     mesh: Option<usize>,
     #[serde(default)]
     children: Vec<usize>,
@@ -97,9 +103,69 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
     {
         return Err(invalid());
     }
+    let rig = if let Some(mut rig) = model.rig {
+        let mut stack: Vec<_> = model.roots.iter().map(|&i| (i, None)).collect();
+        let mut seen = vec![false; model.nodes.len()];
+        while let Some((i, parent)) = stack.pop() {
+            let n = model.nodes.get(i).ok_or_else(invalid)?;
+            let local = n.local()?;
+            transform(local)?;
+            if seen[i]
+                || n.mesh.is_some()
+                    && (n.skin != Some(0)
+                        || parent.is_some()
+                        || local != Mat4::IDENTITY
+                        || !n.children.is_empty())
+                || n.mesh.is_none() && n.skin.is_some()
+            {
+                return Err(invalid());
+            }
+            seen[i] = true;
+            rig.hierarchy.push((i, parent, local));
+            stack.extend(n.children.iter().map(|&c| (c, Some(i))));
+        }
+        if seen.contains(&false)
+            || !rig.valid()
+            || rig.joints.iter().any(|&j| model.nodes[j].mesh.is_some())
+        {
+            return Err(invalid());
+        }
+        Some(Arc::new(rig))
+    } else {
+        if model.nodes.iter().any(|n| n.skin.is_some()) {
+            return Err(invalid());
+        }
+        None
+    };
+    let mut samples = Vec::new();
     let mut meshes = Vec::new();
     let mut unique = 0;
-    for (i, p) in model.primitives.into_iter().enumerate() {
+    for (i, mut p) in model.primitives.into_iter().enumerate() {
+        if let Some(rig) = &rig {
+            if p.influences.len() != p.vertices.len() {
+                return Err(invalid());
+            }
+            for (j, w) in &mut p.influences {
+                let sum: f32 = w.iter().sum();
+                if j.iter().any(|&v| v as usize >= rig.joints.len())
+                    || w.iter().any(|&x| x < 0.)
+                    || !sum.is_finite()
+                    || sum <= 0.
+                {
+                    return Err(invalid());
+                }
+                for weight in w {
+                    *weight /= sum
+                }
+            }
+            p.rig = Some(rig.clone());
+            for time in [0., 0.5, 1.] {
+                let posed = p.pose(time).ok_or_else(invalid)?;
+                if i == 0 {
+                    samples.push(json!({"seconds":time,"positions":posed.iter().take(8).map(|v|&v[..3]).collect::<Vec<_>>()}));
+                }
+            }
+        }
         if p.mesh >= model.meshes
             || p.indices.is_empty()
             || !p.indices.len().is_multiple_of(3)
@@ -190,9 +256,12 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         target: center.to_array(),
         fov_y_degrees: 45.,
     };
-    let summary = json!({"format":"glb","meshes":model.meshes,"primitives":meshes.len(),
+    let mut summary = json!({"format":"glb","meshes":model.meshes,"primitives":meshes.len(),
         "materials":model.materials,"mesh_nodes":mesh_nodes,"triangles_unique":unique,
         "triangles_instanced":total,"world_bounds":[min.to_array(),max.to_array()]});
+    if let Some(rig) = rig {
+        summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples});
+    }
     let state = State {
         id: id.into(),
         objects,

@@ -53,7 +53,14 @@ impl Access<'_> {
 impl Data<'_> {
     fn access(&self, id: &Value, kind: &str) -> Option<Access<'_>> {
         let a = self.doc["accessors"].as_array()?.get(number(id)?)?;
-        if a["type"] != kind
+        let (kind, component) = match kind {
+            "TIME" => ("SCALAR", Some(5126)),
+            "JOINTS" => ("VEC4", Some(5121)),
+            "SCALAR" => ("SCALAR", None),
+            other => (other, Some(5126)),
+        };
+        if component.map_or(a["componentType"] == 5126, |c| a["componentType"] != c)
+            || a["type"] != kind
             || a.get("sparse").is_some()
             || a.get("normalized").is_some_and(|v| v != false)
         {
@@ -69,11 +76,14 @@ impl Data<'_> {
             ("SCALAR", 5121) => 1,
             ("SCALAR", 5123) => 2,
             ("SCALAR", 5125) => 4,
-            ("VEC3" | "VEC2", 5126) => 4,
+            ("VEC4", 5121) => 1,
+            ("MAT4" | "SCALAR" | "VEC4" | "VEC3" | "VEC2", 5126) => 4,
             _ => return None,
         };
         let size = width
             * match kind {
+                "MAT4" => 16,
+                "VEC4" => 4,
                 "VEC3" => 3,
                 "VEC2" => 2,
                 _ => 1,
@@ -138,8 +148,6 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
         return None;
     }
     for key in [
-        "skins",
-        "animations",
         "cameras",
         "images",
         "textures",
@@ -154,9 +162,40 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
         doc: &doc,
         bin: bin.get(..length)?,
     };
+    let rig = match (array(&doc, "skins")?, array(&doc, "animations")?) {
+        ([], []) => Value::Null,
+        ([skin], [clip]) => {
+            let [sampler] = array(clip, "samplers")? else {
+                return None;
+            };
+            let [channel] = array(clip, "channels")? else {
+                return None;
+            };
+            if channel["sampler"] != 0
+                || channel["target"]["path"] != "rotation"
+                || sampler.get("interpolation").is_some_and(|v| v != "LINEAR")
+            {
+                return None;
+            }
+            let bind = data.access(&skin["inverseBindMatrices"], "MAT4")?;
+            let time = data.access(&sampler["input"], "TIME")?;
+            let rot = data.access(&sampler["output"], "VEC4")?;
+            if bind.count > 128 || !(2..=4096).contains(&time.count) || time.count != rot.count {
+                return None;
+            }
+            let matrices = (0..bind.count)
+                .map(|i| bind.floats::<16>(i))
+                .collect::<Option<Vec<_>>>()?;
+            let keys = (0..time.count)
+                .map(|i| Some((time.floats::<1>(i)?[0], rot.floats::<4>(i)?)))
+                .collect::<Option<Vec<_>>>()?;
+            json!({"joints":skin["joints"],"bind":matrices,"target":channel["target"]["node"],"keys":keys})
+        }
+        _ => return None,
+    };
     let nodes = array(&doc, "nodes")?;
     if nodes.iter().any(|n| {
-        ["skin", "camera", "weights", "extensions"]
+        ["camera", "weights", "extensions"]
             .iter()
             .any(|key| n.get(key).is_some())
     }) {
@@ -189,11 +228,12 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
                 return None;
             }
             let attrs = &p["attributes"];
-            if attrs
-                .as_object()?
-                .keys()
-                .any(|s| !matches!(s.as_str(), "POSITION" | "NORMAL" | "TEXCOORD_0"))
-            {
+            if attrs.as_object()?.keys().any(|s| {
+                !matches!(
+                    s.as_str(),
+                    "POSITION" | "NORMAL" | "TEXCOORD_0" | "JOINTS_0" | "WEIGHTS_0"
+                )
+            }) {
                 return None;
             }
             let pos = data.access(&attrs["POSITION"], "VEC3")?;
@@ -261,11 +301,24 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
                     color = c.clone();
                 }
             }
-            primitives.push(json!({"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
+            let mut influences = Vec::new();
+            if !rig.is_null() {
+                let j = data.access(&attrs["JOINTS_0"], "JOINTS")?;
+                let w = data.access(&attrs["WEIGHTS_0"], "VEC4")?;
+                if normal.is_none() || j.count != pos.count || w.count != pos.count {
+                    return None;
+                }
+                for i in 0..pos.count {
+                    influences.push((j.get(i)?.to_vec(), w.floats::<4>(i)?));
+                }
+            } else if attrs.get("JOINTS_0").is_some() || attrs.get("WEIGHTS_0").is_some() {
+                return None;
+            }
+            primitives.push(json!({"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
         }
     }
     Some(
-        json!({"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
+        json!({"rig":rig,"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
         "meshes":meshes.len(),"materials":materials.len()}),
     )
 }
