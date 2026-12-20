@@ -6,7 +6,7 @@ use std::{
     io::{self, Write},
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -14,6 +14,100 @@ use std::{
 };
 use wgpu::*;
 use winit::window::Window;
+mod gpu_timing;
+
+// CPU wall-clock intervals. GPU execution is asynchronous.
+struct StageTiming {
+    frame: u32,
+    passes: u32,
+    run: u64,
+    dropped: u64,
+    timestamp_supported: bool,
+    timestamp_enabled: bool,
+    capture_mode: Option<&'static str>,
+    surface_copy_src: bool,
+    last: Option<Instant>,
+    stages: Vec<(&'static str, u128)>,
+}
+impl StageTiming {
+    fn new(enabled: bool, frame: u32) -> Self {
+        Self {
+            frame,
+            passes: 0,
+            run: 0,
+            dropped: 0,
+            timestamp_supported: false,
+            timestamp_enabled: false,
+            capture_mode: None,
+            surface_copy_src: false,
+            last: enabled.then(Instant::now),
+            stages: Vec::new(),
+        }
+    }
+    fn mark(&mut self, stage: &'static str) {
+        if let Some(last) = self.last {
+            let now = Instant::now();
+            self.stages
+                .push((stage, now.duration_since(last).as_nanos()));
+            self.last = Some(now);
+        }
+    }
+}
+
+// A bounded, best-effort sink keeps slow stderr consumers off the render thread.
+struct StageProfile {
+    sink: mpsc::SyncSender<StageTiming>,
+    run: u64,
+    dropped: u64,
+    timestamp_supported: bool,
+    timestamp_enabled: bool,
+}
+
+fn stage_sink(timestamp_supported: bool, timestamp_enabled: bool) -> Option<StageProfile> {
+    static SINK: OnceLock<Option<mpsc::SyncSender<StageTiming>>> = OnceLock::new();
+    static RUN: AtomicU64 = AtomicU64::new(1);
+    std::env::var_os("CRYLESS_STAGE_PROFILE")?;
+    let sink = SINK
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<StageTiming>(256);
+            std::thread::Builder::new().name("cpu-stage-output".into()).spawn(move || {
+            for sample in rx {
+                let record = json!({"kind":"cpu_stages","run":sample.run,"frame":sample.frame,
+                    "passes":sample.passes,"dropped_before":sample.dropped,
+                    "timestamp_supported":sample.timestamp_supported,
+                    "timestamp_enabled":sample.timestamp_enabled,
+                    "capture_mode":sample.capture_mode,"surface_copy_src":sample.surface_copy_src,
+                    "stages_ns":sample.stages,"gpu_timestamps":null});
+                if writeln!(io::stderr().lock(), "{record}").is_err() { break; }
+            }
+        }).ok()?;
+            Some(tx)
+        })
+        .as_ref()?
+        .clone();
+    Some(StageProfile {
+        sink,
+        run: RUN.fetch_add(1, Ordering::Relaxed),
+        dropped: 0,
+        timestamp_supported,
+        timestamp_enabled,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CaptureMode {
+    Second,
+    Direct,
+    SurfaceSecond,
+}
+
+fn capture_mode(request: Option<&str>, supported: bool) -> CaptureMode {
+    match (request, supported) {
+        (Some("direct"), true) => CaptureMode::Direct,
+        (Some("surface-second"), true) => CaptureMode::SurfaceSecond,
+        _ => CaptureMode::Second,
+    }
+}
 
 const SIZE: Extent3d = Extent3d {
     width: WIDTH,
@@ -42,6 +136,9 @@ pub(super) struct Renderer {
     display: &'static str,
     adapter: AdapterInfo,
     errors: mpsc::Receiver<String>,
+    profile: Option<StageProfile>,
+    gpu_timing: Option<gpu_timing::GpuTiming>,
+    capture_mode: CaptureMode,
 }
 
 fn texture(
@@ -267,6 +364,11 @@ impl Geometry {
 }
 
 impl Renderer {
+    pub fn finish_gpu_profile(&mut self) {
+        if let Some(gpu) = &mut self.gpu_timing {
+            gpu.finish(&self.device);
+        }
+    }
     pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State, game: bool) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
         let display = match win
@@ -296,16 +398,33 @@ impl Renderer {
         }))
         .map_err(|e| error("adapter", e, "Check driver or select another backend"))?;
         let info = adapter.get_info();
-        let (device, q) = pollster::block_on(adapter.request_device(&Default::default()))
-            .map_err(|e| error("device", e, "Check device features"))?;
+        let timestamp_opt_in = std::env::var_os("CRYLESS_GPU_TIMESTAMPS").is_some();
+        let required_features =
+            gpu_timing::requested_features(timestamp_opt_in, adapter.features());
+        let timestamp_supported = required_features.contains(Features::TIMESTAMP_QUERY);
+        let copy_timing_enabled =
+            required_features.contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+        let (device, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            required_features,
+            ..Default::default()
+        }))
+        .map_err(|e| error("device", e, "Check device features"))?;
         let mut cfg = surface
             .get_default_config(&adapter, WIDTH, HEIGHT)
             .ok_or_else(|| error("surface", "No compatible surface", "Check driver"))?;
         if display != "wayland" {
             cfg.present_mode = PresentMode::Fifo;
         }
-        cfg.format = surface
-            .get_capabilities(&adapter)
+        let capabilities = surface.get_capabilities(&adapter);
+        let request = std::env::var("CRYLESS_CAPTURE_MODE").ok();
+        let capture_mode = capture_mode(
+            request.as_deref(),
+            capabilities.usages.contains(TextureUsages::COPY_SRC),
+        );
+        if capture_mode != CaptureMode::Second {
+            cfg.usage |= TextureUsages::COPY_SRC;
+        }
+        cfg.format = capabilities
             .formats
             .into_iter()
             .find(|f| matches!(f, TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm))
@@ -449,7 +568,21 @@ impl Renderer {
             ],
         });
 
+        let profile = stage_sink(
+            adapter.features().contains(Features::TIMESTAMP_QUERY),
+            timestamp_supported,
+        );
+        let gpu_timing = gpu_timing::GpuTiming::new(
+            &device,
+            &q,
+            timestamp_supported,
+            copy_timing_enabled,
+            profile.as_ref().map(|p| p.run),
+        );
         Ok(Self {
+            profile,
+            gpu_timing,
+            capture_mode,
             window: win,
             uniform,
             uniforms: Uniforms::new(state, game),
@@ -491,6 +624,7 @@ impl Renderer {
         won: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
+        let mut timing = StageTiming::new(self.profile.is_some(), frame.saturating_add(1));
         self.check_gpu()?;
         let screen = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(s) | CurrentSurfaceTexture::Suboptimal(s) => {
@@ -508,17 +642,31 @@ impl Renderer {
                 return Ok(false);
             }
         };
+        timing.mark("acquire");
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let output = capture.map(|_| {
-            texture(
-                &self.device,
-                SIZE,
-                self.format,
-                TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-            )
-        });
+        let gpu_slot = self.gpu_timing.as_mut().and_then(|gpu| gpu.begin_frame());
+        let output = capture
+            .filter(|_| self.capture_mode != CaptureMode::Direct)
+            .map(|_| {
+                texture(
+                    &self.device,
+                    SIZE,
+                    self.format,
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                )
+            });
         self.upload(state, won);
-        for dest in std::iter::once(&screen.texture).chain(output.iter()) {
+        let mut passes = 0;
+        for (pass_index, dest) in std::iter::once(&screen.texture)
+            .chain(output.iter())
+            .enumerate()
+        {
+            passes += 1;
+            let timestamp_writes = gpu_slot.map(|(_, base)| RenderPassTimestampWrites {
+                query_set: self.gpu_timing.as_ref().unwrap().query_set(),
+                beginning_of_pass_write_index: Some(base + pass_index as u32 * 2),
+                end_of_pass_write_index: Some(base + pass_index as u32 * 2 + 1),
+            });
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -537,6 +685,7 @@ impl Renderer {
                         store: StoreOp::Store,
                     },
                 })],
+                timestamp_writes,
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
@@ -546,13 +695,30 @@ impl Renderer {
             }
         }
 
-        let readback = output.map(|image| {
+        let source = if capture.is_some() && self.capture_mode == CaptureMode::Direct {
+            Some(&screen.texture)
+        } else {
+            output.as_ref()
+        };
+        let copy_query_base = gpu_slot
+            .filter(|_| {
+                source.is_some()
+                    && self
+                        .gpu_timing
+                        .as_ref()
+                        .is_some_and(|g| g.copy_timing_enabled())
+            })
+            .map(|(_, base)| base + passes * 2);
+        let readback = source.map(|image| {
             let buffer = self.device.create_buffer(&BufferDescriptor {
                 label: None,
                 size: u64::from(ROW * HEIGHT),
                 usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            if let Some(base) = copy_query_base {
+                enc.write_timestamp(self.gpu_timing.as_ref().unwrap().query_set(), base);
+            }
             enc.copy_texture_to_buffer(
                 image.as_image_copy(),
                 TexelCopyBufferInfo {
@@ -564,15 +730,66 @@ impl Renderer {
                 },
                 SIZE,
             );
+            if let Some(base) = copy_query_base {
+                enc.write_timestamp(self.gpu_timing.as_ref().unwrap().query_set(), base + 1);
+            }
             buffer
         });
+        timing.mark("prepare");
+        #[cfg(feature = "gpu-diagnostic-pause")]
+        if std::env::var_os("CRYLESS_DIAGNOSTIC_PAUSE").is_some()
+            && self.gpu_timing.is_some()
+            && *frame == 9
+        {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         self.queue.submit([enc.finish()]);
+        if let (Some((slot, _)), Some(gpu)) = (gpu_slot, self.gpu_timing.as_mut()) {
+            let mut resolve_encoder = self.device.create_command_encoder(&Default::default());
+            gpu.resolve(
+                &mut resolve_encoder,
+                slot,
+                passes,
+                copy_query_base.is_some(),
+            );
+            self.queue.submit([resolve_encoder.finish()]);
+            gpu.submitted(
+                slot,
+                frame.saturating_add(1),
+                passes,
+                copy_query_base.is_some(),
+            );
+        }
+        timing.mark("submit");
         // Leave frame pacing to the swapchain rather than waiting on a second callback.
         self.queue.present(screen);
+        if let Some(gpu) = &mut self.gpu_timing {
+            gpu.output(&self.device);
+        }
+        timing.mark("present");
         *frame += 1;
         self.check_gpu()?;
         if let (Some(buffer), Some((path, deadline))) = (readback, capture) {
-            self.save(&buffer, path, deadline)?;
+            self.save(&buffer, path, deadline, &mut timing)?;
+        }
+        if let Some(profile) = &mut self.profile {
+            timing.run = profile.run;
+            timing.timestamp_supported = profile.timestamp_supported;
+            timing.timestamp_enabled = profile.timestamp_enabled;
+            timing.dropped = profile.dropped;
+            timing.passes = passes;
+            timing.surface_copy_src = self.capture_mode != CaptureMode::Second;
+            timing.capture_mode = capture.map(|_| {
+                if self.capture_mode == CaptureMode::Direct {
+                    "direct"
+                } else {
+                    "second"
+                }
+            });
+            match profile.sink.try_send(timing) {
+                Ok(()) => profile.dropped = 0,
+                Err(_) => profile.dropped += 1,
+            }
         }
         Ok(true)
     }
@@ -596,7 +813,13 @@ impl Renderer {
         check_graphics_errors(&self.errors)
     }
 
-    fn save(&self, buf: &Buffer, path: &str, deadline: Instant) -> Result<()> {
+    fn save(
+        &self,
+        buf: &Buffer,
+        path: &str,
+        deadline: Instant,
+        timing: &mut StageTiming,
+    ) -> Result<()> {
         if Instant::now() >= deadline {
             return Err(readback_error("poll"));
         }
@@ -618,6 +841,7 @@ impl Renderer {
         );
         self.check_gpu()?;
         readback?;
+        timing.mark("readback_wait");
         let mut ppm = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
         ppm.reserve_exact((WIDTH * HEIGHT * 3) as usize);
         for px in buf
@@ -634,16 +858,12 @@ impl Renderer {
             }
         }
 
-        publish_capture(Path::new(path), |file| {
-            file.write_all(&ppm)?;
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Capture deadline expired",
-                ));
-            }
-            Ok(())
-        })
+        timing.mark("convert");
+        publish_capture_checked(
+            Path::new(path),
+            |file| file.write_all(&ppm),
+            || capture_deadline(deadline, Instant::now),
+        )
         .map_err(|err| {
             let mut e = error(
                 "capture",
@@ -653,6 +873,7 @@ impl Renderer {
             e["stage"] = json!("file");
             e
         })?;
+        timing.mark("publish");
         Ok(())
     }
 }
@@ -725,7 +946,36 @@ fn wait_readback<P, C>(
         .map_err(|_| readback_error("map"))
 }
 
+fn capture_deadline(deadline: Instant, now: impl FnOnce() -> Instant) -> io::Result<()> {
+    if now() >= deadline {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Capture deadline expired",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 fn publish_capture(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    publish_capture_checked(path, write, || Ok(()))
+}
+
+fn publish_capture_checked(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    before_link: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    publish_capture_with_flush(path, write, |file| file.flush(), before_link)
+}
+
+fn publish_capture_with_flush(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    flush: impl FnOnce(&mut File) -> io::Result<()>,
+    before_link: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     static TEMP_ID: AtomicU64 = AtomicU64::new(0);
     let (tmp, mut file) = loop {
         let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
@@ -736,10 +986,12 @@ fn publish_capture(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>)
             Err(e) => return Err(e),
         }
     };
-    let result = write(&mut file).and_then(|()| file.flush());
+    let result = write(&mut file).and_then(|()| flush(&mut file));
     drop(file);
     // A hard link publishes the completed bytes without replacing an existing name.
-    let result = result.and_then(|()| fs::hard_link(&tmp, path));
+    let result = result
+        .and_then(|()| before_link())
+        .and_then(|()| fs::hard_link(&tmp, path));
     if fs::remove_file(&tmp).is_err() {
         let _ = writeln!(
             io::stderr().lock(),
@@ -753,6 +1005,43 @@ fn publish_capture(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>)
 mod tests {
     use super::*;
     use crate::runtime::Runtime;
+
+    #[test]
+    fn capture_mode_requires_explicit_request_and_surface_support() {
+        assert_eq!(capture_mode(None, true), CaptureMode::Second);
+        assert_eq!(capture_mode(Some("direct"), false), CaptureMode::Second);
+        assert_eq!(
+            capture_mode(Some("surface-second"), false),
+            CaptureMode::Second
+        );
+        assert_eq!(capture_mode(Some("direct"), true), CaptureMode::Direct);
+        assert_eq!(
+            capture_mode(Some("surface-second"), true),
+            CaptureMode::SurfaceSecond
+        );
+        assert_eq!(capture_mode(Some("unknown"), true), CaptureMode::Second);
+    }
+
+    #[test]
+    fn stage_timings_are_opt_in_and_do_not_block_on_full_sink() {
+        let mut disabled = StageTiming::new(false, 4);
+        disabled.mark("acquire");
+        assert!(disabled.stages.is_empty());
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut timing = StageTiming::new(true, 7);
+        timing.mark("acquire");
+        timing.mark("prepare");
+        timing.passes = 2;
+        assert!(tx.try_send(timing).is_ok());
+        assert!(tx.try_send(StageTiming::new(true, 8)).is_err());
+        let sample = rx.try_recv().unwrap();
+        assert_eq!(sample.frame, 7);
+        assert_eq!(sample.passes, 2);
+        assert_eq!(
+            sample.stages.iter().map(|s| s.0).collect::<Vec<_>>(),
+            ["acquire", "prepare"]
+        );
+    }
 
     #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
@@ -812,6 +1101,55 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn expiration_before_link_preserves_destination_and_cleans_temporary() {
+        let dir = std::env::temp_dir().join(format!("cryless-expiry-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("frame.ppm");
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(1);
+        let clock = std::cell::Cell::new(start);
+        let phase = std::cell::Cell::new(0);
+        let result = publish_capture_with_flush(
+            &path,
+            |file| {
+                assert_eq!(phase.get(), 0);
+                capture_deadline(deadline, || clock.get())?;
+                file.write_all(b"complete")?;
+                phase.set(1);
+                Ok(())
+            },
+            |file| {
+                assert_eq!(phase.get(), 1);
+                file.flush()?;
+                clock.set(deadline);
+                phase.set(2);
+                Ok(())
+            },
+            || {
+                assert_eq!(phase.get(), 2);
+                capture_deadline(deadline, || clock.get())
+            },
+        );
+        let published = path.exists();
+        let count = fs::read_dir(&dir).unwrap().count();
+        fs::write(&path, b"previous").unwrap();
+        let existing = publish_capture_checked(
+            &path,
+            |file| file.write_all(b"complete"),
+            || capture_deadline(deadline, || clock.get()),
+        );
+        let preserved = fs::read(&path).unwrap();
+        let remaining = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(!published);
+        assert_eq!(count, 0);
+        assert_eq!(existing.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(preserved, b"previous");
+        assert_eq!(remaining, 1);
     }
 
     #[test]

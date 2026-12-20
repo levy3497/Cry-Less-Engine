@@ -51,6 +51,13 @@ impl Live {
         self.presentation = None;
     }
 
+    pub fn stop_normally(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.finish_gpu_profile();
+        }
+        self.stop();
+    }
+
     pub fn pump(&mut self, events: &mut EventLoop<()>) -> Result<()> {
         if self.retry_at.is_some_and(|due| Instant::now() >= due) {
             self.retry_at = None;

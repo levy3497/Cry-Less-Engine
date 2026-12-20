@@ -50,4 +50,4 @@ O [ADR 0002](adr/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A e
 
 ## Estado do repositório
 
-O núcleo está em alfa inicial. Windows e Linux são os alvos da build e da CI. A branch principal fornece renderização 3D básica, cenas JSON, sessão local e um [jogo de referência](games/it-was-right-there/README.md). Ferramentas de produção e subsistemas avançados permanecem fora do fluxo atual. Consulte o [roadmap](ROADMAP.md).
+O [roadmap](ROADMAP.md#disponível-na-branch-principal) distingue as capacidades publicadas das propostas.

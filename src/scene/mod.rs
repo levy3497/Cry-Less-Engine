@@ -340,6 +340,7 @@ impl ApplicationHandler for Scene {
                     return;
                 }
                 if last {
+                    r.finish_gpu_profile();
                     let mut data = r.report(&self.runtime.state, self.frame, capture);
                     if let Some((game, _)) = &self.game {
                         data["game"] = game.report("keyboard");
