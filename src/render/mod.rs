@@ -1,5 +1,5 @@
 use crate::runtime::Presentation;
-use crate::runtime::{Camera, MAX_OBJECTS, Material, Object, State, Transform, face_normal};
+use crate::runtime::{Camera, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
 use std::{
@@ -242,10 +242,21 @@ fn panel() -> Vec<u8> {
     pixels
 }
 
-// WGSL uniform layout: two camera vec4s, projection, then three vec4s per object.
+// Three camera vectors, one record per object, and one trailing lighting record.
 const OBJECTS_OFFSET: u64 = 48;
-const SUN_OFFSET: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
-const SCENE_BYTES: u64 = SUN_OFFSET + 48;
+fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
+    (count as u64)
+        .checked_mul(48)
+        .and_then(|n| n.checked_add(96))
+        .filter(|&n| n <= limit && count <= 1 << 24)
+        .ok_or_else(|| {
+            error(
+                "instance_limit",
+                "Instance data exceeds the device budget",
+                "Reduce instance count",
+            )
+        })
+}
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -373,7 +384,7 @@ impl Uniforms {
                 if sun.shadows {
                     light[32..].copy_from_slice(&shadow::bounds(state));
                 }
-                write(SUN_OFFSET, &light);
+                write(OBJECTS_OFFSET + state.objects.len() as u64 * 48, &light);
             }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
                 *saved = obj.transform.clone();
@@ -389,7 +400,7 @@ impl Uniforms {
 struct Geometry {
     // Instance zero selects the procedural floor and cubes. Mesh instances
     // address the original object slot plus one, preserving depth tie order.
-    draws: Vec<(std::ops::Range<u32>, u32)>,
+    draws: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
     bytes: usize,
     triangles: u32,
 }
@@ -421,7 +432,7 @@ impl Geometry {
                 }
             }
         }
-        let mut draws = vec![(0..3, 0)];
+        let mut draws = vec![(0..3, 0..1)];
         let mut triangles = 0;
         for (index, object) in state.objects.iter().enumerate() {
             if let Some(id) = &object.mesh {
@@ -432,14 +443,20 @@ impl Geometry {
                     .expect("validated mesh");
                 let range = ranges[slot].clone();
                 triangles += range.len() as u32 / 3;
-                draws.push((range, index as u32 + 1));
+                let instance = index as u32 + 1;
+                let last = draws.last_mut().unwrap();
+                if last.1.start != 0 && last.0 == range && last.1.end == instance {
+                    last.1.end += 1;
+                } else {
+                    draws.push((range, instance..instance + 1));
+                }
             } else {
                 let start = 3 + 36 * index as u32;
                 let last = draws.last_mut().unwrap();
-                if last.1 == 0 {
+                if last.1.start == 0 {
                     last.0.end += 36;
                 } else {
-                    draws.push((start..start + 36, 0));
+                    draws.push((start..start + 36, 0..1));
                 }
                 triangles += 12;
             }
@@ -549,8 +566,14 @@ impl ScenePass {
         }
         let uniform = device.create_buffer(&BufferDescriptor {
             label: Some("scene"),
-            size: SCENE_BYTES,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            size: scene_bytes(
+                state.objects.len(),
+                device
+                    .limits()
+                    .max_buffer_size
+                    .min(device.limits().max_storage_buffer_binding_size),
+            )?,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let (geometry, vertices) = Geometry::prepare(state);
@@ -640,7 +663,7 @@ impl ScenePass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         for (range, instance) in &self.geometry.draws {
-            pass.draw(range.clone(), *instance..*instance + 1);
+            pass.draw(range.clone(), instance.clone());
         }
     }
 }
@@ -1350,6 +1373,18 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        let mut many = scene.clone();
+        for i in 1..100 {
+            let mut next = scene.objects[0].clone();
+            next.id = format!("obj{i}");
+            next.transform.position[0] = 10.;
+            many.objects.push(next);
+        }
+        many.objects.swap(0, 99);
+        assert_eq!(
+            gpu.render(&many, Resolution::default()),
+            gpu.render(&scene, Resolution::default())
+        );
         for width in [641, 768] {
             let size = Resolution::request(Some(width), Some(480)).unwrap();
             for x in [0., 1.5] {
@@ -1680,6 +1715,32 @@ mod tests {
     }
 
     #[test]
+    fn shared_instances_batch_without_duplicating_vertices() {
+        assert_eq!(scene_bytes(100, 4896).unwrap(), 4896);
+        assert!(scene_bytes(100, 4895).is_err());
+        assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
+        let mut scene = crate::runtime::Runtime::read(
+            &include_bytes!("../../examples/scenes/pyramids.json")[..],
+        )
+        .unwrap()
+        .state;
+        let template = scene.objects[0].clone();
+        for count in [0, 32, 33, 100] {
+            scene.objects = (0..count)
+                .map(|i| {
+                    let mut obj = template.clone();
+                    obj.id = format!("instance{i}");
+                    obj
+                })
+                .collect();
+            let (geometry, bytes) = Geometry::prepare(&scene);
+            assert_eq!(geometry.draws.len(), if count == 0 { 1 } else { 2 });
+            assert_eq!(geometry.triangles, count * 6);
+            assert_eq!(bytes.len(), if count == 0 { 0 } else { 288 });
+        }
+    }
+
+    #[test]
     fn pack_only_referenced_meshes_and_preserve_object_order() {
         let mut scene: Value =
             serde_json::from_str(include_str!("../../examples/scenes/pyramids.json")).unwrap();
@@ -1703,7 +1764,13 @@ mod tests {
         let (g, bytes) = Geometry::prepare(&runtime.state);
         assert_eq!(
             g.draws,
-            [(0..3, 0), (0..18, 1), (39..75, 0), (0..18, 3), (18..21, 4)]
+            [
+                (0..3, 0..1),
+                (0..18, 1..2),
+                (39..75, 0..1),
+                (0..18, 3..4),
+                (18..21, 4..5)
+            ]
         );
         assert_eq!(bytes.len(), 21 * 16);
         assert_eq!(g.triangles, 25);

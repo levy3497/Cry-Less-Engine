@@ -140,11 +140,11 @@ impl Shadow {
         pass.set_bind_group(0, group, &[]);
         for (range, instance) in &geometry.draws {
             let mut vertices = range.clone();
-            if *instance == 0 {
+            if instance.start == 0 {
                 vertices.start = vertices.start.max(3);
             }
             if !vertices.is_empty() {
-                pass.draw(vertices, *instance..*instance + 1);
+                pass.draw(vertices, instance.clone());
             }
         }
     }

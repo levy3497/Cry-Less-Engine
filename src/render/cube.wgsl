@@ -8,12 +8,19 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
-    objects: array<ObjectData,32>,
-    sun_direction: vec4f,
-    sun_color: vec4f,
-    shadow_bounds: vec4f,
+    objects: array<ObjectData>,
 }
-@group(0) @binding(2) var<uniform> scene: SceneData;
+@group(0) @binding(2) var<storage, read> scene: SceneData;
+
+struct Lighting {
+    direction: vec4f,
+    color: vec4f,
+    bounds: vec4f,
+}
+fn lighting() -> Lighting {
+    let tail = scene.objects[u32(scene.target_count.w)];
+    return Lighting(tail.position, tail.angles, tail.size);
+}
 
 fn rotate(p: vec3f, angles: vec3f) -> vec3f {
     let c = cos(angles);
@@ -39,11 +46,11 @@ struct Vertex {
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
 
 fn light_clip(world: vec3f) -> vec4f {
-    let dir = normalize(scene.sun_direction.xyz);
+    let dir = normalize(lighting().direction.xyz);
     let axis = select(vec3f(0,1,0), vec3f(1,0,0), abs(dir.y) > 0.99);
     let right = normalize(cross(dir, axis));
     let up = cross(right, dir);
-    let p = (world - scene.shadow_bounds.xyz) / scene.shadow_bounds.w;
+    let p = (world - lighting().bounds.xyz) / lighting().bounds.w;
     return vec4f(dot(p,right), dot(p,up), 0.5 + 0.5*dot(p,dir), 1.0);
 }
 
@@ -116,9 +123,9 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         let light = exp(-0.055*r*r);
         // Soft contact shadow plus an offset footprint along the key light.
         var shadow = 0.0;
-        if scene.shadow_bounds.w > 0.0 && scene.sun_direction.y < 0.0 && scene.sun_color.w > 0.0 {
+        if lighting().bounds.w > 0.0 && lighting().direction.y < 0.0 && lighting().color.w > 0.0 {
             shadow = 0.8 * occluded(vec3f(p.x,-1.0,p.y));
-        } else if scene.sun_direction.w == 0.0 {
+        } else if lighting().direction.w == 0.0 {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
@@ -159,9 +166,9 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         }
         default: {}
     }
-    if scene.sun_direction.w > 0.0 {
-        let diffuse = max(0.0, dot(normalize(in.normal), -normalize(scene.sun_direction.xyz)));
-        let irradiance = scene.sun_color.rgb * scene.sun_color.w * diffuse;
+    if lighting().direction.w > 0.0 {
+        let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
+        let irradiance = lighting().color.rgb * lighting().color.w * diffuse;
         return vec4f(color * (vec3f(0.18) + irradiance), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
