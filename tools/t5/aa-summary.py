@@ -2,9 +2,12 @@
 import json
 import math
 import statistics
+import sys
 from pathlib import Path
 
-root = Path('target/evidence/t5-nightly-aa')
+if len(sys.argv) > 2:
+    raise SystemExit('usage: python tools/t5/aa-summary.py [input-directory]')
+root = Path(sys.argv[1] if len(sys.argv) == 2 else 'target/evidence/t5-nightly-aa')
 summary = []
 for backend in ('vulkan', 'dx12'):
     for load, triangles in (('shared32', 512), ('shared-max', 32768)):

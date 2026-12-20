@@ -9,10 +9,12 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { packState } from './replay.mjs';
 
-const [binary, backend, load, mode = 'cadence'] = process.argv.slice(2);
+const [binary, backend, load, mode = 'cadence', windowCount = '20'] = process.argv.slice(2);
 assert.ok(binary && ['vulkan', 'dx12'].includes(backend) && ['shared32', 'shared-max'].includes(load),
   'Usage: node tools/t5/cadence.mjs ENGINE vulkan|dx12 shared32|shared-max');
 assert.ok(['cadence', 'capture'].includes(mode));
+const windows = Number(windowCount);
+assert.ok(Number.isInteger(windows) && windows >= 1 && windows <= 600, 'window count must be an integer from 1 to 600');
 const faces = load === 'shared32' ? 16 : 1024;
 const fixture = JSON.parse(await readFile('examples/scenes/pyramids.json', 'utf8')).state;
 const state = structuredClone(fixture);
@@ -37,6 +39,10 @@ async function call(op, args = {}) {
     assert.ok(value, `Engine closed during ${op}`);
     const reply = JSON.parse(value);
     assert.equal(reply.request_id, request_id);
+    if (!reply.ok && reply.error?.code === 'run_not_found') {
+      try { console.error('Run diagnostics:', JSON.stringify((await call('diagnostics.list')).data)); }
+      catch (err) { console.error('Could not retrieve run diagnostics:', err.message); }
+    }
     assert.equal(reply.ok, true, value);
     return { data: reply.data, begin, end };
   } finally { clearTimeout(watchdog); }
@@ -61,7 +67,7 @@ try {
   } while (performance.now() - warmupStart < 3000 || warmed.data.frame < 120);
   const warmupMs = performance.now() - warmupStart;
   const samples = [];
-  for (let i = 0; i <= 20; i++) {
+  for (let i = 0; i <= windows; i++) {
     if (i) await delay(1000);
     const sample = await call('run.state', { ...args, summary: true });
     assert.ok(Number.isSafeInteger(sample.data.frame) && sample.data.frame >= 0);

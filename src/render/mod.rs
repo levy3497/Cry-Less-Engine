@@ -14,6 +14,7 @@ use std::{
 };
 use wgpu::*;
 use winit::window::Window;
+mod gpu_timing;
 
 // CPU wall-clock intervals. GPU execution is asynchronous.
 struct StageTiming {
@@ -22,6 +23,7 @@ struct StageTiming {
     run: u64,
     dropped: u64,
     timestamp_supported: bool,
+    timestamp_enabled: bool,
     capture_mode: Option<&'static str>,
     surface_copy_src: bool,
     last: Option<Instant>,
@@ -35,6 +37,7 @@ impl StageTiming {
             run: 0,
             dropped: 0,
             timestamp_supported: false,
+            timestamp_enabled: false,
             capture_mode: None,
             surface_copy_src: false,
             last: enabled.then(Instant::now),
@@ -57,9 +60,10 @@ struct StageProfile {
     run: u64,
     dropped: u64,
     timestamp_supported: bool,
+    timestamp_enabled: bool,
 }
 
-fn stage_sink(timestamp_supported: bool) -> Option<StageProfile> {
+fn stage_sink(timestamp_supported: bool, timestamp_enabled: bool) -> Option<StageProfile> {
     static SINK: OnceLock<Option<mpsc::SyncSender<StageTiming>>> = OnceLock::new();
     static RUN: AtomicU64 = AtomicU64::new(1);
     std::env::var_os("CRYLESS_STAGE_PROFILE")?;
@@ -71,6 +75,7 @@ fn stage_sink(timestamp_supported: bool) -> Option<StageProfile> {
                 let record = json!({"kind":"cpu_stages","run":sample.run,"frame":sample.frame,
                     "passes":sample.passes,"dropped_before":sample.dropped,
                     "timestamp_supported":sample.timestamp_supported,
+                    "timestamp_enabled":sample.timestamp_enabled,
                     "capture_mode":sample.capture_mode,"surface_copy_src":sample.surface_copy_src,
                     "stages_ns":sample.stages,"gpu_timestamps":null});
                 if writeln!(io::stderr().lock(), "{record}").is_err() { break; }
@@ -85,6 +90,7 @@ fn stage_sink(timestamp_supported: bool) -> Option<StageProfile> {
         run: RUN.fetch_add(1, Ordering::Relaxed),
         dropped: 0,
         timestamp_supported,
+        timestamp_enabled,
     })
 }
 
@@ -131,6 +137,7 @@ pub(super) struct Renderer {
     adapter: AdapterInfo,
     errors: mpsc::Receiver<String>,
     profile: Option<StageProfile>,
+    gpu_timing: Option<gpu_timing::GpuTiming>,
     capture_mode: CaptureMode,
 }
 
@@ -357,6 +364,11 @@ impl Geometry {
 }
 
 impl Renderer {
+    pub fn finish_gpu_profile(&mut self) {
+        if let Some(gpu) = &mut self.gpu_timing {
+            gpu.finish(&self.device);
+        }
+    }
     pub fn new(win: Arc<Window>, backend: Option<&str>, state: &State, game: bool) -> Result<Self> {
         use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
         let display = match win
@@ -386,8 +398,17 @@ impl Renderer {
         }))
         .map_err(|e| error("adapter", e, "Check driver or select another backend"))?;
         let info = adapter.get_info();
-        let (device, q) = pollster::block_on(adapter.request_device(&Default::default()))
-            .map_err(|e| error("device", e, "Check device features"))?;
+        let timestamp_opt_in = std::env::var_os("CRYLESS_GPU_TIMESTAMPS").is_some();
+        let required_features =
+            gpu_timing::requested_features(timestamp_opt_in, adapter.features());
+        let timestamp_supported = required_features.contains(Features::TIMESTAMP_QUERY);
+        let copy_timing_enabled =
+            required_features.contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+        let (device, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            required_features,
+            ..Default::default()
+        }))
+        .map_err(|e| error("device", e, "Check device features"))?;
         let mut cfg = surface
             .get_default_config(&adapter, WIDTH, HEIGHT)
             .ok_or_else(|| error("surface", "No compatible surface", "Check driver"))?;
@@ -547,8 +568,20 @@ impl Renderer {
             ],
         });
 
+        let profile = stage_sink(
+            adapter.features().contains(Features::TIMESTAMP_QUERY),
+            timestamp_supported,
+        );
+        let gpu_timing = gpu_timing::GpuTiming::new(
+            &device,
+            &q,
+            timestamp_supported,
+            copy_timing_enabled,
+            profile.as_ref().map(|p| p.run),
+        );
         Ok(Self {
-            profile: stage_sink(adapter.features().contains(Features::TIMESTAMP_QUERY)),
+            profile,
+            gpu_timing,
             capture_mode,
             window: win,
             uniform,
@@ -611,6 +644,7 @@ impl Renderer {
         };
         timing.mark("acquire");
         let mut enc = self.device.create_command_encoder(&Default::default());
+        let gpu_slot = self.gpu_timing.as_mut().and_then(|gpu| gpu.begin_frame());
         let output = capture
             .filter(|_| self.capture_mode != CaptureMode::Direct)
             .map(|_| {
@@ -623,8 +657,16 @@ impl Renderer {
             });
         self.upload(state, won);
         let mut passes = 0;
-        for dest in std::iter::once(&screen.texture).chain(output.iter()) {
+        for (pass_index, dest) in std::iter::once(&screen.texture)
+            .chain(output.iter())
+            .enumerate()
+        {
             passes += 1;
+            let timestamp_writes = gpu_slot.map(|(_, base)| RenderPassTimestampWrites {
+                query_set: self.gpu_timing.as_ref().unwrap().query_set(),
+                beginning_of_pass_write_index: Some(base + pass_index as u32 * 2),
+                end_of_pass_write_index: Some(base + pass_index as u32 * 2 + 1),
+            });
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -643,6 +685,7 @@ impl Renderer {
                         store: StoreOp::Store,
                     },
                 })],
+                timestamp_writes,
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
@@ -657,6 +700,15 @@ impl Renderer {
         } else {
             output.as_ref()
         };
+        let copy_query_base = gpu_slot
+            .filter(|_| {
+                source.is_some()
+                    && self
+                        .gpu_timing
+                        .as_ref()
+                        .is_some_and(|g| g.copy_timing_enabled())
+            })
+            .map(|(_, base)| base + passes * 2);
         let readback = source.map(|image| {
             let buffer = self.device.create_buffer(&BufferDescriptor {
                 label: None,
@@ -664,6 +716,9 @@ impl Renderer {
                 usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            if let Some(base) = copy_query_base {
+                enc.write_timestamp(self.gpu_timing.as_ref().unwrap().query_set(), base);
+            }
             enc.copy_texture_to_buffer(
                 image.as_image_copy(),
                 TexelCopyBufferInfo {
@@ -675,13 +730,42 @@ impl Renderer {
                 },
                 SIZE,
             );
+            if let Some(base) = copy_query_base {
+                enc.write_timestamp(self.gpu_timing.as_ref().unwrap().query_set(), base + 1);
+            }
             buffer
         });
         timing.mark("prepare");
+        #[cfg(feature = "gpu-diagnostic-pause")]
+        if std::env::var_os("CRYLESS_DIAGNOSTIC_PAUSE").is_some()
+            && self.gpu_timing.is_some()
+            && *frame == 9
+        {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         self.queue.submit([enc.finish()]);
+        if let (Some((slot, _)), Some(gpu)) = (gpu_slot, self.gpu_timing.as_mut()) {
+            let mut resolve_encoder = self.device.create_command_encoder(&Default::default());
+            gpu.resolve(
+                &mut resolve_encoder,
+                slot,
+                passes,
+                copy_query_base.is_some(),
+            );
+            self.queue.submit([resolve_encoder.finish()]);
+            gpu.submitted(
+                slot,
+                frame.saturating_add(1),
+                passes,
+                copy_query_base.is_some(),
+            );
+        }
         timing.mark("submit");
         // Leave frame pacing to the swapchain rather than waiting on a second callback.
         self.queue.present(screen);
+        if let Some(gpu) = &mut self.gpu_timing {
+            gpu.output(&self.device);
+        }
         timing.mark("present");
         *frame += 1;
         self.check_gpu()?;
@@ -691,8 +775,9 @@ impl Renderer {
         if let Some(profile) = &mut self.profile {
             timing.run = profile.run;
             timing.timestamp_supported = profile.timestamp_supported;
+            timing.timestamp_enabled = profile.timestamp_enabled;
             timing.dropped = profile.dropped;
-            timing.passes = passes as u32;
+            timing.passes = passes;
             timing.surface_copy_src = self.capture_mode != CaptureMode::Second;
             timing.capture_mode = capture.map(|_| {
                 if self.capture_mode == CaptureMode::Direct {

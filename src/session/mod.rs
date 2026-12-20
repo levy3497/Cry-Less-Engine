@@ -527,7 +527,7 @@ impl Session {
                 self.check_run(run_id)?;
                 match op {
                     Op::Stop { .. } => {
-                        self.live.stop();
+                        self.live.stop_normally();
                         Ok(json!({"run_id":run_id,"frame":self.live.frame,"status":"stopped"}))
                     }
                     Op::Capture { .. } => {
