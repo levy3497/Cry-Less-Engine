@@ -8,6 +8,7 @@ mod render;
 mod runtime;
 mod scene;
 mod session;
+mod simulation;
 use serde_json::json;
 use std::{
     env,

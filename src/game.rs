@@ -59,6 +59,17 @@ impl Default for Game {
     }
 }
 
+impl Direction {
+    pub fn axes(self) -> [i32; 2] {
+        match self {
+            Direction::Neutral => [0, 0],
+            Direction::W => [0, -1],
+            Direction::A => [-1, 0],
+            Direction::S => [0, 1],
+            Direction::D => [1, 0],
+        }
+    }
+}
 impl Game {
     pub fn won(&self) -> bool {
         self.won
@@ -70,13 +81,7 @@ impl Game {
             if self.won {
                 break;
             }
-            let [dx, dz] = match direction {
-                Direction::Neutral => [0, 0],
-                Direction::W => [0, -1],
-                Direction::A => [-1, 0],
-                Direction::S => [0, 1],
-                Direction::D => [1, 0],
-            };
+            let [dx, dz] = direction.axes();
             let [x, z] = self.xz;
             let next_x = (x + dx).clamp(-72, 72);
             let next_z = (z + dz).clamp(-72, 72);

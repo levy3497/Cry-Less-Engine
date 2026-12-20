@@ -1,9 +1,10 @@
 mod live;
 use crate::{
-    game::{self, Direction, Game, MAX_BATCH},
+    game::{self, Direction, MAX_BATCH},
     render::Resolution,
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{Result, Snapshot, error, success},
+    simulation::{Config, Simulation as Game},
 };
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
@@ -103,6 +104,9 @@ enum Op {
         scene_id: String,
         #[serde(default, deserialize_with = "explicit_control")]
         control: Option<Control>,
+        walk: Option<Config>,
+        #[serde(default)]
+        headless: bool,
         #[serde(default, deserialize_with = "explicit_dimension")]
         width: Option<u32>,
         #[serde(default, deserialize_with = "explicit_dimension")]
@@ -244,7 +248,7 @@ impl Role {
             Self::Player | Self::Evaluator => match op {
                 Op::Open {}
                 | Op::Inspect { .. }
-                | Op::Start { .. }
+                | Op::Start { walk: None, .. }
                 | Op::State { .. }
                 | Op::GameState { .. }
                 | Op::GameStep { .. }
@@ -301,7 +305,7 @@ impl Session {
                 scene,
             ));
         }
-        if self.live.renderer.is_some() {
+        if self.live.renderer.is_some() || self.live.game.is_some() {
             return Err(error("already_running", "Run active", "Stop it first"));
         }
         Ok(())
@@ -310,9 +314,9 @@ impl Session {
         let Some(state) = &self.live.state else {
             return json!({"project_id":self.project,"status":"empty"});
         };
-        let running = self.live.renderer.is_some();
+        let running = self.live.renderer.is_some() || self.live.game.is_some();
         let mut data = json!({"project_id":self.project,"scene_id":state.id,"revision":self.revision,
-            "status":if running {"running"} else {"stopped"},"assets":state.assets(running)});
+            "status":if running {"running"} else {"stopped"},"assets":state.assets(self.live.renderer.is_some())});
         if running {
             data["run_id"] = json!(self.id());
         }
@@ -381,7 +385,7 @@ impl Session {
         format!("run-{}-{:x}", self.instance, self.serial)
     }
     fn check_run(&self, run_id: &str) -> Result<()> {
-        if self.live.renderer.is_none() || run_id != self.id() {
+        if (self.live.renderer.is_none() && self.live.game.is_none()) || run_id != self.id() {
             return Err(reference(
                 error("run_not_found", "Unknown run", "Use the current run ID"),
                 "requested_run_id",
@@ -410,12 +414,10 @@ impl Session {
 
     fn report(&self) -> Value {
         let state = self.live.rendered_state().unwrap();
-        let mut data = self
-            .live
-            .renderer
-            .as_ref()
-            .unwrap()
-            .report(state, self.live.frame, None);
+        let mut data = self.live.renderer.as_ref().map_or_else(
+            || json!({"headless":true,"frame":0}),
+            |r| r.report(state, self.live.frame, None),
+        );
         data["status"] = json!("running");
         data["project_id"] = json!(self.project);
         data["run_id"] = json!(self.id());
@@ -581,21 +583,34 @@ impl Session {
                 project_id,
                 scene_id,
                 control,
+                walk,
+                headless,
                 width,
                 height,
                 fullscreen,
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 let resolution = Resolution::request(width, height)?;
-                if control.is_some()
-                    && (scene_id != game::ID
-                        || *self.live.state.as_ref().unwrap() != game::scene().state)
+                if control.is_none() && (walk.is_some() || headless)
+                    || headless && (width.is_some() || fullscreen)
                 {
                     return Err(error(
-                        "invalid_game_scene",
-                        "Commanded control requires the reference game scene",
-                        "Load the bundled scene without edits",
+                        "invalid_controller",
+                        "Incompatible run options",
+                        "Use commanded control and omit display options for headless",
                     ));
+                }
+                let game = if control.is_some() {
+                    Some(Game::new(self.live.state.as_ref().unwrap(), walk)?)
+                } else {
+                    None
+                };
+                if headless {
+                    self.live.frame = 0;
+                    self.live.game = game;
+                    self.live.presentation = self.live.state.clone();
+                    self.serial += 1;
+                    return Ok(self.report());
                 }
                 if self.events.is_none() {
                     self.events = Some(EventLoop::new().map_err(|_| {
@@ -610,7 +625,7 @@ impl Session {
                 self.live.resolution = resolution;
                 self.live.fullscreen = fullscreen;
                 if control.is_some() {
-                    self.live.game = Some(Game::default());
+                    self.live.game = game;
                     self.live.presentation = self.live.state.clone();
                 }
                 if let Err(e) = self.live.next(self.events.as_mut().unwrap(), None) {
@@ -669,6 +684,9 @@ impl Session {
                         Ok(json!({"run_id":run_id,"frame":self.live.frame,"status":"stopped"}))
                     }
                     Op::Capture { .. } => {
+                        if self.live.renderer.is_none() {
+                            return Err(error("headless", "No display", "Start a windowed run"));
+                        }
                         let name = format!(
                             "{}-{run_id}-{}.ppm",
                             std::process::id(),
@@ -705,7 +723,7 @@ impl Session {
                             .collect();
                         Ok(
                             json!({"run_id":run_id,"project_id":self.project,"scene_id":state.id,
-                            "frame":self.live.frame,"status":"running","objects":objects,"assets":state.assets(true)}),
+                            "frame":self.live.frame,"status":"running","objects":objects,"assets":state.assets(self.live.renderer.is_some())}),
                         )
                     }
                     _ => Ok(self.report()),
@@ -746,7 +764,7 @@ impl Session {
         self.history.push_back(event);
     }
     fn handle(&mut self, incoming: Incoming) -> String {
-        let active = self.live.renderer.as_ref().map(|_| self.id());
+        let active = (self.live.renderer.is_some() || self.live.game.is_some()).then(|| self.id());
         let Incoming { id, op, command } = incoming;
         let result = command.and_then(|command| {
             let snapshot = match command {

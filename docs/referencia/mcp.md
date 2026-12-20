@@ -153,3 +153,11 @@ O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obt
 O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O limite é de 1.024 nós, 256 primitivas, 32.768 vértices de origem, 32.768 faces únicas, 1.024 objetos gerados e um milhão de faces instanciadas. O orçamento de saída do decodificador também se aplica. O formato legado de cena mantém seus limites.
 
 Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (até 2 MiB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
+
+### Caminhada comandada
+
+Após criar a cena de pair.json, o autor pode enviar
+```json
+{"schema":1,"request_id":"walk","op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}
+```
+Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. O modo sem walk mantém a partida de referência. Perfis restritos não escolhem o controlador.

@@ -1,8 +1,9 @@
 use crate::{
-    game::{self, Game},
+    game,
     render::{Renderer, Resolution},
     runtime::State,
     scene::{Result, error},
+    simulation::Simulation as Game,
 };
 use serde_json::Value;
 use std::{
@@ -45,7 +46,9 @@ impl Live {
             .as_ref()
             .unwrap()
             .present(self.presentation.as_mut().unwrap());
-        let renderer = self.renderer.as_ref().unwrap();
+        let Some(renderer) = self.renderer.as_ref() else {
+            return;
+        };
         self.victory_audio
             .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
         renderer.window.request_redraw();
@@ -140,7 +143,7 @@ impl ApplicationHandler for Live {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title(if self.game.is_some() {
+            .with_title(if self.game.as_ref().is_some_and(Game::reference) {
                 game::TITLE
             } else {
                 "Cry Less Engine"
@@ -156,7 +159,10 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game.as_ref().map(|_| game::PRESENTATION),
+                    self.game
+                        .as_ref()
+                        .filter(|g| g.reference())
+                        .map(|_| game::PRESENTATION),
                     self.resolution,
                     self.fullscreen,
                 )

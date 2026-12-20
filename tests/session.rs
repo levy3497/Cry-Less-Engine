@@ -290,6 +290,7 @@ fn security_roles_are_fixed_by_operator() {
         let before = c.call(inspect.clone());
         assert_eq!(before["data"]["scene_id"], "it-was-right-there");
         assert_eq!(c.create()["error"]["code"], "permission_denied");
+        assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"it-was-right-there","headless":true,"control":"commanded","walk":{"object":"jogador","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
         assert_eq!(
             c.call(
                 json!({"op":"scene.release","project_id":"demo","scene_id":"it-was-right-there"})
@@ -948,4 +949,33 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     assert_ne!(next["data"]["run_id"], *run_id);
     check_run_size(&next["data"], (768, 512));
     assert_eq!(c.call(query)["error"]["code"], "run_not_found");
+}
+#[test]
+fn walk_ticks_are_independent_of_presentation() {
+    let mut c = Client::new("walk");
+    c.open();
+    c.create();
+    let mut last = Value::Null;
+    for batch in [1, 2, 60] {
+        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}));
+        assert_eq!(start["ok"], true, "{start}");
+        let id = &start["data"]["run_id"];
+        let mut step = json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":batch});
+        for i in (0..60).step_by(batch) {
+            step["expected_step"] = json!(i);
+            last = c.call(step.clone());
+            assert_eq!(last["ok"], true, "{last}");
+        }
+        assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
+        assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
+        assert_eq!(c.call(json!({"op":"run.capture","run_id":id}))["ok"], false);
+        assert_eq!(
+            c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":60}))["data"]
+                ["xz"],
+            json!([-1.25, 0.0])
+        );
+        step["expected_step"] = json!(0);
+        assert_eq!(c.call(step)["error"]["code"], "game_conflict");
+        c.call(json!({"op":"run.stop","run_id":id}));
+    }
 }
