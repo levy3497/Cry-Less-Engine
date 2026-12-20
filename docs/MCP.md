@@ -85,7 +85,7 @@ Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o clien
 
 Para usar a engine sem Node, execute `target/debug/cryless session --project examples/projects/minimal --captures target/captures` e envie os [pedidos JSON por linha](superpowers/plans/2026-12-18-t4-session.md). Encerrar stdin termina a sessão.
 
-## Limites e recuperação da T5
+## Limites e recuperação da sessão
 
 Em `scene_create`, use as listas habituais ou `packState(state)` do [guia de cenas](SCENES.md#continuar-uma-edição-perto-do-limite). A criação e a consulta completa devolvem o estado com listas de vértices. O comando de edição aceita as mesmas operações da CLI em lote. Guarde a cópia validada antes de liberar a cena. Uma substituição por liberação e nova criação envolve dois pedidos independentes. `revision_required` indica que o cliente omitiu a revisão. `revision_conflict` indica que a cena usa outra revisão. Se a resposta se perder, consulte `scene_state`. Se o estado estiver vazio, a cena já saiu da sessão. Se a revisão mudou, preserve a substituta. Reutilize a revisão original somente para repetir a mesma intenção.
 

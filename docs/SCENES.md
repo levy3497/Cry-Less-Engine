@@ -66,7 +66,7 @@ Em sucesso, saída 0, `data.state` é o estado efetivo. A inspeção devolve `fr
 
 Falhas de entrada saem com código 2 e `error.stage` igual a `input`. Verifique `error.code` (input, input_limit, invalid_json, schema, invalid_scene, invalid_id, invalid_transform, invalid_camera ou not_found), causa e ação. Erros de leitura do JSON incluem linha e coluna. Erros semânticos de operação incluem `operation_index` a partir de zero. Reenvie o pedido corrigido com o último estado válido. Nenhum estado parcial é devolvido.
 
-## Malhas opcionais da T5 inicial
+## Malhas opcionais
 
 Em `state.meshes`, declare até 32 definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
 

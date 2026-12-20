@@ -4,6 +4,8 @@
 
 O [ADR 0002](adr/0002-mvp-platform.md) define Windows e Linux com Vulkan, além de D3D12 no Windows. Validar Wayland nativo e X11 separadamente no Linux. Em sessão mista, conferir se a conexão efetiva é Wayland.
 
+A [CI](../.github/workflows/ci.yml) verifica build e testes em Windows e Linux. A cobertura gráfica em Linux usa software e não equivale a certificar GPUs físicas.
+
 ## Requisitos de portabilidade
 
 - Isolar chamadas específicas de sistema operacional atrás de interfaces de plataforma.

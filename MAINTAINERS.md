@@ -11,6 +11,8 @@
 
 ## Da proposta ao acompanhamento
 
+Mantenha dados de computadores pessoais, perfis e logs brutos fora de issues, PRs e commits. Veja a [política de contribuição](CONTRIBUTING.md#informações-públicas).
+
 1. Abra uma issue para discutir mudanças amplas. Abra um PR pequeno com o problema, o resultado esperado e a validação correspondente. Cite as áreas afetadas quando a mudança cruzar contratos.
 2. Peça revisão na área afetada e responda às observações no PR. Quando houver mantenedores de área, registre seus nomes aqui e os caminhos correspondentes em `.github/CODEOWNERS`.
 3. Integre pela `main` protegida depois de resolver as conversas e passar na CI. Para mudanças em contratos, registre a decisão e a migração junto do código.

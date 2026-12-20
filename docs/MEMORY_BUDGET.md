@@ -26,8 +26,4 @@ Reportar, por subsistema e cenário:
 
 ## Orçamentos numéricos
 
-Nenhuma meta numérica foi aprovada. Valores devem ser estabelecidos depois de um protótipo, com casos de uso, hardware e método definidos. Não registrar estimativas antigas como resultados.
-
-Veja a [política de retenção de malhas](adr/0006-scene-meshes.md) e as [medições da T5 inicial](T5.md). Os limites do documento JSON restringem a entrada e não representam um orçamento global de RAM ou VRAM.
-
-No [controle P0](T5.md#medição-de-sessão-sem-gpu), a mediana do pico de conjunto de trabalho Rust subiu 88 KiB com 500 faces. Repetir com amostragem entre liberações na T5-07. O limite de entrada não cobre desserialização, saída ou cópias do SDK. As duas codificações de triângulos convergem para as mesmas posições em CPU. A forma compacta decodifica cada face em um bloco temporário de 36 bytes.
+Não há meta numérica aprovada. Limites do esquema JSON restringem entrada; não são um orçamento global de memória. Veja a [política de retenção](adr/0006-scene-meshes.md).

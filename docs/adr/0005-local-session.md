@@ -23,8 +23,6 @@ Invocações independentes da CLI perdem o estado entre consultas. Um serviço H
 
 O cliente deve manter o processo e os pipes abertos. Um pedido em trânsito simplifica a ordem das respostas, mas uma captura lenta pode atrasar comandos posteriores. A sessão não isola o operador do sistema de arquivos. Delimitar entradas, evitar sobrescrita e testar desconexões são requisitos do contrato. Só o adaptador exige Node.js. Clientes Linux que filtram o ambiente precisam encaminhar os dados da sessão gráfica. A espera por redesenho e a leitura da GPU têm limites próprios, que não interrompem um driver bloqueado dentro de uma chamada nativa.
 
-## Evidências e reavaliação
+## Reavaliação
 
-O [plano T4.1](../superpowers/plans/2026-12-18-t4-session.md) registra os testes locais. O cliente do SDK executou as sete ferramentas em Windows com Vulkan e em Linux virtualizado com Vulkan por software, tanto no Weston quanto no Xvfb. No Windows, o contador avançou de 29 para 89 durante a pausa do leitor. O fechamento da janela gerou `interrupted` com o ID da execução. A colisão preservou os arquivos existentes.
-
-Reavaliar se for necessário atender clientes simultâneos ou interromper operações em andamento.
+O [contrato de sessão](../MCP.md) documenta recuperação, reinício e uso do adaptador. Reavaliar se for necessário atender clientes simultâneos ou interromper operações em andamento.

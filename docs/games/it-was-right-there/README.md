@@ -7,7 +7,7 @@ A meta verde está logo ali, do outro lado da parede. Contorne a parede pela dir
 | [Design](DESIGN.md) | Regras, controles e mapa em planta |
 | [Plano de execução](tasks/plan.md) | Entregas da T5-09 à T5-17, dependências e pontos de controle |
 | [Checklist](tasks/todo.md) | Critérios e evidências por tarefa |
-| [Auditoria](AUDITORIA.md) | Lacunas na engine, riscos e verificações prioritárias |
+| [Critérios de revisão](AUDITORIA.md) | Contratos que o jogo exercita |
 | [Validação](VALIDACAO.md) | Roteiro de referência, casos de teste e matriz de ambiente |
 | [Cena de referência](cena-de-referencia.json) | Geometria e câmera da partida |
 | [Roteiro de referência](roteiro-de-referencia.json) | Entradas e pontos de controle usados pelos testes |

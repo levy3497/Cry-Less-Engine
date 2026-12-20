@@ -20,7 +20,7 @@ Descreva resultados observáveis e verificáveis.
 
 ## Cenário e medição
 
-Para mudanças visuais, de áudio ou de desempenho, indique a cena, a plataforma e a comparação esperada.
+Indique um caso reproduzível e o comportamento esperado. Não inclua dados de computadores pessoais.
 
 ## Restrições e alternativas
 
