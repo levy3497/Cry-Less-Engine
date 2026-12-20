@@ -17,7 +17,7 @@
 
 Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/projeto/roadmap.md) for capabilities and proposals.
 
-Contributions go through a pull request to the protected `main` branch. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
+Contributions follow a protected pull request workflow. The maintainer enables `next` for integration before promotion to `main`; until then, pull requests target `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
 
 ## Features
 
@@ -63,7 +63,6 @@ Cry-Less-Engine/
 ├── ci/                 # Automated platform and graphics checks
 ├── docs/               # Guides, reference, validation, and project history
 ├── examples/           # Sample projects, scenes, and reference game data
-├── experiments/        # Standalone graphics prototypes
 ├── src/                # Rust engine and runtime
 ├── tests/              # Automated tests
 ├── tools/              # Local MCP adapter and benchmarks

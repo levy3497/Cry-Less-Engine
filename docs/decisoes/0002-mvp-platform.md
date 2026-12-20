@@ -10,7 +10,7 @@ A [prova de conceito](../historico/prova-de-conceito.md) exige uma cena observá
 
 ## Decisão
 
-- Usar Rust, winit 0.30.13 para janelas e eventos, wgpu 31.0.1 para desenho e leitura de texturas e WGSL para shaders. São as versões iniciais verificadas no [experimento](../../experiments/wgpu-window/README.md).
+- Usar Rust, winit 0.30.13 para janelas e eventos, wgpu 31.0.1 para desenho e leitura de texturas e WGSL para shaders. São as versões iniciais verificadas no [experimento](../historico/prototipos/wgpu-window/README.md).
 - Validar Vulkan nos dois sistemas e D3D12 no Windows. No Linux, habilitar Wayland nativo com carregamento dinâmico e X11. Preferir Wayland quando ambas as conexões estiverem disponíveis. Verificar o tipo de conexão aberto pela janela. XWayland não satisfaz o teste de Wayland.
 - Incluir nos resultados de execução o sistema de janelas, o backend, o nome e o tipo do adaptador. Falhas devem ter código, causa e ação. Preservar linha e coluna quando o compilador de shaders as fornecer. Evitar expor caminhos privados ao exportar diagnósticos.
 - Começar com um pacote Rust na fundação. Criar módulos conforme houver implementação. A camada de plataforma possui janela e eventos. A renderização possui superfície, dispositivo, pipelines e leitura da imagem. O runtime mantém identidade e estado da cena. As ferramentas traduzem operações e resultados estruturados sem expor tipos de winit ou wgpu. O runtime não depende do transporte do agente.

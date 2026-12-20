@@ -1,20 +1,23 @@
 ## Objetivo
 
-Descreva o problema ou resultado esperado. Vincule a issue correspondente, quando houver.
+Qual problema ou capacidade geral esta mudança resolve? Vincule a issue, quando houver.
 
-## Mudanças
+## Escopo e contrato
 
-- 
-
-## Estado das decisões
-
+- Área(s) e arquivos afetados:
+- Consumidores, compatibilidade e migração (ou não se aplica):
 - [ ] Não altera decisões arquiteturais registradas.
 - [ ] Se altera uma decisão, inclui ou atualiza um ADR.
 
 ## Validação
 
-Informe como a mudança foi verificada e quais casos ficaram de fora. Vincule a CI quando aplicável. Não inclua logs brutos, inventários de hardware ou resultados de computadores pessoais. Se houver mudança de contrato público, explique o impacto.
+- Revisão testada e comandos executados:
+- Resultado e controle negativo, quando aplicável:
+- Lacunas de cobertura:
+- Riscos residuais e reversão:
 
-## Documentação relacionada
+Vincule a CI quando aplicável. Não inclua logs brutos, inventários de hardware, caminhos pessoais ou resultados de computadores pessoais.
 
-Liste requisitos, documentos e ADRs relacionados.
+## Revisão e integração
+
+Indique a base do PR, dependências de outras mudanças e a revisão independente, quando disponível. A decisão de integração cabe ao mantenedor, conforme [manutenção](https://github.com/levy3497/Cry-Less-Engine/blob/main/docs/projeto/manutencao.md). Uma mudança no head exige reavaliar as evidências afetadas.

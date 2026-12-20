@@ -8,7 +8,7 @@ Capacidades pretendidas incluem GPU, buffers, texturas, materiais, shaders, câm
 
 ## Base do MVP
 
-O [ADR 0002](../decisoes/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../../experiments/wgpu-window/README.md) validou a janela no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
+O [ADR 0002](../decisoes/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../historico/prototipos/wgpu-window/README.md) validou a janela no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
 
 ## Cena mínima da T2.1
 

@@ -2,7 +2,7 @@
 
 Veja [sessões locais e MCP](../referencia/mcp.md) para configurar um cliente e testar as ferramentas de agentes.
 
-O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../../experiments/wgpu-window/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
+O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../historico/prototipos/wgpu-window/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
 
 ## Preparação
 

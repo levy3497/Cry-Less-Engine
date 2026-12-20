@@ -6,7 +6,7 @@ A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo
 
 ## Código atual
 
-A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `experiments/`.
+A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `docs/historico/prototipos/`.
 
 A [T5 inicial](../decisoes/0006-scene-meshes.md) mantém as definições de malha no estado validado e os recursos gráficos na execução. A sessão controla o descarregamento da cena.
 
