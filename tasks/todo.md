@@ -26,7 +26,7 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [ ] Medir latência e custo do sinal em um dispositivo real.
 - [x] T6-06e · A avaliação da solução estática distinguiu o jogador da meta. A proposta de animação ficou condicionada a uma lacuna observável.
 - [x] T6-07 · A preparação verificou base, defeito reproduzível e referência corrigida em uma segunda cena.
-- [ ] Executar o ensaio reservado com um agente sem acesso ao oráculo e avaliar o patch de forma independente.
+- [x] O ensaio reservado entregou apenas o relato e a cópia defeituosa ao agente. O avaliador verificou o teste antes e depois da correção e confirmou a entrada reservada.
 - [x] T6-08 · A coleta exploratória distinguiu desenho, cópia, espera, conversão e publicação em duas cargas.
 - [ ] Repetir a coleta em release e hardware de referência antes de propor uma otimização da captura.
 

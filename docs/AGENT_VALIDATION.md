@@ -29,7 +29,15 @@ O agente registrou 20 operações de terminal, incluindo três consultas de prog
 
 ## Preparação do caso reservado
 
-A preparação da T6-07 isolou uma segunda cena em cópias locais. A base e a referência corrigida passaram no oráculo do avaliador, e a revisão defeituosa reproduziu o sintoma duas vezes. A entrada reservada, o oráculo e a variação defeituosa ficaram fora do repositório. A rodada ainda dependerá de um agente que receba apenas o relato e de um avaliador independente que reaplique o teste e o patch.
+A preparação da T6-07 isolou uma segunda cena em cópias locais. A base e a referência corrigida passaram na verificação do avaliador, e a revisão defeituosa reproduziu o sintoma duas vezes. A entrada reservada, o resultado esperado e a variação defeituosa ficaram fora do repositório.
+
+### Rodada reservada T6-07
+
+O agente recebeu o relato do usuário, os comandos normais de desenvolvimento e um checkout descartável derivado de `ec49946`, com um único commit local e sem remoto. A sessão começou sem o histórico das conversas. A entrada e o resultado esperados pelo avaliador ficaram em uma cópia separada. A restrição de acesso a essa cópia foi estabelecida nas instruções ao agente, com permissões de sistema de arquivos compartilhadas no host.
+
+O agente reproduziu a divergência duas vezes pela CLI de cenas, localizou o primeiro resultado divergente e confirmou um caso reduzido com uma operação. O avaliador reaplicou o teste novo isoladamente em uma cópia limpa da revisão defeituosa. A mesma asserção de estado falhou duas vezes, passou depois da correção e a execução com a entrada reservada também passou. Passaram ainda `cargo fmt --all --check`, `cargo test --workspace --locked` (63 passaram, dois testes gráficos ficaram ignorados nessa execução), `node --test tools/mcp/exchange.test.mjs` e a suíte `tools/mcp/test.mjs` com o binário corrigido. A entrada, o teste e o patch do caso ficaram nos artefatos locais.
+
+O agente registrou 26 operações de terminal, incluindo quatro consultas de progresso, nove chamadas de build, teste ou CLI e nenhuma intervenção humana. Da primeira reprodução à suíte corrigida passaram cerca de 50 s. A resposta estruturada da CLI bastou para comparar o estado retornado com o contrato e reduzir a entrada. O avaliador recompilou o pacote ao alternar entre cópias para que cada verificação rodasse o executável da revisão correspondente. Em ambos os ensaios, o pico de memória ficou fora da coleta. Cada caso teve uma rodada, o que limitou a comparação entre fluxos ou configurações de agente.
 
 ## Procedimento
 
