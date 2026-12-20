@@ -20,7 +20,9 @@ def put(kind, rows, fmt="f"):
     return len(views)-1
 
 
-def oval(center, radii, joint):
+colors = []
+
+def oval(center, radii, joint, tint=(.68,.52,.4)):
     base = len(points)
     for i in range(7):
         lat = math.pi * (i / 6 - .5)
@@ -31,6 +33,7 @@ def oval(center, radii, joint):
             n = [x/r for x,r in zip(v,radii)]
             normals.append([x/math.hypot(*n) for x in n])
             joints.append([joint,0,0,0])
+            colors.append([*tint,1])
             if i:
                 a = base + 12*(i-1) + j
                 b = base + 12*(i-1) + (j+1)%12
@@ -42,15 +45,18 @@ def oval(center, radii, joint):
 
 oval((0,.65,0),(.36,.47,.28),0)
 oval((0,1.26,0),(.43,.37,.33),1)
-oval((0,1.18,.28),(.21,.14,.14),1)
+oval((0,1.18,.28),(.21,.14,.14),1,(1,1,1))
+oval((0,1.23,.414),(.073,.046,.036),1,(.05,.08,.14))
+oval((0,.66,.227),(.228,.29,.075),0,(1,1,1))
 for side in [-1,1]:
     oval((side*.31,1.55,0),(.15,.15,.1),1)
     oval((side*.39,.77,0),(.12,.3,.13),0)
     oval((side*.19,.19,0),(.16,.19,.24),0)
-    oval((side*.17,1.33,.303),(.042,.055,.04),1)
-attrs = dict(POSITION=put("VEC3",points), NORMAL=put("VEC3",normals),
+    oval((side*.17,1.33,.303),(.046,.057,.048),1,(.033,.06,.12))
+    oval((side*.17-.01,1.35,.353),(.014,.016,.01),1,(1,1,1))
+attrs = dict(COLOR_0=put("VEC4",colors),POSITION=put("VEC3",points), NORMAL=put("VEC3",normals),
              JOINTS_0=put("VEC4",joints,"B"), WEIGHTS_0=put("VEC4",[[1,0,0,0]]*len(points)))
-accessors[0].update(min=list(map(min,zip(*points))),max=list(map(max,zip(*points))))
+accessors[attrs["POSITION"]].update(min=list(map(min,zip(*points))),max=list(map(max,zip(*points))))
 idx = put("SCALAR",[[i] for i in indices],"H")
 bind = put("MAT4",[[1,0,0,0,0,1,0,0,0,0,1,0,0,y,0,1] for y in [0,-1]])
 time = put("SCALAR",[[0],[.5]])
@@ -74,4 +80,3 @@ scene = root/"scene-avenue.json"
 snapshot = json.loads(scene.read_text())
 snapshot["model"] = dict(id="avenue",version=1,sha256=hashlib.sha256(glb).hexdigest())
 scene.write_text(json.dumps(snapshot,indent=2)+"\n")
-

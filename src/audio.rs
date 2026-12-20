@@ -109,6 +109,9 @@ fn open_output(device: Option<cpal::Device>, signal: Arc<AtomicU64>) -> Option<c
     Some(stream)
 }
 
+#[cfg(test)]
+static WALK_FRAMES: AtomicU64 = AtomicU64::new(0);
+
 fn output_stream<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
@@ -118,7 +121,14 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
     let mut cue = Cue::new(config.sample_rate);
     device.build_output_stream(
         config,
-        move |buffer: &mut [T], _| cue.fill(buffer, channels, signal.load(Relaxed)),
+        move |buffer: &mut [T], _| {
+            let command = signal.load(Relaxed);
+            cue.fill(buffer, channels, command);
+            #[cfg(test)]
+            if command & STREET != 0 {
+                WALK_FRAMES.fetch_add((buffer.len() / channels) as u64, Relaxed);
+            }
+        },
         |_| {},
         Some(Duration::from_secs(1)),
     )
@@ -284,6 +294,25 @@ mod tests {
         assert!(pcm.iter().all(|s| *s == 0.0));
     }
 
+    #[test]
+    #[ignore = "plays a short sound on the default output"]
+    fn street_device_callback() {
+        let device = cpal::default_host()
+            .default_output_device()
+            .expect("output device");
+        let signal = Arc::new(AtomicU64::new(0));
+        let _stream = open_output(Some(device), signal.clone()).expect("open stream");
+        std::thread::sleep(Duration::from_millis(100));
+        let start = std::time::Instant::now();
+        signal.store(STREET | 1, Relaxed);
+        while WALK_FRAMES.load(Relaxed) == 0 && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(WALK_FRAMES.load(Relaxed) > 0);
+        eprintln!("First callback observed after {:?}", start.elapsed());
+        std::thread::sleep(Duration::from_millis(550));
+        assert!(WALK_FRAMES.load(Relaxed) > 1000);
+    }
     #[test]
     fn missing_device_does_not_open_an_output() {
         assert!(open_output(None, Arc::new(AtomicU64::new(0))).is_none());

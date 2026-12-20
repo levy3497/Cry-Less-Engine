@@ -16,6 +16,8 @@ pub struct Primitive {
     mesh: usize,
     pub vertices: Vec<[f32; 8]>,
     pub indices: Vec<u32>,
+    #[serde(default)]
+    pub colors: Vec<[f32; 4]>,
     pub color: [f32; 4],
     pub flat: bool,
 }
@@ -40,6 +42,12 @@ struct Node {
     matrix: Option<[f32; 16]>,
 }
 
+impl Primitive {
+    pub fn tint(&self, i: usize) -> [f32; 4] {
+        let [r, g, b, _] = self.colors.get(i).copied().unwrap_or([1.; 4]);
+        [r * self.color[0], g * self.color[1], b * self.color[2], 1.]
+    }
+}
 fn invalid() -> Value {
     error(
         "invalid_model",
@@ -166,7 +174,11 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
                 }
             }
         }
-        if p.mesh >= model.meshes
+        if (!p.colors.is_empty()
+            && (p.colors.len() != p.vertices.len()
+                || p.flat
+                || p.colors.iter().flatten().any(|c| !(0.0..=1.).contains(c))))
+            || p.mesh >= model.meshes
             || p.indices.is_empty()
             || !p.indices.len().is_multiple_of(3)
             || !p.color.iter().all(|v| (0.0..=1.).contains(v))

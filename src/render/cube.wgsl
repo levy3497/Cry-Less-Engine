@@ -39,7 +39,7 @@ struct Vertex {
     @location(2) ray: vec3f,
     @location(3) eye: vec3f,
     @location(4) @interpolate(flat) style: f32,
-    @location(5) @interpolate(flat) base_color: vec4f,
+    @location(5) base_color: vec4f,
 }
 
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
@@ -75,7 +75,7 @@ fn occluded(world: vec3f) -> f32 {
 }
 
 fn covered(style: f32, uv: vec2f) -> bool {
-    if style < 5.0 { return true; }
+    if style < 5.0 || style > 8.0 { return true; }
     if style == 8.0 { return abs(uv.x) <= 1.0-uv.y; }
     let cell = floor(uv*91.0);
     let grain = fract(52.982 * fract(dot(cell,vec2f(0.06711,0.005837))));
@@ -195,12 +195,36 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
-    if in.style >= 5.0 {
+    if in.style >= 5.0 && in.style <= 8.0 {
         if !covered(in.style,in.uv) { discard; }
         color *= 1.13;
     }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
+    let world = in.eye + in.ray;
     switch u32(in.style) {
+        case 9u: {
+            color = vec3f(0.16,0.225,0.31);
+            if abs(abs(world.x)-1.96)<0.034 { color=vec3f(1.0,0.67,0.18); }
+            if abs(world.x)<1.78 && abs(world.z+2.4)<0.72 && fract(world.x*2.0)<0.58 {
+                color=vec3f(0.82,0.88,0.91);
+            }
+        }
+        case 10u: {
+            let seam = min(fract(world.z),fract(abs(world.x)*1.4));
+            color = select(vec3f(0.55,0.60,0.64),vec3f(0.27,0.34,0.39),seam<0.018);
+        }
+        case 11u: {
+            let column = select(world.x,world.z,abs(in.normal.x)>0.5);
+            let tile=fract(vec2f(column,world.y)*vec2f(1.0,0.8));
+            color = select(vec3f(0.37,0.64,0.68),vec3f(0.91,0.51,0.31),world.x>0.0);
+            if abs(in.normal.y)<0.5 && tile.x>0.16 && tile.x<0.84 && tile.y>0.25 && tile.y<0.85 {
+                color=vec3f(0.062,0.15,0.235);
+                if tile.y>0.3 && tile.y<0.8 && abs(tile.x-0.5)>0.022 {
+                    return vec4f(mix(vec3f(0.13,0.28,0.39),vec3f(0.45,0.71,0.78),tile.y),1.0);
+                }
+            }
+            if tile.y<0.055 || margin<0.025 { color*=0.65; }
+        }
         case 1u: { color = vec3f(0.22,0.29,0.40); }
         case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
         case 3u: {

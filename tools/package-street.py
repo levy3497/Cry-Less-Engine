@@ -40,4 +40,3 @@ with (out / "THIRD-PARTY.txt").open("w", encoding="utf8") as notices:
             print("Apache-2.0", file=notices)
         for path in texts:
             print(path.read_text(encoding="utf8"), file=notices)
-

@@ -5,29 +5,29 @@
     "id": "avenue",
     "camera": {
       "position": [
-        1.6,
-        4,
-        8
+        1.05,
+        2.6,
+        7.25
       ],
       "target": [
         0,
-        0,
-        -2
+        0.6,
+        1.55
       ],
-      "fov_y_degrees": 55
+      "fov_y_degrees": 47
     },
     "sun": {
       "direction": [
-        -0.4,
+        -0.45,
         -1,
-        0.3
+        -0.85
       ],
       "color": [
         1,
         0.92,
         0.8
       ],
-      "intensity": 1,
+      "intensity": 1.2,
       "shadows": true
     },
     "objects": [
@@ -49,7 +49,8 @@
             0.1,
             8.0
           ]
-        }
+        },
+        "material": "asphalt"
       },
       {
         "id": "walker",
@@ -91,7 +92,8 @@
             0.1,
             8.0
           ]
-        }
+        },
+        "material": "sidewalk"
       },
       {
         "id": "block-1_0",
@@ -111,7 +113,8 @@
             1.5,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block-1_1",
@@ -131,7 +134,8 @@
             2.5,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block-1_2",
@@ -151,7 +155,8 @@
             2.0,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block-1_3",
@@ -171,7 +176,8 @@
             1.0,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "curb1",
@@ -191,7 +197,8 @@
             0.1,
             8.0
           ]
-        }
+        },
+        "material": "sidewalk"
       },
       {
         "id": "block1_0",
@@ -211,7 +218,8 @@
             1.5,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block1_1",
@@ -231,7 +239,8 @@
             2.5,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block1_2",
@@ -251,7 +260,8 @@
             2.0,
             1.75
           ]
-        }
+        },
+        "material": "facade"
       },
       {
         "id": "block1_3",
@@ -271,6 +281,28 @@
             1.0,
             1.75
           ]
+        },
+        "material": "facade"
+      },
+      {
+        "id": "end",
+        "material": "facade",
+        "transform": {
+          "position": [
+            0,
+            2,
+            -7
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            3,
+            2,
+            0.5
+          ]
         }
       }
     ]
@@ -278,6 +310,6 @@
   "model": {
     "id": "avenue",
     "version": 1,
-    "sha256": "3129034f4ba303f439f89f97d7ccaef2e13d669ee6c10b20bcbc622f88f05394"
+    "sha256": "d7e551de4a2851f8ebfa1e9fb9be97bc6dd1a77fa17c01904fdc89828f348b11"
   }
 }

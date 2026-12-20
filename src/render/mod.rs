@@ -341,6 +341,9 @@ impl Uniforms {
                     .find_map(|(id, mat)| (obj.id == *id).then_some(*mat))
             });
             match material {
+                Some(Material::Asphalt) => 9.,
+                Some(Material::Sidewalk) => 10.,
+                Some(Material::Facade) => 11.,
                 Some(Material::Barrier) => 1.,
                 Some(Material::Goal) => 2.,
                 Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
@@ -1270,14 +1273,11 @@ impl Renderer {
             let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
                 continue;
             };
-            let [r, g, b, _] = p.color;
+
             let bytes: Vec<_> = vertices
                 .into_iter()
-                .flat_map(|v| {
-                    v.into_iter()
-                        .chain([r, g, b, 1.])
-                        .flat_map(f32::to_le_bytes)
-                })
+                .enumerate()
+                .flat_map(|(i, v)| v.into_iter().chain(p.tint(i)).flat_map(f32::to_le_bytes))
                 .collect();
             self.queue
                 .write_buffer(&self.scene.positions, track.offset, &bytes);

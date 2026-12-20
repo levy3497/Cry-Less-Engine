@@ -105,10 +105,6 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
             }
             None => Primitive::from_faces(&mesh.triangles)?,
         };
-        let color = mesh
-            .primitive
-            .as_ref()
-            .map_or([0.; 4], |p| [p.color[0], p.color[1], p.color[2], 1.]);
         primitive.bounds()?;
         for index in primitive.indices {
             indices.extend(base.checked_add(index).ok_or_else(invalid)?.to_le_bytes());
@@ -116,7 +112,8 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
         base = base
             .checked_add(u32::try_from(primitive.vertices.len()).map_err(|_| invalid())?)
             .ok_or_else(invalid)?;
-        for vertex in primitive.vertices {
+        for (i, vertex) in primitive.vertices.into_iter().enumerate() {
+            let color = mesh.primitive.as_ref().map_or([0.; 4], |p| p.tint(i));
             vertices.extend(vertex.into_iter().chain(color).flat_map(f32::to_le_bytes));
         }
     }

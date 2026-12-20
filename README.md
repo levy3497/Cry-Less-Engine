@@ -1,6 +1,7 @@
 <div align="center">
   <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
   <h1>CRY LESS ENGINE</h1>
+  <p><a href="docs/referencia/rua.md">Street sample and packaging guide</a></p>
   <p><strong>Less engine. More game.</strong></p>
   <p>A general-purpose Rust game engine with structured tools for developers and AI agents.</p>
 </div>

@@ -95,6 +95,9 @@ pub struct Camera {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Material {
+    Asphalt,
+    Sidewalk,
+    Facade,
     FurShell,
     FurCards,
     Panel,

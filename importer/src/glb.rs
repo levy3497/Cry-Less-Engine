@@ -231,7 +231,7 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
             if attrs.as_object()?.keys().any(|s| {
                 !matches!(
                     s.as_str(),
-                    "POSITION" | "NORMAL" | "TEXCOORD_0" | "JOINTS_0" | "WEIGHTS_0"
+                    "COLOR_0" | "POSITION" | "NORMAL" | "TEXCOORD_0" | "JOINTS_0" | "WEIGHTS_0"
                 )
             }) {
                 return None;
@@ -314,7 +314,17 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
             } else if attrs.get("JOINTS_0").is_some() || attrs.get("WEIGHTS_0").is_some() {
                 return None;
             }
-            primitives.push(json!({"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
+            let mut colors = Vec::new();
+            if let Some(id) = attrs.get("COLOR_0") {
+                let a = data.access(id, "VEC4")?;
+                if normal.is_none() || a.count != pos.count {
+                    return None;
+                }
+                for i in 0..a.count {
+                    colors.push(a.floats::<4>(i)?);
+                }
+            }
+            primitives.push(json!({"colors":colors,"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
         }
     }
     Some(
