@@ -49,7 +49,10 @@ const exchange = serialExchange(async (op, args) => {
 }, { onStall: () => engine.kill("SIGKILL") });
 function tool(op, description, schema) {
   server.registerTool(op.replace(".", "_"), { description, inputSchema: z.strictObject(schema) },
-    (args, { signal }) => exchange(signal, op, args));
+    (args, { signal }) => {
+      if (op === "diagnostics.list" && args.project_id === null) args = {};
+      return exchange(signal, op, args);
+    });
 }
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -99,5 +102,5 @@ tool("game.step", "Advance at most 120 steps if the run, round and expected step
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
 });
 tool("game.reset", "Start a new round if the run, round and expected step match.", progress);
-tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.optional() });
+tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.nullish() });
 await server.connect(new StdioServerTransport());

@@ -186,6 +186,26 @@ fn invalid_transform_is_atomic() {
     assert_eq!(c.create()["ok"], true);
 }
 #[test]
+fn diagnostics_contract() {
+    let mut c = Client::new("diagnostics-contract");
+    c.open();
+    let cases: Vec<Value> = serde_json::from_str(include_str!("parity.json")).unwrap();
+    for case in cases {
+        let mut args = case["args"].clone();
+        args["op"] = json!("diagnostics.list");
+        let reply = c.call(args);
+        assert_eq!(reply["ok"], case["ok"], "{case}");
+        if case["ok"] == true {
+            assert!(reply["data"]["events"].is_array());
+        } else {
+            for field in ["code", "cause", "action"] {
+                assert!(reply["error"][field].is_string());
+            }
+        }
+    }
+}
+
+#[test]
 fn missing_scene_keeps_state() {
     let mut c = Client::new("missing");
     c.open();

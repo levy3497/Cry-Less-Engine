@@ -47,6 +47,15 @@ try {
   };
   assert.equal((await call("project_open", { path: ".." })).isError, true);
   const { project_id } = (await call("project_open")).structuredContent.data;
+  for (const { args, ok } of JSON.parse(await readFile("tests/parity.json", "utf8"))) {
+    const reply = await call("diagnostics_list", args);
+    assert.equal(!reply.isError, ok, JSON.stringify(args));
+    if (ok) assert.ok(Array.isArray(reply.structuredContent.data.events));
+    else if (reply.structuredContent) {
+      const { code, cause, action } = reply.structuredContent.error;
+      assert.ok(code && cause && action);
+    } else assert.ok(reply.content[0].text);
+  }
   const { state } = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
   assert.equal((await call("scene_create", { project_id, state })).structuredContent.ok, true);
   const bad = await call("run_start", { project_id, scene_id: "missing" });
