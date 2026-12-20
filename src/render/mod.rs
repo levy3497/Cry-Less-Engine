@@ -325,7 +325,7 @@ impl Uniforms {
     ) {
         let presentation = self.presentation;
         let fill = presentation.is_some_and(|p| p.floor_fill);
-        let projection = vector([aspect, f32::from(fill), 0.], 0.);
+        let projection = vector([aspect, f32::from(fill), f32::from(use_indices(state))], 0.);
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
         let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
@@ -397,7 +397,17 @@ impl Uniforms {
     }
 }
 
+fn use_indices(state: &State) -> bool {
+    state
+        .meshes
+        .iter()
+        .map(|m| m.triangles.len())
+        .sum::<usize>()
+        > 1024
+}
+
 struct Geometry {
+    indices: Option<Buffer>,
     // Instance zero selects the procedural floor and cubes. Mesh instances
     // address the original object slot plus one, preserving depth tie order.
     draws: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
@@ -406,6 +416,22 @@ struct Geometry {
 }
 
 impl Geometry {
+    fn draw(
+        &self,
+        pass: &mut RenderPass<'_>,
+        range: std::ops::Range<u32>,
+        instances: std::ops::Range<u32>,
+    ) {
+        if instances.start != 0
+            && let Some(indices) = &self.indices
+        {
+            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(range, 0, instances);
+        } else {
+            pass.draw(range, instances);
+        }
+    }
+
     fn prepare(state: &State) -> (Self, Vec<u8>) {
         let mut ranges = Vec::new();
         let mut count = 0;
@@ -420,14 +446,17 @@ impl Geometry {
             }
             ranges.push(start..count);
         }
-        let mut vertices = Vec::with_capacity(count as usize * 16);
-        for (mesh, range) in state.meshes.iter().zip(&ranges) {
-            if !range.is_empty() {
-                for &face in &mesh.triangles {
-                    // Three spare W slots hold the validated face normal.
-                    let normal = face_normal(face).expect("validated triangle");
-                    for ([x, y, z], w) in face.into_iter().zip(normal) {
-                        vertices.extend([x, y, z, w].into_iter().flat_map(f32::to_le_bytes));
+        let mut vertices = Vec::new();
+        if !use_indices(state) {
+            vertices.reserve(count as usize * 16);
+            for (mesh, range) in state.meshes.iter().zip(&ranges) {
+                if !range.is_empty() {
+                    for &face in &mesh.triangles {
+                        // Three spare W slots hold the validated face normal.
+                        let normal = face_normal(face).expect("validated triangle");
+                        for ([x, y, z], w) in face.into_iter().zip(normal) {
+                            vertices.extend([x, y, z, w].into_iter().flat_map(f32::to_le_bytes));
+                        }
                     }
                 }
             }
@@ -464,6 +493,7 @@ impl Geometry {
         (
             Self {
                 draws,
+                indices: None,
                 bytes: vertices.len(),
                 triangles,
             },
@@ -472,6 +502,7 @@ impl Geometry {
     }
 }
 
+mod indexed;
 mod shadow;
 
 struct ScenePass {
@@ -576,7 +607,18 @@ impl ScenePass {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (geometry, vertices) = Geometry::prepare(state);
+        let (mut geometry, mut vertices) = Geometry::prepare(state);
+        if use_indices(state)
+            && geometry
+                .draws
+                .iter()
+                .any(|(_, instances)| instances.start != 0)
+        {
+            let (data, indices) = indexed::prepare(state, device, q)?;
+            geometry.bytes = data.len() + indices.size() as usize;
+            geometry.indices = Some(indices);
+            vertices = data;
+        }
         // One binding per renderer. Even a procedural-only scene needs the
         // minimum binding size for the shader's runtime-sized array.
         let positions = device.create_buffer(&BufferDescriptor {
@@ -663,7 +705,8 @@ impl ScenePass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         for (range, instance) in &self.geometry.draws {
-            pass.draw(range.clone(), instance.clone());
+            self.geometry
+                .draw(&mut pass, range.clone(), instance.clone());
         }
     }
 }
@@ -1373,6 +1416,16 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        let mut pyramids = crate::runtime::Runtime::read(
+            &include_bytes!("../../examples/scenes/pyramids.json")[..],
+        )
+        .unwrap()
+        .state;
+        let expected = gpu.render(&pyramids, Resolution::default());
+        let faces = &mut pyramids.meshes[0].triangles;
+        *faces = faces.repeat(171);
+        assert!(gpu.render(&pyramids, Resolution::default()) == expected);
+
         let mut many = scene.clone();
         for i in 1..100 {
             let mut next = scene.objects[0].clone();
@@ -1691,6 +1744,20 @@ mod tests {
         assert!(send.try_send("duplicate".into()).is_err());
         assert_eq!(check_graphics_errors(&errors).unwrap_err()["code"], "gpu");
         assert!(check_graphics_errors(&errors).is_ok());
+    }
+
+    #[test]
+    fn indexed_mesh_validates_before_upload() {
+        let face = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let mut mesh = super::indexed::Primitive::from_faces(&vec![face; 1025]).unwrap();
+        assert_eq!(mesh.vertices.len(), 3);
+        assert_eq!(mesh.indices.len(), 3075);
+        assert_eq!(mesh.bounds().unwrap(), [[0., 0., 0.], [1., 1., 0.]]);
+        mesh.indices[0] = 3;
+        assert!(mesh.validate().is_err());
+        let reverse = [face[0], face[2], face[1]];
+        let split = super::indexed::Primitive::from_faces(&[face, reverse]).unwrap();
+        assert_eq!(split.vertices.len(), 6);
     }
 
     #[test]

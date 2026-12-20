@@ -62,3 +62,7 @@ O passe ScenePass prepara geometria e materiais e codifica o desenho para a text
 ### Sombra direcional no piso
 
 Com `sun.shadows` ativo, o passe de profundidade usa projeção ortográfica na base da luz, textura Depth32Float de 1024 × 1024 e a mesma geometria do passe de cor. O volume cobre as esferas dos objetos e as projeções no piso para raios descendentes fora da faixa rasante. O piso e marcadores de meta não projetam sombra. A comparação usa uma amostra, bias constante 2, inclinação 1 e tolerância normalizada 0,0005. Fora do volume não há sombra. Esse primeiro receptor é o piso analítico. A precisão diminui em cenas extensas ou com luz quase horizontal. O teste offscreen_pixels verifica seis pontos do piso sob luz invertida, rotação de 90 graus, sombra desligada e ausência de objeto.
+
+### Geometria indexada
+
+A entrada interna com mais de 1.024 faces usa índices u32 e vértices com posição, normal e UV. A conversão das faces preserva os atributos por canto. O material continua selecionado por objeto. Os passes de cor e sombra compartilham índices. A malha pequena do esquema 1 mantém o empacotamento de 16 bytes por posição. O teste de equivalência repete as seis faces de uma pirâmide 171 vezes e verifica o PPM. A carga serve para verificar desenho, sem estimar desempenho de modelos complexos.

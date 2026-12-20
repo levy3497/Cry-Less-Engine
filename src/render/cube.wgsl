@@ -80,14 +80,26 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
         let obj = scene.objects[instance-1u];
-        let first = i - i%3u;
-        let n = vec3f(positions[first].w, positions[first+1u].w, positions[first+2u].w);
+        var n: vec3f;
+        var uv: vec2f;
+        var position: vec3f;
+        if scene.projection.z > 0.0 {
+            let a = positions[2u*i];
+            let b = positions[2u*i+1u];
+            position = a.xyz;
+            n = b.xyz;
+            uv = vec2f(a.w,b.w);
+        } else {
+            let first = i - i%3u;
+            n = vec3f(positions[first].w, positions[first+1u].w, positions[first+2u].w);
+            position = positions[i].xyz;
+            uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
+        }
         let normal = normalize(n / obj.size.xyz);
-        let local = positions[i].xyz * obj.size.xyz;
+        let local = position * obj.size.xyz;
         let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
         let z = dot(delta,forward);
         let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-        let uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
         return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,obj.angles.w);
     }
     if i < 3u {

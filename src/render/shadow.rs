@@ -144,7 +144,7 @@ impl Shadow {
                 vertices.start = vertices.start.max(3);
             }
             if !vertices.is_empty() {
-                pass.draw(vertices, instance.clone());
+                geometry.draw(&mut pass, vertices, instance.clone());
             }
         }
     }
