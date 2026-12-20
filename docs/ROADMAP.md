@@ -17,7 +17,9 @@ Manter builds reproduzíveis, contratos claros e regressões para sessão, desen
 
 ## T6 em andamento
 
-A primeira entrega da [T6](T6.md) levou a resolução de abertura à CLI, à sessão JSON e ao MCP. Na [T6-04](T6.md#t6-04--redimensionamento-dpi-e-retomada), a janela passou a acompanhar o tamanho físico durante a execução e a retomar a apresentação preservando o estado. As próximas entregas avaliarão apresentação, áudio e observabilidade com casos funcionais e revisão.
+A primeira entrega da [T6](T6.md) levou a resolução de abertura à CLI, à sessão JSON e ao MCP. A janela passou a acompanhar o tamanho físico, retomar a apresentação preservando a partida e alternar tela cheia. O jogo de referência recebeu feedback visual e sonoro de vitória, além de ajustes de sombra, iluminação e materiais.
+
+As próximas entregas ampliarão a matriz de proporções e a validação em hardware físico, repetirão a coleta de captura em modo release e prepararão diagnósticos comparáveis para agentes. Os critérios de aceite ficaram no [plano da T6](../tasks/plan.md#próximas-entregas-da-t6).
 
 ## Em avaliação
 
