@@ -53,6 +53,7 @@
       },
       {
         "id": "walker",
+        "material": "fur_shell",
         "transform": {
           "position": [
             0,

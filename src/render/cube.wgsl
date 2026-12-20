@@ -80,15 +80,17 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let up = cross(right, forward);
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
-        let obj = scene.objects[instance-1u];
+        let layer = instance / 2048u;
+        let obj = scene.objects[instance%2048u-1u];
+        let index = select(i, i/6u, layer == 4u);
         var base_color = vec4f(0.0);
         var n: vec3f;
         var uv: vec2f;
         var position: vec3f;
         if scene.projection.z > 0.0 {
-            let a = positions[3u*i];
-            let b = positions[3u*i+1u];
-            base_color = positions[3u*i+2u];
+            let a = positions[3u*index];
+            let b = positions[3u*index+1u];
+            base_color = positions[3u*index+2u];
             position = a.xyz;
             n = b.xyz;
             uv = vec2f(a.w,b.w);
@@ -99,11 +101,23 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
         }
         let normal = normalize(n / obj.size.xyz);
-        let local = position * obj.size.xyz;
+        var local = position * obj.size.xyz;
+        var style = obj.angles.w;
+        if layer > 0u {
+            style = 4.0 + f32(layer);
+            if layer == 4u {
+                uv = array(vec2f(-1,0),vec2f(1,0),vec2f(-1,1),vec2f(-1,1),vec2f(1,0),vec2f(1,1))[i%6u];
+                let axis = select(vec3f(0,1,0), vec3f(1,0,0), abs(normal.y)>0.95);
+                local += normal*uv.y*0.045 + normalize(cross(normal,axis))*uv.x*0.018;
+            } else {
+                uv = n.xy + n.zz*vec2f(0.21,0.73);
+                local += normal * (0.015*f32(layer));
+            }
+        }
         let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
         let z = dot(delta,forward);
         let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,obj.angles.w,base_color);
+        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,style,base_color);
     }
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
@@ -168,6 +182,16 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
+    if in.style >= 5.0 {
+        if in.style == 8.0 {
+            if abs(in.uv.x) > 1.0-in.uv.y { discard; }
+        } else {
+            let cell = floor(in.uv*91.0);
+            let grain = fract(52.982 * fract(dot(cell,vec2f(0.06711,0.005837))));
+            if grain < 0.34 + (in.style-5.0)*0.24 { discard; }
+        }
+        color *= 1.13;
+    }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     switch u32(in.style) {
         case 1u: { color = vec3f(0.22,0.29,0.40); }

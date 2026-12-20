@@ -343,7 +343,7 @@ impl Uniforms {
             match material {
                 Some(Material::Barrier) => 1.,
                 Some(Material::Goal) => 2.,
-                Some(Material::Panel) | None => 0.,
+                Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
             }
         };
         if let Some(camera) = self.camera {
@@ -508,12 +508,20 @@ impl Geometry {
 mod indexed;
 mod shadow;
 
+struct Coat {
+    object: usize,
+    vertices: std::ops::Range<u32>,
+    indices: std::ops::Range<u32>,
+    cards: bool,
+    layers: u32,
+}
 struct PoseTrack {
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
     phase: u64,
 }
 struct ScenePass {
+    coats: Vec<Coat>,
     positions: Buffer,
     tracks: Vec<PoseTrack>,
     shadow: shadow::Shadow,
@@ -620,6 +628,7 @@ impl ScenePass {
         // Split animated instances only in the GPU layout. Authoring IDs stay stable.
         let mut expanded;
         let mut tracks = Vec::new();
+        let mut coats = Vec::new();
         let state = if state
             .meshes
             .iter()
@@ -633,6 +642,16 @@ impl ScenePass {
                 let Some(id) = &mut obj.mesh else { continue };
                 let src = state.meshes.iter().find(|m| m.id == *id).unwrap();
                 let p = src.primitive.as_ref().unwrap();
+                if matches!(obj.material, Some(Material::FurCards | Material::FurShell)) {
+                    let start = (offset / 48) as u32;
+                    coats.push(Coat {
+                        object: i,
+                        vertices: start..start + p.vertices.len() as u32,
+                        indices: faces as u32 * 3..faces as u32 * 3 + p.indices.len() as u32,
+                        cards: obj.material == Some(Material::FurCards),
+                        layers: 0,
+                    });
+                }
                 faces += src.triangles.len();
                 tracks.push(PoseTrack {
                     source: p.clone(),
@@ -719,6 +738,7 @@ impl ScenePass {
             group,
             uniform,
             positions,
+            coats,
             tracks,
             geometry,
         })
@@ -758,6 +778,25 @@ impl ScenePass {
         for (range, instance) in &self.geometry.draws {
             self.geometry
                 .draw(&mut pass, range.clone(), instance.clone());
+        }
+        for coat in &self.coats {
+            if coat.layers == 0 {
+                continue;
+            }
+            let id = coat.object as u32 + 1;
+            if coat.cards {
+                let inst = id + 4 * 2048;
+                pass.draw(
+                    coat.vertices.start * 6..coat.vertices.end * 6,
+                    inst..inst + 1,
+                );
+            } else {
+                for layer in 1..=coat.layers {
+                    let inst = id + 2048 * layer;
+                    self.geometry
+                        .draw(&mut pass, coat.indices.clone(), inst..inst + 1);
+                }
+            }
         }
     }
 }
@@ -931,6 +970,27 @@ impl Renderer {
             "mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         });
+        if !self.scene.coats.is_empty() {
+            let draws: u32 = self
+                .scene
+                .coats
+                .iter()
+                .map(|c| if c.cards { c.layers.min(1) } else { c.layers })
+                .sum();
+            let triangles: usize = self
+                .scene
+                .coats
+                .iter()
+                .map(|c| {
+                    if c.cards {
+                        c.vertices.len() * 2 * c.layers.min(1) as usize
+                    } else {
+                        c.indices.len() / 3 * c.layers as usize
+                    }
+                })
+                .sum();
+            data["fur"] = json!({"color_draws":draws,"extra_triangles":triangles});
+        }
         if (self.requested.width, self.requested.height) != self.dimensions() {
             data["requested_width"] = self.requested.width.into();
             data["requested_height"] = self.requested.height.into();
@@ -1224,6 +1284,18 @@ impl Renderer {
         }
     }
     fn upload(&mut self, state: &State, won: bool) {
+        for coat in &mut self.scene.coats {
+            let p = state.objects[coat.object].transform.position;
+            let d =
+                glam::Vec3::from_array(p).distance(glam::Vec3::from_array(state.camera.position));
+            coat.layers = if d < 5. {
+                3
+            } else if d < 10. {
+                1
+            } else {
+                0
+            };
+        }
         if let Some(p) = self
             .uniforms
             .presentation
