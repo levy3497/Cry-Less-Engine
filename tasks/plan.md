@@ -22,7 +22,7 @@ A [especificação da T6](../docs/T6.md) define os critérios da primeira entreg
 1. Ampliar a matriz de proporções em Windows, Wayland e X11. Incluir retrato e paisagem larga dentro dos limites da área cliente. Conferir projeção, leitura da passagem e dimensões de captura, com o estado preservado no passo 191 até vitória e reset.
 2. Preparar os ensaios físicos de janela e áudio. Em Linux com GPU física, repetir a matriz de resolução. Em dois monitores com escalas diferentes, verificar a mudança da área cliente e a retomada. Em uma saída de áudio real, medir a latência entre a vitória e o início do sinal, além do custo de processamento.
 3. Repetir a T6-08 em modo release no hardware de referência. Usar a cena da partida e a carga de 32 objetos com a mesma resolução. Comparar desenho, cópia, espera, conversão e publicação. Qualquer proposta de otimização deverá preservar o PPM e o estado da partida no mesmo roteiro.
-4. Definir uma próxima rodada de diagnóstico com casos pareados, agentes em sessões novas e orçamento idêntico. Registrar tempo até a reprodução, comandos de teste e intervenções. Só propor uma mudança na CLI, no MCP ou no runtime se a rodada identificar uma dificuldade concreta e a comparação conseguir medi-la.
+4. Comparar o replay atual com um verificador de pontos de controle em casos pareados, com agentes em sessões novas e orçamento idêntico. Medir tempo até a reprodução, comandos de teste e intervenções. O verificador deverá apontar o primeiro ponto divergente, sinalizar falha pelo código de saída e aprovar o replay de referência. Manter o contrato atual da CLI como referência da comparação. Só propor integração ao runtime se a comparação demonstrar benefício.
 
 ## Como tratar uma mudança
 
