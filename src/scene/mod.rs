@@ -208,8 +208,8 @@ impl ApplicationHandler for Scene {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title(if self.game.is_some() {
-                game::TITLE
+            .with_title(if let Some((g, _)) = &self.game {
+                g.rules.view.titles[0].as_str()
             } else {
                 "Cry Less Engine • Orbit"
             })
@@ -228,7 +228,7 @@ impl ApplicationHandler for Scene {
                     Arc::new(win),
                     self.options.backend,
                     &self.runtime.state,
-                    self.game.as_ref().map(|_| game::PRESENTATION),
+                    self.game.as_ref().map(|(g, _)| g.rules.view.clone()),
                     self.options.resolution,
                     self.options.fullscreen,
                 )
@@ -405,7 +405,10 @@ impl ApplicationHandler for Scene {
                     keyboard.update(game, now - self.tick);
                     self.tick = now;
                     keyboard.key(game, key, event.state.is_pressed(), event.repeat);
-                    self.victory_audio.observe(game.won(), !self.focused);
+                    self.victory_audio.observe(
+                        game.won() && game.rules.view.completion_audio,
+                        !self.focused,
+                    );
                     r.window.request_redraw();
                 }
             }
@@ -438,7 +441,13 @@ impl ApplicationHandler for Scene {
                 } else {
                     false
                 };
-                self.victory_audio.observe(won, !self.focused);
+                self.victory_audio.observe(
+                    won && self
+                        .game
+                        .as_ref()
+                        .is_some_and(|(g, _)| g.rules.view.completion_audio),
+                    !self.focused,
+                );
                 let outcome = r.draw(
                     &self.runtime.state,
                     &mut self.frame,
@@ -526,11 +535,9 @@ pub fn play(args: &[OsString]) -> Result<String> {
             "Run cryless game play [--backend vulkan|dx12]",
         ));
     }
-    run_window(
-        game::scene(),
-        options,
-        Some((Game::default(), Keyboard::default())),
-    )
+    let runtime = game::external_scene()?;
+    let game = Game::from_state(&runtime.state)?;
+    run_window(runtime, options, Some((game, Keyboard::default())))
 }
 
 fn run_window(

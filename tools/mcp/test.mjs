@@ -57,6 +57,40 @@ try {
     } else assert.ok(reply.content[0].text);
   }
   const { state } = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
+  {
+    const many = Array.from({ length: 100 }, (_, i) => ({ ...state.objects[0], id: "slot" + i }));
+    const faceData = [[[0,0,0],[1,0,0],[0,1,0]]];
+    const meshes = many.map(({ id }) => ({ id, triangles: faceData }));
+    const scene = { project_id, scene_id: state.id };
+    const created = (await call("scene_create", {
+      project_id, state: { ...state, objects: many, meshes },
+    })).structuredContent;
+    assert.equal(created.data.state.objects.length, 100);
+    let revision = created.data.revision;
+    const append = async args => {
+      const r = (await call("scene_batch", { ...scene, expected_revision: revision, ...args })).structuredContent;
+      assert.equal(r.ok, true, JSON.stringify(r.error));
+      revision = r.data.revision;
+      return r.data;
+    };
+    await append({ extend: true, meshes: [{ id: "slot0", triangles: Array(1100).fill(faceData[0]) }] });
+    const meshPage = await call("scene_page", { project_id, offset: 1100, limit: 1, mesh: "slot0", expected_revision: revision });
+    assert.deepEqual(meshPage.structuredContent.data.triangles, faceData);
+    for (let i = 1; i <= 10; i++) {
+      await append({ objects: many.map(o => ({ ...o, id: o.id + "_" + i, mesh: "slot0" })) });
+    }
+    const summary = (await call("scene_state", { project_id })).structuredContent.data;
+    assert.equal(summary.paged, true);
+    assert.equal(summary.object_count, 1100);
+    assert.equal(summary.state, undefined);
+    const page = (await call("scene_page", { project_id, offset: 1099, limit: 10, expected_revision: revision })).structuredContent.data;
+    assert.equal(page.objects[0].id, "slot99_10");
+    assert.equal(page.next, null);
+    const trimmed = await append({ keep_objects: 100, keep_meshes: 0 });
+    assert.equal(trimmed.objects, 100);
+    assert.equal(trimmed.meshes, 0);
+    await call("scene_release", { ...scene, expected_revision: revision });
+  }
   assert.equal((await call("scene_create", { project_id, state })).structuredContent.ok, true);
   const bad = await call("run_start", { project_id, scene_id: "missing" });
   assert.equal(bad.isError, true);
@@ -141,7 +175,7 @@ try {
       assert.deepEqual(report.state, twins);
       assert.deepEqual(report.camera, { ...twins.camera, projection: "perspective" });
       assert.equal(report.mesh.triangles, 12);
-      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 144, uniform_writes: 1 });
+      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 160, uniform_writes: 1 });
       assert.equal((await call("run_stop", { run_id })).structuredContent.ok, true);
       assert.deepEqual(await assets(), [loaded]);
     }
@@ -342,7 +376,7 @@ try {
     const started = await call("run_start", { project_id, scene_id: materialScene.id });
     assert.equal(started.structuredContent?.ok, true, started.content[0].text);
     const run = started.structuredContent.data;
-    assert.equal(run.uploads.uniform_bytes, 144);
+    assert.equal(run.uploads.uniform_bytes, 160);
     assert.equal(run.uploads.mesh_bytes, 0);
     const shot = (await call("run_capture", { run_id: run.run_id })).structuredContent.data;
     const pixels = await readFile(join(captures, shot.path));

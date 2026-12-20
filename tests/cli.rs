@@ -231,7 +231,7 @@ fn reject_invalid_scene_inputs() {
         (
             "/state/objects",
             Value::Array(vec![base["state"]["objects"][0].clone(); 33]),
-            "invalid_scene",
+            "invalid_id",
         ),
     ] {
         let mut req = base.clone();
@@ -294,11 +294,6 @@ fn invalid_meshes_fail_before_drawing() {
             "/meshes",
             json!(vec![&original["state"]["meshes"][0]; 2]),
             "invalid_asset_id",
-        ),
-        (
-            "/meshes/0/triangles",
-            json!(vec![[[0, 0, 0], [1, 0, 0], [0, 1, 0]]; 1025]),
-            "asset_limit",
         ),
     ] {
         let mut request = original.clone();
@@ -402,7 +397,7 @@ fn packed_faces_still_require_valid_geometry() {
         ("f32le:".to_owned() + &"?".repeat(48), "invalid_json"),
         ("f32le:".to_owned() + &"A".repeat(48), "invalid_mesh"),
         ("f32le:".to_owned() + &"/".repeat(48), "invalid_mesh"),
-        ("f32le:".to_owned() + &"A".repeat(48 * 1025), "asset_limit"),
+        ("f32le:".to_owned() + &"A".repeat(48 * 1025), "invalid_mesh"),
     ] {
         doc["state"]["meshes"][0]["triangles"] = json!(text);
         let failure = inspect(doc.to_string().as_bytes(), 2);
@@ -571,4 +566,12 @@ fn game_replays_the_reference_twice_without_a_window() {
         assert_eq!(point["control"], "commanded");
         assert_eq!(point["game_id"], first["data"]["game_id"]);
     }
+}
+
+#[test]
+fn geometry_can_exceed_the_legacy_triangle_limit() {
+    let mut request: Value = serde_json::from_slice(TWINS).unwrap();
+    request["state"]["meshes"][0]["triangles"] =
+        json!(vec![[[0, 0, 0], [1, 0, 0], [0, 1, 0]]; 1025]);
+    assert_eq!(inspect(request.to_string().as_bytes(), 0)["ok"], true);
 }

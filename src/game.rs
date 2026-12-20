@@ -7,29 +7,55 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use winit::keyboard::KeyCode;
 
-use crate::runtime::{Material, Presentation};
-
-pub const PRESENTATION: Presentation = Presentation {
-    highlight: "jogador",
-    materials: &[("barreira", Material::Barrier), ("meta", Material::Goal)],
-    titles: [TITLE, "It Was Right There — You win! · R to restart"],
-    floor_fill: true,
-};
-
-pub const ID: &str = "it-was-right-there";
-pub const TITLE: &str = "It Was Right There";
-const SCENE: &str = include_str!("../examples/games/it-was-right-there/cena-de-referencia.json");
-const SCRIPT: &str =
-    include_str!("../examples/games/it-was-right-there/roteiro-de-referencia.json");
+use crate::runtime::Presentation;
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    actor: String,
+    start: [i32; 2],
+    units: u32,
+    bounds: [i32; 4],
+    blocks: Vec<[i32; 4]>,
+    goal: [i32; 4],
+    pub view: Presentation,
+    keys: [String; 9],
+}
+fn contains(b: [i32; 4], [x, z]: [i32; 2]) -> bool {
+    (b[0]..=b[2]).contains(&x) && (b[1]..=b[3]).contains(&z)
+}
+fn legacy_file(name: &str) -> Result<Vec<u8>> {
+    let path = std::path::Path::new("examples/games/it-was-right-there").join(name);
+    use std::io::Read;
+    let err = || {
+        error(
+            "example_unavailable",
+            "External example unavailable",
+            "Run from the repository root or use a project session",
+        )
+    };
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .map_err(|_| err())?
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| err())?;
+    if bytes.len() > 65536 {
+        return Err(err());
+    }
+    Ok(bytes)
+}
 const HZ: u128 = 60;
 const NANOS: u128 = 1_000_000_000;
 const MAX_CATCH_UP: u128 = 8;
 pub const MAX_BATCH: u32 = 120;
 
-pub fn scene() -> Runtime {
-    Runtime::read(SCENE.as_bytes()).expect("bundled game scene")
+pub fn external_scene() -> Result<Runtime> {
+    Runtime::read(&legacy_file("cena-de-referencia.json")?[..])
 }
-
+#[cfg(test)]
+pub fn scene() -> Runtime {
+    external_scene().unwrap()
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Direction {
     #[serde(rename = "neutral")]
@@ -42,23 +68,63 @@ pub enum Direction {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Game {
+    pub rules: Box<Rules>,
+    id: String,
     xz: [i32; 2],
     step: u64,
     round: u64,
     won: bool,
 }
 
+#[cfg(test)]
 impl Default for Game {
     fn default() -> Self {
-        Self {
-            xz: [0, 48],
+        Self::from_state(&scene().state).unwrap()
+    }
+}
+impl Game {
+    pub fn tick(&self) -> u64 {
+        self.step
+    }
+    pub fn from_state(s: &State) -> Result<Self> {
+        let bad = || {
+            error(
+                "invalid_game_scene",
+                "Missing or invalid project rules",
+                "Declare rules or select a controller",
+            )
+        };
+        let r = s.rules.as_ref().ok_or_else(bad)?;
+        if r.view
+            .floor_light_mm
+            .is_some_and(|v| v[2..].iter().any(|n| *n <= 0))
+            || r.units == 0
+            || r.units > 1000000
+            || !contains(r.bounds, r.start)
+            || r.bounds.iter().any(|x| x.unsigned_abs() > 1000 * r.units)
+            || !s.objects.iter().any(|o| o.id == r.actor)
+            || r.blocks.iter().any(|b| contains(*b, r.start))
+            || r.blocks
+                .iter()
+                .chain([&r.goal])
+                .any(|b| b[0] > b[2] || b[1] > b[3])
+            || r.view
+                .titles
+                .iter()
+                .any(|t| t.len() > 128 || t.contains(char::is_control))
+        {
+            return Err(bad());
+        }
+        Ok(Self {
+            rules: r.clone(),
+            id: s.id.clone(),
+            xz: r.start,
             step: 0,
             round: 1,
             won: false,
-        }
+        })
     }
 }
-
 impl Direction {
     pub fn axes(self) -> [i32; 2] {
         match self {
@@ -83,26 +149,23 @@ impl Game {
             }
             let [dx, dz] = direction.axes();
             let [x, z] = self.xz;
-            let next_x = (x + dx).clamp(-72, 72);
-            let next_z = (z + dz).clamp(-72, 72);
-            // The expanded wall covers the entire left edge of the playable
-            // area. Strict inequalities allow contact on all reachable faces.
-            if next_x >= 40 || !(-15..=15).contains(&next_z) {
-                self.xz = [next_x, next_z];
+            let [a, b, c, d] = self.rules.bounds;
+            let next = [(x + dx).clamp(a, c), (z + dz).clamp(b, d)];
+            if !self.rules.blocks.iter().any(|r| contains(*r, next)) {
+                self.xz = next;
             }
             self.step += 1;
             applied += 1;
-            let [x, z] = self.xz;
-            self.won = (-8..=8).contains(&x) && (-56..=-40).contains(&z);
+            self.won = contains(self.rules.goal, self.xz);
         }
         applied
     }
 
     pub fn reset(&mut self) {
-        *self = Self {
-            round: self.round + 1,
-            ..Self::default()
-        };
+        self.xz = self.rules.start;
+        self.round += 1;
+        self.step = 0;
+        self.won = false;
     }
 
     pub fn check_progress(&self, round: u64, step: u64) -> Result<()> {
@@ -117,11 +180,11 @@ impl Game {
     }
 
     fn position(&self) -> [f32; 2] {
-        self.xz.map(|p| p as f32 / 16.)
+        self.xz.map(|p| p as f32 / self.rules.units as f32)
     }
 
     pub fn report(&self, control: &str) -> Value {
-        json!({"game_id":ID,"round_id":self.round,"step":self.step,"xz":self.position(),
+        json!({"game_id":self.id,"round_id":self.round,"step":self.step,"xz":self.position(),
             "status":if self.won {"vitoria"} else {"em_jogo"},"control":control})
     }
 
@@ -130,7 +193,7 @@ impl Game {
         let Some(player) = state
             .objects
             .iter_mut()
-            .find(|obj| obj.id == PRESENTATION.highlight)
+            .find(|obj| obj.id == self.rules.actor)
         else {
             return;
         };
@@ -184,22 +247,22 @@ impl Keyboard {
         if !self.focused || repeat {
             return;
         }
-        let slot = match key {
-            KeyCode::KeyW => 0,
-            KeyCode::ArrowUp => 1,
-            KeyCode::KeyA => 2,
-            KeyCode::ArrowLeft => 3,
-            KeyCode::KeyS => 4,
-            KeyCode::ArrowDown => 5,
-            KeyCode::KeyD => 6,
-            KeyCode::ArrowRight => 7,
-            KeyCode::KeyR if pressed => {
+        let Some(slot) = game
+            .rules
+            .keys
+            .iter()
+            .position(|v| *v == format!("{key:?}"))
+        else {
+            return;
+        };
+        if slot == 8 {
+            if pressed {
                 game.reset();
                 self.focus(true);
                 return;
             }
-            _ => return,
-        };
+            return;
+        }
         if pressed {
             self.started = true;
             self.held |= 1 << slot;
@@ -243,8 +306,9 @@ pub fn replay() -> Result<Value> {
             "Check the game reference script",
         )
     };
-    let script: Script = serde_json::from_str(SCRIPT).map_err(|_| invalid())?;
-    let mut game = Game::default();
+    let script: Script = serde_json::from_slice(&legacy_file("roteiro-de-referencia.json")?)
+        .map_err(|_| invalid())?;
+    let mut game = Game::from_state(&external_scene()?.state)?;
     let mut checkpoints = vec![game.report("commanded")];
     for segment in script.sequencia {
         let direction = match segment.acao {
@@ -266,7 +330,9 @@ pub fn replay() -> Result<Value> {
         game.advance(direction, steps);
         checkpoints.push(game.report("commanded"));
     }
-    Ok(json!({"game_id": ID, "title": TITLE, "steps_per_second": HZ, "checkpoints": checkpoints}))
+    Ok(
+        json!({"game_id": game.id, "title": game.rules.view.titles[0], "steps_per_second": HZ, "checkpoints": checkpoints}),
+    )
 }
 
 #[cfg(test)]

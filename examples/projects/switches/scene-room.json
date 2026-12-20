@@ -1,0 +1,239 @@
+{
+  "schema": 2,
+  "project_id": "switches",
+  "state": {
+    "id": "room",
+    "camera": {
+      "position": [
+        0,
+        2,
+        7
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "fov_y_degrees": 40
+    },
+    "meshes": [
+      {
+        "id": "pyramid",
+        "triangles": [
+          [
+            [
+              -1,
+              -1,
+              1
+            ],
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              -1,
+              -1,
+              1
+            ],
+            [
+              0,
+              1,
+              0
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              1
+            ]
+          ],
+          [
+            [
+              -1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              1
+            ],
+            [
+              -1,
+              -1,
+              1
+            ]
+          ]
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "id": "west",
+        "mesh": "pyramid",
+        "transform": {
+          "position": [
+            -1.4,
+            0,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "east",
+        "mesh": "pyramid",
+        "transform": {
+          "position": [
+            1.4,
+            0,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            25,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "gate",
+        "transform": {
+          "position": [
+            0,
+            0,
+            -1
+          ],
+          "scale": [
+            0.3,
+            1,
+            0.3
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    ],
+    "environment": {
+      "floor": true,
+      "palette": {
+        "idle":{"rgb":[50,130,206],"checker":true,"cast":true,"receive":true},
+        "selected":{"rgb":[245,183,55],"cast":true,"receive":true}
+      },
+      "assignments":{"west":"idle","east":"idle"}
+    },
+    "program": {
+      "title": "Switches",
+      "sensors": [
+        "pad"
+      ],
+      "bindings": {
+        "KeyE": "select",
+        "KeyF": "open"
+      },
+      "actions": {
+        "wait": {},
+        "select": {
+          "signal": "pad",
+          "material": ["west","selected"],
+          "move_to": [
+            "west",
+            [
+              -0.7,
+              0,
+              0
+            ]
+          ]
+        },
+        "open": {
+          "requires": "pad",
+          "cue": "gate-release",
+          "move_to": [
+            "gate",
+            [
+              0,
+              3,
+              -1
+            ]
+          ],
+          "outcome": "success"
+        }
+      }
+    }
+  }
+}

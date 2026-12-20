@@ -13,6 +13,7 @@
     "walk": {
       "object": "walker",
       "speed_mm_s": 2400,
+      "walk_audio": true,
       "surfaces": [
         {
           "min": [

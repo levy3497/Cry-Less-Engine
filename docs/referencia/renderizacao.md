@@ -66,3 +66,7 @@ Com `sun.shadows` ativo, o passe de profundidade usa projeção ortográfica na 
 ### Geometria indexada
 
 A entrada interna com mais de 1.024 faces usa índices u32 e vértices com posição, normal e UV. A conversão das faces preserva os atributos por canto. O material continua selecionado por objeto. Os passes de cor e sombra compartilham índices. A malha pequena do esquema 1 mantém o empacotamento de 16 bytes por posição. O teste de equivalência repete as seis faces de uma pirâmide 171 vezes e verifica o PPM. A carga serve para verificar desenho, sem estimar desempenho de modelos complexos.
+
+### Visibilidade
+
+A câmera exclui esferas estáticas completamente fora do volume visível. Objetos animados continuam candidatos porque a pose pode ultrapassar a esfera original. O passe solar mantém os oclusores fora da câmera. Sem sol, a sombra de contato aproximada do piso de diagnóstico é omitida acima de 128 objetos para evitar um laço por objeto em cada pixel. Use sun.shadows para sombras em cenas maiores. O relatório gráfico inclui visibility.total, visibility.submitted e visibility.color_draws. A contagem de desenhos inclui o piso e exclui camadas extras de pelo. Objetos parcialmente visíveis ou encobertos podem continuar na contagem.

@@ -21,6 +21,9 @@ impl Client {
         Self::with_options(name, &[])
     }
     fn with_options(name: &str, options: &[&str]) -> Self {
+        Self::configured(name, options, &[])
+    }
+    fn configured(name: &str, options: &[&str], env: &[(&str, &str)]) -> Self {
         let root = std::env::temp_dir().join(format!("cle-{}-{name}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_cryless"))
@@ -30,6 +33,7 @@ impl Client {
             .arg("--captures")
             .arg(root.join("shots"))
             .args(options)
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -288,7 +292,7 @@ fn security_roles_are_fixed_by_operator() {
         assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
         let inspect = json!({"op":"scene.state","project_id":"demo"});
         let before = c.call(inspect.clone());
-        assert_eq!(before["data"]["scene_id"], "it-was-right-there");
+        assert_eq!(before["data"]["status"], "empty");
         assert_eq!(c.create()["error"]["code"], "permission_denied");
         assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"it-was-right-there","headless":true,"control":"commanded","walk":{"object":"jogador","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
         assert_eq!(
@@ -957,7 +961,7 @@ fn walk_ticks_are_independent_of_presentation() {
     c.create();
     let mut last = Value::Null;
     for batch in [1, 2, 60] {
-        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}));
+        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":batch==60},"headless":true}));
         assert_eq!(start["ok"], true, "{start}");
         let id = &start["data"]["run_id"];
         let mut step = json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":batch});
@@ -967,7 +971,9 @@ fn walk_ticks_are_independent_of_presentation() {
             assert_eq!(last["ok"], true, "{last}");
         }
         assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
-        if batch == 60 {
+        if batch != 60 {
+            assert_eq!(last["data"]["audio"], json!([]));
+        } else {
             assert_eq!(
                 last["data"]["audio"],
                 json!([{"id":"street_air","tick":1},{"id":"footstep","tick":30},{"id":"footstep","tick":60}])
@@ -983,5 +989,194 @@ fn walk_ticks_are_independent_of_presentation() {
         step["expected_step"] = json!(0);
         assert_eq!(c.call(step)["error"]["code"], "game_conflict");
         c.call(json!({"op":"run.stop","run_id":id}));
+    }
+}
+
+#[test]
+fn progressive_scene_is_atomic_and_paged() {
+    let mut c = Client::new("progressive");
+    c.open();
+    let mut state: Value = serde_json::from_str::<Value>(include_str!(
+        "../examples/scenes/pair.json"
+    ))
+    .unwrap()["state"]
+        .take();
+    let obj = state["objects"][0].clone();
+    let batch = |base: usize| {
+        (base..base + 100)
+            .map(|i| {
+                let mut o = obj.clone();
+                o["id"] = json!(format!("item{i}"));
+                o
+            })
+            .collect::<Vec<_>>()
+    };
+    state["objects"] = json!(batch(0));
+    let created = c.call(json!({"op":"scene.create","project_id":"demo","state":state}));
+    assert_eq!(created["ok"], true, "{created}");
+    let mut rev = created["data"]["revision"].clone();
+    for b in 1..=21 {
+        let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":batch(b*100)}));
+        assert_eq!(r["ok"], true, "{r}");
+        rev = r["data"]["revision"].clone();
+    }
+    let mut bad = batch(2200);
+    bad[99]["id"] = json!("item2");
+    let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":bad}));
+    assert_eq!(r["error"]["code"], "invalid_id");
+    let page=c.call(json!({"op":"scene.page","project_id":"demo","offset":2199,"limit":10,"expected_revision":rev}));
+    assert_eq!(page["data"]["objects"][0]["id"], "item2199");
+    assert_eq!(page["data"]["total"], 2200);
+    let r=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":batch(2200)}));
+    assert_eq!(r["data"]["objects"], 2300, "{r}");
+    assert_eq!(c.call(json!({"op":"scene.page","project_id":"demo","offset":0,"limit":10,"expected_revision":rev}))["error"]["code"],"revision_conflict");
+}
+
+#[test]
+fn security_scene_budgets_are_operator_owned_and_atomic() {
+    for (name, env, n) in [
+        ("tiny-faces", ("CRYLESS_TRIANGLES", "1200"), 100usize),
+        ("tiny-memory", ("CRYLESS_SCENE_MIB", "1"), 2048usize),
+    ] {
+        let mut c = Client::configured(name, &[], &[env]);
+        c.open();
+        let mut rev = c.create()["data"]["revision"].clone();
+        let state =
+            serde_json::from_str::<Value>(include_str!("../examples/scenes/pair.json")).unwrap();
+        let object = |i| {
+            let mut o = state["state"]["objects"][0].clone();
+            o["id"] = json!(format!("o{i}"));
+            o
+        };
+        for i in (1..n).step_by(200) {
+            let objects = (i..n.min(i + 200)).map(object).collect::<Vec<_>>();
+            let response=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":objects}));
+            assert_eq!(response["ok"], true, "{response}");
+            rev = response["data"]["revision"].clone();
+        }
+        let fail=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"objects":[object(n)]}));
+        assert_eq!(fail["error"]["code"], "asset_limit", "{fail}");
+        let page=c.call(json!({"op":"scene.page","project_id":"demo","expected_revision":rev,"offset":0,"limit":1}));
+        assert_eq!(page["data"]["total"], n);
+        let wrong=c.call(json!({"op":"scene.batch","project_id":"demo","scene_id":"studio","expected_revision":rev,"keep_objects":0,"max_bytes":9000}));
+        assert_eq!(wrong["ok"], false);
+    }
+}
+
+#[test]
+fn glb_shared_nodes_use_scene_budget() {
+    let mut c = Client::new("glb-shared-budget");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    fs::write(
+        c.root.join("cryless.json"),
+        r#"{"schema":2,"id":"demo","assets":[{"id":"grid","path":"assets/grid.glb","version":1}]}"#,
+    )
+    .unwrap();
+    let count = 2050;
+    let doc = json!({
+    "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":(0..count).collect::<Vec<_>>()}],
+    "nodes":vec![json!({"mesh":0});count],
+    "buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
+    "accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126,"min":[0,0,0],"max":[1,1,0]}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]
+    });
+    let mut header = serde_json::to_vec(&doc).unwrap();
+    header.resize(header.len().next_multiple_of(4), b' ');
+    let mut bytes = Vec::new();
+    for n in [
+        0x46546c67u32,
+        2,
+        28 + 36 + header.len() as u32,
+        header.len() as u32,
+        0x4e4f534a,
+    ] {
+        bytes.extend(n.to_le_bytes());
+    }
+    bytes.extend(header);
+    bytes.extend(36u32.to_le_bytes());
+    bytes.extend(0x004e4942u32.to_le_bytes());
+    for f in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        bytes.extend(f.to_le_bytes());
+    }
+    fs::write(c.root.join("assets/grid.glb"), bytes).unwrap();
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let r = c.call(json!({"op":"scene.import","project_id":"demo","asset_id":"grid"}));
+    assert_eq!(r["data"]["object_count"], count, "{r}");
+    assert_eq!(r["data"]["model"]["triangles_unique"], 1);
+    assert_eq!(r["data"]["model"]["triangles_instanced"], count);
+}
+
+#[test]
+fn project_rules_survive_camera_edits_and_changed_goal() {
+    let mut c = Client::new("external-rules");
+    c.open();
+    let mut state = serde_json::from_str::<Value>(include_str!(
+        "../examples/games/it-was-right-there/cena-de-referencia.json"
+    ))
+    .unwrap()["state"]
+        .take();
+    state["id"] = json!("maze");
+    state["camera"]["position"][0] = json!(2);
+    state["rules"]["goal"] = json!([0, 47, 0, 47]);
+    state["objects"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        c.call(json!({"op":"scene.create","project_id":"demo","state":state}))["ok"],
+        true
+    );
+    let r=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"maze","headless":true,"control":"commanded"}));
+    let step=c.call(json!({"op":"game.step","run_id":r["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"W","steps":60}));
+    assert_eq!(step["data"]["step"], 1, "{step}");
+    assert_eq!(step["data"]["status"], "vitoria");
+}
+
+#[test]
+fn declared_actions_are_transactional_and_resettable() {
+    for role in ["author", "player", "evaluator"] {
+        let mut c = Client::with_options(&format!("actions-{role}"), &["--role", role]);
+        for file in ["cryless.json", "scene-room.json"] {
+            fs::copy(
+                PathBuf::from("examples/projects/switches").join(file),
+                c.root.join(file),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            c.call(json!({"op":"project.open"}))["data"]["scenes"],
+            json!(["room"])
+        );
+        assert_eq!(
+            c.call(json!({"op":"project.capabilities","project_id":"switches"}))["data"]["actions"],
+            json!(["open", "select", "wait"])
+        );
+        let r=c.call(json!({"op":"run.start","project_id":"switches","scene_id":"room","headless":true,"control":"commanded"}));
+        let id = &r["data"]["run_id"];
+        let action = |name: &str, step: u64| json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":step,"action":name,"steps":1});
+        assert_eq!(c.call(action("open", 0))["error"]["code"], "action_blocked");
+        assert_eq!(
+            c.call(action("unknown", 0))["error"]["code"],
+            "unknown_action"
+        );
+        assert_eq!(
+            c.call(action("select", 0))["data"]["signals"],
+            json!(["pad"])
+        );
+        assert_eq!(
+            c.call(action("select", 0))["error"]["code"],
+            "game_conflict"
+        );
+        let opened = c.call(action("open", 1));
+        assert_eq!(opened["data"]["outcome"], "success");
+        assert_eq!(
+            opened["data"]["audio"],
+            json!([{"id":"gate-release","tick":2}])
+        );
+        assert_eq!(
+            c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":2}))["data"]["signals"],
+            json!([])
+        );
+        assert_eq!(
+            c.call(action("select", 0))["error"]["code"],
+            "game_conflict"
+        );
     }
 }

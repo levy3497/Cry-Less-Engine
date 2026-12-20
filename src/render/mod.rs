@@ -243,11 +243,11 @@ fn panel() -> Vec<u8> {
 }
 
 // Three camera vectors, one record per object, and one trailing lighting record.
-const OBJECTS_OFFSET: u64 = 48;
+const OBJECTS_OFFSET: u64 = 64;
 fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
     (count as u64)
         .checked_mul(48)
-        .and_then(|n| n.checked_add(96))
+        .and_then(|n| n.checked_add(112))
         .filter(|&n| n <= limit && count <= 1 << 24)
         .ok_or_else(|| {
             error(
@@ -261,7 +261,7 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
 
-fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
+fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -> [u8; 48] {
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -272,12 +272,8 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
     let (sz, cz) = z.sin_cos();
     let row = [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx];
     let [u, v, w] = std::array::from_fn(|i| row[i] * t.scale[i]);
-    let above = if let Some(id) = &obj.mesh {
-        state
-            .meshes
-            .iter()
-            .find(|m| m.id == *id)
-            .expect("validated mesh")
+    let above = if let Some(i) = slot {
+        state.meshes[i]
             .triangles
             .iter()
             .flatten()
@@ -288,7 +284,25 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
     [
         vector(t.position, if above { 1. } else { 0. }),
         vector(angles, style),
-        vector(t.scale, 0.),
+        // RGB8, override, disable cast, disable receive. Bit 27 keeps the float normal.
+        vector(
+            t.scale,
+            state
+                .environment
+                .as_ref()
+                .and_then(|e| e.palette.get(e.assignments.get(&obj.id)?))
+                .map_or(0., |m| {
+                    let [r, g, b] = m.rgb;
+                    f32::from_le_bytes([
+                        r,
+                        g,
+                        b,
+                        9 | (u8::from(m.checker) << 4)
+                            | (u8::from(!m.cast) << 1)
+                            | (u8::from(!m.receive) << 2),
+                    ])
+                }),
+        ),
     ]
     .as_flattened()
     .try_into()
@@ -298,40 +312,71 @@ fn encode_object(state: &State, obj: &Object, style: f32) -> [u8; 48] {
 // Object slots and mesh references belong to Geometry for the lifetime of
 // a renderer. Camera, projection and per-slot presentation can change here.
 struct Uniforms {
+    slots: Vec<Option<usize>>,
     camera: Option<Camera>,
     aspect: Option<f32>,
+    finishes: std::collections::BTreeMap<String, String>,
     transforms: Vec<Transform>,
     presentation: Option<Presentation>,
-    won: bool,
+    accent_active: bool,
 }
 
 impl Uniforms {
     fn new(state: &State, presentation: Option<Presentation>) -> Self {
+        let slots = state
+            .meshes
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.as_str(), i))
+            .collect::<std::collections::HashMap<_, _>>();
         Self {
+            slots: state
+                .objects
+                .iter()
+                .map(|o| o.mesh.as_deref().map(|id| slots[id]))
+                .collect(),
             camera: None,
             aspect: None,
+            finishes: state
+                .program
+                .iter()
+                .flat_map(|p| p.actions.values())
+                .filter_map(|a| {
+                    let (id, _) = a.material.as_ref()?;
+                    Some((
+                        id.clone(),
+                        state.environment.as_ref()?.assignments.get(id)?.clone(),
+                    ))
+                })
+                .collect(),
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
             presentation,
-            won: false,
+            accent_active: false,
         }
     }
 
     fn write_changes(
         &mut self,
         state: &State,
-        won: bool,
+        accent_active: bool,
         aspect: f32,
         mut write: impl FnMut(u64, &[u8]),
     ) {
-        let presentation = self.presentation;
-        let fill = presentation.is_some_and(|p| p.floor_fill);
-        let projection = vector([aspect, f32::from(fill), f32::from(use_indices(state))], 0.);
+        let presentation = self.presentation.as_ref();
+        let [x, z, rx, rz, extent] = presentation
+            .and_then(|p| p.floor_light_mm)
+            .unwrap_or_default()
+            .map(|v| v as f32 / 1000.);
+        let projection = vector(
+            [aspect, extent, f32::from(use_indices(state))],
+            f32::from(state.environment.as_ref().is_some_and(|e| !e.floor)),
+        );
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
         let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
         let style = |index: usize| {
             let obj = &state.objects[index];
-            if highlighted(obj) && won {
+            if highlighted(obj) && accent_active {
                 return 3.;
             }
             let material = obj.material.or_else(|| {
@@ -361,14 +406,33 @@ impl Uniforms {
             if self.aspect != Some(aspect) {
                 write(32, &projection);
             }
+            let mut moved = false;
             for (i, obj) in state.objects.iter().enumerate() {
-                if self.transforms[i] != obj.transform || (highlighted(obj) && self.won != won) {
+                let changed = self.finishes.get_mut(&obj.id).is_some_and(|saved| {
+                    let current = &state.environment.as_ref().unwrap().assignments[&obj.id];
+                    if saved == current {
+                        return false;
+                    }
+                    saved.clone_from(current);
+                    true
+                });
+                if changed
+                    || self.transforms[i] != obj.transform
+                    || (highlighted(obj) && self.accent_active != accent_active)
+                {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
-                        &encode_object(state, obj, style(i)),
+                        &encode_object(state, self.slots[i], obj, style(i)),
                     );
+                    moved = true;
                     self.transforms[i] = obj.transform.clone();
                 }
+            }
+            if moved && state.sun.as_ref().is_some_and(|s| s.shadows) {
+                write(
+                    OBJECTS_OFFSET + state.objects.len() as u64 * 48 + 32,
+                    &shadow::bounds(state),
+                );
             }
         } else {
             let mut initial =
@@ -376,8 +440,9 @@ impl Uniforms {
             initial.extend(eye);
             initial.extend(target);
             initial.extend(projection);
+            initial.extend(vector([x, z, rx], rz));
             for (i, obj) in state.objects.iter().enumerate() {
-                initial.extend(encode_object(state, obj, style(i)));
+                initial.extend(encode_object(state, self.slots[i], obj, style(i)));
             }
             write(0, &initial);
             if let Some(sun) = &state.sun {
@@ -394,14 +459,14 @@ impl Uniforms {
             }
         }
 
-        self.won = won;
+        self.accent_active = accent_active;
         self.aspect = Some(aspect);
         self.camera = Some(state.camera);
     }
 }
 
 fn use_indices(state: &State) -> bool {
-    if state.source_asset.is_some() {
+    if state.source_asset.is_some() || !state.resources.is_empty() {
         return true;
     }
     state
@@ -413,6 +478,7 @@ fn use_indices(state: &State) -> bool {
 }
 
 struct Geometry {
+    count: usize,
     indices: Option<Buffer>,
     // Instance zero selects the procedural floor and cubes. Mesh instances
     // address the original object slot plus one, preserving depth tie order.
@@ -439,23 +505,25 @@ impl Geometry {
     }
 
     fn prepare(state: &State) -> (Self, Vec<u8>) {
-        let mut ranges = Vec::new();
+        let mut ranges = std::collections::HashMap::new();
+        let used = state
+            .objects
+            .iter()
+            .filter_map(|o| o.mesh.as_deref())
+            .collect::<std::collections::HashSet<_>>();
         let mut count = 0;
         for mesh in &state.meshes {
             let start = count;
-            if state
-                .objects
-                .iter()
-                .any(|o| o.mesh.as_ref() == Some(&mesh.id))
-            {
+            if used.contains(mesh.id.as_str()) {
                 count += mesh.triangles.len() as u32 * 3;
             }
-            ranges.push(start..count);
+            ranges.insert(mesh.id.as_str(), start..count);
         }
         let mut vertices = Vec::new();
         if !use_indices(state) {
             vertices.reserve(count as usize * 16);
-            for (mesh, range) in state.meshes.iter().zip(&ranges) {
+            for mesh in &state.meshes {
+                let range = &ranges[mesh.id.as_str()];
                 if !range.is_empty() {
                     for &face in &mesh.triangles {
                         // Three spare W slots hold the validated face normal.
@@ -471,14 +539,10 @@ impl Geometry {
         let mut triangles = 0;
         for (index, object) in state.objects.iter().enumerate() {
             if let Some(id) = &object.mesh {
-                let slot = state
-                    .meshes
-                    .iter()
-                    .position(|m| m.id == *id)
-                    .expect("validated mesh");
-                let range = ranges[slot].clone();
+                let range = ranges[id.as_str()].clone();
                 triangles += range.len() as u32 / 3;
-                let instance = index as u32 + 1;
+                let instance =
+                    instance_id(state.objects.len(), index, 0).expect("validated scene capacity");
                 let last = draws.last_mut().unwrap();
                 if last.1.start != 0 && last.0 == range && last.1.end == instance {
                     last.1.end += 1;
@@ -499,6 +563,7 @@ impl Geometry {
         (
             Self {
                 draws,
+                count: state.objects.len(),
                 indices: None,
                 bytes: vertices.len(),
                 triangles,
@@ -509,6 +574,35 @@ impl Geometry {
 }
 
 mod indexed;
+mod visibility;
+// Instance zero is reserved for procedural geometry. Layer blocks have
+// exactly one extra slot, matching the lighting record in the storage buffer.
+fn instance_id(count: usize, slot: usize, layer: u32) -> Option<u32> {
+    if slot >= count || layer > 4 || count > 1 << 24 {
+        return None;
+    }
+    let stride = u32::try_from(count).ok()?.checked_add(1)?;
+    layer
+        .checked_mul(stride)?
+        .checked_add(u32::try_from(slot).ok()?.checked_add(1)?)
+}
+#[test]
+fn layer_addresses_round_trip() {
+    for count in [100000, 1 << 24] {
+        for slot in [0, 1023, 2046, 2047, 2048, 65535, 99999, count - 1] {
+            for layer in 0..=4 {
+                let i = instance_id(count, slot, layer).unwrap() as usize;
+                assert_eq!(
+                    (i / (count + 1), i % (count + 1) - 1),
+                    (layer as usize, slot)
+                );
+            }
+        }
+        assert_eq!(instance_id(count, count, 0), None);
+        assert_eq!(instance_id(count, 0, 5), None);
+    }
+    assert_eq!(instance_id(usize::MAX, 0, 0), None);
+}
 mod shadow;
 
 struct Coat {
@@ -521,9 +615,11 @@ struct Coat {
 struct PoseTrack {
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
-    phase: u64,
+    phase: u32,
+    rate: f32,
 }
 struct ScenePass {
+    visibility: visibility::Visibility,
     coats: Vec<Coat>,
     positions: Buffer,
     tracks: Vec<PoseTrack>,
@@ -641,10 +737,17 @@ impl ScenePass {
             expanded.meshes.clear();
             let mut offset = 0u64;
             let mut faces = 0;
+            let slots = state
+                .meshes
+                .iter()
+                .map(|m| (&m.id, m))
+                .collect::<std::collections::HashMap<_, _>>();
             for (i, obj) in expanded.objects.iter_mut().enumerate() {
                 let Some(id) = &mut obj.mesh else { continue };
-                let src = state.meshes.iter().find(|m| m.id == *id).unwrap();
-                let p = src.primitive.as_ref().unwrap();
+                let src = slots[&*id];
+                let Some(p) = src.primitive.as_ref().filter(|p| p.rig.is_some()) else {
+                    continue;
+                };
                 if matches!(obj.material, Some(Material::FurCards | Material::FurShell)) {
                     let start = (offset / 48) as u32;
                     coats.push(Coat {
@@ -659,21 +762,39 @@ impl ScenePass {
                 tracks.push(PoseTrack {
                     source: p.clone(),
                     offset,
-                    phase: (tracks.len() as u64 * 30) % 60,
+                    phase: state.playback.get(&obj.id).map_or(0, |p| p.phase_ticks),
+                    rate: state
+                        .playback
+                        .get(&obj.id)
+                        .map_or(if state.source_asset.is_some() { 1. } else { 0. }, |p| {
+                            p.rate
+                        }),
                 });
                 offset += 48 * p.vertices.len() as u64;
-                if offset > 48 * 131072 || faces > 131072 {
+                if offset
+                    > device
+                        .limits()
+                        .max_storage_buffer_binding_size
+                        .min(device.limits().max_buffer_size)
+                {
                     return Err(error(
                         "asset_limit",
                         "Too many animated instances",
                         "Reduce animated geometry",
                     ));
                 }
-                *id = format!("pose{i}");
+                *id = format!("@pose{i}");
                 let mut mesh = src.clone();
                 mesh.id = id.clone();
                 expanded.meshes.push(mesh);
             }
+            expanded.meshes.extend(
+                state
+                    .meshes
+                    .iter()
+                    .filter(|m| !m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
+                    .cloned(),
+            );
             &expanded
         } else {
             state
@@ -741,6 +862,7 @@ impl ScenePass {
             group,
             uniform,
             positions,
+            visibility: visibility::Visibility::new(state, &geometry),
             coats,
             tracks,
             geometry,
@@ -778,7 +900,7 @@ impl ScenePass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        for (range, instance) in &self.geometry.draws {
+        for (range, instance) in &self.visibility.draws {
             self.geometry
                 .draw(&mut pass, range.clone(), instance.clone());
         }
@@ -786,16 +908,18 @@ impl ScenePass {
             if coat.layers == 0 {
                 continue;
             }
-            let id = coat.object as u32 + 1;
+
             if coat.cards {
-                let inst = id + 4 * 2048;
+                let inst =
+                    instance_id(self.geometry.count, coat.object, 4).expect("validated coat slot");
                 pass.draw(
                     coat.vertices.start * 6..coat.vertices.end * 6,
                     inst..inst + 1,
                 );
             } else {
                 for layer in 1..=coat.layers {
-                    let inst = id + 2048 * layer;
+                    let inst = instance_id(self.geometry.count, coat.object, layer)
+                        .expect("validated coat slot");
                     self.geometry
                         .draw(&mut pass, coat.indices.clone(), inst..inst + 1);
                 }
@@ -970,7 +1094,7 @@ impl Renderer {
             "fullscreen":self.fullscreen_drawn,
             "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.scene.geometry.bytes},
-            "mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
+            "visibility":{"submitted":self.scene.visibility.count,"total":state.objects.len(),"color_draws":self.scene.visibility.draws.len()},"mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         });
         if !self.scene.coats.is_empty() {
@@ -1087,7 +1211,7 @@ impl Renderer {
         &mut self,
         state: &State,
         frame: &mut u32,
-        won: bool,
+        accent_active: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
         let fullscreen = self.window.fullscreen().is_some();
@@ -1137,7 +1261,7 @@ impl Renderer {
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
             });
-        self.upload(state, won);
+        self.upload(state, accent_active);
         let mut passes = 0;
         for (pass_index, dest) in std::iter::once(&screen.texture)
             .chain(output.iter())
@@ -1269,7 +1393,8 @@ impl Renderer {
             let p = &track.source;
             let Some(rig) = &p.rig else { continue };
             let duration = rig.keys.last().unwrap().0;
-            let t = ((tick + track.phase) as f32 / 60.).rem_euclid(2. * duration);
+            let t = (((tick as f64 * f64::from(track.rate) + f64::from(track.phase)) / 60.)
+                .rem_euclid(2. * f64::from(duration))) as f32;
             let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
                 continue;
             };
@@ -1283,7 +1408,20 @@ impl Renderer {
                 .write_buffer(&self.scene.positions, track.offset, &bytes);
         }
     }
-    fn upload(&mut self, state: &State, won: bool) {
+    fn upload(&mut self, state: &State, accent_active: bool) {
+        if self.uniforms.camera != Some(state.camera)
+            || self.uniforms.aspect != Some(self.layout.aspect)
+            || self
+                .uniforms
+                .transforms
+                .iter()
+                .zip(&state.objects)
+                .any(|(t, o)| *t != o.transform)
+        {
+            self.scene
+                .visibility
+                .update(state, self.layout.aspect, &self.scene.geometry);
+        }
         for coat in &mut self.scene.coats {
             let p = state.objects[coat.object].transform.position;
             let d =
@@ -1299,12 +1437,13 @@ impl Renderer {
         if let Some(p) = self
             .uniforms
             .presentation
-            .filter(|_| self.uniforms.won != won)
+            .as_ref()
+            .filter(|_| self.uniforms.accent_active != accent_active)
         {
-            self.window.set_title(p.titles[usize::from(won)]);
+            self.window.set_title(&p.titles[usize::from(accent_active)]);
         }
         self.uniforms
-            .write_changes(state, won, self.layout.aspect, |offset, bytes| {
+            .write_changes(state, accent_active, self.layout.aspect, |offset, bytes| {
                 self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
@@ -1574,6 +1713,7 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],
         )
@@ -1625,10 +1765,10 @@ mod tests {
         crate::game::Game::default().present(&mut state);
         assert_eq!(state.objects[2].transform.position[0], 0.);
         assert!(state.objects[0].transform == goal);
-        let mut uniforms = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        let mut uniforms = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
         uniforms.write_changes(&state, false, 1.5, |_, bytes| {
             for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
-                let start = 48 + slot * 48 + 28;
+                let start = 64 + slot * 48 + 28;
                 assert_eq!(bytes[start..start + 4], style.to_le_bytes());
             }
         });
@@ -1637,14 +1777,14 @@ mod tests {
             writes.push(offset);
             assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
         });
-        assert_eq!(writes, [144]);
+        assert_eq!(writes, [160]);
     }
 
     #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
         let mut state = crate::game::scene().state;
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        let mut updates = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
         updates.write_changes(&state, false, 1.5, |offset, bytes| {
@@ -1652,7 +1792,7 @@ mod tests {
             buffer.extend_from_slice(bytes);
         });
         let initial = buffer.clone();
-        assert_eq!(writes, [(0, 192)]);
+        assert_eq!(writes, [(0, 208)]);
 
         state.objects[0].transform.position[2] = 1.;
         state.camera.target[0] = 1.;
@@ -1662,8 +1802,8 @@ mod tests {
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
-        assert_eq!(writes, [(16, 16), (48, 48)]);
-        Uniforms::new(&state, Some(crate::game::PRESENTATION)).write_changes(
+        assert_eq!(writes, [(16, 16), (64, 48)]);
+        Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone())).write_changes(
             &state,
             false,
             1.5,
@@ -1676,7 +1816,7 @@ mod tests {
         writes.clear();
         updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 1., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 5., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
         updates.write_changes(&original, false, 1.5, |offset, bytes| {
@@ -1964,8 +2104,8 @@ mod tests {
 
     #[test]
     fn shared_instances_batch_without_duplicating_vertices() {
-        assert_eq!(scene_bytes(100, 4896).unwrap(), 4896);
-        assert!(scene_bytes(100, 4895).is_err());
+        assert_eq!(scene_bytes(100, 4912).unwrap(), 4912);
+        assert!(scene_bytes(100, 4911).is_err());
         assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
         let mut scene = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],

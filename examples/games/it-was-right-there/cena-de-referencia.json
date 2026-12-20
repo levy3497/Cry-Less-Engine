@@ -76,6 +76,64 @@
           ]
         }
       }
-    ]
+    ],
+    "rules": {
+      "actor": "jogador",
+      "start": [
+        0,
+        48
+      ],
+      "units": 16,
+      "bounds": [
+        -72,
+        -72,
+        72,
+        72
+      ],
+      "blocks": [
+        [
+          -72,
+          -15,
+          39,
+          15
+        ]
+      ],
+      "goal": [
+        -8,
+        -56,
+        8,
+        -40
+      ],
+      "view": {
+        "highlight": "jogador",
+        "materials": [
+          [
+            "barreira",
+            "barrier"
+          ],
+          [
+            "meta",
+            "goal"
+          ]
+        ],
+        "titles": [
+          "It Was Right There",
+          "It Was Right There — You win! · R to restart"
+        ],
+        "floor_light_mm": [3250, 0, 920, 1350, 5000],
+        "completion_audio": true
+      },
+      "keys": [
+        "KeyW",
+        "ArrowUp",
+        "KeyA",
+        "ArrowLeft",
+        "KeyS",
+        "ArrowDown",
+        "KeyD",
+        "ArrowRight",
+        "KeyR"
+      ]
+    }
   }
 }

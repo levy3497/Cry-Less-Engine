@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "id": "inspection",
+  "assets": [
+    {
+      "id": "amber",
+      "path": "assets/amber.glb",
+      "version": 1
+    },
+    {
+      "id": "jade",
+      "path": "assets/jade.glb",
+      "version": 1
+    }
+  ],
+  "startup": {
+    "snapshot": "gallery"
+  }
+}
