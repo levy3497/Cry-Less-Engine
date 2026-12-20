@@ -12,3 +12,6 @@
 .DS_Store
 Thumbs.db
 /tools/mcp/node_modules/
+
+# Local session captures
+/shots/

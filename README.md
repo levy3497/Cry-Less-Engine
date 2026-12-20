@@ -63,7 +63,6 @@ Cry-Less-Engine/
 ├── ci/                 # Automated platform and graphics checks
 ├── docs/               # Guides, reference, validation, and project history
 ├── examples/           # Sample projects, scenes, and reference game data
-├── experiments/        # Standalone graphics prototypes
 ├── src/                # Rust engine and runtime
 ├── tests/              # Automated tests
 ├── tools/              # Local MCP adapter and benchmarks

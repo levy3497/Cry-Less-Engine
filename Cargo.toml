@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["importer"]
 default-members = ["."]
-exclude = ["experiments/wgpu-window"]
+exclude = ["docs/historico/prototipos/wgpu-window"]
 
 [package]
 name = "cryless"
