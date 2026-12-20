@@ -18,6 +18,10 @@ Orbit tem um objeto. O [modelo da T3.1](SCENES.md) permite até 32 cubos por cen
 
 Quando solicitada, a captura usa o mesmo pipeline e índice de quadro em uma segunda textura renderizada no mesmo envio. Isso evita exigir cópia da superfície. A captura não inclui a composição final do desktop. O buffer de leitura só é alocado no quadro solicitado. O passo da cópia é arredondado para múltiplos de 256 bytes. A conversão para RGB8 descarta o preenchimento linha a linha. A 641 × 480, a leitura usa linhas de 2.816 bytes, das quais 2.564 correspondem a pixels.
 
+## Tela cheia
+
+A tela cheia sem bordas passou a usar a área física concedida pelo sistema de janelas, com até 4.096 pixels por lado e 8.294.400 pixels no total, sujeitos aos limites de textura e buffer do dispositivo. O orçamento de 2.073.600 pixels foi mantido em modo janela. Superfície, profundidade, projeção e captura continuaram a partir da mesma área efetiva do quadro.
+
 ## Decisões pendentes
 
 - Forward, deferred ou abordagens combinadas.

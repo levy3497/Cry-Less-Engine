@@ -2,7 +2,8 @@ use crate::scene::{Result, error};
 use winit::dpi::PhysicalSize;
 
 const MAX_EDGE: u32 = 4096;
-const MAX_PIXELS: u32 = 1920 * 1080;
+const WINDOWED_PIXELS: u32 = 1920 * 1080;
+const FULLSCREEN_PIXELS: u32 = 3840 * 2160;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Resolution {
@@ -23,7 +24,7 @@ impl Resolution {
     pub(crate) fn request(width: Option<u32>, height: Option<u32>) -> Result<Self> {
         match (width, height) {
             (None, None) => Ok(Self::default()),
-            (Some(width), Some(height)) if Self::within_budget(width, height) => {
+            (Some(width), Some(height)) if Self::within_budget(width, height, WINDOWED_PIXELS) => {
                 Ok(Self { width, height })
             }
             _ => Err(error(
@@ -34,12 +35,21 @@ impl Resolution {
         }
     }
 
-    pub(super) fn effective(size: PhysicalSize<u32>, max_texture_edge: u32) -> Result<Self> {
+    pub(super) fn effective(
+        size: PhysicalSize<u32>,
+        max_texture_edge: u32,
+        fullscreen: bool,
+    ) -> Result<Self> {
         let PhysicalSize { width, height } = size;
-        if !Self::within_budget(width, height) || width.max(height) > max_texture_edge {
+        let budget = if fullscreen {
+            FULLSCREEN_PIXELS
+        } else {
+            WINDOWED_PIXELS
+        };
+        if !Self::within_budget(width, height, budget) || width.max(height) > max_texture_edge {
             let mut failure = error(
                 "surface_size",
-                "Initial window size is empty or exceeds the render limits",
+                "Window size is empty or exceeds the render limits",
                 "Check the display scale or request a supported size and retry",
             );
             failure["width"] = width.into();
@@ -50,12 +60,12 @@ impl Resolution {
         Ok(Self { width, height })
     }
 
-    fn within_budget(width: u32, height: u32) -> bool {
+    fn within_budget(width: u32, height: u32, budget: u32) -> bool {
         (1..=MAX_EDGE).contains(&width)
             && (1..=MAX_EDGE).contains(&height)
             && width
                 .checked_mul(height)
-                .is_some_and(|pixels| pixels <= MAX_PIXELS)
+                .is_some_and(|pixels| pixels <= budget)
     }
 
     pub(crate) fn physical(self) -> PhysicalSize<u32> {

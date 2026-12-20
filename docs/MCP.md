@@ -61,6 +61,10 @@ Envie `width` e `height` junto de `project_id` e `scene_id` em `run_start` no MC
 
 O início e a consulta completa da execução passaram a retornar `width` e `height` do último quadro apresentado. A janela passou a aceitar redimensionamento; superfície, projeção e captura passaram a acompanhar a área física válida. Durante a suspensão detectada, a captura passou a terminar com erro recuperável ao esgotar o prazo, preservando a execução. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
 
+### Tela cheia
+
+O campo booleano opcional `fullscreen` foi acrescentado a `run_start` no MCP e a `run.start` no JSON por linha. O valor `true` solicitou abertura em tela cheia sem bordas. O atalho **F11** passou a alternar os modos na própria janela de visualização, preservando a partida e o ID da execução. O relatório completo passou a incluir `fullscreen`, `width` e `height` do último quadro apresentado.
+
 ## Malhas pela sessão
 
 Use `project_open`, depois `scene_create` com `project_id` e o campo `state` de [pyramids.json](../examples/scenes/pyramids.json). Consulte `asset_list` antes e depois de `run_start`. O ID `pyramid` deve ter duas referências e passar de `loaded` a `prepared`. Confira `uploads` em `run_state`, execute `run_capture` e `run_stop`. A geometria volta a `loaded`. Reinicie com os mesmos IDs de projeto e cena ou descarregue informando em `scene_release` a revisão devolvida pela criação ou por `scene_state`. Uma criação inválida não instala assets parciais. Veja [limites e erros](SCENES.md).

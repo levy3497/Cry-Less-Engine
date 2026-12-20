@@ -68,6 +68,13 @@ fn rejected_start_dimensions_preserve_the_stopped_scene() {
     assert_eq!(client.create()["ok"], true);
     let inspect = json!({"op":"scene.state","project_id":"demo"});
     let before = client.call(inspect.clone())["data"].clone();
+    for fullscreen in [json!("true"), json!(1), Value::Null] {
+        let response = client.call(json!({
+            "op":"run.start","project_id":"demo","scene_id":"studio","fullscreen":fullscreen
+        }));
+        assert_eq!(response["error"]["code"], "invalid_request", "{response}");
+        assert_eq!(client.call(inspect.clone())["data"], before);
+    }
     for (width, height, code) in [
         (json!(641), None, "invalid_config"),
         (json!(0), Some(480), "invalid_config"),

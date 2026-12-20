@@ -14,6 +14,8 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com Linux em GPU física.
 - [x] T6-04 · Redimensionamento e retomada foram implementados e ensaiados no Windows, Wayland e X11.
 - [ ] Ampliar a cobertura T6-04 com troca física entre monitores e proporções extremas.
+- [x] Tela cheia sem bordas foi implementada localmente e ensaiada em Windows, Wayland e X11. Os ensaios verificaram estado da partida, tamanho da janela ao sair e dimensões das capturas.
+- [ ] Revisar e integrar a mudança de tela cheia quando o trabalho local for publicado.
 - [ ] T6-05 · Calibração pública independente.
 - [ ] T6-06a–d e T6-06f · Avaliar cada entrega por critério independente; considerar 06e somente se 06a demonstrar necessidade.
 - [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.

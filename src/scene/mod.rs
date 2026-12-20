@@ -9,12 +9,12 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
 pub(crate) type Result<T> = std::result::Result<T, Value>;
@@ -89,6 +89,7 @@ struct Options {
     stdin: bool,
     resolution: Resolution,
     inspect: bool,
+    fullscreen: bool,
     frames: Option<u32>,
     capture: Option<String>,
     backend: Option<&'static str>,
@@ -99,7 +100,7 @@ fn parse(args: &[OsString]) -> Result<Options> {
         error(
             "invalid_config",
             "Unknown, repeated or invalid scene option",
-            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--width N --height N] [--backend vulkan|dx12]",
+            "Run cryless scene [--stdin] [--inspect] [--frames 1..1000000] [--capture FILE.ppm] [--width N --height N] [--fullscreen] [--backend vulkan|dx12]",
         )
     };
     let mut options = Options::default();
@@ -109,6 +110,10 @@ fn parse(args: &[OsString]) -> Result<Options> {
         match flag.to_str() {
             Some("--stdin") if !options.stdin => {
                 options.stdin = true;
+                continue;
+            }
+            Some("--fullscreen") if !options.fullscreen => {
+                options.fullscreen = true;
                 continue;
             }
             Some("--inspect") if !options.inspect => {
@@ -146,7 +151,8 @@ fn parse(args: &[OsString]) -> Result<Options> {
         }
     }
     if options.inspect
-        && (options.frames.is_some()
+        && (options.fullscreen
+            || options.frames.is_some()
             || options.capture.is_some()
             || options.backend.is_some()
             || width.is_some()
@@ -207,6 +213,11 @@ impl ApplicationHandler for Scene {
                 "Cry Less Engine • Orbit"
             })
             .with_inner_size(self.options.resolution.physical())
+            .with_fullscreen(
+                self.options
+                    .fullscreen
+                    .then_some(Fullscreen::Borderless(None)),
+            )
             .with_resizable(true);
         let renderer = events
             .create_window(attrs)
@@ -218,6 +229,7 @@ impl ApplicationHandler for Scene {
                     &self.runtime.state,
                     self.game.is_some(),
                     self.options.resolution,
+                    self.options.fullscreen,
                 )
             });
         match renderer {
@@ -364,6 +376,17 @@ impl ApplicationHandler for Scene {
                         &mut self.tick,
                         self.focused && !r.suspended(),
                     );
+                }
+                if event.logical_key == Key::Named(NamedKey::F11) {
+                    if event.state.is_pressed() && !event.repeat {
+                        reset_keyboard(
+                            &mut self.game,
+                            &mut self.tick,
+                            self.focused && !r.suspended(),
+                        );
+                        r.toggle_fullscreen();
+                    }
+                    return;
                 }
                 if r.suspended() {
                     return;

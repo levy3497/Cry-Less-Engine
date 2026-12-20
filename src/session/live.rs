@@ -13,14 +13,16 @@ use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{Key, NamedKey},
     platform::pump_events::EventLoopExtPumpEvents,
-    window::{Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
 #[derive(Default)]
 pub(super) struct Live {
     pub backend: Option<&'static str>,
     pub resolution: Resolution,
+    pub fullscreen: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
     pub presentation: Option<State>,
@@ -136,6 +138,7 @@ impl ApplicationHandler for Live {
                 "Cry Less Engine"
             })
             .with_inner_size(self.resolution.physical())
+            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_resizable(true);
         match events
             .create_window(attrs)
@@ -147,6 +150,7 @@ impl ApplicationHandler for Live {
                     self.rendered_state().unwrap(),
                     self.game.is_some(),
                     self.resolution,
+                    self.fullscreen,
                 )
             }) {
             Ok(r) => {
@@ -182,6 +186,16 @@ impl ApplicationHandler for Live {
                 if !r.suspended() {
                     r.window.request_redraw();
                 }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.logical_key == Key::Named(NamedKey::F11)
+                && event.state.is_pressed()
+                && !event.repeat =>
+            {
+                r.toggle_fullscreen();
             }
             WindowEvent::RedrawRequested => {
                 r.poll_minimized();

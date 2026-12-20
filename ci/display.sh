@@ -123,6 +123,17 @@ set -- $(sample 480 330 pair.ppm)
 test "$1" -gt 160 && test "$3" -lt 100 || exit 1
 sha256sum pair.ppm
 
+if [ "$display" = wayland ]; then
+    # Weston has a window manager. The bare Xvfb job has none to honor fullscreen.
+    timeout 60 "$engine" scene --backend vulkan --fullscreen --width 641 --height 480 \
+        --frames 1 --capture fullscreen.ppm >fullscreen.json
+    grep -Fq '"fullscreen":true' fullscreen.json
+    grep -Fq '"requested_width":641' fullscreen.json
+    grep -Fq '"requested_height":480' fullscreen.json
+    test "$(head -n 2 fullscreen.ppm | tail -n 1)" = "768 512"
+    test "$(wc -c < fullscreen.ppm)" -eq $((15 + 768 * 512 * 3))
+fi
+
 cd "$repo"
 export CRYLESS_REQUIRE_EXACT_SIZE=1
 timeout 120 node ci/resolution.mjs "$engine" vulkan "$display"
