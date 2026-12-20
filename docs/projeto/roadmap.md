@@ -33,6 +33,28 @@ A sequência abaixo organiza o trabalho futuro por subsistema. Cada PR usa `subs
 | 6 | MCP — `mcp/test/paridade-de-projetos` | Nos três papéis, cobrir schemas, erros, revisão concorrente, timeout, resposta perdida e permissões | Atualizar junto com cada contrato público anterior |
 | 7 | Desempenho — `perf/test/medir-fases-de-render` | Repetições em 1k/10k/100k medem CPU, GPU, captura e memória por fase | Comparações pareadas; resultados descrevem a máquina testada |
 
+### Reusar bibliotecas Rust antes de implementar
+
+A CLE já depende de bibliotecas Rust para janela, GPU, matemática, áudio de dispositivo e importação isolada. O trabalho futuro deve avaliar crates independentes e código Rust existente antes de criar algoritmos ou infraestrutura. A matriz abaixo é uma lista para avaliação, não aprovação de dependências.
+
+| Área | Opção Rust a avaliar primeiro | Uso possível | Limite a verificar |
+|---|---|---|---|
+| Física 2D/3D | Rapier (rapier2d, rapier3d, Apache-2.0) | Corpos rígidos, colisores, juntas, sensores, eventos e snapshots | Integrar o passo determinístico ao relógio de 60 Hz. Validar serialização e repetição de replay |
+| Colisão geométrica | Parry, biblioteca Rust de geometria usada pelo ecossistema Rapier | Queries de forma, interseção e contato sem dinâmica rígida | Bom recorte quando o aceite precisa de queries ou movimento cinemático |
+| Alternativa de física | Bindings Rust de Jolt via JoltC (jolt-rust/rolt, Apache-2.0 ou MIT) | Avaliar quando um projeto exigir especificamente Jolt | O wrapper declara desenvolvimento inicial e usa C e submódulos. Justificar FFI e custo de build por plataforma |
+| Render | wgpu, já utilizado pela CLE | Preservar acesso multiplataforma à GPU e adicionar recursos às APIs atuais | Não trocar o backend por framework completo sem requisito concreto |
+| ECS opcional | hecs ou bevy_ecs (MIT ou Apache-2.0) | Consultar se entidades e sistemas desacoplados virarem gargalo comprovado | Não introduzir ECS só para trocar structs. bevy_ecs amplia o modelo e as dependências |
+| glTF | gltf de gltf-rs (MIT ou Apache-2.0) | Ler glTF 2.0 e inspecionar animações no lado host | Manter parsing não confiável dentro da fronteira WASM isolada até validar limites e ataques adversariais |
+| Animação | Dados e interpolação atuais; protótipo isolado de bevy_animation ou bevy_animation_graph | Clips, transições e grafos de estado | As opções citadas integram-se a Bevy. Não podem obrigar a adoção do motor Bevy |
+| Áudio | Kira ou Rodio com CPAL (MIT ou Apache-2.0) | Kira oferece relógios, canais, efeitos e áudio espacial. Rodio prioriza playback e decodificação | Comparar com o mixer atual, formatos, plataformas, latência e caminho headless |
+| MCP em Rust | rmcp, SDK oficial Rust, e schemars | Considerar schemas e validação compartilhados entre Node e Rust | Provar paridade de schemas, permissões e mensagens antes de migrar |
+
+Versões e atividade dos projetos mudam. Na issue de cada opção, conferir repositório, releases, licença, MSRV, dependências transitivas, CVEs, Windows/Linux, configuração de build, tamanho do artefato e compatibilidade com o lockfile. Repetir a revisão antes do merge.
+
+Para cada candidata, criar um spike Rust pequeno por subsistema. Comparar a mesma fixture, replay, estado observável e casos negativos. Registrar build limpo, tamanho, dependências nativas e operação sem dispositivo ou GPU quando aplicável. Integrar a crate só após demonstrar que atende ao caso com custo menor que manter ou ampliar o módulo atual.
+
+**Prioridade ajustada:** antes de escrever física própria, avaliar Parry para colisão e Rapier para simulação. Testar Jolt em spike separado se Rapier não atender a um requisito concreto. O primeiro PR de produção deve integrar uma dependência apenas depois que um spike Rust for aprovado.
+
 ### Ordem de execução
 
 1. Abrir uma issue por etapa com estado inicial, ação, resultado esperado e controle negativo.
