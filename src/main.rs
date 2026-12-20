@@ -9,6 +9,7 @@ mod runtime;
 mod scene;
 mod session;
 mod simulation;
+mod terrain;
 use serde_json::json;
 use std::{
     env,

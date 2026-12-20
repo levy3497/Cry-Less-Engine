@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 pub struct Config {
     object: String,
     speed_mm_s: i64,
+    #[serde(default, deserialize_with = "crate::runtime::records")]
+    surfaces: Vec<crate::terrain::Surface>,
 }
 
 pub enum Simulation {
@@ -20,6 +22,8 @@ pub enum Simulation {
 pub struct Walk {
     config: Config,
     origin: [f32; 3],
+    base: [i64; 2],
+    height: i64,
     // One unit is 1/60 mm. No fractional remainder is discarded per tick.
     offset: [i64; 2],
     round: u64,
@@ -38,10 +42,15 @@ impl Walk {
         self.tick += 1;
         let before = self.offset;
         for (axis, delta) in direction.axes().into_iter().enumerate() {
-            let base = (self.origin[axis * 2] as f64 * 60000.).round() as i64;
+            let base = self.base[axis];
             self.offset[axis] = (self.offset[axis] + i64::from(delta) * self.config.speed_mm_s)
                 .clamp(-60000000 - base, 60000000 - base);
         }
+        let world = |v: [i64; 2]| [v[0] + self.base[0], v[1] + self.base[1]];
+        let (pos, height) =
+            crate::terrain::slide(&self.config.surfaces, world(before), world(self.offset));
+        self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
+        self.height = height;
         if before != self.offset {
             self.events
                 .push(json!({"kind":"move","tick":self.tick,"xz":self.position()}));
@@ -65,12 +74,17 @@ impl Simulation {
                 .ok_or_else(invalid)?
                 .transform
                 .position;
-            if !(1..=60000).contains(&config.speed_mm_s) {
+            let base = [origin[0], origin[2]].map(|x| (x as f64 * 60000.).round() as i64);
+            if !crate::terrain::valid(&config.surfaces, base, origin[1])
+                || !(1..=60000).contains(&config.speed_mm_s)
+            {
                 return Err(invalid());
             }
             Ok(Self::Walking(Walk {
                 config,
                 origin,
+                base,
+                height: 0,
                 offset: [0; 2],
                 round: 1,
                 tick: 0,
@@ -121,6 +135,7 @@ impl Simulation {
             Self::Walking(w) => {
                 w.round += 1;
                 w.tick = 0;
+                w.height = 0;
                 w.offset = [0; 2];
                 w.events.clear();
             }
@@ -132,7 +147,7 @@ impl Simulation {
             Self::Walking(w) => {
                 let [x, z] = w.position();
                 if let Some(o) = s.objects.iter_mut().find(|o| o.id == w.config.object) {
-                    o.transform.position = [x, w.origin[1], z];
+                    o.transform.position = [x, w.origin[1] + w.height as f32 / 60000., z];
                 }
             }
         }
@@ -141,7 +156,7 @@ impl Simulation {
         match self {
             Self::Reference(g) => g.report(control),
             Self::Walking(w) => {
-                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events})
+                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events})
             }
         }
     }
