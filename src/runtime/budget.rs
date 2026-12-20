@@ -4,7 +4,6 @@ use std::{
     sync::OnceLock,
 };
 
-pub const INSTANCE_STRIDE: u32 = 1 << 24;
 pub struct Limits {
     pub bytes: usize,
     pub triangles: usize,

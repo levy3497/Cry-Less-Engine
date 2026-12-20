@@ -421,6 +421,7 @@ fn use_indices(state: &State) -> bool {
 }
 
 struct Geometry {
+    count: usize,
     indices: Option<Buffer>,
     // Instance zero selects the procedural floor and cubes. Mesh instances
     // address the original object slot plus one, preserving depth tie order.
@@ -483,7 +484,8 @@ impl Geometry {
             if let Some(id) = &object.mesh {
                 let range = ranges[id.as_str()].clone();
                 triangles += range.len() as u32 / 3;
-                let instance = index as u32 + 1;
+                let instance =
+                    instance_id(state.objects.len(), index, 0).expect("validated scene capacity");
                 let last = draws.last_mut().unwrap();
                 if last.1.start != 0 && last.0 == range && last.1.end == instance {
                     last.1.end += 1;
@@ -504,6 +506,7 @@ impl Geometry {
         (
             Self {
                 draws,
+                count: state.objects.len(),
                 indices: None,
                 bytes: vertices.len(),
                 triangles,
@@ -515,7 +518,34 @@ impl Geometry {
 
 mod indexed;
 mod visibility;
-use crate::runtime::budget::INSTANCE_STRIDE;
+// Instance zero is reserved for procedural geometry. Layer blocks have
+// exactly one extra slot, matching the lighting record in the storage buffer.
+fn instance_id(count: usize, slot: usize, layer: u32) -> Option<u32> {
+    if slot >= count || layer > 4 || count > 1 << 24 {
+        return None;
+    }
+    let stride = u32::try_from(count).ok()?.checked_add(1)?;
+    layer
+        .checked_mul(stride)?
+        .checked_add(u32::try_from(slot).ok()?.checked_add(1)?)
+}
+#[test]
+fn layer_addresses_round_trip() {
+    for count in [100000, 1 << 24] {
+        for slot in [0, 1023, 2046, 2047, 2048, 65535, 99999, count - 1] {
+            for layer in 0..=4 {
+                let i = instance_id(count, slot, layer).unwrap() as usize;
+                assert_eq!(
+                    (i / (count + 1), i % (count + 1) - 1),
+                    (layer as usize, slot)
+                );
+            }
+        }
+        assert_eq!(instance_id(count, count, 0), None);
+        assert_eq!(instance_id(count, 0, 5), None);
+    }
+    assert_eq!(instance_id(usize::MAX, 0, 0), None);
+}
 mod shadow;
 
 struct Coat {
@@ -805,16 +835,18 @@ impl ScenePass {
             if coat.layers == 0 {
                 continue;
             }
-            let id = coat.object as u32 + 1;
+
             if coat.cards {
-                let inst = id + 4 * INSTANCE_STRIDE;
+                let inst =
+                    instance_id(self.geometry.count, coat.object, 4).expect("validated coat slot");
                 pass.draw(
                     coat.vertices.start * 6..coat.vertices.end * 6,
                     inst..inst + 1,
                 );
             } else {
                 for layer in 1..=coat.layers {
-                    let inst = id + INSTANCE_STRIDE * layer;
+                    let inst = instance_id(self.geometry.count, coat.object, layer)
+                        .expect("validated coat slot");
                     self.geometry
                         .draw(&mut pass, coat.indices.clone(), inst..inst + 1);
                 }
@@ -1606,6 +1638,7 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],
         )

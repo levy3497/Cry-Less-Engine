@@ -155,7 +155,8 @@ impl Shadow {
         }
         for coat in coats.iter().filter(|c| c.layers > 0) {
             let layer = if coat.cards { 4 } else { coat.layers.min(2) };
-            let inst = coat.object as u32 + 1 + layer * INSTANCE_STRIDE;
+            let inst =
+                instance_id(geometry.count, coat.object, layer).expect("validated coat slot");
             if coat.cards {
                 pass.draw(
                     coat.vertices.start * 6..coat.vertices.end * 6,

@@ -93,8 +93,9 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let up = cross(right, forward);
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
-        let layer = instance / 16777216u;
-        let obj = scene.objects[instance%16777216u-1u];
+        let stride = arrayLength(&scene.objects);
+        let layer = instance / stride;
+        let obj = scene.objects[instance % stride - 1u];
         let index = select(i, i/6u, layer == 4u);
         var base_color = vec4f(0.0);
         var n: vec3f;
