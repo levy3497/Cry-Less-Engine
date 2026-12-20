@@ -1125,3 +1125,50 @@ fn project_rules_survive_camera_edits_and_changed_goal() {
     assert_eq!(step["data"]["step"], 1, "{step}");
     assert_eq!(step["data"]["status"], "vitoria");
 }
+
+#[test]
+fn declared_actions_are_transactional_and_resettable() {
+    for role in ["author", "player", "evaluator"] {
+        let mut c = Client::with_options(&format!("actions-{role}"), &["--role", role]);
+        for file in ["cryless.json", "scene-room.json"] {
+            fs::copy(
+                PathBuf::from("examples/projects/switches").join(file),
+                c.root.join(file),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            c.call(json!({"op":"project.open"}))["data"]["scenes"],
+            json!(["room"])
+        );
+        assert_eq!(
+            c.call(json!({"op":"project.capabilities","project_id":"switches"}))["data"]["actions"],
+            json!(["open", "select", "wait"])
+        );
+        let r=c.call(json!({"op":"run.start","project_id":"switches","scene_id":"room","headless":true,"control":"commanded"}));
+        let id = &r["data"]["run_id"];
+        let action = |name: &str, step: u64| json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":step,"action":name,"steps":1});
+        assert_eq!(c.call(action("open", 0))["error"]["code"], "action_blocked");
+        assert_eq!(
+            c.call(action("unknown", 0))["error"]["code"],
+            "unknown_action"
+        );
+        assert_eq!(
+            c.call(action("select", 0))["data"]["signals"],
+            json!(["pad"])
+        );
+        assert_eq!(
+            c.call(action("select", 0))["error"]["code"],
+            "game_conflict"
+        );
+        assert_eq!(c.call(action("open", 1))["data"]["outcome"], "success");
+        assert_eq!(
+            c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":2}))["data"]["signals"],
+            json!([])
+        );
+        assert_eq!(
+            c.call(action("select", 0))["error"]["code"],
+            "game_conflict"
+        );
+    }
+}

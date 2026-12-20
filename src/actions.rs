@@ -1,0 +1,180 @@
+use crate::runtime::{Camera, State, valid_id};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Program {
+    pub actions: BTreeMap<String, Action>,
+    #[serde(default)]
+    pub bindings: BTreeMap<String, String>,
+    #[serde(default)]
+    pub duration: Option<u64>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub sensors: BTreeSet<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    #[serde(default)]
+    pub requires: Option<String>,
+    #[serde(default)]
+    pub signal: Option<String>,
+    #[serde(default)]
+    pub move_to: Option<(String, [f32; 3])>,
+    #[serde(default)]
+    pub camera: Option<Camera>,
+    #[serde(default)]
+    pub outcome: Option<Outcome>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Success,
+    Failure,
+    Duration,
+}
+
+impl Program {
+    pub fn valid(&self, state: &State) -> bool {
+        let ids = state
+            .objects
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<BTreeSet<_>>();
+        self.actions.len() <= 256
+            && self.bindings.len() <= 256
+            && self.sensors.len() <= 256
+            && self
+                .title
+                .as_ref()
+                .is_none_or(|s| s.len() <= 128 && !s.contains(char::is_control))
+            && self.duration != Some(0)
+            && self
+                .sensors
+                .iter()
+                .all(|id| valid_id(id) && !ids.contains(id.as_str()))
+            && self
+                .bindings
+                .iter()
+                .all(|(k, v)| valid_id(k) && self.actions.contains_key(v))
+            && self.actions.iter().all(|(key, a)| {
+                valid_id(key)
+                    && a.requires
+                        .iter()
+                        .chain(&a.signal)
+                        .all(|id| self.sensors.contains(id))
+                    && a.move_to.as_ref().is_none_or(|(id, pos)| {
+                        ids.contains(id.as_str())
+                            && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
+                    })
+                    && a.camera.is_none_or(|c| crate::runtime::valid_camera(c))
+            })
+    }
+}
+
+pub struct World {
+    pub program: Program,
+    pub tick: u64,
+    pub round: u64,
+    pub outcome: Option<Outcome>,
+    initial: BTreeMap<String, [f32; 3]>,
+    positions: BTreeMap<String, [f32; 3]>,
+    camera: Camera,
+    start: Camera,
+    signals: BTreeSet<String>,
+    events: Vec<Value>,
+}
+impl World {
+    pub fn new(program: Program, state: &State) -> Self {
+        let targets = program
+            .actions
+            .values()
+            .filter_map(|a| a.move_to.as_ref().map(|(id, _)| id))
+            .collect::<BTreeSet<_>>();
+        let initial = state
+            .objects
+            .iter()
+            .filter(|o| targets.contains(&o.id))
+            .map(|o| (o.id.clone(), o.transform.position))
+            .collect();
+        Self {
+            program,
+            tick: 0,
+            round: 1,
+            outcome: None,
+            initial,
+            positions: BTreeMap::new(),
+            camera: state.camera,
+            start: state.camera,
+            signals: BTreeSet::new(),
+            events: vec![],
+        }
+    }
+    pub fn advance(&mut self, id: &str, steps: u32) -> Result<u32, crate::diagnostic::EngineError> {
+        use crate::diagnostic::EngineError;
+        let a = self
+            .program
+            .actions
+            .get(id)
+            .ok_or(EngineError::UnknownAction)?;
+        if a.requires
+            .as_ref()
+            .is_some_and(|s| !self.signals.contains(s))
+        {
+            return Err(EngineError::Condition);
+        }
+        self.events.clear();
+        if let Some((name, p)) = &a.move_to {
+            self.positions.insert(name.clone(), *p);
+        }
+        if let Some(camera) = a.camera {
+            self.camera = camera;
+        }
+        if let Some(s) = &a.signal {
+            self.signals.insert(s.clone());
+        }
+        self.events
+            .push(json!({"action":id,"tick":self.tick+1,"signal":a.signal}));
+        self.outcome = a.outcome;
+        let n = if self.outcome.is_some() {
+            1
+        } else {
+            u64::from(steps).min(self.program.duration.unwrap_or(u64::MAX) - self.tick) as u32
+        };
+        self.tick += u64::from(n);
+        if self.outcome.is_none() && self.program.duration == Some(self.tick) {
+            self.outcome = Some(Outcome::Duration);
+        }
+        Ok(n)
+    }
+    pub fn reset(&mut self) {
+        self.tick = 0;
+        self.round += 1;
+        self.outcome = None;
+        self.signals.clear();
+        self.events.clear();
+        self.positions.clear();
+        self.camera = self.start;
+    }
+    pub fn present(&self, state: &mut State) {
+        state.camera = self.camera;
+        for o in &mut state.objects {
+            if let Some(p) = self
+                .positions
+                .get(&o.id)
+                .or_else(|| self.initial.get(&o.id))
+            {
+                o.transform.position = *p;
+            }
+        }
+    }
+    pub fn report(&self, control: &str) -> Value {
+        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"positions":self.positions,"camera":self.camera,"audio":[]})
+    }
+}

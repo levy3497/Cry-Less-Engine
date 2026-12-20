@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod actions;
 mod animation;
 mod audio;
+mod diagnostic;
 mod game;
 mod import;
 mod model;

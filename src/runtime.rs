@@ -43,6 +43,8 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Box<crate::actions::Program>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
@@ -389,6 +391,13 @@ impl State {
                 ));
             }
         }
+        if self
+            .program
+            .as_ref()
+            .is_some_and(|p| self.rules.is_some() || !p.valid(self))
+        {
+            return Err(crate::diagnostic::EngineError::InvalidProgram.into());
+        }
         self.validate_meshes()?;
         self.validate_objects()
     }
@@ -402,12 +411,7 @@ impl State {
     }
     fn validate_camera(&self) -> Result<()> {
         let c = self.camera;
-        let horizontal = (c.position[0] - c.target[0]).hypot(c.position[2] - c.target[2]);
-        if !bounded(c.position, -1000., 1000.)
-            || !bounded(c.target, -1000., 1000.)
-            || horizontal < 0.001
-            || !(10.0..=120.0).contains(&c.fov_y_degrees)
-        {
+        if !valid_camera(c) {
             return Err(invalid(
                 "invalid_camera",
                 "Check camera bounds, horizontal direction and vertical field of view",
@@ -447,6 +451,7 @@ impl State {
     pub(crate) fn edited(&self, ops: Vec<Operation>) -> Result<Self> {
         let mut candidate = self.clone();
         candidate.apply_batch(ops)?;
+        candidate.validate()?;
         Ok(candidate)
     }
 
@@ -507,6 +512,7 @@ impl Runtime {
         let mut state = request.state;
         state.validate()?;
         state.apply_batch(request.ops)?;
+        state.validate()?;
         Ok(Self {
             state,
             orbit: false,
@@ -517,6 +523,7 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                program: None,
                 rules: None,
                 id: "orbit".into(),
                 sun: None,
@@ -549,4 +556,12 @@ impl Runtime {
             self.state.camera.position = [5.4 * yaw.sin(), 3.1, 5.4 * yaw.cos()];
         }
     }
+}
+
+pub fn valid_camera(c: Camera) -> bool {
+    let horizontal = (c.position[0] - c.target[0]).hypot(c.position[2] - c.target[2]);
+    !(!bounded(c.position, -1000., 1000.)
+        || !bounded(c.target, -1000., 1000.)
+        || horizontal < 0.001
+        || !(10.0..=120.0).contains(&c.fov_y_degrees))
 }

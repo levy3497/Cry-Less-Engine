@@ -30,6 +30,13 @@ impl Session {
         {
             return Err(invalid());
         }
+        if state
+            .program
+            .as_ref()
+            .is_some_and(|p| b.objects.iter().any(|o| p.sensors.contains(&o.id)))
+        {
+            return Err(crate::diagnostic::EngineError::InvalidProgram.into());
+        }
         if !resizing && b.meshes.is_empty() {
             if self.index.is_none() {
                 self.index = Some(budget::Index::build(state)?);

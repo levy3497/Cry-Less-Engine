@@ -54,7 +54,7 @@ const exchange = serialExchange(async (op, args) => {
   return { isError: !result.ok, structuredContent: result,
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
-const allowed = new Set(["project.open", "scene.state", "scene.page", "run.start", "run.state", "run.stop",
+const allowed = new Set(["project.open", "project.capabilities","game.action","scene.state", "scene.page", "run.start", "run.state", "run.stop",
   "game.state", "game.step", "game.reset"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
@@ -78,6 +78,14 @@ const object = z.strictObject({
 });
 const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+  program: z.strictObject({
+    actions: z.record(id, z.strictObject({
+      requires: id.optional(), signal: id.optional(), move_to: z.tuple([id,vec]).optional(),
+      camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
+    })),
+    bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
+    title:z.string().max(128).optional(), duration:z.int().positive().optional(),
+  }).optional(),
  rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_fill:z.boolean()})}).optional(),
   id,
   camera,
@@ -129,6 +137,8 @@ tool("run.state", "Inspect the full run or set summary=true for frame, IDs and m
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };
+tool("project.capabilities", "Discover actions and control mode for the installed scene.", {project_id:id});
+tool("game.action", "Perform a declared action once and advance logical time.", {...progress,action:id,steps:z.int().min(1).max(120)});
 tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),

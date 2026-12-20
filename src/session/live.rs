@@ -51,7 +51,7 @@ impl Live {
         };
         let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
-        if !game.reference() {
+        if matches!(game, Game::Walking(_)) {
             self.walk_audio
                 .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
         }
@@ -154,8 +154,8 @@ impl ApplicationHandler for Live {
             .with_title(
                 self.game
                     .as_ref()
-                    .and_then(Game::view)
-                    .map_or("Cry Less Engine", |v| v.titles[0].as_str()),
+                    .and_then(Game::title)
+                    .unwrap_or("Cry Less Engine"),
             )
             .with_inner_size(self.resolution.physical())
             .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
@@ -206,6 +206,25 @@ impl ApplicationHandler for Live {
                 r.occlude(occluded);
                 if !r.suspended() {
                     r.window.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state.is_pressed()
+                && !event.repeat
+                && event.logical_key != Key::Named(NamedKey::F11)
+                && r.window.has_focus()
+                && matches!(self.game, Some(Game::Actions(_))) =>
+            {
+                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
+                    && let Some(game) = self.game.as_mut()
+                    && !game.finished()
+                    && let Some(action) = game.binding(&format!("{code:?}"))
+                    && game.action(&action, 1).is_ok()
+                {
+                    self.present_game();
                 }
             }
             WindowEvent::KeyboardInput {
