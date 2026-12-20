@@ -9,6 +9,8 @@ struct SceneData {
     target_count: vec4f,
     projection: vec4f,
     objects: array<ObjectData,32>,
+    sun_direction: vec4f,
+    sun_color: vec4f,
 }
 @group(0) @binding(2) var<uniform> scene: SceneData;
 
@@ -122,6 +124,11 @@ struct Vertex {
             color = vec3f(0.18, 0.09, 0.42);
         }
         default: {}
+    }
+    if scene.sun_direction.w > 0.0 {
+        let diffuse = max(0.0, dot(normalize(in.normal), -normalize(scene.sun_direction.xyz)));
+        let irradiance = scene.sun_color.rgb * scene.sun_color.w * diffuse;
+        return vec4f(color * (vec3f(0.18) + irradiance), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);

@@ -113,3 +113,7 @@ function request(state, ops = []) {
 ```
 
 O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado sem operações. Nenhum cliente deve presumir que 128 edições cabem. Se faltar espaço, reduza o lote. Dividir um lote muda a fronteira de atomicidade. Se todas as operações precisam ser indivisíveis, mantenha o original e reformule o pedido. Um erro de entrada não instala estado nem inicia renderização. Se uma escrita excessiva encontrar o pipe fechado, leia também stdout e o código de saída.
+
+### Luz direcional opcional
+
+O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. A primeira versão afeta as faces da geometria e mantém o piso de estúdio independente.

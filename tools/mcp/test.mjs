@@ -324,6 +324,12 @@ try {
   assert.equal((await readScene()).status, "empty");
   replacement.camera.fov_y_degrees = 120.00001;
   assert.equal((await call("scene_create", { project_id, state: replacement })).structuredContent.error.code, "invalid_camera");
+  const solar = JSON.parse(await readFile("examples/scenes/solar.json", "utf8")).state;
+  const invalidSun = { ...solar, sun: { ...solar.sun, direction: [0, 0, 0] } };
+  assert.equal((await call("scene_create", { project_id, state: invalidSun })).structuredContent.error.code, "invalid_sun");
+  assert.ok((await call("scene_create", { project_id, state: solar })).structuredContent.ok);
+  assert.deepEqual((await readScene()).state.sun, solar.sun);
+  assert.ok((await release(solar.id)).structuredContent.ok);
   const pairFixture = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
   const materialScene = { ...pairFixture.state, id: "material-test",
     objects: [{ ...pairFixture.state.objects[0], material: "barrier" },

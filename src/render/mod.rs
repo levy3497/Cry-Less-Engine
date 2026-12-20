@@ -244,7 +244,8 @@ fn panel() -> Vec<u8> {
 
 // WGSL uniform layout: two camera vec4s, projection, then three vec4s per object.
 const OBJECTS_OFFSET: u64 = 48;
-const SCENE_BYTES: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
+const SUN_OFFSET: u64 = OBJECTS_OFFSET + MAX_OBJECTS as u64 * 48;
+const SCENE_BYTES: u64 = SUN_OFFSET + 32;
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -365,6 +366,12 @@ impl Uniforms {
                 initial.extend(encode_object(state, obj, style(i)));
             }
             write(0, &initial);
+            if let Some(sun) = &state.sun {
+                let mut light = [0; 32];
+                light[..16].copy_from_slice(&vector(sun.direction, 1.));
+                light[16..].copy_from_slice(&vector(sun.color, sun.intensity));
+                write(SUN_OFFSET, &light);
+            }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
                 *saved = obj.transform.clone();
             }
@@ -1311,6 +1318,18 @@ mod tests {
         obj.transform.scale = [0.5; 3];
         obj.material = Some(Material::Goal);
         let gpu = super::offscreen::Offscreen::new();
+        let mut solar =
+            crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+                .unwrap()
+                .state;
+        let brightness = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            ppm[i + 2]
+        };
+        let lit = brightness(&solar);
+        solar.sun.as_mut().unwrap().direction[2] = 1.;
+        assert!(lit > brightness(&solar) + 40);
         for width in [641, 768] {
             let size = Resolution::request(Some(width), Some(480)).unwrap();
             for x in [0., 1.5] {

@@ -147,6 +147,28 @@ fn inspect(input: &[u8], code: i32) -> Value {
 const PAIR: &[u8] = include_bytes!("../examples/scenes/pair.json");
 
 #[test]
+fn sunlight_roundtrip_and_validation() {
+    let input = include_bytes!("../examples/scenes/solar.json");
+    let mut request: Value = serde_json::from_slice(input).unwrap();
+    assert_eq!(inspect(input, 0)["data"]["state"]["sun"]["intensity"], 1.0);
+    for (key, value) in [
+        ("direction", json!([0, 0, 0])),
+        ("color", json!([-1, 1, 1])),
+        ("intensity", json!(-1)),
+    ] {
+        let old = request["state"]["sun"][key].take();
+        request["state"]["sun"][key] = value;
+        assert_eq!(
+            inspect(request.to_string().as_bytes(), 2)["error"]["code"],
+            "invalid_sun"
+        );
+        request["state"]["sun"][key] = old;
+    }
+    request["state"]["sun"] = Value::Null;
+    inspect(request.to_string().as_bytes(), 2);
+}
+
+#[test]
 fn edit_camera_and_objects_then_replay_state() {
     let initial = inspect(PAIR, 0);
     let state = &initial["data"]["state"];

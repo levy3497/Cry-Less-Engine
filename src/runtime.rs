@@ -45,11 +45,29 @@ pub struct State {
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "sun"
+    )]
+    pub sun: Option<Sun>,
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "records")]
     pub meshes: Vec<Mesh>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sun {
+    pub direction: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
+fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun>, D::Error> {
+    named(d).map(Some)
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +354,18 @@ impl State {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(sun) = &self.sun {
+            let length_squared: f32 = sun.direction.iter().map(|x| x * x).sum();
+            if !(1e-12..=1e12).contains(&length_squared)
+                || !bounded(sun.color, 0., 1.)
+                || !(0.0..=10000.).contains(&sun.intensity)
+            {
+                return Err(invalid(
+                    "invalid_sun",
+                    "Use direction length 1e-6 to 1e6, RGB 0 to 1 and intensity 0 to 10000",
+                ));
+            }
+        }
         self.validate_meshes()?;
         self.validate_objects()
     }
@@ -482,6 +512,7 @@ impl Runtime {
             orbit: true,
             state: State {
                 id: "orbit".into(),
+                sun: None,
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],
