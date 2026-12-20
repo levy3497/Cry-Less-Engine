@@ -8,6 +8,11 @@ Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expec
 
 A edição mantém as definições das malhas ao remover a última referência. Ao iniciar novamente, o renderer prepara as malhas usadas. Para liberar todas as definições da cena parada, use `scene.release`. O [guia MCP](MCP.md) descreve como consultar uma edição após perder a resposta.
 
+
+### Materiais de objeto
+
+O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão. A partida de referência preservou os materiais associados ao jogador, à barreira e à meta.
+
 ## Executar
 
 Na raiz, depois de `cargo build --locked`, use o [exemplo de dois objetos](../examples/scenes/pair.json). Escolha um destino novo para a captura.

@@ -1,4 +1,4 @@
-use crate::runtime::{Camera, MAX_OBJECTS, Object, State, Transform, face_normal};
+use crate::runtime::{Camera, MAX_OBJECTS, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
 use std::{
@@ -318,11 +318,20 @@ impl Uniforms {
         let count = state.objects.len() as f32;
         let target = vector(state.camera.target, if self.game { -count } else { count });
         let game = self.game;
-        let style = |index| match (game, index, won) {
-            (true, 0, true) => 3.,
-            (true, 1, _) => 1.,
-            (true, 2, _) => 2.,
-            _ => 0.,
+        let style = |index: usize| {
+            if game && index == 0 && won {
+                return 3.;
+            }
+            let material = state.objects[index].material.or(match (game, index) {
+                (true, 1) => Some(Material::Barrier),
+                (true, 2) => Some(Material::Goal),
+                _ => None,
+            });
+            match material {
+                Some(Material::Barrier) => 1.,
+                Some(Material::Goal) => 2.,
+                Some(Material::Panel) | None => 0.,
+            }
         };
         if let Some(camera) = self.camera {
             if camera.position != state.camera.position

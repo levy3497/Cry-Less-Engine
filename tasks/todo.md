@@ -20,7 +20,8 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
 - [x] T6-06b · A meta deixou de escurecer o piso. Os ensaios compararam início, contato e passagem, com medição em duas cargas.
 - [x] T6-06c · A abertura da barreira recebeu iluminação de preenchimento. Os ensaios preservaram a leitura da meta e as capturas de Orbit e Pair.
-- [ ] T6-06d e T6-06f · Avaliar materiais e áudio por critérios independentes.
+- [x] T6-06d · O esquema passou a aceitar materiais por objeto, com padrões compatíveis e regressão de captura e de recursos.
+- [ ] T6-06f · Emitir e verificar um sinal de vitória por rodada.
 - [ ] T6-06e · Considerar animação somente se a solução estática apresentar uma lacuna observável.
 - [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.
 - [ ] T6-08 · Medição exploratória condicionada a hipótese e carga reproduzível. Consulte a [especificação](../docs/T6.md).

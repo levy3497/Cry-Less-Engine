@@ -68,6 +68,20 @@ pub struct Camera {
     pub fov_y_degrees: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Material {
+    Panel,
+    Barrier,
+    Goal,
+}
+
+fn material<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Material>, D::Error> {
+    Material::deserialize(d).map(Some)
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
@@ -78,6 +92,12 @@ pub struct Object {
         deserialize_with = "mesh_id"
     )]
     pub mesh: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "material"
+    )]
+    pub material: Option<Material>,
     #[serde(deserialize_with = "named")]
     pub transform: Transform,
 }
@@ -462,6 +482,7 @@ impl Runtime {
                 meshes: vec![],
                 objects: vec![Object {
                     mesh: None,
+                    material: None,
                     id: "cube".into(),
                     transform: Transform {
                         position: [0.; 3],

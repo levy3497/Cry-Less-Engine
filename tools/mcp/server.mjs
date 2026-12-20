@@ -56,7 +56,9 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
-const object = z.strictObject({ id, mesh: id.optional(), transform });
+const object = z.strictObject({
+  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal"]).optional(), transform,
+});
 const state = z.strictObject({
   id,
   camera,
