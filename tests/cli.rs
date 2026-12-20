@@ -518,7 +518,7 @@ fn game_replays_the_reference_twice_without_a_window() {
     let first = run();
     assert_eq!(first, run());
     let reference: Value = serde_json::from_str(include_str!(
-        "../docs/games/it-was-right-there/roteiro-de-referencia.json"
+        "../examples/games/it-was-right-there/roteiro-de-referencia.json"
     ))
     .unwrap();
     let checkpoints = first["data"]["checkpoints"].as_array().unwrap();

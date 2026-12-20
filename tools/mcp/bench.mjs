@@ -8,8 +8,8 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { packState } from "../t5/replay.mjs";
-import { linuxGpuCounters, linuxSystemMemory } from "../t5/linux-metrics.mjs";
+import { packState } from "../benchmarks/replay.mjs";
+import { linuxGpuCounters, linuxSystemMemory } from "../benchmarks/linux-metrics.mjs";
 
 const [binary, transport, mode, backend = "vulkan", selection = "matrix", count = "100"] = process.argv.slice(2);
 const cycles = Number(count);

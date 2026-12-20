@@ -1,0 +1,123 @@
+# Conectar um agente à Cry Less Engine
+
+Cada conexão inicia o adaptador MCP em Node.js e um processo Rust `cryless session`. Ambos usam [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Não há porta aberta. A janela do jogo aparece na sessão gráfica do usuário que inicia o cliente.
+
+## Preparação
+
+Na raiz do repositório, com Rust estável e Node.js 22 ou superior com npm, execute uma vez após baixar o código ou alterar o lockfile:
+
+```sh
+cargo build --locked
+npm ci --prefix tools/mcp --ignore-scripts
+```
+
+Cadastre um servidor stdio no cliente. Exemplo para clientes que aceitam `mcpServers`, substituindo os caminhos absolutos pelos seus:
+
+```json
+{
+  "mcpServers": {
+    "cryless": {
+      "command": "node",
+      "args": [
+        "/repo/tools/mcp/server.mjs",
+        "/repo/target/debug/cryless",
+        "/repo/examples/projects/minimal",
+        "/repo/target/captures"
+      ]
+    }
+  }
+}
+```
+
+No Windows use caminhos como `C:/repo/target/debug/cryless.exe`. Se o cliente não encontrar Node no PATH, use o caminho completo do executável em `command`. Reinicie a conexão após recompilar. Para fixar o backend, acrescente um quarto argumento após o diretório de capturas. Use "vulkan" no Windows ou no Linux e "dx12" no Windows. Omitir o argumento mantém a seleção automática.
+
+No Linux, alguns clientes filtram o ambiente ao criar o processo. Configure o cliente para repassar `XDG_RUNTIME_DIR` e `WAYLAND_DISPLAY` da sessão atual no Wayland, ou `DISPLAY` e, se usado, `XAUTHORITY` no X11. Sem isso as operações de projeto funcionam, mas `run_start` pode retornar `display`. Evite repassar o ambiente inteiro, que pode conter credenciais.
+
+Use somente diretórios locais confiáveis. O projeto precisa de um arquivo regular `cryless.json` como [este manifesto](../../examples/projects/minimal/cryless.json). O agente não fornece caminhos. O processo tem as permissões do operador, sem sandbox. Capturas podem consumir disco e não são removidas automaticamente.
+
+## Uma sessão de exemplo
+
+Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O resultado textual contém o mesmo JSON. Os comandos de início e consulta devolvem `status: "running"` e o encerramento devolve `status: "stopped"`. Falhas da engine trazem `isError`, `request_id` e `error` com código, causa e ação sugerida. Erros de argumentos rejeitados pelo SDK não chegam ao histórico da engine.
+
+| Ferramenta | Argumentos | Efeito |
+| --- | --- | --- |
+| `project_open` | `{}` | Abre o manifesto e devolve `project_id`. A segunda abertura retorna `already_open` com `error.project_id` para recuperar uma resposta inicial perdida. |
+| `scene_create` | `project_id` e `state` | Usa apenas o campo `state` do [exemplo](../../examples/scenes/pair.json), sem aplicar `ops`. Devolve o estado e a revisão da cena instalada. |
+| `asset_list` | `project_id` | Lista metadados das malhas da cena, inclusive sem execução. Sem cena retorna `assets: []`. |
+| `scene_state` | `project_id` | Consulta a cena instalada, a revisão e os assets. Com janela aberta, inclui o ID da execução. O status é `empty`, `stopped` ou `running`. |
+| `scene_edit` | `project_id`, `scene_id`, `expected_revision` e `ops` | Aplica até 128 operações à cena parada em uma transação. Devolve estado, referências e nova revisão. |
+| `scene_release` | `project_id`, `scene_id` e `expected_revision` | Descarta cena e malhas em memória. Retorna `released`. Durante execução falha com `already_running`. |
+| `run_start` | `project_id`, `scene_id` e o par opcional `width` e `height` | Aguarda o primeiro quadro e devolve `run_id` e dimensões efetivas. |
+| `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
+| `run_capture` | `run_id` | Salva o PPM no tamanho efetivo e retorna o nome relativo, o quadro e as dimensões. A imagem não é enviada pelo MCP. |
+| `run_stop` | `run_id` | Fecha a janela e mantém a cena para novo início. |
+| `diagnostics_list` | `{}` ou `project_id` | Lista os últimos 128 erros e a contagem de descartes, mesmo antes de abrir um projeto se o ID for omitido. |
+
+Um projeto, uma cena em memória e uma execução por vez. Para trocar a cena, pare a execução e chame `scene_release` com a revisão que você pretende liberar. Em seguida, crie outra cena. Não há salvamento de cena nem edição ao vivo. A [CLI em lote](cenas.md) continua disponível. A sessão Rust aceita até 65.536 bytes por linha JSON, excluindo LF ou CRLF. Esse limite se aplica ao pedido interno, após o SDK receber a mensagem MCP. O manifesto tem o mesmo limite em bytes.
+
+### Resolução de abertura
+
+Envie `width` e `height` junto de `project_id` e `scene_id` em `run_start` no MCP ou `run.start` no JSON por linha. Cada dimensão é um inteiro em pixels físicos de 1 a 4.096. A área pode ter até 2.073.600 pixels. Omitir o par usa 768 × 512.
+
+O início e a consulta completa da execução passaram a retornar `width` e `height` do último quadro apresentado. A janela passou a aceitar redimensionamento; superfície, projeção e captura passaram a acompanhar a área física válida. Durante a suspensão detectada, a captura passou a terminar com erro recuperável ao esgotar o prazo, preservando a execução. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
+
+### Tela cheia
+
+O campo booleano opcional `fullscreen` foi acrescentado a `run_start` no MCP e a `run.start` no JSON por linha. O valor `true` solicitou abertura em tela cheia sem bordas. O atalho **F11** passou a alternar os modos na própria janela de visualização, preservando a partida e o ID da execução. O relatório completo passou a incluir `fullscreen`, `width` e `height` do último quadro apresentado.
+
+## Malhas pela sessão
+
+Use `project_open`, depois `scene_create` com `project_id` e o campo `state` de [pyramids.json](../../examples/scenes/pyramids.json). Consulte `asset_list` antes e depois de `run_start`. O ID `pyramid` deve ter duas referências e passar de `loaded` a `prepared`. Confira `uploads` em `run_state`, execute `run_capture` e `run_stop`. A geometria volta a `loaded`. Reinicie com os mesmos IDs de projeto e cena ou descarregue informando em `scene_release` a revisão devolvida pela criação ou por `scene_state`. Uma criação inválida não instala assets parciais. Veja [limites e erros](cenas.md).
+
+Em JSON por linha, consulte a cena após abrir o projeto. Copie o valor de `data.revision` para `expected_revision` em `scene.release`.
+
+```json
+{"schema":1,"request_id":"q1","op":"scene.state","project_id":"demo"}
+```
+
+## Partida comandada
+
+Carregue o campo `state` da [cena de referência](../../examples/games/it-was-right-there/cena-de-referencia.json) com `scene_create` e use `run_start` com `control: "commanded"`. A partida foi definida para essa geometria e câmera. Se a cena tiver sido editada, restaure o estado de referência antes de iniciar. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
+
+| Ferramenta | Argumentos | Efeito |
+| --- | --- | --- |
+| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, `xz`, `status` e `control`. |
+| `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
+| `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
+
+A rodada começa com `status: "em_jogo"`. Um lote para no pulso que completa a vitória, com `status: "vitoria"`. Novos passos nessa rodada retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
+
+`run_state` completo mostra o objeto na posição da partida. `scene_state` continua mostrando a definição instalada, incluindo a posição inicial. `run_stop` termina a partida e mantém a cena pronta para novo início. Na sessão JSON por linha, use `game.state`, `game.step` e `game.reset`.
+
+## Verificação
+
+Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o cliente sem GPU. Acrescente `--live` para executar o ciclo gráfico, incluindo a demonstração do jogo e suas capturas. Defina `CRYLESS_GAME_EVIDENCE` para guardar os PPMs e os estados em um diretório de sua escolha. No Windows acrescente `.exe` ao nome do binário. No Linux, selecione [Wayland ou X11](../guias/desenvolvimento.md) pelo ambiente.
+
+Para usar a engine sem Node, execute `target/debug/cryless session --project examples/projects/minimal --captures target/captures` e envie os [pedidos JSON por linha](../historico/t4-sessao-local.md). Encerrar stdin termina a sessão.
+
+## Limites e recuperação da sessão
+
+Em `scene_create`, use as listas habituais ou `packState(state)` do [guia de cenas](cenas.md#continuar-uma-edição-perto-do-limite). A criação e a consulta completa devolvem o estado com listas de vértices. O comando de edição aceita as mesmas operações da CLI em lote. Guarde a cópia validada antes de liberar a cena. Uma substituição por liberação e nova criação envolve dois pedidos independentes. `revision_required` indica que o cliente omitiu a revisão. `revision_conflict` indica que a cena usa outra revisão. Se a resposta se perder, consulte `scene_state`. Se o estado estiver vazio, a cena já saiu da sessão. Se a revisão mudou, preserve a substituta. Reutilize a revisão original somente para repetir a mesma intenção.
+
+O adaptador aguarda até 30 segundos pela resposta. Timeout ou cancelamento interrompem a espera do cliente. A operação pode terminar depois disso, inclusive uma captura. O adaptador rejeita chamadas concorrentes e consome a resposta pendente antes de aceitar outra. Após perder a resposta de uma edição, consulte `scene_state` e compare estado e revisão. Uma revisão nova impede o reenvio com a revisão anterior. Para recuperar uma mutação de jogo, leia `game_state` antes de decidir o próximo passo.
+
+Se a engine não responder em 60 segundos, o adaptador encerra o processo filho e devolve um erro terminal nas chamadas seguintes. A cena em memória é perdida. Nenhuma operação é repetida automaticamente. Reconecte e recupere a cena a partir de uma cópia externa. Ao fechar o transporte, o adaptador envia EOF e dá ao filho até 5 segundos para encerrar antes de forçar sua saída. Os IDs de execução são opacos e incluem a identidade da sessão para rejeitar um ID obsoleto após reconectar.
+
+- O SDK valida argumentos antes de chamar o adaptador. O adaptador serializa os argumentos com `schema`, `request_id` decimal em texto e `op`. Mede esse JSON compacto em bytes UTF-8 antes do LF. O tamanho externo de JSON-RPC pode diferir. Reserve espaço para o crescimento do ID.
+- Uma rejeição de argumentos pelo SDK ou de tamanho pelo adaptador traz `isError` sem resposta estruturada Rust nem evento na engine. O adaptador já consumiu um ID no segundo caso. O contador pode ter lacunas. Um erro semântico Rust inclui `structuredContent.error` e ID correlacionado.
+- Na sessão direta, LF e CRLF são delimitadores gratuitos. Uma linha excessiva é drenada até LF ou EOF e devolve `input_limit` com ID nulo. Não se interpreta o prefixo truncado. JSON malformado produz `invalid_json`. Campos repetidos na linha original, inclusive dentro da cena, resultam em `invalid_request` antes de qualquer mutação. Um ID válido e único é mantido quando o documento é legível. ID ambíguo resulta em nulo. Envie o próximo pedido na mesma conexão.
+- Construa objetos sem chaves duplicadas desde a origem. A sessão não pode detectar repetições eliminadas por um parser anterior, inclusive no cliente MCP. O teto interno também não limita a memória consumida pelo SDK antes da validação.
+
+## Consultas frequentes e diagnósticos
+
+Para acompanhar o quadro sem receber as posições dos vértices, chame `run_state` com `{"run_id":"run-123-456-1","summary":true}`. Na sessão direta use a linha abaixo com o ID da execução ativa.
+
+```json
+{"schema":1,"request_id":"q2","op":"run.state","run_id":"run-123-456-1","summary":true}
+```
+
+O resumo contém `project_id`, `scene_id`, `run_id`, `status`, `frame`, `objects` e `assets`. Cada objeto indica seu ID e `mesh` (nulo para cubo neste resumo). Os assets incluem contagem de triângulos por definição, referências e preparação. A lista segue a ordem da cena. O resumo omite `state`, câmera, transformações, posições de malha, dispositivo e uploads. Use a consulta completa para obter estado reutilizável. Omitir `summary` ou enviar `false` mantém o resultado anterior. Uma execução encerrada devolve `run_not_found` em ambos os modos.
+
+Em `diagnostics_list`, correlacione `request_id` e `op` com o pedido. `run_id` identifica a execução ativa ao receber o pedido e pode ser nulo. Quando disponível, `requested_run_id` registra a execução solicitada e `scene_id` identifica a cena mencionada no erro. Use IDs de pedido distintos na sessão direta. O histórico mantém os 128 erros mais recentes em ordem do mais antigo ao mais novo e incrementa `dropped` a cada descarte. Consultas bem-sucedidas não consomem posições.
+
+Cada evento contém `severity`, `code`, `message` e `action`. Quando a engine fornece `stage`, `asset_id`, `mesh_index`, `triangle_index`, `operation_index` ou `reason`, o histórico mantém esses campos. Índices começam em zero. Uma falha ao preparar o destino da captura indica `stage: "file"`. O histórico evita guardar a resposta inteira, caminhos de captura e texto livre de drivers e compiladores. Preserve a resposta imediata para investigar esses erros gráficos. Uma operação que contém caracteres de caminho não é reproduzida no evento.

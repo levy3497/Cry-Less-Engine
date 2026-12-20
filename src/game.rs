@@ -9,8 +9,9 @@ use winit::keyboard::KeyCode;
 
 pub const ID: &str = "it-was-right-there";
 pub const TITLE: &str = "It Was Right There";
-const SCENE: &str = include_str!("../docs/games/it-was-right-there/cena-de-referencia.json");
-const SCRIPT: &str = include_str!("../docs/games/it-was-right-there/roteiro-de-referencia.json");
+const SCENE: &str = include_str!("../examples/games/it-was-right-there/cena-de-referencia.json");
+const SCRIPT: &str =
+    include_str!("../examples/games/it-was-right-there/roteiro-de-referencia.json");
 const HZ: u128 = 60;
 const NANOS: u128 = 1_000_000_000;
 const MAX_CATCH_UP: u128 = 8;

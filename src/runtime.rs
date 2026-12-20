@@ -143,7 +143,7 @@ pub(crate) enum Operation {
 }
 
 fn invalid(code: &str, cause: &str) -> Value {
-    json!({"code":code,"cause":cause,"action":"Check schema 1, IDs and bounds in docs/SCENES.md"})
+    json!({"code":code,"cause":cause,"action":"Check schema 1, IDs and bounds in docs/referencia/cenas.md"})
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -440,7 +440,7 @@ impl Runtime {
         if bytes.len() > MAX_BYTES {
             let mut e = invalid("input_limit", "Request exceeds 65536 bytes");
             e["action"] = json!(
-                "Compact JSON, encode triangles with f32le: or reduce ops. See docs/SCENES.md"
+                "Compact JSON, encode triangles with f32le: or reduce ops. See docs/referencia/cenas.md"
             );
             return Err(e);
         }

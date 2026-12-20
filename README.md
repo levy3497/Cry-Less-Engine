@@ -14,9 +14,9 @@
 
 ## Project status
 
-Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/ROADMAP.md) for capabilities and proposals.
+Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/projeto/roadmap.md) for capabilities and proposals.
 
-Contributions go through a pull request to the protected `main` branch. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](MAINTAINERS.md) for review areas and regression handling.
+Contributions go through a pull request to the protected `main` branch. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
 
 ## Features
 
@@ -27,7 +27,7 @@ Contributions go through a pull request to the protected `main` branch. See the 
 
 ## Getting started
 
-See the **[Getting Started guide](docs/GETTING_STARTED.md)** for prerequisites, setup, and MCP client configuration.
+See the **[Getting Started guide](docs/guias/instalacao.md)** for prerequisites, setup, and MCP client configuration.
 
 ```sh
 cargo build --locked
@@ -56,10 +56,13 @@ cargo run --locked -- game replay
 Cry-Less-Engine/
 ├── .github/workflows/  # Continuous integration
 ├── assets/             # Project branding
-├── docs/               # Guides, design, and decisions
-├── examples/           # Sample projects and scenes
+├── ci/                 # Automated platform and graphics checks
+├── docs/               # Guides, reference, validation, and project history
+├── examples/           # Sample projects, scenes, and reference game data
+├── experiments/        # Standalone graphics prototypes
 ├── src/                # Rust engine and runtime
 ├── tests/              # Automated tests
+├── tools/              # Local MCP adapter and benchmarks
 ├── Cargo.toml          # Rust package and dependencies
 ├── LICENSE             # MIT License
 └── README.md           # Project overview
@@ -67,16 +70,19 @@ Cry-Less-Engine/
 
 ## Documentation
 
+See the [documentation index](docs/README.md) for the complete map.
+
 | Guide | Description |
 | --- | --- |
-| [Getting started](docs/GETTING_STARTED.md) | Install, build, and run your first scene |
-| [Scenes](docs/SCENES.md) | Scene JSON, objects, and operations |
-| [MCP](docs/MCP.md) | Connect an AI agent and use its tools |
-| [Development](docs/DEVELOPMENT.md) | Local development and build commands |
-| [Architecture](docs/ARCHITECTURE.md) | Runtime design and structure |
-| [Project](docs/PROJECT.md) | Goals, scope, and current state |
-| [Roadmap](docs/ROADMAP.md) | Proposed milestones and open work |
-| [Architecture decisions](docs/adr/README.md) | Recorded technical decisions |
+| [Getting started](docs/guias/instalacao.md) | Install, build, and run your first scene |
+| [Scenes](docs/referencia/cenas.md) | Scene JSON, objects, and operations |
+| [MCP](docs/referencia/mcp.md) | Connect an AI agent and use its tools |
+| [Development](docs/guias/desenvolvimento.md) | Local development and build commands |
+| [Performance analytics](docs/guias/analytics.md) | Collect and compare frame and capture timings |
+| [Architecture](docs/projeto/arquitetura.md) | Runtime design and structure |
+| [Project](docs/projeto/visao.md) | Goals, scope, and current state |
+| [Roadmap](docs/projeto/roadmap.md) | Proposed milestones and open work |
+| [Architecture decisions](docs/decisoes/README.md) | Recorded technical decisions |
 | [Contributing](CONTRIBUTING.md) | Contribution guidelines |
 
 ## License

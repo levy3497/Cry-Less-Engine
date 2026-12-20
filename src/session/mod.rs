@@ -673,7 +673,7 @@ fn read(input: &mut impl BufRead) -> io::Result<Option<Result<Vec<u8>>>> {
         Err(error(
             "input_limit",
             "Line too long",
-            "Send at most 65536 bytes. For large meshes use f32le: (docs/SCENES.md)",
+            "Send at most 65536 bytes. For large meshes use f32le: (docs/referencia/cenas.md)",
         ))
     } else {
         Ok(line)

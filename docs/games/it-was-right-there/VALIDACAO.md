@@ -1,6 +1,6 @@
 # Validação da partida
 
-A [cena](cena-de-referencia.json) fornece a geometria da partida. O [roteiro JSON](roteiro-de-referencia.json) é a entrada do replay local e o oráculo dos testes SDK.
+A [cena](../../../examples/games/it-was-right-there/cena-de-referencia.json) fornece a geometria da partida. O [roteiro JSON](../../../examples/games/it-was-right-there/roteiro-de-referencia.json) é a entrada do replay local e o oráculo dos testes SDK.
 
 ## Roteiro principal
 
@@ -80,6 +80,6 @@ cargo build --locked
 node tools/mcp/test.mjs target/debug/cryless --live
 ```
 
-No Windows, use `target/debug/cryless.exe`. Para Wayland e X11, siga a [preparação de testes gráficos](../../DEVELOPMENT.md#integração-contínua). O [workflow](../../../.github/workflows/ci.yml) informa quais verificações são automatizadas. Uma execução com software não valida GPU física.
+No Windows, use `target/debug/cryless.exe`. Para Wayland e X11, siga a [preparação de testes gráficos](../../guias/desenvolvimento.md#integração-contínua). O [workflow](../../../.github/workflows/ci.yml) informa quais verificações são automatizadas. Uma execução com software não valida GPU física.
 
 Para relatar falhas, use revisão, passo, resultado esperado e resultado observado. Não publique capturas, logs ou relatórios brutos da sessão.

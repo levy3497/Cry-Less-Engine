@@ -1,0 +1,52 @@
+# Renderização
+
+## Alvo
+
+Renderizar cenas 3D com controle explícito de recursos e diagnóstico suficiente para agentes identificarem problemas visuais e de desempenho.
+
+Capacidades pretendidas incluem GPU, buffers, texturas, materiais, shaders, câmeras, malhas, luzes, sombras, transformações, culling, LOD e instancing, conforme a necessidade dos projetos de validação.
+
+## Base do MVP
+
+O [ADR 0002](../decisoes/0002-mvp-platform.md) adota wgpu e WGSL. O [protótipo](../../experiments/wgpu-window/README.md) validou a janela no Windows e renderização por CPU no Linux. A validação com GPU no Linux permanece pendente.
+
+## Cena mínima da T2.1
+
+O [comando scene](../guias/desenvolvimento.md#cena-orbit) cria uma janela redimensionável com tamanho de abertura configurável e padrão de 768 × 512. [winit](../../src/scene/mod.rs) conduz os eventos e solicita o próximo desenho. O [renderizador](../../src/render/mod.rs) escolhe a superfície, envia uma textura RGBA de 128 × 128 e apresenta os quadros. O [shader](../../src/render/cube.wgsl) gera as seis faces com dois triângulos cada, projeta os vértices em perspectiva com campo vertical de 40° na demonstração Orbit. O runtime calcula sua câmera a partir do índice do quadro. A superfície e a profundidade passaram a acompanhar a última área física válida antes do próximo quadro; o relatório passou a preservar as dimensões do último quadro apresentado. A razão largura/altura da área efetiva serve à projeção de cubos e malhas e aos raios do piso. O campo visual vertical da câmera é preservado.
+
+Orbit tem um objeto. O [modelo da T3.1](cenas.md) permite até 32 cubos por cena. O piso é desenhado primeiro e as faces traseiras são descartadas. Com a câmera acima de Y = −1, o piso é opaco. Fragmentos abaixo dele são descartados e objetos inteiramente enterrados não lançam sombra. A câmera no plano ou abaixo vê o fundo sem piso. A colisão do jogo de validação é calculada pela simulação em XZ. A sombra é uma aproximação no piso. Um buffer Depth24Plus resolve sobreposições. A sombra aproximada não acompanha a rotação das faces. A recuperação do dispositivo e a importação de materiais continuam abertas.
+
+Quando solicitada, a captura usa o mesmo pipeline e índice de quadro em uma segunda textura renderizada no mesmo envio. Isso evita exigir cópia da superfície. A captura não inclui a composição final do desktop. O buffer de leitura só é alocado no quadro solicitado. O passo da cópia é arredondado para múltiplos de 256 bytes. A conversão para RGB8 descarta o preenchimento linha a linha. A 641 × 480, a leitura usa linhas de 2.816 bytes, das quais 2.564 correspondem a pixels.
+
+## Tela cheia
+
+A tela cheia sem bordas passou a usar a área física concedida pelo sistema de janelas, com até 4.096 pixels por lado e 8.294.400 pixels no total, sujeitos aos limites de textura e buffer do dispositivo. O orçamento de 2.073.600 pixels foi mantido em modo janela. Superfície, profundidade, projeção e captura continuaram a partir da mesma área efetiva do quadro.
+
+## Decisões pendentes
+
+- Forward, deferred ou abordagens combinadas.
+- Modelo de materiais e escopo de PBR.
+- Iluminação e sombras.
+- Backends e requisitos mínimos de GPU.
+- Gestão de VRAM, streaming e fallback.
+- Política para shaders e compatibilidade.
+
+## Verificação
+
+Use os [testes gráficos](../guias/desenvolvimento.md#integração-contínua) para conferir o desenho e a captura. Não publique saídas brutas; elas podem incluir dados do dispositivo ou do ambiente.
+
+## Malhas na T5 inicial
+
+O [ADR 0006](../decisoes/0006-scene-meshes.md) acrescenta triângulos em espaço local. O shader acessa posições por índice de vértice num buffer de armazenamento somente leitura. A instância zero mantém o desenho procedural do piso e dos cubos. Os demais índices identificam o objeto da malha. Há um desenho por objeto de malha e cubos consecutivos podem compartilhar um desenho. A ordem de profundidade é preservada. A normal plana de cada triângulo vem da CPU. Seus três componentes ocupam os campos W das três posições no buffer. O shader aplica a escala inversa antes da rotação. O mesmo painel é mapeado por face com UVs fixas. A sombra continua aproximada pelo tamanho do cubo unitário escalado, inclusive para outras formas.
+
+Cada posição empacotada ocupa 16 bytes lógicos. Sem malhas, há uma ligação mínima de 16 bytes sem upload de posições. O vetor temporário é descartado após a inicialização. A cena fixa envia o uniforme no primeiro quadro. Quando muda a posição da câmera orbital, atualiza-se apenas o primeiro vetor de 16 bytes. Quando muda o alvo, escreve-se o segundo vetor de 16 bytes. A razão de aspecto fica no terceiro vetor de 16 bytes. A escrita desse vetor é independente dos slots de objetos e do buffer de malhas. Uma transformação ou realce do jogador atualiza apenas o slot de 48 bytes correspondente. Quadros com os mesmos parâmetros não geram escritas. Contagem, ordem e malhas são preparadas ao iniciar a execução.
+
+Em [It Was Right There](../games/it-was-right-there/README.md), a câmera é fixa, o piso marca a borda do pátio e a meta verde tem contorno. O cubo muda de cor na vitória. A captura continua com dois passes. O PPM reserva o espaço dos pixels antes da conversão. Falhas de captura preservam o código `capture` e podem detalhar `stage` como `poll`, `callback`, `map`, `range` ou `file`. A sessão não substitui mais toda falha por uma dica sobre o diretório. Uma falha gráfica confirmada continua com código `gpu`. A classificação detalhada dos erros assíncronos e a recuperação de superfície continuam abertas.
+
+## Recuperação de desenho e captura
+
+`Timeout` e `Occluded` adiam o quadro e preservam a captura pendente enquanto houver prazo. A próxima tentativa ocorre após uma pausa de 32 ms. `Outdated` permite uma reconfiguração consecutiva antes de encerrar a execução. Erros terminais de superfície ou dispositivo encerram a execução e preservam a cena em sessão para outro início. Um erro de escrita ou mapa durante a captura preserva a execução.
+
+Na sessão, a solicitação de quadro usa um prazo cooperativo de 10 segundos compartilhado pelo redraw e pela leitura da GPU. Uma API nativa bloqueada pode ultrapassar esse prazo. Em MCP, o processo filho é encerrado pelo adaptador quando chega a 60 segundos sem resposta.
+
+A publicação do PPM usa um temporário exclusivo no mesmo diretório e um link físico no nome final. Isso exige um sistema de arquivos com suporte a links físicos. Colisão de nome preserva o arquivo existente. Falha de escrita remove o temporário quando possível e não publica o nome final. Um encerramento forçado pode deixar um arquivo `.part`. Limpe esse arquivo após o término da sessão.
