@@ -21,4 +21,4 @@ Renomear diretamente pode substituir um arquivo existente. O link físico public
 
 ## Verificação
 
-Injetar os estados de superfície, falhas de mapa, atraso de callback, fechamento e gravação parcial. Verificar EOF, pipe quebrado, ID obsoleto e a parada do subprocesso sem resposta. Reavaliar a política quando houver persistência de cena ou isolamento do renderer. Resultados em [T5-08](../T5.md#t5-08--falhas-em-desenho-captura-e-transporte).
+Injetar os estados de superfície, falhas de mapa, atraso de callback, fechamento e gravação parcial. Verificar EOF, pipe quebrado, ID obsoleto e a parada do subprocesso sem resposta. Reavaliar a política quando houver persistência de cena ou isolamento do renderer. Veja o [contrato de recuperação](../T5.md#t5-08--falhas-em-desenho-captura-e-transporte).

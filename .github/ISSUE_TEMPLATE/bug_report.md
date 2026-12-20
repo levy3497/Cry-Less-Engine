@@ -30,4 +30,4 @@ O que deveria acontecer?
 
 ## Evidências
 
-Inclua um caso mínimo, um link de CI ou um trecho de log revisado. Use caminhos relativos ou marcadores. Retire dados da conta, identificadores da máquina, configurações pessoais e segredos antes de publicar.
+Inclua uma reprodução mínima, um resultado sanitizado ou um link de CI revisado. Não anexe dados de computadores pessoais, logs brutos, configurações, inventários de hardware ou segredos.

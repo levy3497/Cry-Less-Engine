@@ -45,7 +45,7 @@ Agentes não devem compartilhar arquivos em edição sem coordenação. Branches
 
 ## Validação
 
-O agente deve receber evidências produzidas pelo runtime e pelas ferramentas, não apenas a afirmação do agente que implementou a mudança. Combinar logs, testes, métricas e inspeção visual quando aplicável.
+O agente deve receber evidências produzidas pelo runtime e pelas ferramentas, não apenas a afirmação do agente que implementou a mudança. Em material público, prefira casos mínimos, testes automatizados e resultados de CI sanitizados. Não publique dados de desktops ou logs brutos.
 
 ## Decisões pendentes
 

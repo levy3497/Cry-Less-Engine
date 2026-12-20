@@ -17,15 +17,13 @@ A [prova de conceito](../PROOF_OF_CONCEPT.md) exige uma cena observável por age
 
 ## Alternativas e consequências
 
-O [miniquad com OpenGL](../T0.2.md) simplificou o primeiro desenho, mas entrou em panic sem servidor X11. A captura testada também exigiu OpenGL direto e unsafe. Com winit e wgpu conseguimos reportar falhas de janela, dispositivo e shader. O custo é integrar mais dependências, gerenciar a superfície e sincronizar a leitura de buffers. OpenGL via wgpu falhou na VM com softpipe e fica fora da base do MVP. Manter apenas X11 excluiria sessões Wayland sem XWayland.
+Uma biblioteca integrada reduziria o código inicial de janela e desenho. Com winit e wgpu, a engine separa eventos, backend e renderização e pode emitir erros estruturados de janela, dispositivo e shader. O custo é integrar mais dependências e controlar superfície e leitura de buffers.
 
 Os testes cobriram Windows e Linux virtualizado. A captura é de uma textura paralela. Os testes não garantem apresentação correta em todos os compositores nem desempenho em Linux real. Reavaliar diante de falhas reproduzíveis em hardware, limitações de diagnóstico ou medições de recursos. Repetir com GPU Linux quando houver acesso.
 
-## Aplicação na T2.1
+## Implementação
 
-A cena embutida usa somente Vulkan e D3D12. No Windows e no X11 usa apresentação FIFO. No Wayland preserva o modo inicial oferecido pela superfície. Nos testes com Weston 10, esperar um callback adicional de quadro ou forçar FIFO impediu a sequência de quadros de terminar. O ciclo solicita o próximo desenho após cada apresentação e delega a sincronização à superfície. Reavaliar com compositores e GPUs físicos, especialmente uso de CPU com a janela ociosa.
-
-A inicialização usa pollster 0.4 (MIT ou Apache-2.0), já exercitado nos dois sistemas, para aguardar futuros de wgpu sem introduzir um executor assíncrono geral. O bloqueio durante a inicialização e na leitura da captura limita a responsividade. Reavaliar se a execução exigir atendimento simultâneo a comandos. A saída JSON segue o [ADR 0003](0003-rust-foundation.md).
+A [documentação de renderização](../RENDERING.md) descreve o desenho e a captura do runtime. A seleção de backend não representa garantia de compatibilidade com todo dispositivo.
 
 ## Em aberto
 
