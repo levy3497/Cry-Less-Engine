@@ -1118,6 +1118,7 @@ fn project_rules_survive_camera_edits_and_changed_goal() {
     state["id"] = json!("maze");
     state["camera"]["position"][0] = json!(2);
     state["rules"]["goal"] = json!([0, 47, 0, 47]);
+    state["objects"].as_array_mut().unwrap().reverse();
     assert_eq!(
         c.call(json!({"op":"scene.create","project_id":"demo","state":state}))["ok"],
         true
@@ -1163,7 +1164,12 @@ fn declared_actions_are_transactional_and_resettable() {
             c.call(action("select", 0))["error"]["code"],
             "game_conflict"
         );
-        assert_eq!(c.call(action("open", 1))["data"]["outcome"], "success");
+        let opened = c.call(action("open", 1));
+        assert_eq!(opened["data"]["outcome"], "success");
+        assert_eq!(
+            opened["data"]["audio"],
+            json!([{"id":"gate-release","tick":2}])
+        );
         assert_eq!(
             c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":2}))["data"]["signals"],
             json!([])

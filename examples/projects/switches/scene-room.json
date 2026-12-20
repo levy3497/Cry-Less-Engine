@@ -222,6 +222,7 @@
         },
         "open": {
           "requires": "pad",
+          "cue": "gate-release",
           "move_to": [
             "gate",
             [

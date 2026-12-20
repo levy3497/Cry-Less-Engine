@@ -25,6 +25,8 @@ pub struct Action {
     #[serde(default)]
     pub signal: Option<String>,
     #[serde(default)]
+    pub cue: Option<String>,
+    #[serde(default)]
     pub material: Option<(String, String)>,
     #[serde(default)]
     pub move_to: Option<(String, [f32; 3])>,
@@ -67,6 +69,7 @@ impl Program {
                 .all(|(k, v)| valid_id(k) && self.actions.contains_key(v))
             && self.actions.iter().all(|(key, a)| {
                 valid_id(key)
+                    && a.cue.as_deref().is_none_or(valid_id)
                     && a.requires
                         .iter()
                         .chain(&a.signal)
@@ -98,6 +101,7 @@ pub struct World {
     start: Camera,
     signals: BTreeSet<String>,
     events: Vec<Value>,
+    pub cue: Option<(String, u64)>,
 }
 impl World {
     pub fn new(program: Program, state: &State) -> Self {
@@ -136,6 +140,7 @@ impl World {
             start: state.camera,
             signals: BTreeSet::new(),
             events: vec![],
+            cue: None,
         }
     }
     pub fn advance(&mut self, id: &str, steps: u32) -> Result<u32, crate::diagnostic::EngineError> {
@@ -152,6 +157,7 @@ impl World {
             return Err(EngineError::Condition);
         }
         self.events.clear();
+        self.cue = a.cue.as_ref().map(|name| (name.clone(), self.tick + 1));
         if let Some((name, p)) = &a.move_to {
             self.positions.insert(name.clone(), *p);
         }
@@ -180,6 +186,7 @@ impl World {
     }
     pub fn reset(&mut self) {
         self.tick = 0;
+        self.cue = None;
         self.round += 1;
         self.outcome = None;
         self.signals.clear();
@@ -208,6 +215,6 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> Value {
-        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":[]})
+        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()})
     }
 }

@@ -28,6 +28,7 @@ pub(super) struct Live {
     pub game: Option<Game>,
     victory_audio: crate::audio::VictoryAudio,
     walk_audio: crate::audio::WalkAudio,
+    action_audio: crate::audio::ActionAudio,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -55,6 +56,11 @@ impl Live {
         };
         let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
+        if renderer.suspended() || game.tick() == 0 {
+            self.action_audio = Default::default();
+        } else if matches!(game, Game::Actions(world) if world.cue.is_some()) {
+            self.action_audio.trigger();
+        }
         if game.walk_audio() {
             self.walk_audio
                 .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
@@ -71,6 +77,7 @@ impl Live {
         self.game = None;
         self.victory_audio = Default::default();
         self.walk_audio = Default::default();
+        self.action_audio = Default::default();
         self.presentation = None;
     }
 
@@ -86,6 +93,7 @@ impl Live {
             let was_suspended = renderer.suspended();
             renderer.poll_minimized();
             if renderer.suspended() {
+                self.action_audio = Default::default();
                 self.victory_audio.pause();
                 self.walk_audio = Default::default();
             }

@@ -89,7 +89,7 @@ const state = z.strictObject({
   playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
-      requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
+      cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
       camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),

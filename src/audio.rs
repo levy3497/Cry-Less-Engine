@@ -50,6 +50,20 @@ impl Drop for VictoryAudio {
     }
 }
 
+// A monotonic count allows several triggers between callback invocations.
+const PULSE: u64 = 1 << 62;
+#[derive(Default)]
+pub struct ActionAudio(Option<Output>);
+impl ActionAudio {
+    pub fn trigger(&mut self) {
+        if let Some(output) = &self.0 {
+            output.signal.fetch_add(1, Relaxed);
+        } else {
+            self.0 = Output::with_signal(PULSE | 1);
+        }
+    }
+}
+
 const STREET: u64 = 1 << 63;
 #[derive(Default)]
 pub struct WalkAudio(Option<Output>);
@@ -75,7 +89,7 @@ impl Output {
         let signal = Arc::new(AtomicU64::new(initial));
         let shared = Arc::clone(&signal);
         std::thread::Builder::new()
-            .name("victory-audio".into())
+            .name("cue-output".into())
             .spawn(move || {
                 let device = cpal::default_host().default_output_device();
                 if let Some(_stream) = open_output(device, shared) {
@@ -186,6 +200,23 @@ impl Cue {
         channels: usize,
         signal: u64,
     ) {
+        if signal & PULSE != 0 && signal & STREET == 0 {
+            self.pending += (signal & !PULSE).saturating_sub(self.signal & !PULSE);
+            self.signal = signal;
+            for frame in output.chunks_mut(channels) {
+                let mut sample = 0.;
+                if self.pending != 0 {
+                    sample = self.step[self.cursor];
+                    self.cursor += 1;
+                    if self.cursor == self.step.len() {
+                        self.cursor = 0;
+                        self.pending -= 1;
+                    }
+                }
+                frame.fill(T::from_sample(sample));
+            }
+            return;
+        }
         if signal & STREET != 0 {
             self.pending =
                 (self.pending + (signal & !STREET).saturating_sub(self.signal & !STREET)).min(4);
@@ -226,6 +257,18 @@ impl Cue {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pulse_batch_is_consumed_once_without_ambient() {
+        let mut cue = Cue::new(48000);
+        let mut samples = vec![0f32; cue.step.len() * 3];
+        cue.fill(&mut samples, 1, PULSE | 2);
+        let mut blocks = samples.chunks(cue.step.len());
+        assert_eq!(blocks.next().unwrap(), cue.step);
+        assert_eq!(blocks.next().unwrap(), cue.step);
+        assert!(blocks.next().unwrap().iter().all(|x| *x == 0.));
+        cue.fill(&mut samples, 1, PULSE | 2);
+        assert!(samples.iter().all(|x| *x == 0.));
+    }
     #[test]
     fn walk_mixer_does_not_repeat() {
         let mut cue = super::Cue::new(48000);
