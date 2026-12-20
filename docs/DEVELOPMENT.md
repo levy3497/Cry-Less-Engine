@@ -80,12 +80,13 @@ O [workflow](../.github/workflows/ci.yml) responde a push, pull request e execu�
 | Vulkan / wayland | Weston headless sem DISPLAY, conexão Wayland nativa e captura |
 | Vulkan / x11 | Xvfb sem WAYLAND_DISPLAY, conexão X11 e captura |
 
-Para reproduzir os jobs gráficos em Linux isolado, use a raiz do repositório. O script precisa de um diretório temporário privado e do display :91 livre para X11. Ele cria o diretório e encerra o servidor iniciado pelo teste.
+Para reproduzir os jobs gráficos em Linux isolado, use a raiz do repositório e instale Node.js LTS (22 ou superior) com npm conforme o [guia de instalação](GETTING_STARTED.md). Os testes gráficos também executam o cliente MCP, que precisa das dependências do npm. O script precisa de um diretório temporário privado e do display :91 livre para X11. Ele cria o diretório e encerra o servidor iniciado pelo teste.
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y weston xvfb libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
 cargo +stable build --locked
+npm ci --prefix tools/mcp --ignore-scripts
 sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
@@ -98,7 +99,7 @@ Em 18/12/2026, actionlint 1.7.12 validou o YAML. Os comandos da fundação passa
 
 O caminho normal da CI usa Cargo e Git. Em um convidado Linux mínimo, também é possível fornecer `CRYLESS_SESSION_TEST` com o caminho absoluto do executável Linux do teste de integração session produzido por `cargo test --locked --no-run`. Sem checkout Git, informe `CRYLESS_REVISION` com os 40 dígitos hexadecimais do HEAD usado na preparação. Registre à parte as modificações locais. O script executa o teste ignorado desse binário e passa a revisão à demonstração. As verificações de pixels, display, SDK e reinício continuam ativas.
 
-Mantenha `target/debug/cryless`, exemplos e ferramentas no convidado. O harness de integração usa o caminho de CARGO_BIN_EXE_cryless incorporado ao compilar. Verifique se esse caminho aponta para o mesmo executável no convidado. Rode o teste sem display e depois cada comando `sh ci/display.sh wayland` e `sh ci/display.sh x11` em ambiente isolado. Compilar para Linux ou rodar apenas cargo check não substitui esses comandos.
+Mantenha `target/debug/cryless`, exemplos e ferramentas no convidado. Instale também as dependências do MCP com `npm ci --prefix tools/mcp --ignore-scripts` na raiz; sem elas, os testes do SDK falham mesmo com a engine já compilada. O harness de integração usa o caminho de CARGO_BIN_EXE_cryless incorporado ao compilar. Verifique se esse caminho aponta para o mesmo executável no convidado. Rode o teste sem display e depois cada comando `sh ci/display.sh wayland` e `sh ci/display.sh x11` em ambiente isolado. Compilar para Linux ou rodar apenas cargo check não substitui esses comandos.
 
 ## Sessão e pipes
 
