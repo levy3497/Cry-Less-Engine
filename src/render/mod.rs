@@ -178,13 +178,10 @@ pub(super) struct Renderer {
     fullscreen_startup: FullscreenStartup,
     device: Device,
     queue: Queue,
-    pipeline: RenderPipeline,
-    group: BindGroup,
-    uniform: Buffer,
+    scene: ScenePass,
     uniforms: Uniforms,
     uniform_writes: u64,
     uniform_bytes: u64,
-    geometry: Geometry,
     depth: TextureView,
     format: TextureFormat,
     display: &'static str,
@@ -448,6 +445,183 @@ impl Geometry {
     }
 }
 
+struct ScenePass {
+    pipeline: RenderPipeline,
+    group: BindGroup,
+    uniform: Buffer,
+    geometry: Geometry,
+}
+
+impl ScenePass {
+    fn new(device: &Device, q: &Queue, state: &State, format: TextureFormat) -> Result<Self> {
+        let paint = texture(
+            device,
+            Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            TextureFormat::Rgba8Unorm,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        q.write_texture(
+            paint.as_image_copy(),
+            &panel(),
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(512),
+                ..Default::default()
+            },
+            paint.size(),
+        );
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("cube.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("cube.wgsl").into()),
+        });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            let info = pollster::block_on(module.get_compilation_info());
+            let diagnostics: Vec<_> = info
+                .messages
+                .iter()
+                .map(|m| {
+                    json!({
+                        "message": m.message,
+                        "line": m.location.as_ref().map(|l|l.line_number),
+                        "column": m.location.as_ref().map(|l|l.line_position)
+                    })
+                })
+                .collect();
+
+            return Err(
+                json!({"code":"shader","cause":e.to_string(),"diagnostics":diagnostics,"action":"Check cube.wgsl"}),
+            );
+        }
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: None,
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: None,
+                targets: &[Some(format.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                cull_mode: Some(Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(error("pipeline", e, "Check shader bindings"));
+        }
+        let uniform = device.create_buffer(&BufferDescriptor {
+            label: Some("scene"),
+            size: SCENE_BYTES,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (geometry, vertices) = Geometry::prepare(state);
+        // One binding per renderer. Even a procedural-only scene needs the
+        // minimum binding size for the shader's runtime-sized array.
+        let positions = device.create_buffer(&BufferDescriptor {
+            label: Some("mesh positions"),
+            size: vertices.len().max(16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !vertices.is_empty() {
+            q.write_buffer(&positions, 0, &vertices);
+        }
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 3,
+                    resource: positions.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&paint.create_view(&Default::default())),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+
+        Ok(Self {
+            pipeline,
+            group,
+            uniform,
+            geometry,
+        })
+    }
+
+    fn encode(
+        &self,
+        enc: &mut CommandEncoder,
+        dest: &Texture,
+        depth: &TextureView,
+        timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.0),
+                    store: StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &dest.create_view(&Default::default()),
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            timestamp_writes,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        for (range, instance) in &self.geometry.draws {
+            pass.draw(range.clone(), *instance..*instance + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod offscreen;
+
 impl Renderer {
     pub fn finish_gpu_profile(&mut self) {
         if let Some(gpu) = &mut self.gpu_timing {
@@ -547,86 +721,7 @@ impl Renderer {
         }));
         surface.configure(&device, &cfg);
 
-        let paint = texture(
-            &device,
-            Extent3d {
-                width: 128,
-                height: 128,
-                depth_or_array_layers: 1,
-            },
-            TextureFormat::Rgba8Unorm,
-            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        );
-        q.write_texture(
-            paint.as_image_copy(),
-            &panel(),
-            TexelCopyBufferLayout {
-                bytes_per_row: Some(512),
-                ..Default::default()
-            },
-            paint.size(),
-        );
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            mag_filter: FilterMode::Linear,
-            ..Default::default()
-        });
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("cube.wgsl"),
-            source: ShaderSource::Wgsl(include_str!("cube.wgsl").into()),
-        });
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            let info = pollster::block_on(module.get_compilation_info());
-            let diagnostics: Vec<_> = info
-                .messages
-                .iter()
-                .map(|m| {
-                    json!({
-                        "message": m.message,
-                        "line": m.location.as_ref().map(|l|l.line_number),
-                        "column": m.location.as_ref().map(|l|l.line_position)
-                    })
-                })
-                .collect();
-
-            return Err(
-                json!({"code":"shader","cause":e.to_string(),"diagnostics":diagnostics,"action":"Check cube.wgsl"}),
-            );
-        }
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None,
-            layout: None,
-            vertex: VertexState {
-                module: &module,
-                entry_point: None,
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: None,
-                targets: &[Some(cfg.format.into())],
-                compilation_options: Default::default(),
-            }),
-            primitive: PrimitiveState {
-                cull_mode: Some(Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth24Plus,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(error("pipeline", e, "Check shader bindings"));
-        }
+        let scene = ScenePass::new(&device, &q, state, cfg.format)?;
         let depth = texture(
             &device,
             layout.extent,
@@ -634,47 +729,6 @@ impl Renderer {
             TextureUsages::RENDER_ATTACHMENT,
         )
         .create_view(&Default::default());
-        let uniform = device.create_buffer(&BufferDescriptor {
-            label: Some("scene"),
-            size: SCENE_BYTES,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let (geometry, vertices) = Geometry::prepare(state);
-        // One binding per renderer. Even a procedural-only scene needs the
-        // minimum binding size for the shader's runtime-sized array.
-        let positions = device.create_buffer(&BufferDescriptor {
-            label: Some("mesh positions"),
-            size: vertices.len().max(16) as u64,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        if !vertices.is_empty() {
-            q.write_buffer(&positions, 0, &vertices);
-        }
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 3,
-                    resource: positions.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: uniform.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&paint.create_view(&Default::default())),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
         let profile = stage_sink(
             adapter.features().contains(Features::TIMESTAMP_QUERY),
             timestamp_supported,
@@ -691,11 +745,10 @@ impl Renderer {
             gpu_timing,
             capture_mode,
             window: win,
-            uniform,
+            scene,
             uniforms: Uniforms::new(state, presentation),
             uniform_writes: 0,
             uniform_bytes: 0,
-            geometry,
             depth,
             device,
             surface,
@@ -717,8 +770,6 @@ impl Renderer {
                 FullscreenStartup::Ready
             },
             queue: q,
-            pipeline,
-            group,
             display,
             adapter: info,
             errors,
@@ -733,8 +784,8 @@ impl Renderer {
             "driver":self.adapter.driver,"frame":frame,"width":self.last_drawn.0,"height":self.last_drawn.1,
             "fullscreen":self.fullscreen_drawn,
             "assets":state.assets(self.uniforms.camera.is_some()),
-            "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
-            "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
+            "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.scene.geometry.bytes},
+            "mesh":{"triangles":self.scene.geometry.triangles,"draws_per_pass":self.scene.geometry.draws.len(),"texture":[128,128]},
             "capture":capture.map(|path|json!({"path":path,"format":"ppm","frame":frame}))
         });
         if (self.requested.width, self.requested.height) != self.dimensions() {
@@ -892,32 +943,8 @@ impl Renderer {
                 beginning_of_pass_write_index: Some(base + pass_index as u32 * 2),
                 end_of_pass_write_index: Some(base + pass_index as u32 * 2 + 1),
             });
-            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &dest.create_view(&Default::default()),
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
-                        store: StoreOp::Store,
-                    },
-                })],
-                timestamp_writes,
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.group, &[]);
-            for (range, instance) in &self.geometry.draws {
-                pass.draw(range.clone(), *instance..*instance + 1);
-            }
+            self.scene
+                .encode(&mut enc, dest, &self.depth, timestamp_writes);
         }
 
         let source = if capture.is_some() && self.capture_mode == CaptureMode::Direct {
@@ -1041,7 +1068,7 @@ impl Renderer {
         }
         self.uniforms
             .write_changes(state, won, self.layout.aspect, |offset, bytes| {
-                self.queue.write_buffer(&self.uniform, offset, bytes);
+                self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
             });
@@ -1270,6 +1297,38 @@ mod tests {
             sample.stages.iter().map(|s| s.0).collect::<Vec<_>>(),
             ["acquire", "prepare"]
         );
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter, no window"]
+    fn offscreen_pixels() {
+        let mut scene = crate::game::scene().state;
+        scene.objects.truncate(1);
+        scene.camera.position = [0., 0., 6.];
+        scene.camera.target = [0.; 3];
+        let obj = &mut scene.objects[0];
+        obj.transform.position = [0.; 3];
+        obj.transform.scale = [0.5; 3];
+        obj.material = Some(Material::Goal);
+        let gpu = super::offscreen::Offscreen::new();
+        for width in [641, 768] {
+            let size = Resolution::request(Some(width), Some(480)).unwrap();
+            for x in [0., 1.5] {
+                scene.objects[0].transform.position[0] = x;
+                let ppm = gpu.render(&scene, size);
+                let header = format!("P6\n{width} 480\n255\n");
+                let rgb = ppm.strip_prefix(header.as_bytes()).unwrap();
+                assert_eq!(rgb.len(), width as usize * 480 * 3);
+                let center = (240 * width + width / 2) as usize * 3;
+                let pixel = &rgb[center..center + 3];
+                if x == 0. {
+                    assert!(pixel[1] > 90 && pixel[0] < 20 && pixel[2] < 40);
+                } else {
+                    assert_eq!(pixel, &rgb[..3]);
+                }
+                assert!(rgb[1] < 40 && rgb[2] > rgb[1]);
+            }
+        }
     }
 
     #[test]

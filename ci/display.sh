@@ -34,6 +34,9 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+if [ -z "${CRYLESS_SESSION_TEST:-}" ]; then
+    timeout 120 cargo +stable test --locked --bin cryless render::tests::offscreen_pixels -- --ignored --exact --nocapture
+fi
 
 check_display() {
     if ! kill -0 "$server" 2>/dev/null; then

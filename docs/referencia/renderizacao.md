@@ -54,3 +54,7 @@ A publicação do PPM usa um temporário exclusivo no mesmo diretório e um link
 ### Apresentação por identidade
 
 O jogo fornece um descritor de apresentação com IDs de objetos, materiais de fallback, títulos e opção de preenchimento do piso. A simulação atualiza o jogador pelo ID. O renderer conserva os slots de geometria durante a execução e envia a contagem positiva separada da opção de piso. O material explícito tem prioridade sobre o fallback. O teste presentation_survives_reordering cobre a troca de ordem antes de preparar a geometria.
+
+### Prova gráfica sem janela
+
+O passe ScenePass prepara geometria e materiais e codifica o desenho para a textura fornecida. A janela continua responsável pela superfície, apresentação e recuperação. O teste de integração interno cria o dispositivo sem display e usa o mesmo passe, layout de linhas e conversão PPM. Rode `cargo test --locked --bin cryless offscreen_pixels -- --ignored --nocapture` com Vulkan ou com WGPU_BACKEND=dx12 no Windows. A ausência de adapter falha o teste. O teste confere cor da meta, fundo após deslocamento e larguras 641 e 768. Essa prova interna não adiciona uma opção à CLI.
