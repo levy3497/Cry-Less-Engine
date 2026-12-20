@@ -68,7 +68,7 @@ As rotas explícitas produziram a sequência de passos `0, 48, 96, 152, 191, 192
 
 ### Comandos
 
-No PowerShell, a partir da raiz:
+No PowerShell, a partir da raiz, com os [pré-requisitos do Windows](../../GETTING_STARTED.md#1-preparar-o-computador) instalados:
 
 ```powershell
 cargo build --locked
@@ -76,6 +76,7 @@ cargo test --workspace --locked
 cargo test --test session -- --ignored
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+npm ci --prefix tools/mcp --ignore-scripts
 node --test tools/mcp/exchange.test.mjs
 node tools/mcp/test.mjs target/debug/cryless.exe
 node tools/mcp/demo.mjs
