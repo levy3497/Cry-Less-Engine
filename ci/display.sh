@@ -137,6 +137,9 @@ fi
 cd "$repo"
 export CRYLESS_REQUIRE_EXACT_SIZE=1
 timeout 120 node ci/resolution.mjs "$engine" vulkan "$display"
+next_phase analytics
+timeout 60 python3 -B tools/benchmarks/analytics.py collect --binary "$engine" --backend vulkan \
+    --scenario pair --frames 4 --warmup 0 --runs 1 --capture --output "$dir/analytics.json"
 next_phase rust-session
 # A cross-built Linux test harness can also run on a minimal Linux guest.
 if [ -n "${CRYLESS_SESSION_TEST:-}" ]; then
