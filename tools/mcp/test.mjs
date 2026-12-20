@@ -364,6 +364,11 @@ try {
         assert.ok(pixels[offset + 3 * (y * shot.width + x) + 2] > 60,
           "the floor beside the goal is not darkened by the marker");
       }
+      if (label === "start") {
+        const [x, y] = referencePoint(486, 257, shot.width, shot.height);
+        assert.ok(pixels[offset + 3 * (y * shot.width + x)] > 45,
+          "the opening receives the floor fill light");
+      }
       return pixels;
     };
     let game = await gameState();

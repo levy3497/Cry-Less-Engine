@@ -97,6 +97,9 @@ struct Vertex {
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
         if scene.target_count.w < 0.0 {
+            // A fill light separates the open passage from the dark wall.
+            let opening = (p - vec2f(3.25, 0.0)) / vec2f(0.92, 1.35);
+            surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
             let side = max(abs(p.x), abs(p.y));
             let boundary = 1.0-smoothstep(0.04,0.085,abs(side-5.0));
             surface = surface * select(0.38,1.0,side <= 5.0) + boundary*vec3f(0.22,0.36,0.46);
