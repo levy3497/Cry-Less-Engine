@@ -81,7 +81,12 @@ impl Shadow {
                 buffers: &[],
                 compilation_options: Default::default(),
             },
-            fragment: None,
+            fragment: Some(FragmentState {
+                module,
+                entry_point: Some("depth_fs"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
             primitive: Default::default(),
             depth_stencil: Some(DepthStencilState {
                 format,
@@ -121,7 +126,7 @@ impl Shadow {
         })
     }
 
-    pub(super) fn encode(&self, enc: &mut CommandEncoder, geometry: &Geometry) {
+    pub(super) fn encode(&self, enc: &mut CommandEncoder, geometry: &Geometry, coats: &[Coat]) {
         let Some((pipeline, group)) = &self.pass else {
             return;
         };
@@ -145,6 +150,18 @@ impl Shadow {
             }
             if !vertices.is_empty() {
                 geometry.draw(&mut pass, vertices, instance.clone());
+            }
+        }
+        for coat in coats.iter().filter(|c| c.layers > 0) {
+            let layer = if coat.cards { 4 } else { coat.layers.min(2) };
+            let inst = coat.object as u32 + 1 + layer * 2048;
+            if coat.cards {
+                pass.draw(
+                    coat.vertices.start * 6..coat.vertices.end * 6,
+                    inst..inst + 1,
+                );
+            } else {
+                geometry.draw(&mut pass, coat.indices.clone(), inst..inst + 1);
             }
         }
     }

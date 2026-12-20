@@ -591,7 +591,7 @@ impl ScenePass {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: None,
+                entry_point: Some("fs"),
                 targets: &[Some(format.into())],
                 compilation_options: Default::default(),
             }),
@@ -751,7 +751,7 @@ impl ScenePass {
         depth: &TextureView,
         timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
     ) {
-        self.shadow.encode(enc, &self.geometry);
+        self.shadow.encode(enc, &self.geometry, &self.coats);
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: depth,

@@ -63,10 +63,23 @@ fn occluded(world: vec3f) -> f32 {
     return select(0.0, 1.0, clip.z > textureLoad(shadow_map, pixel, 0) + 0.0005);
 }
 
-@vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
-    let v = vertex_data(i, instance);
-    if v.style == 2.0 { return vec4f(0,0,2,1); }
-    return light_clip(v.eye + v.ray);
+@vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
+    var v = vertex_data(i, instance);
+    v.pos = light_clip(v.eye + v.ray);
+    if v.style == 2.0 { v.pos = vec4f(0,0,2,1); }
+    return v;
+}
+
+@fragment fn depth_fs(in: Vertex) {
+    if !covered(in.style,in.uv) { discard; }
+}
+
+fn covered(style: f32, uv: vec2f) -> bool {
+    if style < 5.0 { return true; }
+    if style == 8.0 { return abs(uv.x) <= 1.0-uv.y; }
+    let cell = floor(uv*91.0);
+    let grain = fract(52.982 * fract(dot(cell,vec2f(0.06711,0.005837))));
+    return grain >= 0.34 + (style-5.0)*0.24;
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
@@ -183,13 +196,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     if in.style >= 5.0 {
-        if in.style == 8.0 {
-            if abs(in.uv.x) > 1.0-in.uv.y { discard; }
-        } else {
-            let cell = floor(in.uv*91.0);
-            let grain = fract(52.982 * fract(dot(cell,vec2f(0.06711,0.005837))));
-            if grain < 0.34 + (in.style-5.0)*0.24 { discard; }
-        }
+        if !covered(in.style,in.uv) { discard; }
         color *= 1.13;
     }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
