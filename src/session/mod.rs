@@ -61,6 +61,11 @@ enum Op {
     Assets { project_id: String },
     #[serde(rename = "scene.state")]
     Inspect { project_id: String },
+    #[serde(rename = "scene.load")]
+    Load {
+        project_id: String,
+        snapshot: String,
+    },
     #[serde(rename = "scene.save")]
     Save {
         project_id: String,
@@ -499,6 +504,25 @@ impl Session {
                 self.check(&project_id)?;
                 Ok(self.scene_info())
             }
+            Op::Load {
+                project_id,
+                snapshot,
+            } => {
+                self.check(&project_id)?;
+                if self.live.state.is_some() {
+                    return Err(error(
+                        "scene_exists",
+                        "Scene already installed",
+                        "Release the previous scene",
+                    ));
+                }
+                let state = self.source.as_ref().unwrap().load(
+                    &project_id,
+                    &snapshot,
+                    self.catalog.as_ref(),
+                )?;
+                Ok(self.install(state))
+            }
             Op::Save {
                 project_id,
                 scene_id,
@@ -507,6 +531,7 @@ impl Session {
                 self.check_stopped(&project_id, &scene_id)?;
                 self.check_revision(&scene_id, &expected_revision)?;
                 self.source.as_ref().unwrap().save(
+                    &project_id,
                     self.live.state.as_ref().unwrap(),
                     &self.revision,
                     self.catalog.as_ref(),

@@ -356,6 +356,37 @@ fn security_save_checks_disk_and_revision_and_never_overwrites() {
 }
 
 #[test]
+fn saved_scene_reopens_in_another_project_directory() {
+    let mut c = Client::new("first-root");
+    c.open();
+    let created = c.create();
+    let revision = &created["data"]["revision"];
+    let saved=c.call(json!({"op":"scene.save","project_id":"demo","scene_id":"studio","expected_revision":revision}));
+    let file = saved["data"]["file"].as_str().unwrap();
+    let mut second = Client::new("moved-root");
+    fs::copy(c.root.join(file), second.root.join(file)).unwrap();
+    drop(c);
+    second.open();
+    for bad in ["../outside", "CON", "a/b"] {
+        assert_eq!(
+            second.call(json!({"op":"scene.load","project_id":"demo","snapshot":bad}))["ok"],
+            false
+        );
+    }
+    let load = json!({"op":"scene.load","project_id":"demo","snapshot":revision});
+    let result = second.call(load.clone());
+    assert_eq!(result["ok"], true, "{result}");
+    assert_ne!(result["data"]["revision"], *revision);
+    let before = second.call(json!({"op":"scene.state","project_id":"demo"}));
+    assert_eq!(before["data"]["state"], created["data"]["state"]);
+    assert_eq!(second.call(load)["ok"], false);
+    assert_eq!(
+        second.call(json!({"op":"scene.state","project_id":"demo"}))["data"],
+        before["data"]
+    );
+}
+
+#[test]
 fn invalid_manifest() {
     let mut c = Client::new("manifest");
     for s in ["", r#"[1,"demo"]"#, "{\"schema\":1,\"id\":\"../\"}"] {

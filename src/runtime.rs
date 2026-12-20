@@ -404,7 +404,21 @@ impl State {
                 "Check camera bounds, horizontal direction and vertical field of view",
             ));
         }
+        let mut instanced = 0;
         for (index, object) in self.objects.iter().enumerate() {
+            if let Some(mesh) = object
+                .mesh
+                .as_ref()
+                .and_then(|id| self.meshes.iter().find(|m| m.id == *id))
+            {
+                instanced += mesh.triangles.len();
+                if instanced > 1_000_000 {
+                    return Err(invalid(
+                        "invalid_scene",
+                        "Instanced triangle budget exceeded",
+                    ));
+                }
+            }
             if let Some(id) = &object.mesh
                 && !self.meshes.iter().any(|m| m.id == *id)
             {

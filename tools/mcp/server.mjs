@@ -93,6 +93,7 @@ tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: i
 tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+tool("scene.load", "Load an immutable snapshot into an empty session.", {project_id: id, snapshot: id});
 tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
   project_id: id, scene_id: id, expected_revision: id,
 });

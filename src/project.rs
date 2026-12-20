@@ -1,10 +1,12 @@
+use crate::runtime::State;
 use crate::{
     runtime::{records, valid_id},
     scene::{Result, error},
 };
 use cap_std::{ambient_authority, fs::Dir};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     io::{Read, Seek},
@@ -143,7 +145,79 @@ pub struct Source {
     manifest: Vec<u8>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    schema: u32,
+    #[serde(default)]
+    project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<ModelRef>,
+    state: State,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ModelRef {
+    id: String,
+    version: u32,
+    sha256: String,
+}
+
+impl Asset {
+    fn reference(&self, id: &str) -> ModelRef {
+        ModelRef {
+            id: id.into(),
+            version: self.version,
+            sha256: format!("{:x}", Sha256::digest(&self.bytes)),
+        }
+    }
+}
+
+fn changed_asset() -> Value {
+    error(
+        "asset_changed",
+        "Saved asset is missing or changed",
+        "Restore the catalog entry and original file",
+    )
+}
+
 impl Source {
+    pub fn load(
+        &self,
+        project_id: &str,
+        snapshot: &str,
+        catalog: Option<&Catalog>,
+    ) -> Result<State> {
+        if !valid_id(snapshot) {
+            return Err(bad());
+        }
+        let bytes = read(&self.root, &format!("scene-{snapshot}.json"), 2 << 20)?;
+        let saved: Snapshot = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+        let legacy = saved.schema == 1 && saved.project_id.is_empty() && saved.model.is_none();
+        if !legacy && (saved.schema != 2 || saved.project_id != project_id) {
+            return Err(bad());
+        }
+        let mut state = saved.state;
+        if let Some(reference) = saved.model {
+            let asset = catalog
+                .and_then(|c| c.get(&reference.id))
+                .ok_or_else(changed_asset)?;
+            if reference != asset.reference(&reference.id) || !self.unchanged(catalog) {
+                return Err(changed_asset());
+            }
+            if !state.meshes.is_empty() || state.id != reference.id {
+                return Err(bad());
+            }
+            let (model, _) =
+                crate::model::build(&reference.id, crate::import::inspect(&asset.bytes)?)?;
+            state.meshes = model.meshes;
+            state.source_asset = Some(reference.id);
+        }
+        state.validate()?;
+        Ok(state)
+    }
+
     fn unchanged(&self, catalog: Option<&Catalog>) -> bool {
         read(&self.root, "cryless.json", 65536).is_ok_and(|b| b == self.manifest)
             && catalog
@@ -154,7 +228,8 @@ impl Source {
 
     pub fn save(
         &self,
-        state: &crate::runtime::State,
+        project_id: &str,
+        state: &State,
         revision: &str,
         catalog: Option<&Catalog>,
     ) -> Result<Value> {
@@ -175,6 +250,28 @@ impl Source {
         };
         if !self.unchanged(catalog) {
             return Err(changed());
+        }
+        let mut stored = state.clone();
+        let model = if let Some(id) = &state.source_asset {
+            stored.meshes.clear();
+            Some(
+                catalog
+                    .and_then(|c| c.get(id))
+                    .ok_or_else(changed_asset)?
+                    .reference(id),
+            )
+        } else {
+            None
+        };
+        let payload = serde_json::to_vec(&Snapshot {
+            schema: 2,
+            project_id: project_id.into(),
+            model,
+            state: stored,
+        })
+        .map_err(|_| conflict())?;
+        if payload.len() > 2 << 20 {
+            return Err(conflict());
         }
         let name = format!("scene-{revision}.json");
         let temp = format!(".{name}.part");
@@ -197,10 +294,7 @@ impl Source {
         };
         let result = (|| {
             file.try_lock().map_err(|_| conflict())?;
-            file.write_all(b"{\"schema\":1,\"state\":")
-                .map_err(|_| conflict())?;
-            serde_json::to_writer(&mut file, state).map_err(|_| conflict())?;
-            file.write_all(b"}")
+            file.write_all(&payload)
                 .and_then(|()| file.sync_all())
                 .map_err(|_| conflict())?;
             if !self.unchanged(catalog) {
