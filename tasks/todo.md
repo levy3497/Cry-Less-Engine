@@ -9,10 +9,11 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] T6-01 · Linha de base de Orbit, Pair, demo MCP e replay.
 - [x] T6-02 · Projeção e captura derivadas da dimensão efetiva, com regressões de alinhamento e formato.
 - [x] T6-03 · CLI, sessão JSON e MCP com resolução de abertura e validação na matriz disponível.
-- [ ] Revisar a primeira entrega e concluir a integração com a main após a CI.
+- [x] A primeira entrega foi revisada e integrada à main após a CI.
 - [x] Conferir o ajuste de tamanho pelo compositor e inspecionar visualmente a passagem nas três resoluções.
 - [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com Linux em GPU física.
-- [ ] T6-04 · Redimensionamento, DPI e retomada em PR separado após T6-02–03.
+- [x] T6-04 · Redimensionamento e retomada foram implementados e ensaiados no Windows, Wayland e X11.
+- [ ] Ampliar a cobertura T6-04 com troca física entre monitores e proporções extremas.
 - [ ] T6-05 · Calibração pública independente.
 - [ ] T6-06a–d e T6-06f · Avaliar cada entrega por critério independente; considerar 06e somente se 06a demonstrar necessidade.
 - [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.

@@ -59,7 +59,7 @@ Um projeto, uma cena em memória e uma execução por vez. Para trocar a cena, p
 
 Envie `width` e `height` junto de `project_id` e `scene_id` em `run_start` no MCP ou `run.start` no JSON por linha. Cada dimensão é um inteiro em pixels físicos de 1 a 4.096. A área pode ter até 2.073.600 pixels. Omitir o par usa 768 × 512.
 
-O início e a consulta completa da execução retornam `width` e `height` efetivos. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
+O início e a consulta completa da execução passaram a retornar `width` e `height` do último quadro apresentado. A janela passou a aceitar redimensionamento; superfície, projeção e captura passaram a acompanhar a área física válida. Durante a suspensão detectada, a captura passou a terminar com erro recuperável ao esgotar o prazo, preservando a execução. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
 
 ## Malhas pela sessão
 

@@ -172,12 +172,20 @@ struct Scene {
     runtime: Runtime,
     game: Option<(Game, Keyboard)>,
     tick: Instant,
+    focused: bool,
     options: Options,
     renderer: Option<Renderer>,
     frame: u32,
     retry_at: Option<Instant>,
     last_progress: Instant,
     result: Option<Result<Value>>,
+}
+
+fn reset_keyboard(game: &mut Option<(Game, Keyboard)>, tick: &mut Instant, focused: bool) {
+    if let Some((_, keyboard)) = game {
+        keyboard.focus(focused);
+        *tick = Instant::now();
+    }
 }
 
 impl Scene {
@@ -199,7 +207,7 @@ impl ApplicationHandler for Scene {
                 "Cry Less Engine • Orbit"
             })
             .with_inner_size(self.options.resolution.physical())
-            .with_resizable(false);
+            .with_resizable(true);
         let renderer = events
             .create_window(attrs)
             .map_err(|e| error("window", e, "Check window system"))
@@ -225,6 +233,20 @@ impl ApplicationHandler for Scene {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.result.is_some() || self.renderer.is_none() {
             return;
+        }
+        if let Some(renderer) = &mut self.renderer {
+            let was_suspended = renderer.suspended();
+            renderer.poll_minimized();
+            if was_suspended != renderer.suspended() {
+                reset_keyboard(
+                    &mut self.game,
+                    &mut self.tick,
+                    self.focused && !renderer.suspended(),
+                );
+                if !renderer.suspended() {
+                    renderer.window.request_redraw();
+                }
+            }
         }
         if self.renderer.is_some()
             && self.options.frames.is_some()
@@ -254,7 +276,10 @@ impl ApplicationHandler for Scene {
             (Some(retry), Some(progress)) => Some(retry.min(progress)),
             (one, two) => one.or(two),
         };
-        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let poll = Instant::now() + Duration::from_millis(100);
+        events.set_control_flow(ControlFlow::WaitUntil(
+            next.map_or(poll, |due| due.min(poll)),
+        ));
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -281,9 +306,49 @@ impl ApplicationHandler for Scene {
                 self.finish(events, result);
             }
             WindowEvent::Focused(focused) => {
-                if let Some((_, keyboard)) = &mut self.game {
-                    keyboard.focus(focused);
-                    self.tick = Instant::now();
+                self.focused = focused;
+                reset_keyboard(&mut self.game, &mut self.tick, focused && !r.suspended());
+            }
+            WindowEvent::Resized(size) => {
+                let was_suspended = r.suspended();
+                r.resize(size);
+                if was_suspended != r.suspended() {
+                    reset_keyboard(
+                        &mut self.game,
+                        &mut self.tick,
+                        self.focused && !r.suspended(),
+                    );
+                }
+                if !r.suspended() {
+                    r.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let was_suspended = r.suspended();
+                r.resize(r.window.inner_size());
+                if was_suspended != r.suspended() {
+                    reset_keyboard(
+                        &mut self.game,
+                        &mut self.tick,
+                        self.focused && !r.suspended(),
+                    );
+                }
+                if !r.suspended() {
+                    r.window.request_redraw();
+                }
+            }
+            WindowEvent::Occluded(occluded) => {
+                let was_suspended = r.suspended();
+                r.occlude(occluded);
+                if was_suspended != r.suspended() {
+                    reset_keyboard(
+                        &mut self.game,
+                        &mut self.tick,
+                        self.focused && !r.suspended(),
+                    );
+                }
+                if !r.suspended() {
+                    r.window.request_redraw();
                 }
             }
             WindowEvent::KeyboardInput {
@@ -291,6 +356,18 @@ impl ApplicationHandler for Scene {
                 is_synthetic: false,
                 ..
             } => {
+                let was_suspended = r.suspended();
+                r.poll_minimized();
+                if was_suspended != r.suspended() {
+                    reset_keyboard(
+                        &mut self.game,
+                        &mut self.tick,
+                        self.focused && !r.suspended(),
+                    );
+                }
+                if r.suspended() {
+                    return;
+                }
                 if let Some((game, keyboard)) = &mut self.game
                     && let PhysicalKey::Code(key) = event.physical_key
                 {
@@ -302,6 +379,18 @@ impl ApplicationHandler for Scene {
                 }
             }
             WindowEvent::RedrawRequested => {
+                let was_suspended = r.suspended();
+                r.poll_minimized();
+                if was_suspended != r.suspended() {
+                    reset_keyboard(
+                        &mut self.game,
+                        &mut self.tick,
+                        self.focused && !r.suspended(),
+                    );
+                }
+                if r.suspended() {
+                    return;
+                }
                 let last = self.options.frames == Some(self.frame + 1);
                 let capture = if last {
                     self.options.capture.as_deref()
@@ -422,6 +511,7 @@ fn run_window(
         runtime,
         game,
         tick: Instant::now(),
+        focused: false,
         options,
         renderer: None,
         frame: 0,
