@@ -17,7 +17,7 @@ Manter builds reproduzíveis, contratos claros e regressões para sessão, desen
 
 ## T6 em andamento
 
-A primeira entrega da [T6](T6.md) leva a resolução de abertura à CLI, à sessão JSON e ao MCP. A [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13) acompanha a integração e a matriz de projeção e captura. Redimensionamento, DPI e retomada têm aceite próprio. Mudanças de apresentação, áudio e observabilidade dependem de casos funcionais e revisão.
+A primeira entrega da [T6](T6.md) levou a resolução de abertura à CLI, à sessão JSON e ao MCP. Na [T6-04](T6.md#t6-04--redimensionamento-dpi-e-retomada), a janela passou a acompanhar o tamanho físico durante a execução e a retomar a apresentação preservando o estado. As próximas entregas avaliarão apresentação, áudio e observabilidade com casos funcionais e revisão.
 
 ## Em avaliação
 

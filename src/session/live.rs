@@ -59,6 +59,13 @@ impl Live {
     }
 
     pub fn pump(&mut self, events: &mut EventLoop<()>) -> Result<()> {
+        if let Some(renderer) = &mut self.renderer {
+            let was_suspended = renderer.suspended();
+            renderer.poll_minimized();
+            if was_suspended && !renderer.suspended() {
+                renderer.window.request_redraw();
+            }
+        }
         if self.retry_at.is_some_and(|due| Instant::now() >= due) {
             self.retry_at = None;
             if let Some(renderer) = &self.renderer {
@@ -129,7 +136,7 @@ impl ApplicationHandler for Live {
                 "Cry Less Engine"
             })
             .with_inner_size(self.resolution.physical())
-            .with_resizable(false);
+            .with_resizable(true);
         match events
             .create_window(attrs)
             .map_err(|_| error("window", "Cannot create window", "Check desktop session"))
@@ -158,7 +165,26 @@ impl ApplicationHandler for Live {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 self.fail(error("interrupted", "Window closed", "Start another run"))
             }
+            WindowEvent::Resized(size) => {
+                r.resize(size);
+                if !r.suspended() {
+                    r.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                r.resize(r.window.inner_size());
+                if !r.suspended() {
+                    r.window.request_redraw();
+                }
+            }
+            WindowEvent::Occluded(occluded) => {
+                r.occlude(occluded);
+                if !r.suspended() {
+                    r.window.request_redraw();
+                }
+            }
             WindowEvent::RedrawRequested => {
+                r.poll_minimized();
                 match r.draw(
                     self.presentation.as_ref().or(self.state.as_ref()).unwrap(),
                     &mut self.frame,
@@ -220,6 +246,7 @@ mod tests {
     #[test]
     fn stalled_redraw_cancels_pending_capture() {
         let mut app = Live {
+            frame: 12,
             capture: Some(("unused.ppm".into(), Instant::now())),
             ..Live::default()
         };
@@ -229,5 +256,15 @@ mod tests {
         assert_eq!(error["code"], "unavailable");
         assert_eq!(error["stage"], "redraw");
         assert!(app.capture.is_none());
+        assert_eq!(app.frame, 12);
+        assert!(
+            app.wait_for_frame(Instant::now() + Duration::from_secs(1), |app| {
+                assert!(app.capture.is_none());
+                app.frame += 1;
+                Ok(())
+            })
+            .is_ok()
+        );
+        assert_eq!(app.frame, 13);
     }
 }

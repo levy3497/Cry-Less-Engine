@@ -55,7 +55,7 @@ cargo run --locked -- scene --width 641 --height 480 --frames 3 --capture orbit-
 
 - `--frames N` aceita de 1 a 1.000.000 quadros. A câmera avança a cada quadro. A velocidade em tempo real varia com o computador.
 - `--capture caminho.ppm` grava PPM binário RGB8 no último quadro. Sem contagem explícita, a captura usa o quadro 3. O diretório deve existir e o arquivo deve estar livre.
-- `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela é fixa durante a execução.
+- `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela passou a aceitar redimensionamento durante a execução, dentro dos mesmos limites de área e do dispositivo. Uma área vazia ou fora desses limites passou a suspender a apresentação até retornar a um tamanho válido.
 - `--backend vulkan` restringe a seleção a Vulkan. `--backend dx12` está disponível no Windows. Por padrão wgpu escolhe entre as APIs habilitadas, sem filtro de fabricante.
 - No Linux, use uma sessão Wayland ou X11 com bibliotecas do sistema de janelas, libxkbcommon e driver Vulkan. Para testar X11 em sessão mista, remova WAYLAND_DISPLAY e WAYLAND_SOCKET apenas do ambiente do processo. Para confirmar Wayland nativo, retire DISPLAY e confira o campo `data.display`.
 

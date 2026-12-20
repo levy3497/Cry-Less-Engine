@@ -160,6 +160,12 @@ pub(super) struct Renderer {
     requested: Resolution,
     layout: FrameLayout,
     reconfigured: bool,
+    pending_size: Option<winit::dpi::PhysicalSize<u32>>,
+    suspended: bool,
+    occluded: bool,
+    minimized: bool,
+    resume_configure: bool,
+    last_drawn: (u32, u32),
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
@@ -673,6 +679,12 @@ impl Renderer {
             requested,
             layout,
             reconfigured: false,
+            pending_size: None,
+            suspended: false,
+            occluded: false,
+            minimized: false,
+            resume_configure: false,
+            last_drawn: (effective.width, effective.height),
             queue: q,
             pipeline,
             group,
@@ -687,7 +699,7 @@ impl Renderer {
             "scene":state.id,"display":self.display,
             "backend":format!("{:?}",self.adapter.backend),
             "adapter":self.adapter.name,"device_type":format!("{:?}",self.adapter.device_type),
-            "driver":self.adapter.driver,"frame":frame,"width":self.layout.extent.width,"height":self.layout.extent.height,
+            "driver":self.adapter.driver,"frame":frame,"width":self.last_drawn.0,"height":self.last_drawn.1,
             "assets":state.assets(self.uniforms.camera.is_some()),
             "uploads":{"uniform_writes":self.uniform_writes,"uniform_bytes":self.uniform_bytes,"mesh_bytes":self.geometry.bytes},
             "mesh":{"triangles":self.geometry.triangles,"draws_per_pass":self.geometry.draws.len(),"texture":[128,128]},
@@ -701,7 +713,91 @@ impl Renderer {
     }
 
     pub fn dimensions(&self) -> (u32, u32) {
-        (self.layout.extent.width, self.layout.extent.height)
+        self.last_drawn
+    }
+
+    pub fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        let was_suspended = self.suspended();
+        self.pending_size = Some(size);
+        self.suspended = Resolution::effective(size, self.device.limits().max_texture_dimension_2d)
+            .is_err()
+            || FrameLayout::new(Resolution {
+                width: size.width,
+                height: size.height,
+            })
+            .is_none_or(|layout| layout.readback_bytes > self.device.limits().max_buffer_size);
+        if was_suspended && !self.suspended() {
+            self.resume_configure = true;
+        }
+    }
+
+    pub fn occlude(&mut self, occluded: bool) {
+        let was_occluded = self.occluded;
+        self.occluded = occluded;
+        if was_occluded && !occluded {
+            self.resize(self.window.inner_size());
+            if !self.suspended() {
+                self.resume_configure = true;
+            }
+        }
+    }
+
+    pub fn poll_minimized(&mut self) {
+        let was_minimized = self.minimized;
+        if let Some(minimized) = self.window.is_minimized() {
+            self.minimized = minimized;
+        }
+        if was_minimized && !self.minimized {
+            self.resize(self.window.inner_size());
+            if !self.suspended() {
+                self.resume_configure = true;
+            }
+        }
+    }
+
+    pub fn suspended(&self) -> bool {
+        self.suspended || self.occluded || self.minimized
+    }
+
+    fn apply_size(&mut self) -> Result<()> {
+        let Some(size) = self.pending_size.take() else {
+            return Ok(());
+        };
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+        let limits = self.device.limits();
+        let size = Resolution::effective(size, limits.max_texture_dimension_2d)?;
+        if (size.width, size.height) == (self.layout.extent.width, self.layout.extent.height) {
+            if std::mem::take(&mut self.resume_configure) {
+                self.surface.configure(&self.device, &self.surface_config);
+                self.reconfigured = false;
+            }
+            return Ok(());
+        }
+        self.resume_configure = false;
+        let layout = FrameLayout::new(size)
+            .filter(|l| l.readback_bytes <= limits.max_buffer_size)
+            .ok_or_else(|| {
+                error(
+                    "surface_size",
+                    "Capture layout exceeds buffer limits",
+                    "Resize the window and retry",
+                )
+            })?;
+        self.surface_config.width = size.width;
+        self.surface_config.height = size.height;
+        self.surface.configure(&self.device, &self.surface_config);
+        self.depth = texture(
+            &self.device,
+            layout.extent,
+            TextureFormat::Depth24Plus,
+            TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        self.layout = layout;
+        self.reconfigured = false;
+        Ok(())
     }
 
     pub fn draw(
@@ -711,6 +807,10 @@ impl Renderer {
         won: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
+        if self.suspended() {
+            return Ok(false);
+        }
+        self.apply_size()?;
         let mut timing = StageTiming::new(self.profile.is_some(), frame.saturating_add(1));
         self.check_gpu()?;
         let screen = match self.surface.get_current_texture() {
@@ -848,13 +948,15 @@ impl Renderer {
             );
         }
         timing.mark("submit");
-        // Leave frame pacing to the swapchain rather than waiting on a second callback.
+        // Notify the compositor only after a frame is ready for presentation.
+        self.window.pre_present_notify();
         self.queue.present(screen);
         if let Some(gpu) = &mut self.gpu_timing {
             gpu.output(&self.device);
         }
         timing.mark("present");
         *frame += 1;
+        self.last_drawn = (self.layout.extent.width, self.layout.extent.height);
         self.check_gpu()?;
         if let (Some(buffer), Some((path, deadline))) = (readback, capture) {
             self.save(&buffer, path, deadline, &mut timing)?;
