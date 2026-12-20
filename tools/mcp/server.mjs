@@ -76,7 +76,9 @@ const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: 
 const object = z.strictObject({
   id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
 });
+const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+ rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_fill:z.boolean()})}).optional(),
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),

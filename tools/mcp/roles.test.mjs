@@ -23,7 +23,7 @@ for (const role of ["player", "evaluator", "author"]) {
     const opened = await client.callTool({ name: "project_open", arguments: {} });
     assert.equal(opened.structuredContent.ok, true);
     if (role !== "author") {
-      assert.deepEqual(opened.structuredContent.data.scenes, ["it-was-right-there"]);
+      assert.deepEqual(opened.structuredContent.data.scenes, []);
     }
   } finally {
     await client.close();

@@ -98,14 +98,14 @@ impl Simulation {
                 events: vec![],
                 audio: vec![],
             }))
-        } else if state.id == crate::game::ID && *state == crate::game::scene().state {
-            Ok(Self::Reference(Game::default()))
         } else {
-            Err(error(
-                "invalid_game_scene",
-                "No controller for this scene",
-                "Supply walk or load the reference scene",
-            ))
+            Game::from_state(state).map(Self::Reference)
+        }
+    }
+    pub fn view(&self) -> Option<&crate::runtime::Presentation> {
+        match self {
+            Self::Reference(g) => Some(&g.rules.view),
+            _ => None,
         }
     }
     pub fn footsteps(&self) -> usize {
@@ -117,7 +117,7 @@ impl Simulation {
     pub fn tick(&self) -> u64 {
         match self {
             Self::Walking(w) => w.tick,
-            Self::Reference(_) => 0,
+            Self::Reference(g) => g.tick(),
         }
     }
     pub fn reference(&self) -> bool {

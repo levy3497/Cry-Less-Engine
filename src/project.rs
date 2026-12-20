@@ -145,7 +145,7 @@ fn read_snapshot(file: &std::fs::File, limit: u64, between: impl FnOnce()) -> Re
 #[serde(deny_unknown_fields)]
 struct Startup {
     snapshot: String,
-    walk: crate::simulation::Config,
+    walk: Option<crate::simulation::Config>,
 }
 pub struct Source {
     startup: Option<Startup>,
@@ -195,7 +195,7 @@ impl Source {
         self.startup
             .as_ref()
             .filter(|s| s.snapshot == id)
-            .map(|s| s.walk.clone())
+            .and_then(|s| s.walk.clone())
     }
     pub fn startup(&self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
         let Some(start) = &self.startup else {
@@ -205,7 +205,9 @@ impl Source {
         if state.id != start.snapshot {
             return Err(bad());
         }
-        crate::simulation::Simulation::new(&state, Some(start.walk.clone()))?;
+        if start.walk.is_some() || state.rules.is_some() {
+            crate::simulation::Simulation::new(&state, start.walk.clone())?;
+        }
         Ok(Some(state))
     }
     pub fn load(

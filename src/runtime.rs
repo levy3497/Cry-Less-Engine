@@ -42,6 +42,8 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
     pub id: String,
@@ -94,6 +96,7 @@ pub struct Camera {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum Material {
     Asphalt,
     Sidewalk,
@@ -105,11 +108,12 @@ pub enum Material {
     Goal,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Presentation {
-    pub highlight: &'static str,
-    pub materials: &'static [(&'static str, Material)],
-    pub titles: [&'static str; 2],
+    pub highlight: String,
+    pub materials: Vec<(String, Material)>,
+    pub titles: [String; 2],
     pub floor_fill: bool,
 }
 
@@ -513,6 +517,7 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                rules: None,
                 id: "orbit".into(),
                 sun: None,
                 source_asset: None,

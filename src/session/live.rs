@@ -1,5 +1,4 @@
 use crate::{
-    game,
     render::{Renderer, Resolution},
     runtime::State,
     scene::{Result, error},
@@ -152,11 +151,12 @@ impl ApplicationHandler for Live {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title(if self.game.as_ref().is_some_and(Game::reference) {
-                game::TITLE
-            } else {
-                "Cry Less Engine"
-            })
+            .with_title(
+                self.game
+                    .as_ref()
+                    .and_then(Game::view)
+                    .map_or("Cry Less Engine", |v| v.titles[0].as_str()),
+            )
             .with_inner_size(self.resolution.physical())
             .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_resizable(true);
@@ -168,10 +168,7 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game
-                        .as_ref()
-                        .filter(|g| g.reference())
-                        .map(|_| game::PRESENTATION),
+                    self.game.as_ref().and_then(Game::view).cloned(),
                     self.resolution,
                     self.fullscreen,
                 )

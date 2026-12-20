@@ -292,7 +292,7 @@ fn security_roles_are_fixed_by_operator() {
         assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
         let inspect = json!({"op":"scene.state","project_id":"demo"});
         let before = c.call(inspect.clone());
-        assert_eq!(before["data"]["scene_id"], "it-was-right-there");
+        assert_eq!(before["data"]["status"], "empty");
         assert_eq!(c.create()["error"]["code"], "permission_denied");
         assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"it-was-right-there","headless":true,"control":"commanded","walk":{"object":"jogador","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
         assert_eq!(
@@ -1102,4 +1102,26 @@ fn glb_shared_nodes_use_scene_budget() {
     assert_eq!(r["data"]["object_count"], count, "{r}");
     assert_eq!(r["data"]["model"]["triangles_unique"], 1);
     assert_eq!(r["data"]["model"]["triangles_instanced"], count);
+}
+
+#[test]
+fn project_rules_survive_camera_edits_and_changed_goal() {
+    let mut c = Client::new("external-rules");
+    c.open();
+    let mut state = serde_json::from_str::<Value>(include_str!(
+        "../examples/games/it-was-right-there/cena-de-referencia.json"
+    ))
+    .unwrap()["state"]
+        .take();
+    state["id"] = json!("maze");
+    state["camera"]["position"][0] = json!(2);
+    state["rules"]["goal"] = json!([0, 47, 0, 47]);
+    assert_eq!(
+        c.call(json!({"op":"scene.create","project_id":"demo","state":state}))["ok"],
+        true
+    );
+    let r=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"maze","headless":true,"control":"commanded"}));
+    let step=c.call(json!({"op":"game.step","run_id":r["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"W","steps":60}));
+    assert_eq!(step["data"]["step"], 1, "{step}");
+    assert_eq!(step["data"]["status"], "vitoria");
 }

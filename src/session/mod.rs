@@ -1,7 +1,7 @@
 mod batches;
 mod live;
 use crate::{
-    game::{self, Direction, MAX_BATCH},
+    game::{Direction, MAX_BATCH},
     render::Resolution,
     runtime::{Operation, State, explain_encoding, named, records, valid_id},
     scene::{Result, Snapshot, error, success},
@@ -371,15 +371,7 @@ impl Session {
             ));
         }
         let (id, catalog, source) = crate::project::open(&self.root)?;
-        let initial = if self.role != Role::Author {
-            Some(
-                source
-                    .startup(&id, catalog.as_ref())?
-                    .unwrap_or_else(|| game::scene().state),
-            )
-        } else {
-            None
-        };
+        let initial = source.startup(&id, catalog.as_ref())?;
         self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;

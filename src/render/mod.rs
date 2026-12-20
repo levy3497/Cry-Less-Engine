@@ -331,7 +331,7 @@ impl Uniforms {
         aspect: f32,
         mut write: impl FnMut(u64, &[u8]),
     ) {
-        let presentation = self.presentation;
+        let presentation = self.presentation.as_ref();
         let fill = presentation.is_some_and(|p| p.floor_fill);
         let projection = vector([aspect, f32::from(fill), f32::from(use_indices(state))], 0.);
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
@@ -1363,9 +1363,10 @@ impl Renderer {
         if let Some(p) = self
             .uniforms
             .presentation
+            .as_ref()
             .filter(|_| self.uniforms.won != won)
         {
-            self.window.set_title(p.titles[usize::from(won)]);
+            self.window.set_title(&p.titles[usize::from(won)]);
         }
         self.uniforms
             .write_changes(state, won, self.layout.aspect, |offset, bytes| {
@@ -1690,7 +1691,7 @@ mod tests {
         crate::game::Game::default().present(&mut state);
         assert_eq!(state.objects[2].transform.position[0], 0.);
         assert!(state.objects[0].transform == goal);
-        let mut uniforms = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        let mut uniforms = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
         uniforms.write_changes(&state, false, 1.5, |_, bytes| {
             for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
                 let start = 48 + slot * 48 + 28;
@@ -1709,7 +1710,7 @@ mod tests {
     fn incremental_uniforms_match_a_fresh_upload() {
         let mut state = crate::game::scene().state;
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        let mut updates = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
         updates.write_changes(&state, false, 1.5, |offset, bytes| {
@@ -1728,7 +1729,7 @@ mod tests {
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(writes, [(16, 16), (48, 48)]);
-        Uniforms::new(&state, Some(crate::game::PRESENTATION)).write_changes(
+        Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone())).write_changes(
             &state,
             false,
             1.5,
