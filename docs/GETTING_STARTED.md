@@ -82,7 +82,19 @@ A imagem fica em `target/captures/`. Abra o arquivo PPM em um visualizador compa
 
 ## 6. Repetir a demonstração completa
 
-Execute `node tools/mcp/demo.mjs` na raiz de um clone Git. O cliente inicia outra sessão e salva uma captura e o histórico das chamadas em `target/evidence/`. O resultado esperado é `T4.2 OK`. O [roteiro de validação](PROOF_OF_CONCEPT.md) detalha o teste para cada ambiente.
+Na raiz de um clone Git, execute:
+
+```sh
+node tools/mcp/demo.mjs
+```
+
+Se você baixou **Download ZIP**, informe como argumento o SHA completo de 40 caracteres do commit que você baixou e compilou. Substitua `SHA_DA_REVISAO` pelo valor que aparece no GitHub para esse commit (não use o SHA de uma versão mais recente):
+
+```sh
+node tools/mcp/demo.mjs SHA_DA_REVISAO
+```
+
+Sem o argumento, o script tenta ler o SHA com Git e falha em um ZIP. O cliente inicia outra sessão e salva uma captura e o histórico das chamadas em `target/evidence/`. O resultado esperado é `T4.2 OK`. O [roteiro de validação](PROOF_OF_CONCEPT.md) detalha o teste para cada ambiente.
 
 ## Se algo der errado
 
