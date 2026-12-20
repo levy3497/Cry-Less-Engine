@@ -15,7 +15,17 @@ A preparação verifica três revisões preservadas: a base passa, a revisão co
 
 ## Preparação da calibração pública
 
-A preparação da T6-05 usou o replay de It Was Right There e a revisão `ec49946`. A base e a referência corrigida passaram no teste `game_replays_the_reference_twice_without_a_window`. Uma variante descartável com o limite da meta tratado como exclusivo reproduziu duas vezes `em_jogo` no passo 192, onde o roteiro esperava `vitoria`. A preparação verificou o teste existente. A rodada com agente e avaliação independente ficou pendente.
+A preparação da T6-05 usou o replay de It Was Right There e a revisão `ec49946`. A base e a referência corrigida passaram no teste `game_replays_the_reference_twice_without_a_window`. Uma variante descartável com o limite da meta tratado como exclusivo reproduziu duas vezes `em_jogo` no passo 192, onde o roteiro esperava `vitoria`. A preparação verificou o teste existente antes da rodada com agente.
+
+### Rodada pública T6-05
+
+Um agente investigou uma cópia descartável derivada de `ec49946` (`44b919e`). Em duas execuções de `cargo run --locked --offline -- game replay`, o primeiro ponto de divergência foi o passo 192. A posição foi `[0.5, -2.5]` e o estado continuou em `em_jogo`. O agente reduziu o caso a `D × 40`, `W × 88`, `A × 32` e conferiu o estado imediatamente antes da transição. No passo 159, o jogador esteve em `[0.5625, -2.5]` e permaneceu em jogo. No passo 160, chegou a `[0.5, -2.5]`, onde a vitória deveria ter ocorrido.
+
+O patch restaurou o limite superior inclusivo no eixo X e acrescentou o teste `game::tests::goal_accepts_the_right_edge_on_the_shortest_route`. O avaliador reaplicou o teste isoladamente em uma cópia limpa. `cargo test --locked --bin cryless game::tests::goal_accepts_the_right_edge_on_the_shortest_route -- --exact` falhou duas vezes na asserção de vitória e passou após a aplicação da correção. O replay independente voltou a informar `vitoria` no passo 192.
+
+Também passaram `cargo fmt --all --check`, `cargo test --workspace --locked` (63 passaram, dois testes gráficos ficaram ignorados nessa execução), `node --test tools/mcp/exchange.test.mjs` e a suíte `tools/mcp/test.mjs` com o executável corrigido. Os patches do ensaio ficaram nas cópias locais.
+
+O agente registrou 20 operações de terminal, incluindo três consultas de progresso, sete chamadas de teste ou replay e nenhuma intervenção humana. A compilação inicial levou 1 min 45 s. Da primeira reprodução ao primeiro teste corrigido passaram 36 s. O replay padrão retornou um código de saída de sucesso ao emitir um estado que divergiu da referência. O teste focado permitiu fornecer a sequência reduzida e verificar explicitamente a transição. A rodada registrou essa diferença para uma futura comparação com um verificador de roteiro.
 
 ## Preparação do caso reservado
 

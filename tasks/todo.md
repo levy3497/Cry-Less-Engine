@@ -17,7 +17,7 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] Tela cheia sem bordas foi implementada localmente e ensaiada em Windows, Wayland e X11. Os ensaios verificaram estado da partida, tamanho da janela ao sair e dimensões das capturas.
 - [x] O ensaio inicial da engine foi documentado com critérios de tela cheia, retomada, vitória e reset.
 - [x] T6-05 · A preparação do caso público verificou base, falha repetida e referência corrigida.
-- [ ] Executar a rodada de calibração pública com avaliação independente.
+- [x] A calibração pública reproduziu a falha de vitória. O avaliador reaplicou o teste e o patch separadamente e validou o replay corrigido.
 - [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
 - [x] T6-06b · A meta deixou de escurecer o piso. Os ensaios compararam início, contato e passagem, com medição em duas cargas.
 - [x] T6-06c · A abertura da barreira recebeu iluminação de preenchimento. Os ensaios preservaram a leitura da meta e as capturas de Orbit e Pair.
