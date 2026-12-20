@@ -31,6 +31,6 @@ A evidência mínima é revisão, pré-condições, comandos, sequência de entr
 
 ## Critérios de apresentação e de custo
 
-Para a simulação controlada, compare estado e invariantes nos passos observados. Para resolução, materiais, sombras e efeitos, compare outros sinais apropriados ao caso, como dimensões reais da captura, enquadramento, regiões visíveis ou tolerância de imagem no backend de referência. Para desempenho, compare o mesmo perfil e carga, distinguindo inicialização, simulação, apresentação e captura. [Benchmarks da engine](BENCHMARKS.md)
+Para a simulação controlada, compare estado e invariantes nos passos observados. Para resolução, materiais, sombras e efeitos, compare outros sinais apropriados ao caso, como dimensões reais da captura, enquadramento, regiões visíveis ou tolerância de imagem no backend de referência. Para desempenho, compare o mesmo perfil e carga, distinguindo inicialização, simulação, apresentação e captura. [Critérios de validação técnica](BENCHMARKS.md)
 
 A referência inicial é a CLI Rust e os testes atuais. Só se propõe uma nova capacidade de observação quando uma falha concreta do ensaio demonstrar sua necessidade. A conclusão de uma rodada descreve o que esse conjunto de ferramentas permitiu ao agente verificar naquele cenário.

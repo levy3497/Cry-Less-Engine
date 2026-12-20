@@ -4,7 +4,7 @@
 
 ## Contexto
 
-A promoção de f32 para f64 em Value tornou impossível reenviar uma malha de 500 faces. Mesmo com decimais curtos, clientes expandem expoentes. Na outra direção, transformar a linha em mapa antes de validar descartava chaves repetidas e podia escolher uma operação destrutiva. Evidências em [T5](../T5.md#controle-p0).
+A promoção de f32 para f64 em Value tornou impossível reenviar uma malha de 500 faces. Mesmo com decimais curtos, clientes expandem expoentes. Na outra direção, transformar a linha em mapa antes de validar descartava chaves repetidas e podia escolher uma operação destrutiva. Veja o [contrato de reenvio](../T5.md#controle-p0).
 
 ## Decisão
 
@@ -18,4 +18,4 @@ Para cenas válidas atuais, o reenvio compacto **sem ops**, com todas as malhas 
 
 As faces somam 49.152 caracteres mais 32 prefixos de seis. Substituir cada um dos 295 escalares restantes por 18 caracteres dá 64.557 bytes com o envelope CLI e 64.737 com `scene.create` e ambos os IDs externos de 64. São limites derivados da estrutura JSON, não tamanhos medidos em produção. Não há garantia para espaços, escapes adicionais, listas decimais arbitrárias ou lotes extras. Recalcular ao ampliar o esquema. Ver [recuperação](../SCENES.md#continuar-uma-edição-perto-do-limite).
 
-A codificação pode aumentar malhas de inteiros pequenos. Por isso é opcional. Elevar o teto apenas deslocaria a falha. Arredondamento fixo perderia dados, e rejeitar de antemão toda cena cuja lista de saída excede o teto quebraria entradas existentes. O custo de serializar na thread principal, a leitura adicional da etiqueta de operação e a duplicação no SDK merecem medição na T5-04 e T5-07. Reavaliar com edição persistente, novos atributos ou mudança de limites.
+A codificação pode aumentar malhas de inteiros pequenos. Por isso é opcional. Elevar o teto apenas deslocaria a falha. Arredondamento fixo perderia dados, e rejeitar de antemão toda cena cuja lista de saída excede o teto quebraria entradas existentes. O custo de serializar na thread principal, a leitura adicional da etiqueta de operação e a duplicação no SDK devem ser avaliadas se a serialização se tornar um gargalo. Reavaliar com edição persistente, novos atributos ou mudança de limites.

@@ -27,20 +27,9 @@ Quando solicitada, a captura usa o mesmo pipeline e índice de quadro em uma seg
 - Gestão de VRAM, streaming e fallback.
 - Política para shaders e compatibilidade.
 
-## Prototipagem e evidências
+## Verificação
 
-Antes de fixar a arquitetura, comparar um protótipo mínimo de janela, dispositivo, câmera, malha e textura. Registrar qualidade visual, tempos de CPU/GPU, memória, limitações de driver, versões das dependências e configuração do sistema. Consulte [BENCHMARKS.md](BENCHMARKS.md).
-
-## Verificação da T2.1
-
-Em 18/12/2026, Rust 1.100.1, x86-64. A CLI passou em quatro testes no Windows e cinco no Linux, que inclui a falha sem display. A compilação Linux foi cruzada e os testes rodaram em Debian sob QEMU. Foram verificados também rustfmt, Clippy no Windows e actionlint.
-
-| Ambiente | Resultado do quadro 3 | SHA-256 da captura PPM |
-| --- | --- | --- |
-| Windows, Vulkan e D3D12 | 768 × 512, saída 0 nas duas APIs | `d57bfefc9117008dba2c9767fade7d8d8bd7e51964b8f158a35be3d4e476b587` |
-| Debian 12, lavapipe, Weston 10 e Xvfb em execuções separadas | 768 × 512, saída 0 nos dois servidores | `17f268c233604c8c5cf59a2d1bea05b85bc08bea538497ed02aadc33407aa2ce` |
-
-Os hashes diferem entre plataformas. O [teste gráfico](../ci/display.sh) verifica conexão efetiva, Vulkan, quadro, tamanho e cores do painel e da marca. Também foram executados oito quadros consecutivos em cada servidor Linux. No Windows a captura mudou com a câmera no quadro 60 e a tentativa de sobrescrever o arquivo retornou erro sem modificar o original. Não houve medição de desempenho nem teste de GPU dedicada ou GPU física Linux.
+Use os [testes gráficos](DEVELOPMENT.md#integração-contínua) para conferir o desenho e a captura. Não publique saídas brutas; elas podem incluir dados do dispositivo ou do ambiente.
 
 ## Malhas na T5 inicial
 
