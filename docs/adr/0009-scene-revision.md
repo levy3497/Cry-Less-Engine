@@ -16,4 +16,4 @@ Proibir a reutilização de IDs exigiria manter histórico de tombstones. Usar o
 
 ## Verificação
 
-Crie, libere e recrie com o mesmo ID. Repita a liberação antiga e verifique que a revisão e os assets da substituta continuam disponíveis. Libere usando a revisão atual. Estenda a verificação a edições atômicas na T5-10 e T5-11.
+Crie, libere e recrie com o mesmo ID. Repita a liberação antiga e verifique que a revisão e os assets da substituta continuam disponíveis. Libere usando a revisão atual. O teste de edição atômica com revisão esperada está em [tests/session.rs](../../tests/session.rs).

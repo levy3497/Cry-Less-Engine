@@ -21,13 +21,13 @@ A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar
 
 ## Código e validação
 
-Cada mudança deve indicar como foi validada. Use testes, builds, benchmarks e inspeções visuais adequados ao escopo; registre comandos, ambiente e resultados relevantes. Não esconda falhas conhecidas.
+Cada mudança deve indicar como foi validada. Use testes, builds e inspeções adequados ao escopo. Informe os comandos, os resultados sanitizados e as lacunas de cobertura. Não esconda falhas conhecidas.
 
 ## Informações públicas
 
-Issues, pull requests, commits, logs e anexos do GitHub são públicos. Compartilhe a versão da engine, os passos de reprodução e apenas o contexto técnico necessário, como Windows ou Linux, backend gráfico, compositor e tipo de ambiente. Use caminhos relativos ou marcadores como `<workspace>`.
+Issues, pull requests, commits e anexos são públicos. Inclua apenas revisão, reprodução mínima e resultados sanitizados. Informe sistema e backend só se forem necessários para entender o problema.
 
-Revise o diff, a mensagem do commit e os anexos antes de publicar. Retire caminhos absolutos, nomes de contas locais, nomes de máquinas, identificadores de dispositivos, dados de configuração pessoal e segredos. Prefira logs e métricas de CI ou de um ambiente de referência autorizado. Ao registrar um benchmark local, publique a carga, o método e resultados agregados. Use o endereço `noreply` do GitHub como autor se quiser manter seu e-mail privado.
+Não publique configurações pessoais, relatórios de coleta, testes de desempenho de computadores pessoais, logs brutos ou capturas do desktop. Use caminhos relativos ou marcadores. Revise também o diff, os anexos e a mensagem de commit antes de publicar.
 
 ## Pull requests
 

@@ -1,5 +1,7 @@
 # Animação
 
+**Estado:** proposta. A integração de animação não faz parte do runtime disponível.
+
 ## Necessidades pretendidas
 
 O sistema poderá precisar de esqueletos, hierarquia de ossos, skinning, pesos, keyframes, curvas e interpolação, IK, blend trees, máquinas de estado, transições e sincronização com física.

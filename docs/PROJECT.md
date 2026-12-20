@@ -4,8 +4,6 @@
 
 Construir a **Cry Less Engine**, uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
 
-A direção proposta é tornar as execuções reproduzíveis, observáveis e comparáveis. Assim, um agente pode investigar uma regressão e entregar uma mudança acompanhada da evidência que permite a outra pessoa verificá-la. [Visão para agentes](AI_SYSTEM.md#visão-proposta)
-
 O projeto é **open-source** e desenvolvido publicamente sob a licença MIT. Consulte [LICENSE](../LICENSE) para os termos.
 
 A engine prioriza três objetivos:
@@ -24,7 +22,7 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 
 - Competir com engines maduras em quantidade de funcionalidades.
 - Construir primeiro um editor visual tradicional.
-- Especializar a engine exclusivamente em voxel.
+- Restringir a engine a um único gênero.
 - Escrever Assembly antes de haver gargalo medido.
 - Criar toda a infraestrutura de orquestração de IA antes de validar uma interface mínima.
 
@@ -42,7 +40,7 @@ A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objet
 - Bibliotecas externas são permitidas quando justificadas.
 - Assembly está fora do escopo atual.
 - O runtime deve ser separado das ferramentas de desenvolvimento.
-- Voxel é um benchmark possível, não a finalidade exclusiva.
+
 - A eficiência deve ser medida; não há metas numéricas aprovadas.
 - O projeto é open-source sob licença MIT, conforme o arquivo [LICENSE](../LICENSE).
 
@@ -52,6 +50,4 @@ O [ADR 0002](adr/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A e
 
 ## Estado do repositório
 
-A [fundação Rust](DEVELOPMENT.md) executa diagnósticos estruturados. O [experimento gráfico](../experiments/t02-wgpu/README.md) continua separado do runtime. A [cena Orbit](DEVELOPMENT.md#cena-orbit) faz parte do executável. O [runtime mínimo](SCENES.md) recebe cenas e edições por JSON. A [sessão local](MCP.md) abre projetos mínimos por CLI e MCP. A [T5](T5.md) registra medições iniciais. A [fase 6](ROADMAP.md#fase-6--evolução-audiovisual-e-eficiência-verificável) propõe ampliar a medição conforme novas capacidades entram no runtime.
-
-O nome do projeto é **Cry Less Engine**. A marca e a identidade visual pertencem ao projeto.
+O núcleo está em alfa inicial. Windows e Linux são os alvos da build e da CI. A branch principal fornece renderização 3D básica, cenas JSON, sessão local e um [jogo de referência](games/it-was-right-there/README.md). Ferramentas de produção e subsistemas avançados permanecem fora do fluxo atual. Consulte o [roadmap](ROADMAP.md).

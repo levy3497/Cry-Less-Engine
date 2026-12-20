@@ -18,7 +18,7 @@ Adotar como direção de projeto:
 5. Arquitetura modular e runtime separado das ferramentas de desenvolvimento.
 6. Bibliotecas externas permitidas mediante justificativa técnica.
 7. Assembly fora do escopo atual.
-8. Suporte generalista; voxel será apenas um dos casos de validação.
+8. Suporte generalista, avaliado com casos funcionalmente distintos.
 9. Mudanças arquiteturais e substituições de tecnologias fundamentais devem ser documentadas e escaladas para aprovação.
 
 Este ADR não aprova wgpu, ECS, física, scripting, formatos de assets ou modelos de IA específicos.
@@ -28,7 +28,7 @@ Este ADR não aprova wgpu, ECS, física, scripting, formatos de assets ou modelo
 - Protótipos devem gerar evidência antes de decisões técnicas irreversíveis.
 - A estrutura Rust será criada depois de identificar fronteiras úteis, evitando crates vazios.
 - Documentos de subsistemas devem marcar explicitamente decisões pendentes.
-- Benchmarks devem controlar ambiente e carga.
+- Comparações técnicas devem usar método e condições equivalentes.
 
 ## Reavaliação
 
