@@ -521,6 +521,13 @@ fn game_replays_the_reference_twice_without_a_window() {
         "../examples/games/it-was-right-there/roteiro-de-referencia.json"
     ))
     .unwrap();
+    assert_eq!(first["schema"], 1);
+    assert_eq!(first["ok"], true);
+    assert_eq!(first["data"]["game_id"], "it-was-right-there");
+    assert_eq!(
+        first["data"]["steps_per_second"],
+        reference["passos_por_segundo"]
+    );
     let checkpoints = first["data"]["checkpoints"].as_array().unwrap();
     assert_eq!(checkpoints.len(), 7);
     for (actual, expected) in checkpoints.iter().zip(
@@ -537,6 +544,9 @@ fn game_replays_the_reference_twice_without_a_window() {
         assert_eq!(actual["step"], expected["passo"]);
         assert_eq!(actual["status"], expected["status"]);
     }
-    assert_eq!(checkpoints[0]["round_id"], checkpoints[5]["round_id"]);
-    assert_ne!(checkpoints[5]["round_id"], checkpoints[6]["round_id"]);
+    for (point, round) in checkpoints.iter().zip([1, 1, 1, 1, 1, 1, 2]) {
+        assert_eq!(point["round_id"], round);
+        assert_eq!(point["control"], "commanded");
+        assert_eq!(point["game_id"], first["data"]["game_id"]);
+    }
 }

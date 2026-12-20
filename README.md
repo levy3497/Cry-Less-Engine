@@ -50,6 +50,8 @@ cargo run --locked -- game play
 cargo run --locked -- game replay
 ```
 
+To check the replay against its expected checkpoints, see the [external replay verifier](docs/validacao/ensaios-com-agentes.md#verificador-externo-de-it-was-right-there).
+
 ## Repository structure
 
 ```text
