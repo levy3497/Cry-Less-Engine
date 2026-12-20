@@ -14,7 +14,7 @@
 
 ## Project status
 
-Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [installation guide](docs/GETTING_STARTED.md) and [roadmap](docs/ROADMAP.md) for capabilities and proposals.
+Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/ROADMAP.md) for capabilities and proposals.
 
 Contributions go through a pull request to the protected `main` branch. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](MAINTAINERS.md) for review areas and regression handling.
 

@@ -1,10 +1,6 @@
 # Plano de implementação
 
-A [visão do projeto](../docs/PROJECT.md) e o [roadmap](../docs/ROADMAP.md) descrevem direção e escopo. O [checklist](todo.md) distingue capacidades disponíveis e trabalho proposto.
-
-## Fundação
-
-Conservar builds reproduzíveis em Windows e Linux. Validar CLI, sessão, integração MCP e funcionamento gráfico no [workflow](../.github/workflows/ci.yml). Tratar renderização por software e hardware físico como coberturas diferentes.
+A [visão do projeto](../docs/PROJECT.md) e o [roadmap](../docs/ROADMAP.md) descrevem direção e escopo. O [checklist](todo.md) acompanha o trabalho em aberto.
 
 ## Fase 6 — Evolução audiovisual e eficiência verificável
 
