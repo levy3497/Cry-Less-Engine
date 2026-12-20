@@ -44,6 +44,26 @@ O passo conta pulsos válidos de simulação, inclusive quando o movimento do pu
 
 O estado da partida é comparado por posição, passo e resultado. Comparar capturas não exige arquivos idênticos entre drivers.
 
+## Ensaio inicial da engine
+
+A partida de referência foi usada para verificar janela, apresentação, entrada e som numa mesma execução. O roteiro abaixo reuniu os casos já ensaiados e permite repeti-los numa sessão gráfica.
+
+Da raiz do repositório, abra a partida em tela cheia.
+
+```sh
+cargo run --locked -- game play --fullscreen
+```
+
+| Ação | Resultado esperado |
+| --- | --- |
+| Pressione **F11**, redimensione a janela e pressione **F11** duas vezes. | A janela recupera o tamanho anterior ao sair da tela cheia. A imagem acompanha a área disponível e o cubo preserva a posição. |
+| Use **WASD** ou as **setas** e contorne a barreira pela direita. | O piso da abertura aparece mais iluminado. A meta verde e o jogador continuam distinguíveis. |
+| Minimize enquanto se move, solte a tecla e restaure. | A partida retoma da posição em que parou, sem aplicar movimento acumulado. |
+| Coloque toda a base do cubo dentro da meta. | O jogador fica roxo com um losango rosa claro. O sinal de vitória toca uma vez, quando houver saída de áudio. |
+| Pressione **R** e vença de novo. | O jogador volta à posição inicial, o losango desaparece e a próxima vitória dispara um novo sinal. |
+
+O roteiro MCP abaixo também verificou o limiar da vitória por captura. O losango esteve ausente no passo 191, apareceu no 192 e desapareceu após o reset. A captura e a consulta preservaram posição, passo e rodada. A validação do sinal usou também amostras em memória e uma saída ALSA de teste.
+
 ## Execução
 
 Da raiz do repositório, execute:

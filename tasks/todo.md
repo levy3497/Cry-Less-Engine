@@ -15,7 +15,7 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] T6-04 · Redimensionamento e retomada foram implementados e ensaiados no Windows, Wayland e X11.
 - [ ] Ampliar a cobertura T6-04 com troca física entre monitores e proporções extremas.
 - [x] Tela cheia sem bordas foi implementada localmente e ensaiada em Windows, Wayland e X11. Os ensaios verificaram estado da partida, tamanho da janela ao sair e dimensões das capturas.
-- [ ] Revisar e integrar a mudança de tela cheia quando o trabalho local for publicado.
+- [x] O ensaio inicial da engine foi documentado com critérios de tela cheia, retomada, vitória e reset.
 - [x] T6-05 · A preparação do caso público verificou base, falha repetida e referência corrigida.
 - [ ] Executar a rodada de calibração pública com avaliação independente.
 - [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
