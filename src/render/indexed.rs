@@ -81,7 +81,34 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
         {
             continue;
         }
-        let primitive = Primitive::from_faces(&mesh.triangles)?;
+        let primitive = match &mesh.primitive {
+            Some(p) if !p.flat => Primitive {
+                vertices: p.vertices.clone(),
+                indices: p.indices.clone(),
+            },
+            Some(p) => {
+                let mut primitive = Primitive::from_faces(&mesh.triangles)?;
+                // Flat faces can share positions, but UV seams must stay separate.
+                primitive.vertices = primitive
+                    .indices
+                    .iter()
+                    .zip(&p.indices)
+                    .map(|(&flat, &source)| {
+                        let mut v = primitive.vertices[flat as usize];
+                        v[3] = p.vertices[source as usize][3];
+                        v[7] = p.vertices[source as usize][7];
+                        v
+                    })
+                    .collect();
+                primitive.indices = (0..primitive.vertices.len() as u32).collect();
+                primitive
+            }
+            None => Primitive::from_faces(&mesh.triangles)?,
+        };
+        let color = mesh
+            .primitive
+            .as_ref()
+            .map_or([0.; 4], |p| [p.color[0], p.color[1], p.color[2], 1.]);
         primitive.bounds()?;
         for index in primitive.indices {
             indices.extend(base.checked_add(index).ok_or_else(invalid)?.to_le_bytes());
@@ -90,7 +117,7 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
             .checked_add(u32::try_from(primitive.vertices.len()).map_err(|_| invalid())?)
             .ok_or_else(invalid)?;
         for vertex in primitive.vertices {
-            vertices.extend(vertex.into_iter().flat_map(f32::to_le_bytes));
+            vertices.extend(vertex.into_iter().chain(color).flat_map(f32::to_le_bytes));
         }
     }
     if vertices.len() as u64

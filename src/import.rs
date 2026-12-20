@@ -142,6 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn security_guest_handles_full_json_budget_without_native_recursion() {
+        let mut bytes = b"glTF".to_vec();
+        let size = 128 * 1024u32;
+        for value in [2, size + 28, size, 0x4e4f534a] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.resize(20 + size as usize, b' ');
+        bytes[20..22].copy_from_slice(b"{}");
+        bytes.extend([0; 8]);
+        bytes[24 + size as usize..].copy_from_slice(&0x004e4942_u32.to_le_bytes());
+        assert!(decode(&bytes).is_none());
+    }
+
+    #[test]
     fn security_guest_has_no_imports() {
         let engine = Engine::default();
         let module = Module::new(&engine, MODULE).unwrap();

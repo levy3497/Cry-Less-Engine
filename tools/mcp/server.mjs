@@ -89,6 +89,7 @@ const state = z.strictObject({
   objects: z.array(object).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
+tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: id, asset_id: id});
 tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });

@@ -145,3 +145,9 @@ A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id
 ### Salvamento exclusivo
 
 `scene.save` ou `scene_save` recebe `project_id`, `scene_id` e `expected_revision`. Exige uma cena parada e perfil author. A sessão verifica o manifesto e o conteúdo dos assets novamente antes de publicar. O nome relativo devolvido em `file` é escolhido pela engine. A chamada não sobrescreve um destino existente. Uma edição atrasada resulta em `revision_conflict`, uma alteração observada nos arquivos em `project_changed` e um conflito de publicação em `save_conflict`. Se a resposta se perder, confira o resultado antes de repetir. Reserve a pasta de projeto para autores confiáveis.
+
+### GLB estático
+
+O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obter contagens e limites mundiais. Use `scene_import` com `project_id` e `asset_id` para instalar o modelo quando a sessão estiver vazia. O ID da cena é o do asset. O sistema preserva uma malha por primitiva, cria objetos por nó e primitiva e compõe as transformações dos pais em Y vertical. O carregamento valida todo o candidato antes da instalação.
+
+O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Não há amostragem de texturas externas, PBR completo, morph, compressão ou câmera importada. O limite é de 1.024 nós, 256 primitivas, 32.768 vértices de origem, 32.768 faces únicas, 1.024 objetos gerados e um milhão de faces instanciadas. O orçamento de saída do decodificador também se aplica. O formato legado de cena mantém seus limites.

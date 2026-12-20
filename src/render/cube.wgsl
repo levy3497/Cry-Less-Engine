@@ -39,6 +39,7 @@ struct Vertex {
     @location(2) ray: vec3f,
     @location(3) eye: vec3f,
     @location(4) @interpolate(flat) style: f32,
+    @location(5) @interpolate(flat) base_color: vec4f,
 }
 
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
@@ -80,12 +81,14 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
         let obj = scene.objects[instance-1u];
+        var base_color = vec4f(0.0);
         var n: vec3f;
         var uv: vec2f;
         var position: vec3f;
         if scene.projection.z > 0.0 {
-            let a = positions[2u*i];
-            let b = positions[2u*i+1u];
+            let a = positions[3u*i];
+            let b = positions[3u*i+1u];
+            base_color = positions[3u*i+2u];
             position = a.xyz;
             n = b.xyz;
             uv = vec2f(a.w,b.w);
@@ -100,12 +103,12 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
         let z = dot(delta,forward);
         let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,obj.angles.w);
+        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,obj.angles.w,base_color);
     }
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
         let ray = forward + right*p.x*extent.x + up*p.y*extent.y;
-        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye, 0.0);
+        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye, 0.0,vec4f(0.0));
     }
 
     let obj = scene.objects[(i-3u)/36u];
@@ -121,7 +124,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
     let z = dot(delta,forward);
     let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye,obj.angles.w);
+    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye,obj.angles.w,vec4f(0.0));
 }
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
@@ -164,6 +167,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     // The floor is opaque from above. ray is the interpolated world delta.
     if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     switch u32(in.style) {
         case 1u: { color = vec3f(0.22,0.29,0.40); }

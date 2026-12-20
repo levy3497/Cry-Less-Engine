@@ -1,0 +1,271 @@
+use serde_json::{Value, json};
+
+fn word(data: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        data.get(offset..offset.checked_add(4)?)?.try_into().ok()?,
+    ))
+}
+fn number(v: &Value) -> Option<usize> {
+    v.as_u64()?.try_into().ok()
+}
+fn field(v: &Value, key: &str, default: usize) -> Option<usize> {
+    match v.get(key) {
+        None => Some(default),
+        Some(n) => number(n),
+    }
+}
+fn array<'a>(v: &'a Value, key: &str) -> Option<&'a [Value]> {
+    match v.get(key) {
+        None => Some(&[]),
+        Some(a) => Some(a.as_array()?),
+    }
+}
+struct Data<'a> {
+    doc: &'a Value,
+    bin: &'a [u8],
+}
+struct Access<'a> {
+    data: &'a [u8],
+    count: usize,
+    stride: usize,
+    size: usize,
+}
+impl Access<'_> {
+    fn get(&self, i: usize) -> Option<&[u8]> {
+        if i >= self.count {
+            return None;
+        }
+        let start = i.checked_mul(self.stride)?;
+        self.data.get(start..start.checked_add(self.size)?)
+    }
+    fn floats<const N: usize>(&self, i: usize) -> Option<[f32; N]> {
+        let data = self.get(i)?;
+        let mut result = [0.; N];
+        for (n, v) in result.iter_mut().enumerate() {
+            *v = f32::from_bits(word(data, n * 4)?);
+            if !v.is_finite() {
+                return None;
+            }
+        }
+        Some(result)
+    }
+}
+impl Data<'_> {
+    fn access(&self, id: &Value, kind: &str) -> Option<Access<'_>> {
+        let a = self.doc["accessors"].as_array()?.get(number(id)?)?;
+        if a["type"] != kind
+            || a.get("sparse").is_some()
+            || a.get("normalized").is_some_and(|v| v != false)
+        {
+            return None;
+        }
+        let view = self.doc["bufferViews"]
+            .as_array()?
+            .get(number(&a["bufferView"])?)?;
+        if view["buffer"] != 0 {
+            return None;
+        }
+        let width = match (kind, number(&a["componentType"])?) {
+            ("SCALAR", 5121) => 1,
+            ("SCALAR", 5123) => 2,
+            ("SCALAR", 5125) => 4,
+            ("VEC3" | "VEC2", 5126) => 4,
+            _ => return None,
+        };
+        let size = width
+            * match kind {
+                "VEC3" => 3,
+                "VEC2" => 2,
+                _ => 1,
+            };
+        let stride = field(view, "byteStride", size)?;
+        let start = field(view, "byteOffset", 0)?;
+        let offset = field(a, "byteOffset", 0)?;
+        let len = number(&view["byteLength"])?;
+        let count = number(&a["count"])?;
+        if stride < size
+            || stride > 252
+            || stride % width != 0
+            || start % width != 0
+            || offset % width != 0
+            || (kind == "SCALAR" && view.get("byteStride").is_some())
+            || !(1..=98304).contains(&count)
+        {
+            return None;
+        }
+        let data = self
+            .bin
+            .get(start..start.checked_add(len)?)?
+            .get(offset..)?;
+        let access = Access {
+            data,
+            count,
+            stride,
+            size,
+        };
+        access.get(count - 1)?;
+        Some(access)
+    }
+}
+
+pub fn parse(bytes: &[u8]) -> Option<Value> {
+    if word(bytes, 0)? != 0x46546c67
+        || word(bytes, 4)? != 2
+        || word(bytes, 8)? as usize != bytes.len()
+        || word(bytes, 16)? != 0x4e4f534a
+    {
+        return None;
+    }
+    let json_len = word(bytes, 12)? as usize;
+    if json_len > 1024 * 1024 || !json_len.is_multiple_of(4) {
+        return None;
+    }
+    let end = 20 + json_len;
+    let doc: Value = serde_json::from_slice(bytes.get(20..end)?).ok()?;
+    if word(bytes, end + 4)? != 0x004e4942 {
+        return None;
+    }
+    let bin = bytes.get(end + 8..)?;
+    let [buffer] = array(&doc, "buffers")? else {
+        return None;
+    };
+    let length = number(&buffer["byteLength"])?;
+    if word(bytes, end)? as usize != bin.len()
+        || length.checked_next_multiple_of(4)? != bin.len()
+        || buffer.get("uri").is_some()
+        || doc["asset"]["version"] != "2.0"
+    {
+        return None;
+    }
+    for key in [
+        "skins",
+        "animations",
+        "cameras",
+        "images",
+        "textures",
+        "extensionsRequired",
+        "extensionsUsed",
+    ] {
+        if !array(&doc, key)?.is_empty() {
+            return None;
+        }
+    }
+    let data = Data {
+        doc: &doc,
+        bin: bin.get(..length)?,
+    };
+    let nodes = array(&doc, "nodes")?;
+    if nodes.iter().any(|n| {
+        ["skin", "camera", "weights", "extensions"]
+            .iter()
+            .any(|key| n.get(key).is_some())
+    }) {
+        return None;
+    }
+    let scene = array(&doc, "scenes")?.get(field(&doc, "scene", 0)?)?;
+    let roots = scene["nodes"].as_array()?;
+    if nodes.len() > 1024 || roots.is_empty() {
+        return None;
+    }
+    let materials = array(&doc, "materials")?;
+    let meshes = array(&doc, "meshes")?;
+    if materials.len() > 256 || meshes.len() > 256 {
+        return None;
+    }
+    let mut primitives = Vec::new();
+    let mut vertex_budget = 32768usize;
+    let mut index_budget = 98304usize;
+    for (mesh, m) in meshes.iter().enumerate() {
+        let parts = m["primitives"].as_array()?;
+        if parts.is_empty() {
+            return None;
+        }
+        for p in parts {
+            if primitives.len() >= 256
+                || field(p, "mode", 4)? != 4
+                || p.get("targets").is_some()
+                || p.get("extensions").is_some()
+            {
+                return None;
+            }
+            let attrs = &p["attributes"];
+            if attrs
+                .as_object()?
+                .keys()
+                .any(|s| !matches!(s.as_str(), "POSITION" | "NORMAL" | "TEXCOORD_0"))
+            {
+                return None;
+            }
+            let pos = data.access(&attrs["POSITION"], "VEC3")?;
+            vertex_budget = vertex_budget.checked_sub(pos.count)?;
+            let mut indices = Vec::new();
+            if let Some(id) = p.get("indices") {
+                let a = data.access(id, "SCALAR")?;
+                index_budget = index_budget.checked_sub(a.count)?;
+                for i in 0..a.count {
+                    let mut raw = [0u8; 4];
+                    raw[..a.size].copy_from_slice(a.get(i)?);
+                    let value = u32::from_le_bytes(raw);
+                    if value as usize >= pos.count {
+                        return None;
+                    }
+                    indices.push(value);
+                }
+            } else {
+                index_budget = index_budget.checked_sub(pos.count)?;
+                indices.extend(0..pos.count as u32);
+            }
+            if !indices.len().is_multiple_of(3) {
+                return None;
+            }
+            let normal = match attrs.get("NORMAL") {
+                Some(id) => Some(data.access(id, "VEC3")?),
+                None => None,
+            };
+            let uv = match attrs.get("TEXCOORD_0") {
+                Some(id) => Some(data.access(id, "VEC2")?),
+                None => None,
+            };
+            if normal.as_ref().is_some_and(|a| a.count != pos.count)
+                || uv.as_ref().is_some_and(|a| a.count != pos.count)
+            {
+                return None;
+            }
+            let mut vertices = Vec::with_capacity(pos.count);
+            for i in 0..pos.count {
+                let [x, y, z] = pos.floats(i)?;
+                let [nx, ny, nz] = match &normal {
+                    Some(a) => a.floats(i)?,
+                    None => [0.; 3],
+                };
+                let [u, v] = match &uv {
+                    Some(a) => a.floats(i)?,
+                    None => [0.; 2],
+                };
+                vertices.push([x, y, z, u, nx, ny, nz, v]);
+            }
+            let mut color = json!([1, 1, 1, 1]);
+            if let Some(id) = p.get("material") {
+                let material = materials.get(number(id)?)?;
+                if !material.is_object()
+                    || material.get("alphaMode").is_some_and(|m| m != "OPAQUE")
+                    || material.get("doubleSided").is_some_and(|v| v != false)
+                {
+                    return None;
+                }
+                let pbr = &material["pbrMetallicRoughness"];
+                if pbr.get("baseColorTexture").is_some() {
+                    return None;
+                }
+                if let Some(c) = pbr.get("baseColorFactor") {
+                    color = c.clone();
+                }
+            }
+            primitives.push(json!({"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
+        }
+    }
+    Some(
+        json!({"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
+        "meshes":meshes.len(),"materials":materials.len()}),
+    )
+}

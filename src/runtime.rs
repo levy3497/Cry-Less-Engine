@@ -42,6 +42,8 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(skip)]
+    pub source_asset: Option<String>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
@@ -75,6 +77,8 @@ fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
+    #[serde(skip)]
+    pub primitive: Option<std::sync::Arc<crate::model::Primitive>>,
     pub id: String,
     #[serde(deserialize_with = "triangles")]
     pub triangles: Vec<[[f32; 3]; 3]>,
@@ -321,8 +325,10 @@ impl State {
     }
 
     fn validate_meshes(&self) -> Result<()> {
-        if self.meshes.len() > 32
-            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > 1024
+        let imported = self.source_asset.is_some();
+        if self.meshes.len() > if imported { 256 } else { 32 }
+            || self.meshes.iter().map(|m| m.triangles.len()).sum::<usize>()
+                > if imported { 32768 } else { 1024 }
         {
             return Err(invalid(
                 "asset_limit",
@@ -373,7 +379,14 @@ impl State {
     }
 
     fn validate_objects(&self) -> Result<()> {
-        if !valid_id(&self.id) || self.objects.len() > MAX_OBJECTS {
+        if !valid_id(&self.id)
+            || self.objects.len()
+                > if self.source_asset.is_some() {
+                    1024
+                } else {
+                    MAX_OBJECTS
+                }
+        {
             return Err(invalid(
                 "invalid_scene",
                 "Invalid scene ID or more than 32 objects",
@@ -515,6 +528,7 @@ impl Runtime {
             state: State {
                 id: "orbit".into(),
                 sun: None,
+                source_asset: None,
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],

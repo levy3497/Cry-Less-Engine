@@ -2,6 +2,7 @@
 mod audio;
 mod game;
 mod import;
+mod model;
 mod project;
 mod render;
 mod runtime;

@@ -21,3 +21,7 @@ Na captura, a publicação exige arquivo temporário exclusivo, bloqueio, identi
 ## Verificação
 
 Os testes security_ exercitam isolamento, concorrência e autorização. A matriz de CI executa os testes Rust e MCP nos dois sistemas. Casos de regressão devem recusar a operação sem divulgar caminhos, sem mudar a revisão e sem derrubar a sessão.
+
+### Modelos estáticos
+
+A implementação do GLB mantém a leitura de chunks, buffer views e accessors dentro do módulo isolado. O host valida novamente a malha e os índices, compõe a hierarquia e só então instala a cena. O interpretador usa portable-dispatch para não depender da otimização de chamadas de cauda na pilha nativa. O host usa glam 0.34.3 com licença MIT ou Apache-2.0 para matrizes, decomposição e quaternions, sem backend gráfico próprio. A alternativa de compor Euler por soma falharia com rotação e escala de pais. A dependência fica na conversão do modelo. O teste de aceitação deve comparar limites mundiais, instâncias compartilhadas e cores sob dois backends.

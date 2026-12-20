@@ -47,6 +47,11 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
 enum Op {
     #[serde(rename = "project.open")]
     Open {},
+    #[serde(rename = "scene.import")]
+    Import {
+        project_id: String,
+        asset_id: String,
+    },
     #[serde(rename = "asset.inspect")]
     InspectAsset {
         project_id: String,
@@ -431,6 +436,29 @@ impl Session {
                 }
                 Ok(json!({"events":self.history,"dropped":self.dropped}))
             }
+            Op::Import {
+                project_id,
+                asset_id,
+            } => {
+                self.check(&project_id)?;
+                if self.live.state.is_some() {
+                    return Err(error(
+                        "scene_exists",
+                        "Scene already installed",
+                        "Release the previous scene",
+                    ));
+                }
+                let asset = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|c| c.get(&asset_id))
+                    .ok_or_else(|| error("asset_not_found", "Unknown asset", "Check asset.list"))?;
+                let (state, summary) =
+                    crate::model::build(&asset_id, crate::import::inspect(&asset.bytes)?)?;
+                let mut data = self.install(state);
+                data["model"] = summary;
+                Ok(data)
+            }
             Op::InspectAsset {
                 project_id,
                 asset_id,
@@ -447,7 +475,11 @@ impl Session {
                             "Use an ID from asset.list",
                         )
                     })?;
-                crate::import::inspect(&asset.bytes)
+                let output = crate::import::inspect(&asset.bytes)?;
+                if output["format"] == "glb" {
+                    return crate::model::build(&asset_id, output).map(|(_, summary)| summary);
+                }
+                Ok(output)
             }
             Op::Assets { project_id } => {
                 self.check(&project_id)?;

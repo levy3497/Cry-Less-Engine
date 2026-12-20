@@ -398,6 +398,9 @@ impl Uniforms {
 }
 
 fn use_indices(state: &State) -> bool {
+    if state.source_asset.is_some() {
+        return true;
+    }
     state
         .meshes
         .iter()
