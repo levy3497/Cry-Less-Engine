@@ -47,13 +47,19 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 | `scene_state` | `project_id` | Consulta a cena instalada, a revisão e os assets. Com janela aberta, inclui o ID da execução. O status é `empty`, `stopped` ou `running`. |
 | `scene_edit` | `project_id`, `scene_id`, `expected_revision` e `ops` | Aplica até 128 operações à cena parada em uma transação. Devolve estado, referências e nova revisão. |
 | `scene_release` | `project_id`, `scene_id` e `expected_revision` | Descarta cena e malhas em memória. Retorna `released`. Durante execução falha com `already_running`. |
-| `run_start` | `project_id` e `scene_id` | Aguarda o primeiro quadro e devolve `run_id`. |
+| `run_start` | `project_id`, `scene_id` e o par opcional `width` e `height` | Aguarda o primeiro quadro e devolve `run_id` e dimensões efetivas. |
 | `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
-| `run_capture` | `run_id` | Salva PPM 768 × 512 e retorna o nome relativo e o quadro. A imagem não é enviada pelo MCP. |
+| `run_capture` | `run_id` | Salva o PPM no tamanho efetivo e retorna o nome relativo, o quadro e as dimensões. A imagem não é enviada pelo MCP. |
 | `run_stop` | `run_id` | Fecha a janela e mantém a cena para novo início. |
 | `diagnostics_list` | `{}` ou `project_id` | Lista os últimos 128 erros e a contagem de descartes, mesmo antes de abrir um projeto se o ID for omitido. |
 
 Um projeto, uma cena em memória e uma execução por vez. Para trocar a cena, pare a execução e chame `scene_release` com a revisão que você pretende liberar. Em seguida, crie outra cena. Não há salvamento de cena nem edição ao vivo. A [CLI em lote](SCENES.md) continua disponível. A sessão Rust aceita até 65.536 bytes por linha JSON, excluindo LF ou CRLF. Esse limite se aplica ao pedido interno, após o SDK receber a mensagem MCP. O manifesto tem o mesmo limite em bytes.
+
+### Resolução de abertura
+
+Envie `width` e `height` junto de `project_id` e `scene_id` em `run_start` no MCP ou `run.start` no JSON por linha. Cada dimensão é um inteiro em pixels físicos de 1 a 4.096. A área pode ter até 2.073.600 pixels. Omitir o par usa 768 × 512.
+
+O início e a consulta completa da execução retornam `width` e `height` efetivos. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
 
 ## Malhas pela sessão
 

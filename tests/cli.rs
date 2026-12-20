@@ -74,6 +74,33 @@ fn invalid_scene_options_fail_before_opening_a_window() {
     }
 }
 
+#[test]
+fn invalid_resolution_is_rejected_before_display_setup() {
+    for command in [&["scene"][..], &["game", "play"]] {
+        for options in [
+            &["--width", "641"][..],
+            &["--width", "0", "--height", "480"],
+            &["--width", "-1", "--height", "480"],
+            &["--width", "1.5", "--height", "480"],
+            &["--width", "4294967296", "--height", "480"],
+            &["--width", "4097", "--height", "1"],
+            &["--width", "1920", "--height", "1081"],
+            &["--width", "641", "--height", "480", "--width", "642"],
+        ] {
+            let args = [command, options].concat();
+            assert_eq!(
+                run(&args, 2).0["error"]["code"],
+                "invalid_config",
+                "{args:?}"
+            );
+        }
+    }
+    for command in [&["scene", "--inspect"][..], &["game", "replay"]] {
+        let args = [command, &["--width", "641", "--height", "480"]].concat();
+        assert_eq!(run(&args, 2).0["error"]["code"], "invalid_config");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn no_display_is_a_structured_error() {

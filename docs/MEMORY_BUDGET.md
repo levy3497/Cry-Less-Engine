@@ -26,4 +26,4 @@ Reportar, por subsistema e cenário:
 
 ## Orçamentos numéricos
 
-Não há meta numérica aprovada. Limites do esquema JSON restringem entrada; não são um orçamento global de memória. Veja a [política de retenção](adr/0006-scene-meshes.md).
+A resolução de abertura é limitada a 2.073.600 pixels, com até 4.096 por lado. No limite de área, uma textura de cor RGBA8 ou BGRA8 ocupa até cerca de 7,9 MiB de dados lógicos. Uma leitura de captura usa menos de 9 MiB incluindo alinhamento de linhas. O PPM RGB8 contém até cerca de 5,9 MiB de pixels. A superfície e a profundidade são recursos adicionais cujo custo depende do dispositivo. O limite da captura e os [limites de entrada da cena](adr/0006-scene-meshes.md) cobrem alocações específicas.

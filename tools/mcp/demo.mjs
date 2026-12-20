@@ -1,3 +1,4 @@
+import { validatePpm, referencePoint } from "./ppm.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -85,13 +86,14 @@ try {
     before <= shot.frame && shot.frame <= after);
   assert.match(shot.path, /^[a-z0-9-]+\.ppm$/);
   const pixels = await readFile(join(dir, shot.path));
-  check("PPM dimensions", shot.format === "ppm" && shot.width === 768 && shot.height === 512 &&
-    pixels.subarray(0,15).toString() === "P6\n768 512\n255\n" && pixels.length === 15+768*512*3);
-  const pixel = (x,y) => pixels.subarray(15+3*(768*y+x),18+3*(768*y+x));
+  const offset = validatePpm(pixels, shot, start);
+  check("PPM dimensions", shot.format === "ppm");
+  const pixel = (x,y) => pixels.subarray(offset+3*(shot.width*y+x),offset+3*(shot.width*y+x)+3);
   const bg = pixel(0,0);
   const contrast = (x,y) => pixel(x,y).some((v,i) => Math.abs(v-bg[i]) > 60);
-  check("centered geometry", !contrast(767,511) && !contrast(767,0) && !contrast(0,511)
-    && contrast(384,256) && contrast(360,240) && contrast(408,272));
+  const point = (x,y) => contrast(...referencePoint(x,y,shot.width,shot.height));
+  check("centered geometry", !contrast(shot.width-1,shot.height-1) && !contrast(shot.width-1,0) && !contrast(0,shot.height-1)
+    && point(384,256) && point(360,240) && point(408,272));
   assert.deepEqual(await call("diagnostics_list", {project_id}), history);
   check("no additional errors", history.dropped === 0);
   const stop = await call("run_stop", args);
