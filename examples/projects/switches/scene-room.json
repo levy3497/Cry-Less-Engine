@@ -189,6 +189,14 @@
         }
       }
     ],
+    "environment": {
+      "floor": true,
+      "palette": {
+        "idle":{"rgb":[50,130,206],"checker":true,"cast":true,"receive":true},
+        "selected":{"rgb":[245,183,55],"cast":true,"receive":true}
+      },
+      "assignments":{"west":"idle","east":"idle"}
+    },
     "program": {
       "title": "Switches",
       "sensors": [
@@ -202,6 +210,7 @@
         "wait": {},
         "select": {
           "signal": "pad",
+          "material": ["west","selected"],
           "move_to": [
             "west",
             [

@@ -8,6 +8,7 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
+    floor_light: vec4f,
     objects: array<ObjectData>,
 }
 @group(0) @binding(2) var<storage, read> scene: SceneData;
@@ -40,6 +41,7 @@ struct Vertex {
     @location(3) eye: vec3f,
     @location(4) @interpolate(flat) style: f32,
     @location(5) base_color: vec4f,
+    @location(6) @interpolate(flat) finish: u32,
 }
 
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
@@ -66,7 +68,7 @@ fn occluded(world: vec3f) -> f32 {
 @vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     var v = vertex_data(i, instance);
     v.pos = light_clip(v.eye + v.ray);
-    if v.style == 2.0 { v.pos = vec4f(0,0,2,1); }
+    if (v.finish & 0x02000000u) != 0u || v.style == 2.0 { v.pos = vec4f(0,0,2,1); }
     return v;
 }
 
@@ -131,12 +133,12 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
         let z = dot(delta,forward);
         let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,style,base_color);
+        return Vertex(clip,uv,rotate(normal,obj.angles.xyz),delta,eye,style,base_color,bitcast<u32>(obj.size.w));
     }
     if i < 3u {
         let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
         let ray = forward + right*p.x*extent.x + up*p.y*extent.y;
-        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye, 0.0,vec4f(0.0));
+        return Vertex(vec4f(p,1,1), vec2f(0), vec3f(0), ray, eye, 0.0,vec4f(0.0),0u);
     }
 
     let obj = scene.objects[(i-3u)/36u];
@@ -152,12 +154,12 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let delta = rotate(local,obj.angles.xyz) + obj.position.xyz - eye;
     let z = dot(delta,forward);
     let clip = vec4f(vec2f(dot(delta,right),dot(delta,up))/extent,z-0.1,z);
-    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye,obj.angles.w,vec4f(0.0));
+    return Vertex(clip,corner*0.5+0.5,rotate(n,obj.angles.xyz),delta,eye,obj.angles.w,vec4f(0.0),bitcast<u32>(obj.size.w));
 }
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
-        if in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
+        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
         let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
         let p = (in.eye + in.ray*distance_to_plane).xz;
         let r = length(p);
@@ -172,7 +174,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
-                if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
+                if (bitcast<u32>(obj.size.w) & 0x02000000u) != 0u || obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
                 let d = p-obj.position.xz;
                 let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
                 let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -183,17 +185,16 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
         if scene.projection.y > 0.0 {
-            // A fill light separates the open passage from the dark wall.
-            let opening = (p - vec2f(3.25, 0.0)) / vec2f(0.92, 1.35);
+            let opening = (p - scene.floor_light.xy) / scene.floor_light.zw;
             surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
             let side = max(abs(p.x), abs(p.y));
-            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-5.0));
-            surface = surface * select(0.38,1.0,side <= 5.0) + boundary*vec3f(0.22,0.36,0.46);
+            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-scene.projection.y));
+            surface = surface * select(0.38,1.0,side <= scene.projection.y) + boundary*vec3f(0.22,0.36,0.46);
         }
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
-    if in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
+    if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     if in.style >= 5.0 && in.style <= 8.0 {
@@ -238,10 +239,15 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         }
         default: {}
     }
+    if (in.finish & 0x01000000u) != 0u { color = unpack4x8unorm(in.finish).rgb; }
+    if (in.finish & 0x10000000u) != 0u {
+        let cell = vec2i(floor(in.uv * 8.0));
+        if ((cell.x ^ cell.y) & 1) != 0 { color *= 0.6; }
+    }
     if lighting().direction.w > 0.0 {
         let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
         var visibility = 1.0;
-        if lighting().bounds.w > 0.0 && diffuse > 0.0 {
+        if lighting().bounds.w > 0.0 && diffuse > 0.0 && (in.finish & 0x04000000u) == 0u {
             visibility -= 0.8 * occluded(in.eye + in.ray);
         }
         let irradiance = lighting().color.rgb * lighting().color.w * diffuse * visibility;

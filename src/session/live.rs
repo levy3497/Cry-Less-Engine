@@ -23,6 +23,7 @@ pub(super) struct Live {
     pub backend: Option<&'static str>,
     pub resolution: Resolution,
     pub fullscreen: bool,
+    pub hybrid: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
     victory_audio: crate::audio::VictoryAudio,
@@ -37,6 +38,9 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn control(&self) -> &'static str {
+        if self.hybrid { "hybrid" } else { "commanded" }
+    }
     pub fn rendered_state(&self) -> Option<&State> {
         self.presentation.as_ref().or(self.state.as_ref())
     }
@@ -51,12 +55,14 @@ impl Live {
         };
         let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
-        if matches!(game, Game::Walking(_)) {
+        if game.walk_audio() {
             self.walk_audio
                 .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
         }
-        self.victory_audio
-            .observe(self.game.as_ref().unwrap().won(), renderer.suspended());
+        self.victory_audio.observe(
+            game.won() && game.view().is_some_and(|v| v.completion_audio),
+            renderer.suspended(),
+        );
         renderer.window.request_redraw();
     }
 
@@ -215,6 +221,7 @@ impl ApplicationHandler for Live {
             } if event.state.is_pressed()
                 && !event.repeat
                 && event.logical_key != Key::Named(NamedKey::F11)
+                && self.hybrid
                 && r.window.has_focus()
                 && matches!(self.game, Some(Game::Actions(_))) =>
             {

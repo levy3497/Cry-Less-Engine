@@ -961,7 +961,7 @@ fn walk_ticks_are_independent_of_presentation() {
     c.create();
     let mut last = Value::Null;
     for batch in [1, 2, 60] {
-        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}));
+        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":batch==60},"headless":true}));
         assert_eq!(start["ok"], true, "{start}");
         let id = &start["data"]["run_id"];
         let mut step = json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":batch});
@@ -971,7 +971,9 @@ fn walk_ticks_are_independent_of_presentation() {
             assert_eq!(last["ok"], true, "{last}");
         }
         assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
-        if batch == 60 {
+        if batch != 60 {
+            assert_eq!(last["data"]["audio"], json!([]));
+        } else {
             assert_eq!(
                 last["data"]["audio"],
                 json!([{"id":"street_air","tick":1},{"id":"footstep","tick":30},{"id":"footstep","tick":60}])

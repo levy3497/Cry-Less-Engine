@@ -405,7 +405,10 @@ impl ApplicationHandler for Scene {
                     keyboard.update(game, now - self.tick);
                     self.tick = now;
                     keyboard.key(game, key, event.state.is_pressed(), event.repeat);
-                    self.victory_audio.observe(game.won(), !self.focused);
+                    self.victory_audio.observe(
+                        game.won() && game.rules.view.completion_audio,
+                        !self.focused,
+                    );
                     r.window.request_redraw();
                 }
             }
@@ -438,7 +441,13 @@ impl ApplicationHandler for Scene {
                 } else {
                     false
                 };
-                self.victory_audio.observe(won, !self.focused);
+                self.victory_audio.observe(
+                    won && self
+                        .game
+                        .as_ref()
+                        .is_some_and(|(g, _)| g.rules.view.completion_audio),
+                    !self.focused,
+                );
                 let outcome = r.draw(
                     &self.runtime.state,
                     &mut self.frame,

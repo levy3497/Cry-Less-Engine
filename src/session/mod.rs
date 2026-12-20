@@ -24,6 +24,7 @@ const LIMIT: u64 = 65536;
 #[serde(rename_all = "snake_case")]
 enum Control {
     Commanded,
+    Hybrid,
 }
 
 fn text_enum<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -434,7 +435,8 @@ impl Session {
     }
 
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
-        let mut data = self.game(run_id)?.report("commanded");
+        let mode = self.live.control();
+        let mut data = self.game(run_id)?.report(mode);
         data["run_id"] = json!(run_id);
         Ok(data)
     }
@@ -450,7 +452,7 @@ impl Session {
         data["run_id"] = json!(self.id());
         data["scene_id"] = json!(state.id);
         if let Some(game) = &self.live.game {
-            data["game"] = game.report("commanded");
+            data["game"] = game.report(self.live.control());
         }
         data
     }
@@ -639,7 +641,10 @@ impl Session {
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 let resolution = Resolution::request(width, height)?;
-                if control.is_none() && (walk.is_some() || headless)
+                let hybrid = matches!(control, Some(Control::Hybrid));
+                if hybrid
+                    && (headless || self.live.state.as_ref().is_none_or(|s| s.program.is_none()))
+                    || control.is_none() && (walk.is_some() || headless)
                     || headless && (width.is_some() || fullscreen)
                 {
                     return Err(error(
@@ -654,6 +659,7 @@ impl Session {
                 } else {
                     None
                 };
+                self.live.hybrid = hybrid;
                 if headless {
                     self.live.frame = 0;
                     self.live.game = game;
@@ -691,8 +697,23 @@ impl Session {
                     .and_then(|s| s.program.as_ref())
                     .map(|p| p.actions.keys().collect::<Vec<_>>())
                     .unwrap_or_default();
+                let program = state.and_then(|s| s.program.as_ref());
+                let input = if program.is_some() {
+                    Some("game.action")
+                } else if state.is_some_and(|s| {
+                    s.rules.is_some()
+                        || self
+                            .source
+                            .as_ref()
+                            .and_then(|p| p.controller(&s.id))
+                            .is_some()
+                }) {
+                    Some("game.step")
+                } else {
+                    None
+                };
                 Ok(
-                    json!({"schema":1,"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.reset","run.stop"],"input":if state.is_some_and(|s|s.program.is_some()){"game.action"}else{"game.step"}}),
+                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.reset","run.stop"],"input":input}),
                 )
             }
             Op::Action {

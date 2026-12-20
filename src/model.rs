@@ -279,6 +279,7 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
     let state = State {
         resources: vec![],
         playback: Default::default(),
+        environment: None,
         program: None,
         rules: None,
         id: id.into(),

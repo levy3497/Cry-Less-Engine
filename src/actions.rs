@@ -25,6 +25,8 @@ pub struct Action {
     #[serde(default)]
     pub signal: Option<String>,
     #[serde(default)]
+    pub material: Option<(String, String)>,
+    #[serde(default)]
     pub move_to: Option<(String, [f32; 3])>,
     #[serde(default)]
     pub camera: Option<Camera>,
@@ -69,6 +71,11 @@ impl Program {
                         .iter()
                         .chain(&a.signal)
                         .all(|id| self.sensors.contains(id))
+                    && a.material.as_ref().is_none_or(|(id, key)| {
+                        state.environment.as_ref().is_some_and(|e| {
+                            e.assignments.contains_key(id) && e.palette.contains_key(key)
+                        })
+                    })
                     && a.move_to.as_ref().is_none_or(|(id, pos)| {
                         ids.contains(id.as_str())
                             && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
@@ -83,6 +90,8 @@ pub struct World {
     pub tick: u64,
     pub round: u64,
     pub outcome: Option<Outcome>,
+    materials: BTreeMap<String, String>,
+    defaults: BTreeMap<String, String>,
     initial: BTreeMap<String, [f32; 3]>,
     positions: BTreeMap<String, [f32; 3]>,
     camera: Camera,
@@ -103,7 +112,20 @@ impl World {
             .filter(|o| targets.contains(&o.id))
             .map(|o| (o.id.clone(), o.transform.position))
             .collect();
+        let defaults = program
+            .actions
+            .values()
+            .filter_map(|a| {
+                let (id, _) = a.material.as_ref()?;
+                Some((
+                    id.clone(),
+                    state.environment.as_ref()?.assignments.get(id)?.clone(),
+                ))
+            })
+            .collect();
         Self {
+            defaults,
+            materials: BTreeMap::new(),
             program,
             tick: 0,
             round: 1,
@@ -133,6 +155,9 @@ impl World {
         if let Some((name, p)) = &a.move_to {
             self.positions.insert(name.clone(), *p);
         }
+        if let Some((id, key)) = &a.material {
+            self.materials.insert(id.clone(), key.clone());
+        }
         if let Some(camera) = a.camera {
             self.camera = camera;
         }
@@ -160,10 +185,18 @@ impl World {
         self.signals.clear();
         self.events.clear();
         self.positions.clear();
+        self.materials.clear();
         self.camera = self.start;
     }
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
+        if let Some(env) = &mut state.environment {
+            for (id, key) in &self.defaults {
+                if let Some(dst) = env.assignments.get_mut(id) {
+                    dst.clone_from(self.materials.get(id).unwrap_or(key));
+                }
+            }
+        }
         for o in &mut state.objects {
             if let Some(p) = self
                 .positions
@@ -175,6 +208,6 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> Value {
-        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"positions":self.positions,"camera":self.camera,"audio":[]})
+        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":[]})
     }
 }

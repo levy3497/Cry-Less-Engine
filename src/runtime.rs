@@ -41,7 +41,29 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Finish {
+    pub rgb: [u8; 3],
+    #[serde(default)]
+    pub checker: bool,
+    pub cast: bool,
+    pub receive: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    pub floor: bool,
+    #[serde(default)]
+    pub palette: std::collections::BTreeMap<String, Finish>,
+    #[serde(default)]
+    pub assignments: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Box<Environment>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<crate::project::Binding>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -120,7 +142,10 @@ pub struct Presentation {
     pub highlight: String,
     pub materials: Vec<(String, Material)>,
     pub titles: [String; 2],
-    pub floor_fill: bool,
+    #[serde(default)]
+    pub floor_light_mm: Option<[i32; 5]>,
+    #[serde(default)]
+    pub completion_audio: bool,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(
@@ -409,6 +434,24 @@ impl State {
         {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
+        if let Some(env) = &self.environment {
+            let ids = self
+                .objects
+                .iter()
+                .map(|o| &o.id)
+                .collect::<std::collections::HashSet<_>>();
+            if env.palette.keys().any(|key| !valid_id(key))
+                || env
+                    .assignments
+                    .iter()
+                    .any(|(id, key)| !ids.contains(id) || !env.palette.contains_key(key))
+            {
+                return Err(invalid(
+                    "invalid_material",
+                    "Check palette names and entity assignments",
+                ));
+            }
+        }
         self.validate_meshes()?;
         let animated = self
             .meshes
@@ -570,6 +613,7 @@ impl Runtime {
             state: State {
                 resources: vec![],
                 playback: Default::default(),
+                environment: None,
                 program: None,
                 rules: None,
                 id: "orbit".into(),

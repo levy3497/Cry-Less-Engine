@@ -175,7 +175,7 @@ try {
       assert.deepEqual(report.state, twins);
       assert.deepEqual(report.camera, { ...twins.camera, projection: "perspective" });
       assert.equal(report.mesh.triangles, 12);
-      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 144, uniform_writes: 1 });
+      assert.deepEqual(report.uploads, { mesh_bytes: 288, uniform_bytes: 160, uniform_writes: 1 });
       assert.equal((await call("run_stop", { run_id })).structuredContent.ok, true);
       assert.deepEqual(await assets(), [loaded]);
     }
@@ -376,7 +376,7 @@ try {
     const started = await call("run_start", { project_id, scene_id: materialScene.id });
     assert.equal(started.structuredContent?.ok, true, started.content[0].text);
     const run = started.structuredContent.data;
-    assert.equal(run.uploads.uniform_bytes, 144);
+    assert.equal(run.uploads.uniform_bytes, 160);
     assert.equal(run.uploads.mesh_bytes, 0);
     const shot = (await call("run_capture", { run_id: run.run_id })).structuredContent.data;
     const pixels = await readFile(join(captures, shot.path));

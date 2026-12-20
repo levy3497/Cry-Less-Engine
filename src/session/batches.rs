@@ -92,7 +92,9 @@ impl Session {
                     next.meshes[*i].triangles.extend(m.triangles);
                 }
             } else {
-                next.meshes.extend(b.meshes);
+                // Keep the same inline-then-bound ordering as snapshot resolution.
+                let slot = next.meshes.len() - next.resources.len();
+                next.meshes.splice(slot..slot, b.meshes);
             }
             next.objects.extend(b.objects);
             next.validate()?;

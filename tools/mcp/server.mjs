@@ -78,17 +78,24 @@ const object = z.strictObject({
 });
 const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+  environment: z.strictObject({
+    floor: z.boolean(),
+    palette: z.record(id, z.strictObject({
+      checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
+    })).optional(),
+    assignments: z.record(id, id).optional(),
+  }).optional(),
   resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
   playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
-      requires: id.optional(), signal: id.optional(), move_to: z.tuple([id,vec]).optional(),
+      requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
       camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
     title:z.string().max(128).optional(), duration:z.int().positive().optional(),
   }).optional(),
- rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_fill:z.boolean()})}).optional(),
+ rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_light_mm:z.array(z.int()).length(5).nullable().optional(),completion_audio:z.boolean().optional()})}).optional(),
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
@@ -133,7 +140,7 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
 });
 const dimension = z.int().min(1).max(4096).optional();
 tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.literal("commanded").optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
+  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });

@@ -120,7 +120,8 @@
           "It Was Right There",
           "It Was Right There — You win! · R to restart"
         ],
-        "floor_fill": true
+        "floor_light_mm": [3250, 0, 920, 1350, 5000],
+        "completion_audio": true
       },
       "keys": [
         "KeyW",

@@ -23,11 +23,21 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
 
         opened = call("project.open", invalid)
         if invalid:
-            print("invalid asset", opened)
+            assert opened["code"] == "asset_changed", opened
             return
         project = opened["project_id"]
         assert scene in opened["scenes"]
         assert "wait" in call("project.capabilities", project_id=project)["actions"]
+        if role == "author" and batch == 1 and scene == "gallery" and root.name == "inspection":
+            info = call("scene.state", project_id=project)
+            revision = info["revision"]
+            args = dict(project_id=project, scene_id=scene, expected_revision=revision)
+            saved = call("scene.save", **args)
+            data = json.loads((root/saved["file"]).read_text())["state"]
+            assert len(data["resources"]) == 2 and len(data["meshes"]) == 1
+            call("scene.release", **args)
+            call("scene.load", project_id=project, snapshot=revision)
+            assert call("scene.state", project_id=project)["state"] == info["state"]
         run = call("run.start", project_id=project, scene_id=scene,
                    control="commanded", headless=not backend)["run_id"]
 
@@ -51,6 +61,11 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False):
         if backend:
             assert capture() != before
         assert call("game.reset", run_id=run, round_id=1, expected_step=61)["round_id"] == 2
+        if backend:
+            assert capture() == before
+        if scene == "gallery":
+            expired = call("game.action", run_id=run, round_id=2, expected_step=0, action="wait", steps=120)
+            assert expired["outcome"] == "duration"
         call("run.stop", run_id=run)
         return {k: v for k, v in result.items() if k not in ("run_id", "events")}
 
@@ -68,6 +83,28 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert actual == expected, (expected, actual)
         for backend in sys.argv[2:]:
             assert check(exe, root, scene, "author", 60, backend) == expected
+        if name == "inspection":
+            saved = next(p for p in root.glob("scene-*.json") if p.name != "scene-gallery.json")
+            moved = Path(tmp)/"relocated"
+            shutil.copytree(root, moved)
+            shutil.copy2(saved, moved/"scene-gallery.json")
+            assert check(exe, moved, scene, "player", 60) == expected
+            bear = Path(shutil.copy2("examples/projects/street/assets/bear.glb", moved/"assets"))
+            manifest = json.loads((moved/"cryless.json").read_text())
+            manifest["assets"].append(dict(id="bear", version=1, path="assets/bear.glb"))
+            (moved/"cryless.json").write_text(json.dumps(manifest))
+            snapshot = moved/"scene-gallery.json"
+            document = json.loads(snapshot.read_text())
+            state = document["state"]
+            state["resources"].append(dict(mesh="coat", asset="bear", version=1, primitive=0,
+                                           sha256=hashlib.sha256(bear.read_bytes()).hexdigest()))
+            state["objects"].append(dict(id="actor", mesh="coat", material="fur_shell",
+                                         transform=dict(position=[0,0,1], scale=[1,1,1],
+                                                        rotation_degrees=[0,0,0])))
+            state["playback"] = {"actor": dict(clip=0, phase_ticks=5, rate=1)}
+            snapshot.write_text(json.dumps(document))
+            for backend in [None, *sys.argv[2:]]:
+                assert check(exe, moved, scene, "author", 60, backend) == expected
         print(name, "ok")
     with (root/"assets/jade.glb").open("ab") as asset:
         asset.write(b"edit")

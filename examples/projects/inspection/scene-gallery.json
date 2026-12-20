@@ -3,6 +3,14 @@
   "project_id": "inspection",
   "state": {
     "id": "gallery",
+    "environment": {
+      "floor": false,
+      "palette": {
+        "mint": {"rgb":[70,230,190],"cast":true,"receive":false},
+        "pink": {"rgb":[242,113,153],"cast":false,"receive":true}
+      },
+      "assignments": {"west":"mint","east":"pink"}
+    },
     "camera": {
       "position": [
         0,

@@ -243,11 +243,11 @@ fn panel() -> Vec<u8> {
 }
 
 // Three camera vectors, one record per object, and one trailing lighting record.
-const OBJECTS_OFFSET: u64 = 48;
+const OBJECTS_OFFSET: u64 = 64;
 fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
     (count as u64)
         .checked_mul(48)
-        .and_then(|n| n.checked_add(96))
+        .and_then(|n| n.checked_add(112))
         .filter(|&n| n <= limit && count <= 1 << 24)
         .ok_or_else(|| {
             error(
@@ -284,7 +284,25 @@ fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -
     [
         vector(t.position, if above { 1. } else { 0. }),
         vector(angles, style),
-        vector(t.scale, 0.),
+        // RGB8, override, disable cast, disable receive. Bit 27 keeps the float normal.
+        vector(
+            t.scale,
+            state
+                .environment
+                .as_ref()
+                .and_then(|e| e.palette.get(e.assignments.get(&obj.id)?))
+                .map_or(0., |m| {
+                    let [r, g, b] = m.rgb;
+                    f32::from_le_bytes([
+                        r,
+                        g,
+                        b,
+                        9 | (u8::from(m.checker) << 4)
+                            | (u8::from(!m.cast) << 1)
+                            | (u8::from(!m.receive) << 2),
+                    ])
+                }),
+        ),
     ]
     .as_flattened()
     .try_into()
@@ -297,9 +315,10 @@ struct Uniforms {
     slots: Vec<Option<usize>>,
     camera: Option<Camera>,
     aspect: Option<f32>,
+    finishes: std::collections::BTreeMap<String, String>,
     transforms: Vec<Transform>,
     presentation: Option<Presentation>,
-    won: bool,
+    accent_active: bool,
 }
 
 impl Uniforms {
@@ -318,28 +337,46 @@ impl Uniforms {
                 .collect(),
             camera: None,
             aspect: None,
+            finishes: state
+                .program
+                .iter()
+                .flat_map(|p| p.actions.values())
+                .filter_map(|a| {
+                    let (id, _) = a.material.as_ref()?;
+                    Some((
+                        id.clone(),
+                        state.environment.as_ref()?.assignments.get(id)?.clone(),
+                    ))
+                })
+                .collect(),
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
             presentation,
-            won: false,
+            accent_active: false,
         }
     }
 
     fn write_changes(
         &mut self,
         state: &State,
-        won: bool,
+        accent_active: bool,
         aspect: f32,
         mut write: impl FnMut(u64, &[u8]),
     ) {
         let presentation = self.presentation.as_ref();
-        let fill = presentation.is_some_and(|p| p.floor_fill);
-        let projection = vector([aspect, f32::from(fill), f32::from(use_indices(state))], 0.);
+        let [x, z, rx, rz, extent] = presentation
+            .and_then(|p| p.floor_light_mm)
+            .unwrap_or_default()
+            .map(|v| v as f32 / 1000.);
+        let projection = vector(
+            [aspect, extent, f32::from(use_indices(state))],
+            f32::from(state.environment.as_ref().is_some_and(|e| !e.floor)),
+        );
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
         let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
         let style = |index: usize| {
             let obj = &state.objects[index];
-            if highlighted(obj) && won {
+            if highlighted(obj) && accent_active {
                 return 3.;
             }
             let material = obj.material.or_else(|| {
@@ -369,14 +406,33 @@ impl Uniforms {
             if self.aspect != Some(aspect) {
                 write(32, &projection);
             }
+            let mut moved = false;
             for (i, obj) in state.objects.iter().enumerate() {
-                if self.transforms[i] != obj.transform || (highlighted(obj) && self.won != won) {
+                let changed = self.finishes.get_mut(&obj.id).is_some_and(|saved| {
+                    let current = &state.environment.as_ref().unwrap().assignments[&obj.id];
+                    if saved == current {
+                        return false;
+                    }
+                    saved.clone_from(current);
+                    true
+                });
+                if changed
+                    || self.transforms[i] != obj.transform
+                    || (highlighted(obj) && self.accent_active != accent_active)
+                {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(state, self.slots[i], obj, style(i)),
                     );
+                    moved = true;
                     self.transforms[i] = obj.transform.clone();
                 }
+            }
+            if moved && state.sun.as_ref().is_some_and(|s| s.shadows) {
+                write(
+                    OBJECTS_OFFSET + state.objects.len() as u64 * 48 + 32,
+                    &shadow::bounds(state),
+                );
             }
         } else {
             let mut initial =
@@ -384,6 +440,7 @@ impl Uniforms {
             initial.extend(eye);
             initial.extend(target);
             initial.extend(projection);
+            initial.extend(vector([x, z, rx], rz));
             for (i, obj) in state.objects.iter().enumerate() {
                 initial.extend(encode_object(state, self.slots[i], obj, style(i)));
             }
@@ -402,7 +459,7 @@ impl Uniforms {
             }
         }
 
-        self.won = won;
+        self.accent_active = accent_active;
         self.aspect = Some(aspect);
         self.camera = Some(state.camera);
     }
@@ -1154,7 +1211,7 @@ impl Renderer {
         &mut self,
         state: &State,
         frame: &mut u32,
-        won: bool,
+        accent_active: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
         let fullscreen = self.window.fullscreen().is_some();
@@ -1204,7 +1261,7 @@ impl Renderer {
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
             });
-        self.upload(state, won);
+        self.upload(state, accent_active);
         let mut passes = 0;
         for (pass_index, dest) in std::iter::once(&screen.texture)
             .chain(output.iter())
@@ -1351,7 +1408,7 @@ impl Renderer {
                 .write_buffer(&self.scene.positions, track.offset, &bytes);
         }
     }
-    fn upload(&mut self, state: &State, won: bool) {
+    fn upload(&mut self, state: &State, accent_active: bool) {
         if self.uniforms.camera != Some(state.camera)
             || self.uniforms.aspect != Some(self.layout.aspect)
             || self
@@ -1381,12 +1438,12 @@ impl Renderer {
             .uniforms
             .presentation
             .as_ref()
-            .filter(|_| self.uniforms.won != won)
+            .filter(|_| self.uniforms.accent_active != accent_active)
         {
-            self.window.set_title(&p.titles[usize::from(won)]);
+            self.window.set_title(&p.titles[usize::from(accent_active)]);
         }
         self.uniforms
-            .write_changes(state, won, self.layout.aspect, |offset, bytes| {
+            .write_changes(state, accent_active, self.layout.aspect, |offset, bytes| {
                 self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
@@ -1711,7 +1768,7 @@ mod tests {
         let mut uniforms = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
         uniforms.write_changes(&state, false, 1.5, |_, bytes| {
             for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
-                let start = 48 + slot * 48 + 28;
+                let start = 64 + slot * 48 + 28;
                 assert_eq!(bytes[start..start + 4], style.to_le_bytes());
             }
         });
@@ -1720,7 +1777,7 @@ mod tests {
             writes.push(offset);
             assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
         });
-        assert_eq!(writes, [144]);
+        assert_eq!(writes, [160]);
     }
 
     #[test]
@@ -1735,7 +1792,7 @@ mod tests {
             buffer.extend_from_slice(bytes);
         });
         let initial = buffer.clone();
-        assert_eq!(writes, [(0, 192)]);
+        assert_eq!(writes, [(0, 208)]);
 
         state.objects[0].transform.position[2] = 1.;
         state.camera.target[0] = 1.;
@@ -1745,7 +1802,7 @@ mod tests {
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
-        assert_eq!(writes, [(16, 16), (48, 48)]);
+        assert_eq!(writes, [(16, 16), (64, 48)]);
         Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone())).write_changes(
             &state,
             false,
@@ -1759,7 +1816,7 @@ mod tests {
         writes.clear();
         updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 1., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 5., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
         updates.write_changes(&original, false, 1.5, |offset, bytes| {
@@ -2047,8 +2104,8 @@ mod tests {
 
     #[test]
     fn shared_instances_batch_without_duplicating_vertices() {
-        assert_eq!(scene_bytes(100, 4896).unwrap(), 4896);
-        assert!(scene_bytes(100, 4895).is_err());
+        assert_eq!(scene_bytes(100, 4912).unwrap(), 4912);
+        assert!(scene_bytes(100, 4911).is_err());
         assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
         let mut scene = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],

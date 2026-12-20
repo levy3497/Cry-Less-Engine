@@ -90,11 +90,18 @@ def check(binary, backend, size, root, shared):
             query = dict(run_id=rid, summary=True)
             frame = request("run.state", **query)["frame"]
             before = time.perf_counter()
-            time.sleep(1)
+            latencies = []
+            for _ in range(40):
+                time.sleep(0.025)
+                begin = time.perf_counter()
+                request("run.state", **query)
+                latencies.append((time.perf_counter()-begin)*1000)
             delta = request("run.state", **query)["frame"] - frame
-            result[name] = dict(frames_per_second=round(delta/(time.perf_counter()-before), 1),
+            result[name] = dict(state_p95_ms=round(sorted(latencies)[37], 3),
+                                frames_per_second=round(delta/(time.perf_counter()-before), 1),
                                 working_set_mib=resident_mib(proc.pid))
             request("run.stop", run_id=rid)
+            result[name]["after_stop_mib"] = resident_mib(proc.pid)
         print(json.dumps(result), flush=True)
 
 

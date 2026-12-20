@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 pub struct Config {
     object: String,
     speed_mm_s: i64,
+    #[serde(default)]
+    walk_audio: bool,
     #[serde(default, deserialize_with = "crate::runtime::records")]
     surfaces: Vec<crate::terrain::Surface>,
 }
@@ -42,7 +44,7 @@ impl Walk {
     }
     fn tick(&mut self, direction: Direction) {
         self.tick += 1;
-        if self.tick == 1 {
+        if self.config.walk_audio && self.tick == 1 {
             self.audio.push(json!({"id":"street_air","tick":1}));
         }
         let before = self.offset;
@@ -54,10 +56,14 @@ impl Walk {
         let world = |v: [i64; 2]| [v[0] + self.base[0], v[1] + self.base[1]];
         let (pos, height) =
             crate::terrain::slide(&self.config.surfaces, world(before), world(self.offset));
+        if pos != world(self.offset) {
+            self.events
+                .push(json!({"kind":"contact","tick":self.tick,"object":self.config.object}));
+        }
         self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
         self.height = height;
         if before != self.offset {
-            if self.tick.is_multiple_of(30) {
+            if self.config.walk_audio && self.tick.is_multiple_of(30) {
                 self.audio.push(json!({"id":"footstep","tick":self.tick}));
             }
             self.events
@@ -66,6 +72,9 @@ impl Walk {
     }
 }
 impl Simulation {
+    pub fn walk_audio(&self) -> bool {
+        matches!(self, Self::Walking(w) if w.config.walk_audio)
+    }
     pub fn new(state: &State, config: Option<Config>) -> Result<Self> {
         if let Some(program) = &state.program {
             if config.is_some() || !program.valid(state) {

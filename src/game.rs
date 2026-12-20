@@ -95,7 +95,10 @@ impl Game {
             )
         };
         let r = s.rules.as_ref().ok_or_else(bad)?;
-        if r.units == 0
+        if r.view
+            .floor_light_mm
+            .is_some_and(|v| v[2..].iter().any(|n| *n <= 0))
+            || r.units == 0
             || r.units > 1000000
             || !contains(r.bounds, r.start)
             || r.bounds.iter().any(|x| x.unsigned_abs() > 1000 * r.units)
