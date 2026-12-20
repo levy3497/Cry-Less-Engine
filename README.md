@@ -30,6 +30,7 @@ Contributions go through a pull request to the protected `main` branch. See the 
 See the **[Getting Started guide](docs/guias/instalacao.md)** for prerequisites, setup, and MCP client configuration.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 cargo build --locked
 cargo run --locked -- info
 cargo run --locked -- scene

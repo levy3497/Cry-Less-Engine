@@ -129,3 +129,19 @@ Omitir `project_id` ou enviar `null` consulta o histórico da sessão. O adaptad
 ### Catálogo local
 
 O manifesto de projeto pode usar o esquema 2 com `{"schema":2,"id":"demo","assets":[{"id":"block","version":1,"path":"assets/block.bin"}]}`. O protocolo da sessão continua no esquema 1. A operação `asset_list` inclui `data.catalog` com ID, versão e tamanho em bytes. Use arquivos regulares independentes, inclusive para cryless.json. Arquivos com múltiplos links físicos são rejeitados mesmo quando todos os nomes estão no projeto. Consulte [limites e riscos](../decisoes/0012-project-catalog.md).
+
+### Papéis e inspeção de assets
+
+Acrescente `--role player`, `--role evaluator` ou `--role author` ao fim dos argumentos da sessão Rust ou de server.mjs, depois da opção de backend. Sem essa opção, permanece o perfil de autoria por compatibilidade. O operador deve fixar explicitamente o perfil ao iniciar uma sessão para terceiros.
+
+| Perfil | Capacidades |
+|---|---|
+| player | Abrir projeto com a cena de referência pré-instalada, consultar cena, iniciar, observar, comandar, reiniciar e parar a partida |
+| evaluator | Capacidades de player mais captura e histórico de diagnósticos |
+| author | Todas as operações, inclusive edição, liberação, catálogo e inspeção |
+
+A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id` e `asset_id`. A primeira versão informa formato, largura e altura para PPM P6 com cabeçalho de três linhas, máximo 255 e comprimento exato. Consulte a [decisão de isolamento](../decisoes/0013-import-isolation.md).
+
+### Salvamento exclusivo
+
+`scene.save` ou `scene_save` recebe `project_id`, `scene_id` e `expected_revision`. Exige uma cena parada e perfil author. A sessão verifica o manifesto e o conteúdo dos assets novamente antes de publicar. O nome relativo devolvido em `file` é escolhido pela engine. A chamada não sobrescreve um destino existente. Uma edição atrasada resulta em `revision_conflict`, uma alteração observada nos arquivos em `project_changed` e um conflito de publicação em `save_conflict`. Se a resposta se perder, confira o resultado antes de repetir. Reserve a pasta de projeto para autores confiáveis.

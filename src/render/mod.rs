@@ -1334,13 +1334,26 @@ fn publish_capture_with_flush(
             Err(e) => return Err(e),
         }
     };
-    let result = write(&mut file).and_then(|()| flush(&mut file));
+    let identity = crate::project::identity(&file)?;
+    let same_temp = || -> io::Result<bool> {
+        if !fs::symlink_metadata(&tmp)?.is_file() {
+            return Ok(false);
+        }
+        let current = crate::project::identity(&File::open(&tmp)?)?;
+        Ok(current.0 == identity.0 && current.1 == identity.1)
+    };
+    let result = (|| {
+        file.try_lock()?;
+        write(&mut file)?;
+        flush(&mut file)?;
+        before_link()?;
+        if !same_temp()? || crate::project::identity(&file)?.2 != 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        fs::hard_link(&tmp, path)
+    })();
     drop(file);
-    // A hard link publishes the completed bytes without replacing an existing name.
-    let result = result
-        .and_then(|()| before_link())
-        .and_then(|()| fs::hard_link(&tmp, path));
-    if fs::remove_file(&tmp).is_err() {
+    if !same_temp().unwrap_or(false) || fs::remove_file(&tmp).is_err() {
         let _ = writeln!(
             io::stderr().lock(),
             "Could not remove temporary capture file"
@@ -1587,6 +1600,29 @@ mod tests {
         assert!(Resolution::request(Some(1920), Some(1081)).is_err());
         assert!(Resolution::request(Some(u32::MAX), Some(u32::MAX)).is_err());
     }
+    #[test]
+    fn security_capture_rejects_an_extra_link_before_publication() {
+        let dir = std::env::temp_dir().join(format!("cryless-publish-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("final.ppm");
+        let alias = dir.join("other.ppm");
+        let result = publish_capture_checked(
+            &path,
+            |file| file.write_all(b"test"),
+            || {
+                let tmp = fs::read_dir(&dir)?.next().unwrap()?.path();
+                fs::hard_link(tmp, &alias)
+            },
+        );
+        let published = path.exists();
+        if published {
+            fs::remove_file(&path).unwrap();
+        }
+        fs::remove_file(alias).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert!(result.is_err() && !published);
+    }
+
     #[test]
     fn capture_write_failure_cleans_temporary_and_preserves_final_name() {
         let dir = std::env::temp_dir().join(format!("cryless-capture-{}", std::process::id()));

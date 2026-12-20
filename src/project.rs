@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -38,6 +38,7 @@ struct Entry {
 
 pub struct Asset {
     pub version: u32,
+    path: String,
     pub bytes: Vec<u8>,
 }
 pub type Catalog = BTreeMap<String, Asset>;
@@ -76,15 +77,7 @@ fn checked_length(file: &std::fs::File, limit: u64) -> Result<u64> {
     if !meta.is_file() || meta.len() > limit {
         return Err(bad());
     }
-    #[cfg(windows)]
-    let links = winapi_util::file::information(file)
-        .map_err(|_| bad())?
-        .number_of_links();
-    #[cfg(unix)]
-    let links = std::os::unix::fs::MetadataExt::nlink(&meta);
-    #[cfg(not(any(unix, windows)))]
-    let links = 0;
-    if links != 1 {
+    if identity(file).map_err(|_| bad())?.2 != 1 {
         return Err(bad());
     }
     Ok(meta.len())
@@ -106,19 +99,130 @@ fn read(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
         }
     }
     let file = root.open(path).map_err(|_| bad())?.into_std();
-    let length = checked_length(&file, limit)?;
+    read_snapshot(&file, limit, || {})
+}
+
+fn read_snapshot(file: &std::fs::File, limit: u64, between: impl FnOnce()) -> Result<Vec<u8>> {
+    file.try_lock_shared().map_err(|_| bad())?;
+    let length = checked_length(file, limit)?;
+    let modified = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(|_| bad())?;
     let mut bytes = Vec::with_capacity(length as usize);
-    (&file)
-        .take(length + 1)
+    file.take(length + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| bad())?;
-    if bytes.len() as u64 != length || checked_length(&file, limit)? != length {
+    between();
+    let mut stream = file;
+    stream.rewind().map_err(|_| bad())?;
+    let mut scratch = [0; 8192];
+    for chunk in bytes.chunks(scratch.len()) {
+        stream
+            .read_exact(&mut scratch[..chunk.len()])
+            .map_err(|_| bad())?;
+        if chunk != &scratch[..chunk.len()] {
+            return Err(bad());
+        }
+    }
+    if bytes.len() as u64 != length
+        || checked_length(file, limit)? != length
+        || file
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|_| bad())?
+            != modified
+    {
         return Err(bad());
     }
     Ok(bytes)
 }
 
-pub fn open(path: &Path) -> Result<(String, Option<Catalog>)> {
+pub struct Source {
+    root: Dir,
+    manifest: Vec<u8>,
+}
+
+impl Source {
+    fn unchanged(&self, catalog: Option<&Catalog>) -> bool {
+        read(&self.root, "cryless.json", 65536).is_ok_and(|b| b == self.manifest)
+            && catalog
+                .into_iter()
+                .flat_map(|c| c.values())
+                .all(|a| read(&self.root, &a.path, FILE_LIMIT).is_ok_and(|b| b == a.bytes))
+    }
+
+    pub fn save(
+        &self,
+        state: &crate::runtime::State,
+        revision: &str,
+        catalog: Option<&Catalog>,
+    ) -> Result<Value> {
+        use std::io::Write;
+        let conflict = || {
+            error(
+                "save_conflict",
+                "Cannot publish snapshot",
+                "Check permissions and existing revision",
+            )
+        };
+        let changed = || {
+            error(
+                "project_changed",
+                "Project files changed",
+                "Reopen the project and check the current version",
+            )
+        };
+        if !self.unchanged(catalog) {
+            return Err(changed());
+        }
+        let name = format!("scene-{revision}.json");
+        let temp = format!(".{name}.part");
+        let options = cap_std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .to_owned();
+        let mut file = self
+            .root
+            .open_with(&temp, &options)
+            .map_err(|_| conflict())?
+            .into_std();
+        let original = identity(&file).map_err(|_| conflict())?;
+        let ours = || {
+            self.root
+                .open(&temp)
+                .ok()
+                .and_then(|f| identity(&f.into_std()).ok())
+                .is_some_and(|i| (i.0, i.1) == (original.0, original.1))
+        };
+        let result = (|| {
+            file.try_lock().map_err(|_| conflict())?;
+            file.write_all(b"{\"schema\":1,\"state\":")
+                .map_err(|_| conflict())?;
+            serde_json::to_writer(&mut file, state).map_err(|_| conflict())?;
+            file.write_all(b"}")
+                .and_then(|()| file.sync_all())
+                .map_err(|_| conflict())?;
+            if !self.unchanged(catalog) {
+                return Err(changed());
+            }
+            if !ours() || identity(&file).map_err(|_| conflict())?.2 != 1 {
+                return Err(conflict());
+            }
+            self.root
+                .hard_link(&temp, &self.root, &name)
+                .map_err(|_| conflict())?;
+            Ok(json!({"file":name,"revision":revision}))
+        })();
+        drop(file);
+        if ours() {
+            self.root.remove_file(&temp).map_err(|_| conflict())?;
+        }
+        result
+    }
+}
+
+pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     let root = Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| bad())?;
     let bytes = read(&root, "cryless.json", 65536)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -128,8 +232,12 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>)> {
     if !valid_id(&manifest.id) {
         return Err(bad());
     }
+    let source = Source {
+        root,
+        manifest: bytes,
+    };
     let entries = match (manifest.schema, manifest.assets) {
-        (1, None) => return Ok((manifest.id, None)),
+        (1, None) => return Ok((manifest.id, None, source)),
         (2, Some(entries)) if entries.len() <= 256 => entries,
         _ => return Err(bad()),
     };
@@ -145,17 +253,18 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>)> {
         {
             return Err(bad());
         }
-        let bytes = read(&root, &item.path, remaining.min(FILE_LIMIT))?;
+        let bytes = read(&source.root, &item.path, remaining.min(FILE_LIMIT))?;
         remaining -= bytes.len() as u64;
         catalog.insert(
             item.id,
             Asset {
                 version: item.version,
+                path: item.path,
                 bytes,
             },
         );
     }
-    Ok((manifest.id, Some(catalog)))
+    Ok((manifest.id, Some(catalog), source))
 }
 
 pub fn summary(catalog: &Catalog) -> Vec<Value> {
@@ -165,9 +274,53 @@ pub fn summary(catalog: &Catalog) -> Vec<Value> {
         .collect()
 }
 
+pub(crate) fn identity(file: &std::fs::File) -> std::io::Result<(u64, u64, u64)> {
+    #[cfg(windows)]
+    {
+        let info = winapi_util::file::information(file)?;
+        Ok((
+            info.volume_serial_number(),
+            info.file_index(),
+            info.number_of_links(),
+        ))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        Ok((meta.dev(), meta.ino(), meta.nlink()))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn security_rejects_concurrent_change() {
+        let path = std::env::temp_dir().join(format!("cryless-snapshot-{}", std::process::id()));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"abc").unwrap();
+        drop(file);
+        let file = std::fs::File::open(&path).unwrap();
+        let mut changed = false;
+        let result = read_snapshot(&file, 3, || {
+            if let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&path) {
+                changed = std::io::Write::write_all(&mut writer, b"xyz").is_ok();
+            }
+        });
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+        if changed {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), b"abc");
+        }
+    }
+
     #[test]
     fn reject_ambiguous_paths() {
         for bad in [

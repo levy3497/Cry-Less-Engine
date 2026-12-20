@@ -47,10 +47,21 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
 enum Op {
     #[serde(rename = "project.open")]
     Open {},
+    #[serde(rename = "asset.inspect")]
+    InspectAsset {
+        project_id: String,
+        asset_id: String,
+    },
     #[serde(rename = "asset.list")]
     Assets { project_id: String },
     #[serde(rename = "scene.state")]
     Inspect { project_id: String },
+    #[serde(rename = "scene.save")]
+    Save {
+        project_id: String,
+        scene_id: String,
+        expected_revision: String,
+    },
     #[serde(rename = "scene.release")]
     Release {
         expected_revision: Option<String>,
@@ -208,8 +219,38 @@ impl Incoming {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Role {
+    #[default]
+    Author,
+    Player,
+    Evaluator,
+}
+
+impl Role {
+    fn allows(self, op: &Op) -> bool {
+        match self {
+            Self::Author => true,
+            Self::Player | Self::Evaluator => match op {
+                Op::Open {}
+                | Op::Inspect { .. }
+                | Op::Start { .. }
+                | Op::State { .. }
+                | Op::GameState { .. }
+                | Op::GameStep { .. }
+                | Op::GameReset { .. }
+                | Op::Stop { .. } => true,
+                Op::Capture { .. } | Op::Diagnostics { .. } => self == Self::Evaluator,
+                _ => false,
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 struct Session {
+    role: Role,
+    source: Option<crate::project::Source>,
     root: PathBuf,
     captures: PathBuf,
     project: Option<String>,
@@ -302,9 +343,14 @@ impl Session {
                 project,
             ));
         }
-        let (id, catalog) = crate::project::open(&self.root)?;
+        let (id, catalog, source) = crate::project::open(&self.root)?;
+        self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;
+        if self.role != Role::Author {
+            self.install(game::scene().state);
+            return Ok(json!({"project_id":self.project,"scenes":[game::ID]}));
+        }
         Ok(json!({"project_id":self.project,"scenes":[]}))
     }
     fn check(&self, id: &str) -> Result<()> {
@@ -370,6 +416,13 @@ impl Session {
         data
     }
     fn dispatch(&mut self, op: Op) -> Result<Value> {
+        if !self.role.allows(&op) {
+            return Err(error(
+                "permission_denied",
+                "Operation unavailable for this session role",
+                "Use an operation allowed by the operator",
+            ));
+        }
         match op {
             Op::Open {} => self.open(),
             Op::Diagnostics { project_id } => {
@@ -377,6 +430,24 @@ impl Session {
                     self.check(&p)?
                 }
                 Ok(json!({"events":self.history,"dropped":self.dropped}))
+            }
+            Op::InspectAsset {
+                project_id,
+                asset_id,
+            } => {
+                self.check(&project_id)?;
+                let asset = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|c| c.get(&asset_id))
+                    .ok_or_else(|| {
+                        error(
+                            "asset_not_found",
+                            "Unknown asset",
+                            "Use an ID from asset.list",
+                        )
+                    })?;
+                crate::import::inspect(&asset.bytes)
             }
             Op::Assets { project_id } => {
                 self.check(&project_id)?;
@@ -395,6 +466,19 @@ impl Session {
             Op::Inspect { project_id } => {
                 self.check(&project_id)?;
                 Ok(self.scene_info())
+            }
+            Op::Save {
+                project_id,
+                scene_id,
+                expected_revision,
+            } => {
+                self.check_stopped(&project_id, &scene_id)?;
+                self.check_revision(&scene_id, &expected_revision)?;
+                self.source.as_ref().unwrap().save(
+                    self.live.state.as_ref().unwrap(),
+                    &self.revision,
+                    self.catalog.as_ref(),
+                )
             }
             Op::Release {
                 project_id,
@@ -660,9 +744,21 @@ fn read(input: &mut impl BufRead) -> io::Result<Option<Result<Vec<u8>>>> {
 pub fn run(args: &[OsString]) -> ExitCode {
     let usage = || {
         crate::emit(
-            json!({"schema":1,"ok":false,"error":error("invalid_config","Expected project and capture directories","Run cryless session --project ROOT --captures DIR [--backend vulkan|dx12]")}),
+            json!({"schema":1,"ok":false,"error":error("invalid_config","Expected project and capture directories","Run cryless session --project ROOT --captures DIR [--backend vulkan|dx12] [--role author|player|evaluator]")}),
             ExitCode::from(2),
         )
+    };
+    let (args, role) = match args {
+        [rest @ .., flag, value] if flag == "--role" => (
+            rest,
+            match value.to_str() {
+                Some("player") => Role::Player,
+                Some("evaluator") => Role::Evaluator,
+                Some("author") => Role::Author,
+                _ => return usage(),
+            },
+        ),
+        _ => (args, Role::Author),
     };
     let (args, backend) = match args {
         [_, _, _, _, flag, value] if flag == "--backend" => {
@@ -685,6 +781,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let mut session = Session {
+        role,
         instance: format!("{:x}-{:x}", std::process::id(), now.as_nanos()),
         root: root.into(),
         captures: captures.into(),

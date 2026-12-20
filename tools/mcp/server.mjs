@@ -5,11 +5,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { serialExchange } from "./exchange.mjs";
 
-const [binary, project, captures, backend] = process.argv.slice(2);
-if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES [vulkan|dx12]");
+const options = process.argv.slice(2);
+let role = "author";
+if (options.length >= 5 && options.at(-2) === "--role") {
+  role = options.pop();
+  options.pop();
+}
+if (!["author", "player", "evaluator"].includes(role) || options.length > 4) throw Error("Invalid session configuration");
+const [binary, project, captures, backend] = options;
+if (!binary || !project || !captures) throw Error("Expected ENGINE PROJECT CAPTURES [vulkan|dx12] [--role ROLE]");
 const server = new McpServer({ name: "cryless", version: "0.1.0" });
 const engine = spawn(binary, ["session", "--project", project, "--captures", captures,
-  ...(backend ? ["--backend", backend] : [])],
+  ...(backend ? ["--backend", backend] : []), "--role", role],
   { stdio: ["pipe", "pipe", "inherit"] });
 const replies = createInterface({ input: engine.stdout })[Symbol.asyncIterator]();
 const shutdown = () => {
@@ -47,7 +54,14 @@ const exchange = serialExchange(async (op, args) => {
   return { isError: !result.ok, structuredContent: result,
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
+const allowed = new Set(["project.open", "scene.state", "run.start", "run.state", "run.stop",
+  "game.state", "game.step", "game.reset"]);
+if (role === "evaluator") {
+  allowed.add("run.capture");
+  allowed.add("diagnostics.list");
+}
 function tool(op, description, schema) {
+  if (role !== "author" && !allowed.has(op)) return;
   server.registerTool(op.replace(".", "_"), { description, inputSchema: z.strictObject(schema) },
     (args, { signal }) => {
       if (op === "diagnostics.list" && args.project_id === null) args = {};
@@ -75,8 +89,12 @@ const state = z.strictObject({
   objects: z.array(object).max(32),
 });
 tool("project.open", "Open the configured project once and return its project ID.", {});
+tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
+tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
+  project_id: id, scene_id: id, expected_revision: id,
+});
 tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });

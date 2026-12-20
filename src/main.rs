@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod audio;
 mod game;
+mod import;
 mod project;
 mod render;
 mod runtime;
@@ -44,6 +45,9 @@ fn parse(args: &[OsString]) -> Result<bool, UsageError> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag=="--import-worker") {
+        return import::worker();
+    }
     if let Some((command, options)) = args.split_first()
         && command == "session"
     {

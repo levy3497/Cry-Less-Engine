@@ -18,6 +18,9 @@ impl Drop for Client {
 }
 impl Client {
     fn new(name: &str) -> Self {
+        Self::with_options(name, &[])
+    }
+    fn with_options(name: &str, options: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!("cle-{}-{name}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_cryless"))
@@ -26,6 +29,7 @@ impl Client {
             .arg(&root)
             .arg("--captures")
             .arg(root.join("shots"))
+            .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -175,6 +179,50 @@ fn manifest_rejects_shared_file_before_opening_project() {
 }
 
 #[test]
+fn security_catalog_refuses_truncated_and_over_budget_assets() {
+    let mut c = Client::new("security-budget");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    let doc = json!({"schema":2,"id":"demo","assets":[{"id":"data","path":"assets/block.bin","version":1}]});
+    fs::write(c.root.join("cryless.json"), doc.to_string()).unwrap();
+    let block = c.root.join("assets/block.bin");
+    fs::File::create_new(&block)
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    assert_eq!(
+        c.call(json!({"op":"project.open"}))["error"]["code"],
+        "invalid_project"
+    );
+    fs::write(block, b"123").unwrap();
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    assert_eq!(
+        c.call(json!({"op":"asset.inspect","project_id":"demo","asset_id":"data"}))["error"]["code"],
+        "invalid_asset"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn security_catalog_refuses_directory_symlink() {
+    let mut c = Client::new("security-link");
+    fs::create_dir(c.root.join("other")).unwrap();
+    fs::write(c.root.join("other/data.bin"), b"test").unwrap();
+    std::os::unix::fs::symlink("other", c.root.join("assets")).unwrap();
+    fs::write(
+        c.root.join("cryless.json"),
+        json!({"schema":2,"id":"demo","assets":[
+            {"id":"data","path":"assets/data.bin","version":1}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        c.call(json!({"op":"project.open"}))["error"]["code"],
+        "invalid_project"
+    );
+}
+
+#[test]
 fn catalog_rejects_files_with_multiple_links() {
     let mut c = Client::new("catalog-links");
     fs::create_dir(c.root.join("assets")).unwrap();
@@ -230,6 +278,81 @@ fn project_catalog_retries_without_publishing_partial_assets() {
         list["data"]["catalog"][0],
         json!({"id":"block","version":1,"bytes":3})
     );
+}
+
+#[test]
+fn security_roles_are_fixed_by_operator() {
+    for role in ["player", "evaluator"] {
+        let mut c = Client::with_options(role, &["--role", role]);
+        fs::write(c.root.join("cryless.json"), r#"{"schema":1,"id":"demo"}"#).unwrap();
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+        let inspect = json!({"op":"scene.state","project_id":"demo"});
+        let before = c.call(inspect.clone());
+        assert_eq!(before["data"]["scene_id"], "it-was-right-there");
+        assert_eq!(c.create()["error"]["code"], "permission_denied");
+        assert_eq!(
+            c.call(
+                json!({"op":"scene.release","project_id":"demo","scene_id":"it-was-right-there"})
+            )["error"]["code"],
+            "permission_denied"
+        );
+        assert_eq!(
+            c.call(json!({"op":"project.open","role":"author"}))["ok"],
+            false
+        );
+        assert_eq!(c.call(inspect)["data"], before["data"]);
+        let capture = c.call(json!({"op":"run.capture","run_id":"missing"}));
+        assert_eq!(
+            capture["error"]["code"] == "permission_denied",
+            role == "player"
+        );
+    }
+}
+
+#[test]
+fn security_isolated_import_only_sees_catalog_bytes() {
+    let mut c = Client::new("isolated");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    let manifest = json!({"schema":2,"id":"demo","assets":[
+        {"id":"sample","path":"assets/sample.bin","version":1},
+        {"id":"bad","path":"assets/bad.bin","version":1}
+    ]});
+    fs::write(c.root.join("cryless.json"), manifest.to_string()).unwrap();
+    fs::write(c.root.join("assets/sample.bin"), b"P6\n1 1\n255\nabc").unwrap();
+    fs::write(c.root.join("assets/bad.bin"), b"P6\n1 1\n255\n").unwrap();
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    fs::remove_file(c.root.join("assets/sample.bin")).unwrap();
+    let inspect = json!({"op":"asset.inspect","project_id":"demo","asset_id":"sample"});
+    let good = c.call(inspect.clone());
+    assert_eq!(good["data"]["format"], "ppm", "{good}");
+    assert_eq!(good["data"]["width"], 1);
+    for id in ["bad", "../sample", "missing"] {
+        let mut bad = inspect.clone();
+        bad["asset_id"] = json!(id);
+        assert_eq!(c.call(bad)["ok"], false);
+    }
+    assert_eq!(c.call(inspect)["data"], good["data"]);
+}
+
+#[test]
+fn security_save_checks_disk_and_revision_and_never_overwrites() {
+    let mut c = Client::new("save-security");
+    c.open();
+    let created = c.create();
+    let mut save = json!({"op":"scene.save","scene_id":"studio","project_id":"demo","expected_revision":"stale"});
+    assert_eq!(c.call(save.clone())["error"]["code"], "revision_conflict");
+    save["expected_revision"] = created["data"]["revision"].clone();
+    let manifest = c.root.join("cryless.json");
+    let original = fs::read(&manifest).unwrap();
+    fs::write(&manifest, br#"{"schema":1,"id":"diff"}"#).unwrap();
+    assert_eq!(c.call(save.clone())["error"]["code"], "project_changed");
+    fs::write(manifest, original).unwrap();
+    let saved = c.call(save.clone());
+    assert_eq!(saved["ok"], true, "{saved}");
+    let path = c.root.join(saved["data"]["file"].as_str().unwrap());
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(c.call(save)["error"]["code"], "save_conflict");
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
 #[test]
