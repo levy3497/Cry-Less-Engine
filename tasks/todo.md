@@ -10,7 +10,8 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] T6-02 · Projeção e captura derivadas da dimensão efetiva, com regressões de alinhamento e formato.
 - [x] T6-03 · CLI, sessão JSON e MCP com resolução de abertura e validação na matriz disponível.
 - [ ] Revisar a primeira entrega e concluir a integração com a main após a CI.
-- [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com ajuste do tamanho pelo sistema, inspeção visual da passagem e Linux em GPU física.
+- [x] Conferir o ajuste de tamanho pelo compositor e inspecionar visualmente a passagem nas três resoluções.
+- [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com Linux em GPU física.
 - [ ] T6-04 · Redimensionamento, mudança de DPI e retomada em janela real.
 - [ ] T6-05 a T6-08 · Ensaios com agentes, entregas audiovisuais e investigação da captura conforme a [especificação](../docs/T6.md).
 
