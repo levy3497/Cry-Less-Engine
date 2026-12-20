@@ -1,6 +1,6 @@
 import { validatePpm, referencePoint } from "./ppm.mjs";
 import { spawnSync } from "node:child_process";
-import { packState } from "../t5/replay.mjs";
+import { packState } from "../benchmarks/replay.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, rm, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -344,7 +344,7 @@ try {
   }
   assert.equal((await release(materialScene.id)).structuredContent.ok, true);
   if (process.argv.includes("--live")) {
-    const gameDir = "docs/games/it-was-right-there";
+    const gameDir = "examples/games/it-was-right-there";
     const fixture = async name => JSON.parse(await readFile(join(gameDir, name), "utf8"));
     const { state: level } = await fixture("cena-de-referencia.json");
     const script = await fixture("roteiro-de-referencia.json");

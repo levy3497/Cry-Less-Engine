@@ -596,7 +596,7 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let mut c = Client::new("commanded");
     c.open();
     let scene: Value = serde_json::from_str(include_str!(
-        "../docs/games/it-was-right-there/cena-de-referencia.json"
+        "../examples/games/it-was-right-there/cena-de-referencia.json"
     ))
     .unwrap();
     let id = &scene["state"]["id"];

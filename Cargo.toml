@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["experiments/t02-wgpu"]
+exclude = ["experiments/wgpu-window"]
 
 [package]
 name = "cryless"

@@ -4,8 +4,8 @@ A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar
 
 ## Antes de propor uma mudança
 
-1. Leia [README.md](README.md), [docs/PROJECT.md](docs/PROJECT.md) e [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-2. Confira as decisões e pendências em [docs/adr](docs/adr/README.md).
+1. Leia a [apresentação do repositório](README.md), a [visão do projeto](docs/projeto/visao.md) e a [arquitetura da engine](docs/projeto/arquitetura.md).
+2. Confira os [registros de decisão](docs/decisoes/README.md).
 3. Verifique se a proposta altera uma decisão já registrada. Mudanças arquiteturais devem incluir ou atualizar um ADR.
 4. Descreva o problema e o critério observável de conclusão antes de propor uma implementação.
 
@@ -44,11 +44,11 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 
 ## Manutenção na fase alfa
 
-[@levy3497](https://github.com/levy3497) é o mantenedor responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. A decisão de integrar uma mudança cabe ao mantenedor.
+A equipe de manutenção foi responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. A decisão de integrar uma mudança cabe ao mantenedor.
 
 A regra da `main` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
 
-O [guia de manutenção](MAINTAINERS.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
+O [guia de manutenção](docs/projeto/manutencao.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
 
 Para a T6, abra issues separadas para propostas de resolução e redimensionamento, sombras, efeitos visuais e áudio. Vincule cada implementação à sua issue e registre um critério observável de aceite.
 

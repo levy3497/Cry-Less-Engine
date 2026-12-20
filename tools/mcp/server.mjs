@@ -37,7 +37,7 @@ let serial = 0;
 const exchange = serialExchange(async (op, args) => {
   const request_id = String(++serial);
   const line = JSON.stringify({ ...args, schema: 1, request_id, op });
-  if (Buffer.byteLength(line) > 65536) throw Error("Request exceeds 65536 bytes. For large meshes use f32le: (docs/SCENES.md).");
+  if (Buffer.byteLength(line) > 65536) throw Error("Request exceeds 65536 bytes. For large meshes use f32le: (docs/referencia/cenas.md).");
   if (!engine.stdin.writable) throw Error("Engine session ended. Reconnect to start another session.");
   engine.stdin.write(line + "\n");
   const { done, value } = await replies.next();

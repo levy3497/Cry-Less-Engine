@@ -66,7 +66,7 @@ def check_backend(binary, backend):
             return response["data"]
 
         try:
-            level = json.loads(Path("docs/games/it-was-right-there/cena-de-referencia.json").read_text(encoding="utf-8"))["state"]
+            level = json.loads(Path("examples/games/it-was-right-there/cena-de-referencia.json").read_text(encoding="utf-8"))["state"]
             project = call("project.open")["project_id"]
             call("scene.create", project_id=project, state=level)
             start = call("run.start", project_id=project, scene_id=level["id"], control="commanded", width=641, height=480)
