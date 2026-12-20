@@ -1,3 +1,4 @@
+import { validatePpm, referencePoint } from "./ppm.mjs";
 import { spawnSync } from "node:child_process";
 import { packState } from "../t5/replay.mjs";
 import assert from "node:assert/strict";
@@ -72,24 +73,16 @@ try {
     if (process.env.EXPECT_DISPLAY) assert.equal(run.display, process.env.EXPECT_DISPLAY);
     if (process.env.EXPECT_BACKEND) assert.equal(run.backend.toLowerCase(), process.env.EXPECT_BACKEND);
     const shot = (await call("run_capture", args)).structuredContent.data;
-    assert.equal((await readFile(join(captures, shot.path))).length, 1179663);
+    validatePpm(await readFile(join(captures, shot.path)), shot, run);
     assert.ok((await call("run_state", args)).structuredContent.data.frame >= shot.frame);
     assert.equal((await call("run_stop", args)).structuredContent.ok, true);
-    assert.deepEqual([run.width, run.height], [768, 512]);
 
     const custom = (await call("run_start", { ...startArgs, width: 641, height: 480 })).structuredContent;
     assert.equal(custom.ok, true, JSON.stringify(custom.error));
     const customRun = custom.data;
-    const { width, height } = customRun;
-    if (width !== 641 || height !== 480) {
-      assert.deepEqual([customRun.requested_width, customRun.requested_height], [641, 480]);
-    }
     const capture = (await call("run_capture", { run_id: customRun.run_id })).structuredContent.data;
-    assert.deepEqual([capture.width, capture.height], [width, height]);
     const ppm = await readFile(join(captures, capture.path));
-    const header = Buffer.from(`P6\n${width} ${height}\n255\n`);
-    assert.deepEqual(ppm.subarray(0, header.length), header);
-    assert.equal(ppm.length, header.length + width * height * 3);
+    validatePpm(ppm, capture, customRun, [641, 480]);
     assert.equal((await call("run_stop", { run_id: customRun.run_id })).structuredContent.ok, true);
   }
   const readScene = async () => (await call("scene_state", { project_id })).structuredContent.data;
@@ -131,7 +124,8 @@ try {
       assert.deepEqual(await assets(), [{ ...loaded, status: "prepared" }]);
       const shot = (await call("run_capture", { run_id })).structuredContent.data;
       const ppm = await readFile(join(captures, shot.path));
-      const red = x => ppm[15 + 3 * (270 * 768 + x)];
+      const offset = validatePpm(ppm, shot, start.structuredContent.data);
+      const red = x => { const [px, py] = referencePoint(x, 270, shot.width, shot.height); return ppm[offset + 3 * (py * shot.width + px)]; };
       assert.ok(red(240) > 160 && red(384) < 100 && red(500) > 160);
       const report = (await call("run_state", { run_id })).structuredContent.data;
       assert.deepEqual(start.structuredContent.data.state, twins);
@@ -362,10 +356,9 @@ try {
       assert.deepEqual((await data("run_state", { run_id })).uploads, after.uploads);
       const src = join(captures, shot.path);
       if (evidence) await copyFile(src, join(evidence, label + ".ppm"));
-      shots[label] = { path: label + ".ppm", frame: shot.frame, uploads: after.uploads };
+      shots[label] = { path: label + ".ppm", frame: shot.frame, width: shot.width, height: shot.height, uploads: after.uploads };
       const pixels = await readFile(src);
-      assert.equal(pixels.length, 1179663);
-      assert.equal(pixels.subarray(0, 15).toString(), "P6\n768 512\n255\n");
+      validatePpm(pixels, shot, start);
       return pixels;
     };
     let game = await gameState();
@@ -373,7 +366,8 @@ try {
     verify(game, script.inicio);
     const initial = await snapshot("start", game);
     let green = 0;
-    for (let i = 15; i < initial.length; i += 3) {
+    const initialHeader = Buffer.byteLength(`P6\n${start.width} ${start.height}\n255\n`);
+    for (let i = initialHeader; i < initial.length; i += 3) {
       const [r, g, b] = initial.subarray(i, i + 3);
       if (g > r + 50 && g > b + 50) green++;
     }

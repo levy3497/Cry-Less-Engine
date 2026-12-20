@@ -223,6 +223,25 @@ fn reader_eof_is_successful() {
     drop(c.child.stdin.take());
     assert!(c.child.wait().unwrap().success());
 }
+fn check_run_size(run: &Value, requested: (u64, u64)) {
+    let width = run["width"].as_u64().filter(|v| *v > 0).unwrap();
+    let height = run["height"].as_u64().filter(|v| *v > 0).unwrap();
+    if std::env::var("CRYLESS_REQUIRE_EXACT_SIZE").as_deref() == Ok("1") {
+        assert_eq!((width, height), requested);
+    }
+    if (width, height) == requested {
+        assert!(run.get("requested_width").is_none());
+        assert!(run.get("requested_height").is_none());
+    } else {
+        assert_eq!(
+            (
+                run["requested_width"].as_u64(),
+                run["requested_height"].as_u64()
+            ),
+            (Some(requested.0), Some(requested.1))
+        );
+    }
+}
 #[test]
 #[ignore]
 fn live_session() {
@@ -282,9 +301,22 @@ fn live_session() {
                 .join(v["data"]["path"].as_str().unwrap()),
         )
         .unwrap();
-        assert_eq!(bytes.len(), 15 + 768 * 512 * 3);
+        let width = v["data"]["width"].as_u64().unwrap();
+        let height = v["data"]["height"].as_u64().unwrap();
+        assert!(width > 0 && height > 0);
+        assert_eq!(
+            (width, height),
+            (
+                r["data"]["width"].as_u64().unwrap(),
+                r["data"]["height"].as_u64().unwrap()
+            )
+        );
+        check_run_size(&r["data"], (768, 512));
+        let header = format!("P6\n{width} {height}\n255\n");
+        assert!(bytes.starts_with(header.as_bytes()));
+        assert_eq!(bytes.len() as u64, header.len() as u64 + width * height * 3);
         assert!(
-            bytes[15..]
+            bytes[header.len()..]
                 .as_chunks::<3>()
                 .0
                 .iter()
@@ -575,6 +607,8 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let run = c.call(custom);
     assert_eq!(run["ok"], true, "{run}");
     let run_id = &run["data"]["run_id"];
+    assert!(run_id.as_str().is_some_and(|id| !id.is_empty()));
+    check_run_size(&run["data"], (641, 480));
     let query = json!({"op":"game.state","run_id":run_id});
     let initial = c.call(query.clone())["data"].clone();
     let mut step = json!({"op":"game.step","run_id":run_id,"round_id":initial["round_id"],
@@ -652,6 +686,13 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     assert_eq!(c.call(query.clone())["data"], reset_data);
     assert_eq!(c.call(json!({"op":"run.stop","run_id":run_id}))["ok"], true);
     let next = c.call(start);
+    assert_eq!(next["ok"], true, "{next}");
+    assert!(
+        next["data"]["run_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
     assert_ne!(next["data"]["run_id"], *run_id);
+    check_run_size(&next["data"], (768, 512));
     assert_eq!(c.call(query)["error"]["code"], "run_not_found");
 }

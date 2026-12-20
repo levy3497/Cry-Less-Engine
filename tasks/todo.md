@@ -12,8 +12,11 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [ ] Revisar a primeira entrega e concluir a integração com a main após a CI.
 - [x] Conferir o ajuste de tamanho pelo compositor e inspecionar visualmente a passagem nas três resoluções.
 - [ ] Ampliar a [matriz de aceite](../docs/T6.md#evidência-da-primeira-entrega) com Linux em GPU física.
-- [ ] T6-04 · Redimensionamento, mudança de DPI e retomada em janela real.
-- [ ] T6-05 a T6-08 · Ensaios com agentes, entregas audiovisuais e investigação da captura conforme a [especificação](../docs/T6.md).
+- [ ] T6-04 · Redimensionamento, DPI e retomada em PR separado após T6-02–03.
+- [ ] T6-05 · Calibração pública independente.
+- [ ] T6-06a–d e T6-06f · Avaliar cada entrega por critério independente; considerar 06e somente se 06a demonstrar necessidade.
+- [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.
+- [ ] T6-08 · Medição exploratória condicionada a hipótese e carga reproduzível. Consulte a [especificação](../docs/T6.md).
 
 ## Em aberto
 

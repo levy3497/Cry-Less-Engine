@@ -124,7 +124,8 @@ test "$1" -gt 160 && test "$3" -lt 100 || exit 1
 sha256sum pair.ppm
 
 cd "$repo"
-CRYLESS_REQUIRE_EXACT_SIZE=1 timeout 120 node ci/resolution.mjs "$engine" vulkan "$display"
+export CRYLESS_REQUIRE_EXACT_SIZE=1
+timeout 120 node ci/resolution.mjs "$engine" vulkan "$display"
 next_phase rust-session
 # A cross-built Linux test harness can also run on a minimal Linux guest.
 if [ -n "${CRYLESS_SESSION_TEST:-}" ]; then
