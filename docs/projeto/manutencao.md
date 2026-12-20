@@ -25,26 +25,26 @@ O mapa não altera ownership do código nem cria crates. Mudanças que cruzam á
 
 ## Ciclo de integração
 
-A ativação de `next` requer que a branch exista, esteja sincronizada com uma `main` verde e tenha proteção verificada pelo mantenedor: PR obrigatório, checks atuais, base atualizada, conversas resolvidas, bloqueio de exclusão e force push, sem bypass. Até essa ativação, o fluxo anterior para `main` permanece válido. Não enviar mudanças para uma `next` desprotegida.
+A integração passa por `next` em todas as áreas. A primeira parte do nome agrupa o trabalho por subsistema, por exemplo `physics`, `render`, `runtime`, `simulation`, `assets`, `audio` ou `infra`. Os tipos aceitos são `feat`, `fix`, `docs`, `test`, `refactor`, `ci`, `chore`, `perf`, `build` e `revert`. Use letras minúsculas sem acentos, dígitos e hífens. O subsistema começa por letra e o assunto por letra ou dígito.
 
 ```text
-feat/<area>-<mudanca> -> PR -> next -> PR de promocao -> main
-fix/<regressao-main>  -> PR -------------------------> main
-                                        main -> PR -> next
+<subsistema>/<tipo>/<assunto> -> PR -> next -> PR de promoção -> main
+physics/feat/colisao          -> PR -> next
+render/fix/sombras            -> PR -> next
 ```
 
 1. **Proposta:** uma issue para mudanças amplas; correção pequena pode ser descrita no PR. Defina o problema, capacidade geral ausente e critério observável. Se a capacidade existe, ajuste o projeto sem editar o runtime.
 2. **Implementação:** branch curta por tarefa, da base adequada. Mudança de API, persistência, representação gráfica ou segurança exige ADR quando altera decisão arquitetural. Identifique migração e consumidores.
 3. **Verificação:** PR pequeno, com revisão de área e testes positivos e negativos. Preserve os oráculos contra mudanças silenciosas; alterações intencionais de contrato exigem revisão explícita. CI verde no último head não substitui validação de comportamento.
-4. **Integração:** com `next` ativa, integre funcionalidades uma por vez, validando a combinação com a base atual. Se surgir uma regressão, suspenda novas integrações e corrija ou reverta a causadora.
+4. **Integração:** integre funcionalidades uma por vez, validando a combinação com a base atual. Se surgir uma regressão, suspenda novas integrações e corrija ou reverta a causadora.
 5. **Promoção:** congele novas mudanças da série candidata; abra PR `next` → `main`. Valide a revisão exata e, se a base ou o head mudar, repita as verificações afetadas. Use merge commit para preservar ancestralidade da branch de integração; não faça squash nem rebase de toda a série. Verifique a CI na `main` após a integração e sincronize `main` → `next` por PR antes da próxima série. Não publique release a partir de candidata com regressões.
-6. **Regressão publicada:** crie `fix/<problema>` da `main`, corrija ou reverta por PR protegido, com teste mínimo; leve o resultado à `next` por PR de sincronização assim que integrado.
+6. **Regressão publicada:** suspenda promoções, abra uma correção ou reversão a partir de `next` e valide a série antes da promoção. Uma urgência não dispensa os checks.
 
 Preserve a proteção das branches permanentes, inclusive contra exclusão automática. Não reescreva seu histórico. Uma nova árvore permanente por subsistema só se justifica quando houver volume e mantenedores reais suficientes.
 
 ## Gates de qualidade
 
-Os quatro checks de [CI](../../.github/workflows/ci.yml) devem continuar obrigatórios nas duas linhas, quando `next` for ativada: Rust / ubuntu-24.04, Rust / windows-2025, Vulkan / wayland e Vulkan / x11. O [guia de desenvolvimento](../guias/desenvolvimento.md#integração-contínua) descreve sua reprodução.
+Os quatro checks de [CI](../../.github/workflows/ci.yml) são obrigatórios nas duas linhas: Rust / ubuntu-24.04, Rust / windows-2025, Vulkan / wayland e Vulkan / x11. O [guia de desenvolvimento](../guias/desenvolvimento.md#integração-contínua) descreve sua reprodução. O [fluxo de integração](../../.github/workflows/integration.yml) exige `Integration source` em `next` e `Promote from next` em `main`. Para sincronizar após uma promoção, use a própria `main` como origem do PR para `next`.
 
 - Render: resultados positivos e negativos de imagem; instâncias, culling e sombra; rejeição explícita de orçamento excedido.
 - Assets: arquivos malformados, referências inválidas, limites, contenção de caminhos e rejeição atômica.
