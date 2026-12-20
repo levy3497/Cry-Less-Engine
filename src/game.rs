@@ -7,6 +7,15 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use winit::keyboard::KeyCode;
 
+use crate::runtime::{Material, Presentation};
+
+pub const PRESENTATION: Presentation = Presentation {
+    highlight: "jogador",
+    materials: &[("barreira", Material::Barrier), ("meta", Material::Goal)],
+    titles: [TITLE, "It Was Right There — You win! · R to restart"],
+    floor_fill: true,
+};
+
 pub const ID: &str = "it-was-right-there";
 pub const TITLE: &str = "It Was Right There";
 const SCENE: &str = include_str!("../examples/games/it-was-right-there/cena-de-referencia.json");
@@ -113,7 +122,14 @@ impl Game {
 
     pub fn present(&self, state: &mut State) {
         let [x, z] = self.position();
-        let position = &mut state.objects[0].transform.position;
+        let Some(player) = state
+            .objects
+            .iter_mut()
+            .find(|obj| obj.id == PRESENTATION.highlight)
+        else {
+            return;
+        };
+        let position = &mut player.transform.position;
         position[0] = x;
         position[2] = z;
     }

@@ -50,3 +50,7 @@ Em [It Was Right There](../games/it-was-right-there/README.md), a câmera é fix
 Na sessão, a solicitação de quadro usa um prazo cooperativo de 10 segundos compartilhado pelo redraw e pela leitura da GPU. Uma API nativa bloqueada pode ultrapassar esse prazo. Em MCP, o processo filho é encerrado pelo adaptador quando chega a 60 segundos sem resposta.
 
 A publicação do PPM usa um temporário exclusivo no mesmo diretório e um link físico no nome final. Isso exige um sistema de arquivos com suporte a links físicos. Colisão de nome preserva o arquivo existente. Falha de escrita remove o temporário quando possível e não publica o nome final. Um encerramento forçado pode deixar um arquivo `.part`. Limpe esse arquivo após o término da sessão.
+
+### Apresentação por identidade
+
+O jogo fornece um descritor de apresentação com IDs de objetos, materiais de fallback, títulos e opção de preenchimento do piso. A simulação atualiza o jogador pelo ID. O renderer conserva os slots de geometria durante a execução e envia a contagem positiva separada da opção de piso. O material explícito tem prioridade sobre o fallback. O teste presentation_survives_reordering cobre a troca de ordem antes de preparar a geometria.

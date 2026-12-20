@@ -228,7 +228,7 @@ impl ApplicationHandler for Scene {
                     Arc::new(win),
                     self.options.backend,
                     &self.runtime.state,
-                    self.game.is_some(),
+                    self.game.as_ref().map(|_| game::PRESENTATION),
                     self.options.resolution,
                     self.options.fullscreen,
                 )

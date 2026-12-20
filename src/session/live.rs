@@ -156,7 +156,7 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game.is_some(),
+                    self.game.as_ref().map(|_| game::PRESENTATION),
                     self.resolution,
                     self.fullscreen,
                 )

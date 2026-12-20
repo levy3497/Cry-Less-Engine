@@ -1,3 +1,4 @@
+use crate::runtime::Presentation;
 use crate::runtime::{Camera, MAX_OBJECTS, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
@@ -291,17 +292,17 @@ struct Uniforms {
     camera: Option<Camera>,
     aspect: Option<f32>,
     transforms: Vec<Transform>,
-    game: bool,
+    presentation: Option<Presentation>,
     won: bool,
 }
 
 impl Uniforms {
-    fn new(state: &State, game: bool) -> Self {
+    fn new(state: &State, presentation: Option<Presentation>) -> Self {
         Self {
             camera: None,
             aspect: None,
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
-            game,
+            presentation,
             won: false,
         }
     }
@@ -313,19 +314,22 @@ impl Uniforms {
         aspect: f32,
         mut write: impl FnMut(u64, &[u8]),
     ) {
-        let projection = vector([aspect, 0., 0.], 0.);
+        let presentation = self.presentation;
+        let fill = presentation.is_some_and(|p| p.floor_fill);
+        let projection = vector([aspect, f32::from(fill), 0.], 0.);
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
-        let count = state.objects.len() as f32;
-        let target = vector(state.camera.target, if self.game { -count } else { count });
-        let game = self.game;
+        let target = vector(state.camera.target, state.objects.len() as f32);
+        let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
         let style = |index: usize| {
-            if game && index == 0 && won {
+            let obj = &state.objects[index];
+            if highlighted(obj) && won {
                 return 3.;
             }
-            let material = state.objects[index].material.or(match (game, index) {
-                (true, 1) => Some(Material::Barrier),
-                (true, 2) => Some(Material::Goal),
-                _ => None,
+            let material = obj.material.or_else(|| {
+                presentation?
+                    .materials
+                    .iter()
+                    .find_map(|(id, mat)| (obj.id == *id).then_some(*mat))
             });
             match material {
                 Some(Material::Barrier) => 1.,
@@ -346,7 +350,7 @@ impl Uniforms {
                 write(32, &projection);
             }
             for (i, obj) in state.objects.iter().enumerate() {
-                if self.transforms[i] != obj.transform || (i == 0 && self.won != won) {
+                if self.transforms[i] != obj.transform || (highlighted(obj) && self.won != won) {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(state, obj, style(i)),
@@ -454,7 +458,7 @@ impl Renderer {
         win: Arc<Window>,
         backend: Option<&str>,
         state: &State,
-        game: bool,
+        presentation: Option<Presentation>,
         requested: Resolution,
         start_fullscreen: bool,
     ) -> Result<Self> {
@@ -688,7 +692,7 @@ impl Renderer {
             capture_mode,
             window: win,
             uniform,
-            uniforms: Uniforms::new(state, game),
+            uniforms: Uniforms::new(state, presentation),
             uniform_writes: 0,
             uniform_bytes: 0,
             geometry,
@@ -1028,12 +1032,12 @@ impl Renderer {
     }
 
     fn upload(&mut self, state: &State, won: bool) {
-        if self.uniforms.game && self.uniforms.won != won {
-            self.window.set_title(if won {
-                "It Was Right There — You win! · R to restart"
-            } else {
-                crate::game::TITLE
-            });
+        if let Some(p) = self
+            .uniforms
+            .presentation
+            .filter(|_| self.uniforms.won != won)
+        {
+            self.window.set_title(p.titles[usize::from(won)]);
         }
         self.uniforms
             .write_changes(state, won, self.layout.aspect, |offset, bytes| {
@@ -1269,10 +1273,34 @@ mod tests {
     }
 
     #[test]
+    fn presentation_survives_reordering() {
+        let mut state = crate::game::scene().state;
+        state.objects.swap(0, 2);
+        state.objects[2].transform.position[0] = 5.;
+        let goal = state.objects[0].transform.clone();
+        crate::game::Game::default().present(&mut state);
+        assert_eq!(state.objects[2].transform.position[0], 0.);
+        assert!(state.objects[0].transform == goal);
+        let mut uniforms = Uniforms::new(&state, Some(crate::game::PRESENTATION));
+        uniforms.write_changes(&state, false, 1.5, |_, bytes| {
+            for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
+                let start = 48 + slot * 48 + 28;
+                assert_eq!(bytes[start..start + 4], style.to_le_bytes());
+            }
+        });
+        let mut writes = Vec::new();
+        uniforms.write_changes(&state, true, 1.5, |offset, bytes| {
+            writes.push(offset);
+            assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
+        });
+        assert_eq!(writes, [144]);
+    }
+
+    #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
         let mut state = crate::game::scene().state;
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, true);
+        let mut updates = Uniforms::new(&state, Some(crate::game::PRESENTATION));
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
         updates.write_changes(&state, false, 1.5, |offset, bytes| {
@@ -1291,15 +1319,20 @@ mod tests {
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(writes, [(16, 16), (48, 48)]);
-        Uniforms::new(&state, true).write_changes(&state, false, 1.5, |offset, bytes| {
-            assert_eq!(offset, 0);
-            assert_eq!(bytes, buffer);
-        });
+        Uniforms::new(&state, Some(crate::game::PRESENTATION)).write_changes(
+            &state,
+            false,
+            1.5,
+            |offset, bytes| {
+                assert_eq!(offset, 0);
+                assert_eq!(bytes, buffer);
+            },
+        );
         updates.write_changes(&state, false, 1.5, |_, _| panic!("unchanged frame"));
         writes.clear();
         updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 0., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 1., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
         updates.write_changes(&original, false, 1.5, |offset, bytes| {

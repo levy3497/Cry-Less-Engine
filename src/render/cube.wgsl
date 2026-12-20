@@ -84,7 +84,7 @@ struct Vertex {
         let light = exp(-0.055*r*r);
         // Soft contact shadow plus an offset footprint along the key light.
         var shadow = 0.0;
-        for (var j=0u; j<u32(abs(scene.target_count.w)); j++) {
+        for (var j=0u; j<u32(scene.target_count.w); j++) {
             let obj = scene.objects[j];
             // The floor marker does not represent a solid obstacle.
             if obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
@@ -96,7 +96,7 @@ struct Vertex {
         }
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
-        if scene.target_count.w < 0.0 {
+        if scene.projection.y > 0.0 {
             // A fill light separates the open passage from the dark wall.
             let opening = (p - vec2f(3.25, 0.0)) / vec2f(0.92, 1.35);
             surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);

@@ -76,6 +76,14 @@ pub enum Material {
     Goal,
 }
 
+#[derive(Clone, Copy)]
+pub struct Presentation {
+    pub highlight: &'static str,
+    pub materials: &'static [(&'static str, Material)],
+    pub titles: [&'static str; 2],
+    pub floor_fill: bool,
+}
+
 fn material<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Material>, D::Error> {
