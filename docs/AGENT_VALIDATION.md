@@ -13,6 +13,10 @@ A calibração pode usar a contenção inclusiva da meta ou o limiar da passagem
 
 A preparação verifica três revisões preservadas: a base passa, a revisão com defeito falha pelo sintoma escolhido e uma correção de referência passa. Isso evita atribuir ao agente uma falha do avaliador. Casos com resultados inconsistentes são descartados ou ajustados antes da rodada.
 
+## Preparação da calibração pública
+
+A preparação da T6-05 usou o replay de It Was Right There e a revisão `ec49946`. A base e a referência corrigida passaram no teste `game_replays_the_reference_twice_without_a_window`. Uma variante descartável com o limite da meta tratado como exclusivo reproduziu duas vezes `em_jogo` no passo 192, onde o roteiro esperava `vitoria`. A preparação verificou o teste existente. A rodada com agente e avaliação independente ficou pendente.
+
 ## Procedimento
 
 1. O avaliador define orçamento de tempo, chamadas e execuções, permissões e ambiente antes do ensaio. O ponto de partida é uma cópia descartável. O agente pode ler e alterar arquivos da cópia e executar testes. Publicação, merge e acesso a credenciais ficam a cargo do mantenedor.
