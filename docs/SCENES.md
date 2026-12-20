@@ -33,7 +33,7 @@ target/debug/cryless scene --stdin --inspect < examples/scenes/pair.json
 target/debug/cryless scene --stdin --capture pair.ppm < examples/scenes/pair.json
 ```
 
-Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devolve o estado inicial dela. Cenas fornecidas pelo agente usam a câmera estática especificada. `--inspect` não aceita opções de captura, contagem ou backend.
+Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devolve o estado inicial dela. Cenas fornecidas pelo agente usam a câmera estática especificada. As opções de captura, contagem, backend e [resolução](DEVELOPMENT.md#cena-orbit) pertencem à execução gráfica e são rejeitadas com `--inspect`.
 
 ## Entrada
 

@@ -15,9 +15,9 @@ Essas entregas validam partes do núcleo. Não demonstram suporte geral de produ
 
 Manter builds reproduzíveis, contratos claros e regressões para sessão, desenho, entrada, captura e replay. A cobertura gráfica em Linux da CI usa renderização por software; não generalizar para placas físicas.
 
-## Próxima etapa proposta
+## T6 em andamento
 
-A [T6](T6.md) propõe começar pela resolução de abertura e pela consistência entre janela, projeção e captura. Redimensionamento e escala de interface constituem uma mudança separada. Mudanças de apresentação, áudio e observabilidade dependem de casos funcionais e revisão.
+A primeira entrega da [T6](T6.md) leva a resolução de abertura à CLI, à sessão JSON e ao MCP. A [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13) acompanha a integração e a matriz de projeção e captura. Redimensionamento, DPI e retomada têm aceite próprio. Mudanças de apresentação, áudio e observabilidade dependem de casos funcionais e revisão.
 
 ## Em avaliação
 

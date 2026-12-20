@@ -4,15 +4,16 @@ A [visão do projeto](../docs/PROJECT.md) e o [roadmap](../docs/ROADMAP.md) desc
 
 ## Fase 6 — Evolução audiovisual e eficiência verificável
 
-A [especificação da T6](../docs/T6.md) é uma proposta, não um recurso publicado.
+A [especificação da T6](../docs/T6.md) define os critérios da primeira entrega e das propostas seguintes. A [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13) acompanha a resolução de abertura.
 
-### Sequência proposta para a T6
+### Sequência da T6
 
 1. Fixar os casos funcionais da base: Orbit, Pair, replay e demonstração MCP.
-2. Introduzir resolução configurável na abertura e validar projeção e captura juntas.
-3. Tratar redimensionamento, escala e retomada de sessão em mudança separada.
-4. Avaliar alterações de apresentação ou áudio a partir de critérios do jogo de referência.
-5. Exercitar [regressões conduzidas por agentes](../docs/AGENT_VALIDATION.md) e incorporar as que demonstrarem valor.
+2. Derivar tamanho de superfície, profundidade, projeção e layout do PPM da área cliente concedida. Verificar alinhamento de linhas e compatibilidade no padrão.
+3. Conectar o par de dimensões à CLI, à sessão e ao MCP. Validar rejeições, novo início e a matriz gráfica nas três resoluções.
+4. Tratar redimensionamento, escala e retomada de sessão em mudança separada.
+5. Avaliar alterações de apresentação ou áudio a partir de critérios do jogo de referência.
+6. Exercitar [regressões conduzidas por agentes](../docs/AGENT_VALIDATION.md) e incorporar as que demonstrarem valor.
 
 ## Como tratar uma mudança
 
