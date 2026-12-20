@@ -372,6 +372,15 @@ try {
       if (g > r + 50 && g > b + 50) green++;
     }
     assert.ok(green > 100, "green goal is visible from the initial camera");
+    const victoryPixels = pixels => {
+      let count = 0;
+      for (let i = initialHeader; i < pixels.length; i += 3) {
+        const [r, g, b] = pixels.subarray(i, i + 3);
+        if (r >= 245 && g >= 177 && g <= 200 && b >= 235) count++;
+      }
+      return count;
+    };
+    assert.equal(victoryPixels(initial), 0);
     let threshold;
     for (const segment of script.sequencia) {
       const progress = { run_id, round_id: game.round_id, expected_step: game.step };
@@ -380,6 +389,8 @@ try {
         assert.notDeepEqual(won, initial);
         assert.ok(threshold, "threshold capture exists");
         assert.notDeepEqual(won, threshold);
+        assert.ok(victoryPixels(won) >= 12, "the victory diamond is visible");
+        assert.equal(victoryPixels(threshold), 0);
         assert.equal((await call("game_step", { ...progress, direction: "neutral", steps: 1 })).structuredContent.error.code,
           "game_finished");
         await loseReply("game_reset", progress);

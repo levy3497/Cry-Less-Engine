@@ -109,7 +109,14 @@ struct Vertex {
     switch u32(in.style) {
         case 1u: { color = vec3f(0.22,0.29,0.40); }
         case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        case 3u: { color = vec3f(0.50,0.98,0.24); }
+        case 3u: {
+            // A bright diamond on the player reads separately from the green goal.
+            let diamond = abs(in.uv.x - 0.5) + abs(in.uv.y - 0.5);
+            if diamond < 0.31 {
+                return vec4f(1.0, 0.74, 0.96, 1.0);
+            }
+            color = vec3f(0.18, 0.09, 0.42);
+        }
         default: {}
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));

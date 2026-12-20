@@ -17,7 +17,9 @@ Para as capacidades já publicadas, consulte o [estado da branch principal](../d
 - [x] Tela cheia sem bordas foi implementada localmente e ensaiada em Windows, Wayland e X11. Os ensaios verificaram estado da partida, tamanho da janela ao sair e dimensões das capturas.
 - [ ] Revisar e integrar a mudança de tela cheia quando o trabalho local for publicado.
 - [ ] T6-05 · Calibração pública independente.
-- [ ] T6-06a–d e T6-06f · Avaliar cada entrega por critério independente; considerar 06e somente se 06a demonstrar necessidade.
+- [x] T6-06a · O jogador recebeu um losango claro na vitória. O teste confirmou sua presença no 192 e a ausência antes da vitória e após o reset.
+- [ ] T6-06b–d e T6-06f · Avaliar sombras, iluminação, materiais e áudio por critérios independentes.
+- [ ] T6-06e · Considerar animação somente se a solução estática apresentar uma lacuna observável.
 - [ ] T6-07 · Ensaio reservado com avaliador independente e revisões de base, defeito e correção verificadas.
 - [ ] T6-08 · Medição exploratória condicionada a hipótese e carga reproduzível. Consulte a [especificação](../docs/T6.md).
 
