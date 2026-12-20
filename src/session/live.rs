@@ -1,8 +1,8 @@
 use crate::{
     game::{self, Game},
-    render::Renderer,
+    render::{Renderer, Resolution},
     runtime::State,
-    scene::{HEIGHT, Result, WIDTH, error},
+    scene::{Result, error},
 };
 use serde_json::Value;
 use std::{
@@ -11,7 +11,6 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
     platform::pump_events::EventLoopExtPumpEvents,
@@ -21,6 +20,7 @@ use winit::{
 #[derive(Default)]
 pub(super) struct Live {
     pub backend: Option<&'static str>,
+    pub resolution: Resolution,
     pub state: Option<State>,
     pub game: Option<Game>,
     pub presentation: Option<State>,
@@ -128,7 +128,7 @@ impl ApplicationHandler for Live {
             } else {
                 "Cry Less Engine"
             })
-            .with_inner_size(PhysicalSize::new(WIDTH, HEIGHT))
+            .with_inner_size(self.resolution.physical())
             .with_resizable(false);
         match events
             .create_window(attrs)
@@ -139,6 +139,7 @@ impl ApplicationHandler for Live {
                     self.backend,
                     self.rendered_state().unwrap(),
                     self.game.is_some(),
+                    self.resolution,
                 )
             }) {
             Ok(r) => {

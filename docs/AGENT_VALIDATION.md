@@ -1,6 +1,6 @@
 # Ensaio de regressão conduzido por agente
 
-Proposta para a T6. O objetivo é descobrir se a engine ajuda um agente a encontrar, reproduzir e corrigir uma regressão a partir de um sintoma. A [visão para agentes](AI_SYSTEM.md#visão-proposta) define a direção. O [plano de execução](../tasks/plan.md#sequência-proposta-para-a-t6) define a ordem sugerida.
+Proposta para a T6. O objetivo é descobrir se a engine ajuda um agente a encontrar, reproduzir e corrigir uma regressão a partir de um sintoma. A [visão para agentes](AI_SYSTEM.md#visão-proposta) define a direção. O [plano de execução](../tasks/plan.md#sequência-da-t6) define a ordem sugerida.
 
 ## Dois tipos de caso
 

@@ -62,6 +62,36 @@ impl Client {
     }
 }
 #[test]
+fn rejected_start_dimensions_preserve_the_stopped_scene() {
+    let mut client = Client::new("resolution");
+    client.open();
+    assert_eq!(client.create()["ok"], true);
+    let inspect = json!({"op":"scene.state","project_id":"demo"});
+    let before = client.call(inspect.clone())["data"].clone();
+    for (width, height, code) in [
+        (json!(641), None, "invalid_config"),
+        (json!(0), Some(480), "invalid_config"),
+        (json!(4097), Some(1), "invalid_config"),
+        (json!(1920), Some(1081), "invalid_config"),
+        (json!(-1), Some(480), "invalid_request"),
+        (json!(1.5), Some(480), "invalid_request"),
+        (json!(null), Some(480), "invalid_request"),
+        (json!("641"), Some(480), "invalid_request"),
+        (json!(4294967296_u64), Some(480), "invalid_request"),
+    ] {
+        let mut start =
+            json!({"op":"run.start","project_id":"demo","scene_id":"studio","width":width});
+        if let Some(height) = height {
+            start["height"] = json!(height);
+        }
+        let response = client.call(start);
+        assert_eq!(response["request_id"], "a");
+        assert_eq!(response["error"]["code"], code, "{response}");
+        assert_eq!(client.call(inspect.clone())["data"], before);
+    }
+}
+
+#[test]
 fn open_recovers_after_bad_line() {
     let mut c = Client::new("bad");
     assert_eq!(c.raw("{")["error"]["code"], "invalid_json");
@@ -193,6 +223,25 @@ fn reader_eof_is_successful() {
     drop(c.child.stdin.take());
     assert!(c.child.wait().unwrap().success());
 }
+fn check_run_size(run: &Value, requested: (u64, u64)) {
+    let width = run["width"].as_u64().filter(|v| *v > 0).unwrap();
+    let height = run["height"].as_u64().filter(|v| *v > 0).unwrap();
+    if std::env::var("CRYLESS_REQUIRE_EXACT_SIZE").as_deref() == Ok("1") {
+        assert_eq!((width, height), requested);
+    }
+    if (width, height) == requested {
+        assert!(run.get("requested_width").is_none());
+        assert!(run.get("requested_height").is_none());
+    } else {
+        assert_eq!(
+            (
+                run["requested_width"].as_u64(),
+                run["requested_height"].as_u64()
+            ),
+            (Some(requested.0), Some(requested.1))
+        );
+    }
+}
 #[test]
 #[ignore]
 fn live_session() {
@@ -252,9 +301,22 @@ fn live_session() {
                 .join(v["data"]["path"].as_str().unwrap()),
         )
         .unwrap();
-        assert_eq!(bytes.len(), 15 + 768 * 512 * 3);
+        let width = v["data"]["width"].as_u64().unwrap();
+        let height = v["data"]["height"].as_u64().unwrap();
+        assert!(width > 0 && height > 0);
+        assert_eq!(
+            (width, height),
+            (
+                r["data"]["width"].as_u64().unwrap(),
+                r["data"]["height"].as_u64().unwrap()
+            )
+        );
+        check_run_size(&r["data"], (768, 512));
+        let header = format!("P6\n{width} {height}\n255\n");
+        assert!(bytes.starts_with(header.as_bytes()));
+        assert_eq!(bytes.len() as u64, header.len() as u64 + width * height * 3);
         assert!(
-            bytes[15..]
+            bytes[header.len()..]
                 .as_chunks::<3>()
                 .0
                 .iter()
@@ -536,9 +598,17 @@ fn commanded_game_validates_before_mutating_and_restarts() {
         true
     );
     let start = json!({"op":"run.start","project_id":"demo","scene_id":id,"control":"commanded"});
-    let run = c.call(start.clone());
+    let mut invalid = start.clone();
+    invalid["height"] = json!(480);
+    assert_eq!(c.call(invalid)["error"]["code"], "invalid_config");
+    let mut custom = start.clone();
+    custom["width"] = json!(641);
+    custom["height"] = json!(480);
+    let run = c.call(custom);
     assert_eq!(run["ok"], true, "{run}");
     let run_id = &run["data"]["run_id"];
+    assert!(run_id.as_str().is_some_and(|id| !id.is_empty()));
+    check_run_size(&run["data"], (641, 480));
     let query = json!({"op":"game.state","run_id":run_id});
     let initial = c.call(query.clone())["data"].clone();
     let mut step = json!({"op":"game.step","run_id":run_id,"round_id":initial["round_id"],
@@ -579,10 +649,26 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let won = c.call(query.clone())["data"].clone();
     step["expected_step"] = json!(192);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_finished");
+    let shot = c.call(json!({"op":"run.capture","run_id":run_id}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let width = run["data"]["width"].as_u64().unwrap();
+    let height = run["data"]["height"].as_u64().unwrap();
     assert_eq!(
-        c.call(json!({"op":"run.capture","run_id":run_id}))["ok"],
-        true
+        (
+            shot["data"]["width"].as_u64(),
+            shot["data"]["height"].as_u64()
+        ),
+        (Some(width), Some(height))
     );
+    let ppm = fs::read(
+        c.root
+            .join("shots")
+            .join(shot["data"]["path"].as_str().unwrap()),
+    )
+    .unwrap();
+    let header = format!("P6\n{width} {height}\n255\n");
+    assert!(ppm.starts_with(header.as_bytes()));
+    assert_eq!(ppm.len() as u64, header.len() as u64 + width * height * 3);
     assert_eq!(c.call(query.clone())["data"], won);
     let reset =
         json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":192});
@@ -600,6 +686,13 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     assert_eq!(c.call(query.clone())["data"], reset_data);
     assert_eq!(c.call(json!({"op":"run.stop","run_id":run_id}))["ok"], true);
     let next = c.call(start);
+    assert_eq!(next["ok"], true, "{next}");
+    assert!(
+        next["data"]["run_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
     assert_ne!(next["data"]["run_id"], *run_id);
+    check_run_size(&next["data"], (768, 512));
     assert_eq!(c.call(query)["error"]["code"], "run_not_found");
 }

@@ -7,6 +7,7 @@ struct ObjectData {
 struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
+    projection: vec4f,
     objects: array<ObjectData,32>,
 }
 @group(0) @binding(2) var<uniform> scene: SceneData;
@@ -37,7 +38,7 @@ struct Vertex {
     let forward = normalize(scene.target_count.xyz-eye);
     let right = normalize(cross(forward, vec3f(0,1,0)));
     let up = cross(right, forward);
-    let extent = vec2f(1.5,1.0) * tan(radians(scene.eye_fov.w*0.5));
+    let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
         let obj = scene.objects[instance-1u];
         let first = i - i%3u;

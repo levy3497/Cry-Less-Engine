@@ -20,6 +20,8 @@ Na raiz do repositório, abra a janela com o comando abaixo. Use WASD ou as seta
 cargo run --locked -- game play
 ```
 
+Para ajustar a janela de abertura, acrescente `--width 1280 --height 720` ao comando `game play`. O [contrato de resolução](../../DEVELOPMENT.md#cena-orbit) também vale para a partida.
+
 Para reproduzir o roteiro e obter os sete estados em JSON, execute o replay sem janela.
 
 ```sh

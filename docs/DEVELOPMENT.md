@@ -50,14 +50,16 @@ Execute na raiz do repositório. O primeiro comando abre a janela até que ela s
 ```sh
 cargo run --locked -- scene
 cargo run --locked -- scene --frames 3 --capture orbit.ppm
+cargo run --locked -- scene --width 641 --height 480 --frames 3 --capture orbit-641.ppm
 ```
 
 - `--frames N` aceita de 1 a 1.000.000 quadros. A câmera avança a cada quadro. A velocidade em tempo real varia com o computador.
 - `--capture caminho.ppm` grava PPM binário RGB8 no último quadro. Sem contagem explícita, a captura usa o quadro 3. O diretório deve existir e o arquivo deve estar livre.
+- `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela é fixa durante a execução.
 - `--backend vulkan` restringe a seleção a Vulkan. `--backend dx12` está disponível no Windows. Por padrão wgpu escolhe entre as APIs habilitadas, sem filtro de fabricante.
 - No Linux, use uma sessão Wayland ou X11 com bibliotecas do sistema de janelas, libxkbcommon e driver Vulkan. Para testar X11 em sessão mista, remova WAYLAND_DISPLAY e WAYLAND_SOCKET apenas do ambiente do processo. Para confirmar Wayland nativo, retire DISPLAY e confira o campo `data.display`.
 
-A resposta JSON segue o esquema 1 e sai uma vez ao encerrar. Em sucesso, `data` inclui cena, câmera, geometria, resolução, quadro, conexão de janela, backend, adaptador, driver, tipo de dispositivo e captura opcional. O quadro conta apresentações submetidas. Não é uma medição de FPS.
+A resposta JSON segue o esquema 1 e sai uma vez ao encerrar. Em sucesso, `data` inclui cena, câmera, geometria, resolução, quadro, conexão de janela, backend, adaptador, driver, tipo de dispositivo e captura opcional. `width` e `height` indicam a área efetiva usada para desenhar e capturar. Se o sistema alterar o pedido, `requested_width` e `requested_height` indicam os valores solicitados. O quadro conta apresentações submetidas. Não é uma medição de FPS.
 
 Saída 2 indica opções inválidas. Saída 1 indica falha operacional. Consulte `error.code`, `cause` e `action`. Erros de shader incluem `diagnostics` com mensagem e localização quando disponível. Erros durante o desenho podem trazer `state`. Fechar a janela antes da contagem solicitada retorna `interrupted`. O arquivo de captura não é sobrescrito. Veja os [limites do desenho](RENDERING.md).
 
@@ -83,7 +85,7 @@ sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
 
-O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. O hash serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
+O [script](../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. A matriz de abertura testa 641 × 480, 1280 × 720 e 1920 × 1080 na CLI. Ela confere proporções de cubo e malha, dimensões do PPM e visibilidade do jogador e da meta. O hash das capturas padrão serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Os resultados atuais estão no [workflow de CI](../.github/workflows/ci.yml). A cobertura gráfica em Linux usa renderização por software.
 
