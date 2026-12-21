@@ -451,6 +451,7 @@ impl Session {
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
         let mode = self.live.control();
         let mut data = self.game(run_id)?.report(mode);
+        data["event_cursor"] = json!(self.game(run_id)?.history().cursor());
         data["run_id"] = json!(run_id);
         Ok(data)
     }
@@ -755,12 +756,7 @@ impl Session {
                 report["applied_steps"] = json!(n);
                 Ok(report)
             }
-            Op::GameState { run_id } => {
-                let cursor = self.game(&run_id)?.history().cursor();
-                let mut report = self.game_report(&run_id)?;
-                report["event_cursor"] = json!(cursor);
-                Ok(report)
-            }
+            Op::GameState { run_id } => self.game_report(&run_id),
             Op::GameEvents {
                 run_id,
                 cursor,

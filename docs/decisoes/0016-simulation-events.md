@@ -10,7 +10,7 @@ Cada execucao mantem ate 1024 registros tipados com `generation`, `seq`, `tick`,
 
 `game.events` recebe run_id, limit de 1 a 128 e cursor opcional `{generation,seq}` estrito. Omitir cursor pede desde seq 0 da geracao atual. A resposta informa previous, next, earliest, dropped, total_dropped, reset=false e events. Se o cursor precede a retencao, a leitura comeca em earliest e dropped conta exatamente a lacuna ate esse ponto. Leitores independentes recebem a mesma pagina para o mesmo cursor enquanto a retencao nao muda. Cursor adiantado retorna event_cursor; geracao diferente retorna event_generation com reset=true e earliest atual. Consultar erro nao altera estado nem consome historico.
 
-`game.state` acrescenta event_cursor, para consultar somente a cauda se desejado. Capabilities descreve capacidade, pagina e leitura nao destrutiva. Os tres papeis podem ler eventos da execucao que ja podem consultar; papeis continuam fixados pelo operador. A nova ferramenta MCP nao introduz transporte nem muda schema 1 ou persistencia de projeto. Campos legados de mutacao continuam representando o ultimo lote.
+Os relatorios de jogo, incluindo mutacoes e `game.state`, acrescentam event_cursor, para consultar somente a cauda se desejado e manter a equivalencia de reset com a consulta seguinte. Capabilities descreve capacidade, pagina e leitura nao destrutiva. Os tres papeis podem ler eventos da execucao que ja podem consultar; papeis continuam fixados pelo operador. A nova ferramenta MCP nao introduz transporte nem muda schema 1 ou persistencia de projeto. Campos legados de mutacao continuam representando o ultimo lote.
 
 ## Semantica e ordem
 

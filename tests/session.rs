@@ -1231,9 +1231,11 @@ fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
         )["error"]["code"],
         "event_cursor"
     );
+    let reset = c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":60}));
+    assert_eq!(reset["ok"], true);
     assert_eq!(
-        c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":60}))["ok"],
-        true
+        reset["data"],
+        c.call(json!({"op":"game.state","run_id":id}))["data"]
     );
     let stale = c.call(json!({"op":"game.events","run_id":id,"limit":1,"cursor":cursor}));
     assert_eq!(stale["error"]["code"], "event_generation");
