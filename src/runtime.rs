@@ -356,7 +356,12 @@ pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Playback {
-    pub clip: u32,
+    pub clip: crate::animation::ClipId,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::animation::PlaybackMode::is_default"
+    )]
+    pub mode: crate::animation::PlaybackMode,
     pub phase_ticks: u32,
     pub rate: f32,
 }
@@ -468,37 +473,40 @@ impl State {
             }
         }
         self.validate_meshes()?;
-        let animated = self
+        let animated: std::collections::HashMap<_, _> = self
             .meshes
             .iter()
-            .filter(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
-            .map(|m| m.id.as_str())
-            .collect::<std::collections::HashSet<_>>();
+            .filter_map(|mesh| {
+                let rig = mesh.primitive.as_ref()?.rig.as_deref()?;
+                Some((mesh.id.as_str(), rig))
+            })
+            .collect();
         let mut matched = 0;
-        for o in &self.objects {
-            let player = self.playback.get(&o.id);
-            if player.is_some() {
+        for object in &self.objects {
+            let player = self.playback.get(&object.id);
+            let rig = object.mesh.as_deref().and_then(|mesh| animated.get(mesh));
+            if let Some(player) = player {
                 matched += 1;
-            }
-            if (player.is_some()
-                || matches!(o.material, Some(Material::FurShell | Material::FurCards)))
-                && !o.mesh.as_deref().is_some_and(|m| animated.contains(m))
+                if !rig.is_some_and(|rig| rig.clip_index(&player.clip).is_some())
+                    || !(0.0..=16.0).contains(&player.rate)
+                {
+                    return Err(invalid(
+                        "invalid_animation",
+                        "Check entity, clip and playback rate",
+                    ));
+                }
+            } else if matches!(
+                object.material,
+                Some(Material::FurShell | Material::FurCards)
+            ) && rig.is_none()
             {
-                return Err(invalid(
-                    "invalid_animation",
-                    "Animation and fur require a skinned mesh",
-                ));
+                return Err(invalid("invalid_animation", "Fur requires a skinned mesh"));
             }
         }
-        if matched != self.playback.len()
-            || self
-                .playback
-                .values()
-                .any(|p| p.clip != 0 || !(0.0..=16.0).contains(&p.rate))
-        {
+        if matched != self.playback.len() {
             return Err(invalid(
                 "invalid_animation",
-                "Check entity, clip and playback rate",
+                "Playback must reference an existing entity",
             ));
         }
 

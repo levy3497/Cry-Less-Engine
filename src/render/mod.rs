@@ -617,6 +617,31 @@ struct PoseTrack {
     offset: u64,
     phase: u32,
     rate: f32,
+    clip: usize,
+    mode: crate::animation::PlaybackMode,
+}
+impl PoseTrack {
+    fn upload(&self, queue: &Queue, positions: &Buffer, tick: u64) -> bool {
+        let primitive = &self.source;
+        let rig = primitive.rig.as_ref().unwrap();
+        let elapsed = (tick as f64 * f64::from(self.rate) + f64::from(self.phase)) / 60.;
+        let time = self.mode.time(elapsed, rig.clips[self.clip].duration());
+        let clip = (self.mode != crate::animation::PlaybackMode::Rest).then_some(self.clip);
+        let Some(vertices) = primitive.pose(clip, time) else {
+            return false;
+        };
+        let bytes: Vec<_> = vertices
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, v)| {
+                v.into_iter()
+                    .chain(primitive.tint(i))
+                    .flat_map(f32::to_le_bytes)
+            })
+            .collect();
+        queue.write_buffer(positions, self.offset, &bytes);
+        true
+    }
 }
 struct ScenePass {
     visibility: visibility::Visibility,
@@ -759,16 +784,27 @@ impl ScenePass {
                     });
                 }
                 faces += src.triangles.len();
+                let playback = state.playback.get(&obj.id);
+                let rig = p.rig.as_ref().unwrap();
+                let clip = playback
+                    .map_or(Some(0), |playback| rig.clip_index(&playback.clip))
+                    .ok_or_else(|| {
+                        error(
+                            "invalid_animation",
+                            "Unknown clip",
+                            "Select an available clip",
+                        )
+                    })?;
                 tracks.push(PoseTrack {
                     source: p.clone(),
                     offset,
-                    phase: state.playback.get(&obj.id).map_or(0, |p| p.phase_ticks),
-                    rate: state
-                        .playback
-                        .get(&obj.id)
+                    phase: playback.map_or(0, |p| p.phase_ticks),
+                    rate: playback
                         .map_or(if state.source_asset.is_some() { 1. } else { 0. }, |p| {
                             p.rate
                         }),
+                    clip,
+                    mode: playback.map_or(Default::default(), |p| p.mode),
                 });
                 offset += 48 * p.vertices.len() as u64;
                 if offset
@@ -821,6 +857,15 @@ impl ScenePass {
         });
         if !vertices.is_empty() {
             q.write_buffer(&positions, 0, &vertices);
+        }
+        for track in &tracks {
+            if !track.upload(q, &positions, 0) {
+                return Err(error(
+                    "invalid_animation",
+                    "Cannot evaluate initial pose",
+                    "Check skinning weights and clips",
+                ));
+            }
         }
         let shadow = shadow::Shadow::new(
             device,
@@ -1390,22 +1435,7 @@ impl Renderer {
 
     pub fn pose(&self, tick: u64) {
         for track in &self.scene.tracks {
-            let p = &track.source;
-            let Some(rig) = &p.rig else { continue };
-            let duration = rig.keys.last().unwrap().0;
-            let t = (((tick as f64 * f64::from(track.rate) + f64::from(track.phase)) / 60.)
-                .rem_euclid(2. * f64::from(duration))) as f32;
-            let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
-                continue;
-            };
-
-            let bytes: Vec<_> = vertices
-                .into_iter()
-                .enumerate()
-                .flat_map(|(i, v)| v.into_iter().chain(p.tint(i)).flat_map(f32::to_le_bytes))
-                .collect();
-            self.queue
-                .write_buffer(&self.scene.positions, track.offset, &bytes);
+            track.upload(&self.queue, &self.scene.positions, tick);
         }
     }
     fn upload(&mut self, state: &State, accent_active: bool) {

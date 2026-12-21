@@ -29,6 +29,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0016 — Histórico lógico com cursor](0016-simulation-events.md)
 - [0017 — Colisores por entidade e controle cinemático](0017-entity-colliders.md)
 - [0018 — Composição de ações, controle cinemático e tempo](0018-composed-simulation.md)
+- [0020 — Clips de animação por rig](0020-animation-clips.md)
 
 ## Modelo
 

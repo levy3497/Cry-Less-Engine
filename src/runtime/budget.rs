@@ -46,14 +46,26 @@ pub fn check(bytes: usize, triangles: usize) -> Result<()> {
     Ok(())
 }
 
+const MAX_POSED_VERTICES: usize = 250_000;
+
 pub struct Index {
     ids: HashSet<String>,
-    meshes: HashMap<String, (usize, usize)>,
+    meshes: HashMap<String, (usize, usize, usize)>,
+    posed_vertices: usize,
     pub bytes: usize,
     pub triangles: usize,
 }
 impl Index {
     pub fn build(state: &State) -> Result<Self> {
+        let mut rigs = HashSet::new();
+        let clip_bytes = state
+            .meshes
+            .iter()
+            .filter_map(|mesh| mesh.primitive.as_ref()?.rig.as_ref())
+            .filter(|rig| rigs.insert(std::sync::Arc::as_ptr(rig)))
+            .fold(0usize, |total, rig| {
+                total.saturating_add(rig.key_count() * 32)
+            });
         let mut index = Self {
             ids: HashSet::with_capacity(state.objects.len()),
             meshes: state
@@ -71,15 +83,21 @@ impl Index {
                             })
                         })
                         .unwrap_or(0);
-                    (m.id.clone(), (m.triangles.len(), extra))
+                    let posed = m
+                        .primitive
+                        .as_ref()
+                        .filter(|p| p.rig.is_some())
+                        .map_or(0, |p| p.vertices.len());
+                    (m.id.clone(), (m.triangles.len(), extra, posed))
                 })
                 .collect(),
-            bytes: charge(0, state.meshes.len(), state.faces()).saturating_add(
-                state.physics.as_ref().map_or(0, |p| {
+            bytes: charge(0, state.meshes.len(), state.faces())
+                .saturating_add(clip_bytes)
+                .saturating_add(state.physics.as_ref().map_or(0, |p| {
                     (1usize << 20).saturating_add(p.colliders.len().saturating_mul(4096))
-                }),
-            ),
+                })),
             triangles: 0,
+            posed_vertices: 0,
         };
         index.admit(&state.objects)?;
         Ok(index)
@@ -89,16 +107,18 @@ impl Index {
         let mut bytes = self.bytes.saturating_add(charge(objects.len(), 0, 0));
         check(bytes, self.triangles)?;
         let mut triangles = self.triangles;
+        let mut posed_vertices = self.posed_vertices;
         let mut added = HashSet::with_capacity(objects.len());
         for object in objects {
-            let (count, extra) = match &object.mesh {
-                None => (12, 0),
+            let (count, extra, posed) = match &object.mesh {
+                None => (12, 0, 0),
                 Some(id) => *self.meshes.get(id).ok_or_else(|| {
                     asset_error("asset_not_found", id, "Object references an undefined mesh")
                 })?,
             };
             bytes = bytes.saturating_add(extra);
             triangles = triangles.saturating_add(count);
+            posed_vertices = posed_vertices.saturating_add(posed);
             if !valid_id(&object.id)
                 || self.ids.contains(&object.id)
                 || !added.insert(object.id.as_str())
@@ -108,17 +128,29 @@ impl Index {
             validate_transform(&object.transform)?;
         }
         check(bytes, triangles)?;
+        if posed_vertices > MAX_POSED_VERTICES {
+            return Err(crate::scene::error(
+                "asset_limit",
+                "Scene deformation budget exceeded",
+                "Reduce the vertices of skinned instances",
+            ));
+        }
         self.ids.extend(added.into_iter().map(str::to_owned));
         self.bytes = bytes;
         self.triangles = triangles;
+        self.posed_vertices = posed_vertices;
         Ok(())
     }
 
     pub fn remove(&mut self, object: &Object) {
         self.ids.remove(&object.id);
-        let (count, extra) = object.mesh.as_ref().map_or((12, 0), |id| self.meshes[id]);
+        let (count, extra, posed) = object
+            .mesh
+            .as_ref()
+            .map_or((12, 0, 0), |id| self.meshes[id]);
         self.bytes -= charge(1, 0, 0) + extra;
         self.triangles -= count;
+        self.posed_vertices -= posed;
     }
 }
 pub(super) fn validate_transform(t: &Transform) -> Result<()> {
