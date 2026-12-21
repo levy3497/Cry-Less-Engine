@@ -164,32 +164,71 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
     };
     let rig = match (array(&doc, "skins")?, array(&doc, "animations")?) {
         ([], []) => Value::Null,
-        ([skin], [clip]) => {
-            let [sampler] = array(clip, "samplers")? else {
-                return None;
-            };
-            let [channel] = array(clip, "channels")? else {
-                return None;
-            };
-            if channel["sampler"] != 0
-                || channel["target"]["path"] != "rotation"
-                || sampler.get("interpolation").is_some_and(|v| v != "LINEAR")
-            {
-                return None;
-            }
+        ([skin], clips) if (1..=16).contains(&clips.len()) => {
             let bind = data.access(&skin["inverseBindMatrices"], "MAT4")?;
-            let time = data.access(&sampler["input"], "TIME")?;
-            let rot = data.access(&sampler["output"], "VEC4")?;
-            if bind.count > 128 || !(2..=4096).contains(&time.count) || time.count != rot.count {
+            if bind.count > 128 || array(&doc, "nodes")?.len() > 256 {
                 return None;
             }
             let matrices = (0..bind.count)
                 .map(|i| bind.floats::<16>(i))
                 .collect::<Option<Vec<_>>>()?;
-            let keys = (0..time.count)
-                .map(|i| Some((time.floats::<1>(i)?[0], rot.floats::<4>(i)?)))
-                .collect::<Option<Vec<_>>>()?;
-            json!({"joints":skin["joints"],"bind":matrices,"target":channel["target"]["node"],"keys":keys})
+            let mut remaining = 8192usize;
+            let mut decoded = Vec::new();
+            for clip in clips {
+                let channels = array(clip, "channels")?;
+                let samplers = array(clip, "samplers")?;
+                if !(1..=64).contains(&channels.len()) || !(1..=64).contains(&samplers.len()) {
+                    return None;
+                }
+                let mut tracks = Vec::new();
+                let mut used = std::collections::BTreeSet::new();
+                for channel in channels {
+                    let sampler_id = number(&channel["sampler"])?;
+                    let sampler = samplers.get(sampler_id)?;
+                    used.insert(sampler_id);
+                    if sampler.get("interpolation").is_some_and(|v| v != "LINEAR") {
+                        return None;
+                    }
+                    let target = number(&channel["target"]["node"])?;
+                    let path = channel["target"]["path"].as_str()?;
+                    let time = data.access(&sampler["input"], "TIME")?;
+                    let values = match path {
+                        "rotation" => data.access(&sampler["output"], "VEC4")?,
+                        "translation" => data.access(&sampler["output"], "VEC3")?,
+                        _ => return None,
+                    };
+                    if !(1..=4096).contains(&time.count) || time.count != values.count {
+                        return None;
+                    }
+                    remaining = remaining.checked_sub(time.count)?;
+                    let times = (0..time.count)
+                        .map(|i| Some(time.floats::<1>(i)?[0]))
+                        .collect::<Option<Vec<_>>>()?;
+                    let values = match path {
+                        "rotation" => json!(
+                            (0..values.count)
+                                .map(|i| values.floats::<4>(i))
+                                .collect::<Option<Vec<_>>>()?
+                        ),
+                        _ => json!(
+                            (0..values.count)
+                                .map(|i| values.floats::<3>(i))
+                                .collect::<Option<Vec<_>>>()?
+                        ),
+                    };
+                    tracks.push(json!({"target":target,"path":path,"times":times,"values":values}));
+                }
+                if used.len() != samplers.len() {
+                    return None;
+                }
+                if let Some(name) = clip.get("name")
+                    && !(1..=64).contains(&name.as_str()?.len())
+                {
+                    return None;
+                }
+                decoded.push(json!({"name":clip["name"],"tracks":tracks}));
+            }
+            json!({"joints":skin["joints"],"bind":matrices,"clips":decoded})
         }
         _ => return None,
     };

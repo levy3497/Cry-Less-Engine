@@ -69,6 +69,130 @@ impl Client {
         self.call(json!({"op":"scene.create","project_id":"demo","state":v["state"]}))
     }
 }
+fn clips_client(name: &str) -> Client {
+    let client = Client::with_options(name, &["--backend", "vulkan"]);
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/clips");
+    fs::create_dir(client.root.join("assets")).unwrap();
+    for path in ["cryless.json", "scene-room.json", "assets/triangles.glb"] {
+        fs::copy(project.join(path), client.root.join(path)).unwrap();
+    }
+    client
+}
+
+#[test]
+fn unsupported_clip_channel_is_rejected_by_the_worker() {
+    use sha2::{Digest, Sha256};
+    let mut client = clips_client("clips-unsupported-channel");
+    let glb_path = client.root.join("assets/triangles.glb");
+    let mut glb = fs::read(&glb_path).unwrap();
+    let token = b"translation";
+    let offset = glb
+        .windows(token.len())
+        .position(|slice| slice == token)
+        .unwrap();
+    glb[offset..offset + token.len()].copy_from_slice(b"unsupported");
+    fs::write(glb_path, &glb).unwrap();
+    let scene_path = client.root.join("scene-room.json");
+    let mut scene: Value = serde_json::from_slice(&fs::read(&scene_path).unwrap()).unwrap();
+    scene["state"]["resources"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&glb)));
+    fs::write(scene_path, serde_json::to_vec(&scene).unwrap()).unwrap();
+    let response = client.call(json!({"op":"project.open"}));
+    assert_eq!(response["error"]["code"], "invalid_asset", "{response}");
+}
+
+#[test]
+fn multiple_clips_import_and_validate_through_the_worker() {
+    let mut c = clips_client("clips-headless");
+    let path = c.root.join("scene-room.json");
+    let snapshot = fs::read(&path).unwrap();
+    let mut invalid: Value = serde_json::from_slice(&snapshot).unwrap();
+    invalid["state"]["playback"]["right"]["clip"] = json!("missing");
+    fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert_eq!(
+        c.call(json!({"op":"project.open"}))["error"]["code"],
+        "invalid_animation"
+    );
+    fs::write(&path, snapshot).unwrap();
+    let opened = c.call(json!({"op":"project.open"}));
+    assert_eq!(
+        opened["data"],
+        json!({"project_id":"clips","scenes":["room"]}),
+        "{opened}"
+    );
+    let asset = c.call(json!({"op":"asset.inspect","project_id":"clips","asset_id":"rig"}));
+    assert_eq!(
+        asset["data"]["animation"]["clips"],
+        json!([
+            {"index":0,"name":"turn","duration_s":1.0},
+            {"index":1,"name":"reach","duration_s":1.0}
+        ]),
+        "{asset}"
+    );
+    let run = c.call(json!({"op":"run.start","project_id":"clips","scene_id":"room","control":"commanded","headless":true}));
+    assert_eq!(run["ok"], true, "{run}");
+    let action = c.call(json!({"op":"game.action","run_id":run["data"]["run_id"],"round_id":1,"expected_step":0,"action":"wait","steps":60}));
+    assert_eq!(action["data"]["step"], 60, "{action}");
+}
+
+#[test]
+#[ignore = "requires a desktop and Vulkan adapter"]
+fn multiple_clips_deform_shared_instances_independently() {
+    let mut c = clips_client("clips-graphics");
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(
+        json!({"op":"run.start","project_id":"clips","scene_id":"room","control":"commanded"}),
+    );
+    assert_eq!(run["ok"], true, "{run}");
+    let id = &run["data"]["run_id"];
+    let capture = |c: &mut Client| {
+        let shot = c.call(json!({"op":"run.capture","run_id":id}));
+        assert_eq!(shot["ok"], true, "{shot}");
+        let ppm = fs::read(
+            c.root
+                .join("shots")
+                .join(shot["data"]["path"].as_str().unwrap()),
+        )
+        .unwrap();
+        let header = b"P6\n768 512\n255\n";
+        assert!(ppm.starts_with(header));
+        let body = &ppm[header.len()..];
+        let half = |side: usize| {
+            body.as_chunks::<{ 768 * 3 }>()
+                .0
+                .iter()
+                .flat_map(|row| row[side * 384 * 3..(side + 1) * 384 * 3].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        [half(0), half(1)]
+    };
+    let advance = |c: &mut Client, step, steps| {
+        let response = c.call(json!({"op":"game.action","round_id":1,"run_id":id,"expected_step":step,"action":"wait","steps":steps}));
+        assert_eq!(response["data"]["step"], step + steps, "{response}");
+    };
+    let start = capture(&mut c);
+    advance(&mut c, 0, 30);
+    let halfway = capture(&mut c);
+    assert!(
+        start[0] != halfway[0] && start[1] != halfway[1],
+        "each instance should deform"
+    );
+    advance(&mut c, 30, 30);
+    let end = capture(&mut c);
+    assert!(
+        end[0] != start[0] && end[1] == start[1],
+        "once holds while loop returns to start"
+    );
+    advance(&mut c, 60, 30);
+    let later = capture(&mut c);
+    assert!(
+        later[0] == end[0] && later[1] == halfway[1],
+        "once and loop play independently"
+    );
+    let reset = c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":90}));
+    assert_eq!(reset["data"]["step"], 0, "{reset}");
+    assert!(capture(&mut c) == start, "reset restores both poses");
+}
+
 fn street_client(name: &str, legacy: bool, role: &str) -> Client {
     let mut client = Client::with_options(name, &["--backend", "vulkan", "--role", role]);
     fs::create_dir(client.root.join("assets")).unwrap();
