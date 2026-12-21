@@ -33,7 +33,7 @@ Com sombras solares, o pelo usa um desenho extra por instância visível no nív
 
 ## Autoria e verificação
 
-Para mudar a iluminação, altere state.sun.direction e intensity. A direção aponta no sentido da luz. O asfalto, as calçadas e as fachadas usam os materiais asphalt, sidewalk e facade. Mantenha a posição do ponto de apoio fora das superfícies elevadas.
+Para mudar a iluminação, altere state.sun.direction e intensity. A direção aponta no sentido da luz. O asfalto, as calçadas e as fachadas referenciam os materiais `road`, `paving` e `wall` em `state.environment.palette`. Os snapshots anteriores com os presets `asphalt`, `sidewalk` e `facade` continuam aceitos. Mantenha a posição do ponto de apoio fora das superfícies elevadas.
 
 Para substituir o personagem na cópia de autoria, use um GLB autocontido compatível com o subconjunto documentado em docs/referencia/mcp.md do repositório. A cena referencia primitive0. Mantenha o ID avenue, altere o caminho relativo em assets, incremente version no manifesto e copie a mesma versão para model.version no snapshot. Obtenha o novo model.sha256 com `(Get-FileHash project/assets/bear.glb -Algorithm SHA256).Hash.ToLowerInvariant()`. Um hash confirma os bytes esperados pelo snapshot. Só use projetos de origem confiável e registre as atribuições do novo modelo.
 
