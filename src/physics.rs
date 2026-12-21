@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const MAX_COLLIDERS: usize = 32;
 pub const DT: f32 = 1. / 60.;
+const GROUND_PROBE_M: f32 = 0.003;
 const EPS: f32 = 0.002;
 fn yes() -> bool {
     true
@@ -99,12 +100,11 @@ fn shape(shape: &Shape, scale: f32) -> Option<SharedShape> {
 }
 fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
     // Explicit array conversion keeps CLE's math crate independent of Rapier's.
-    let [x, y, z, w] = glam::Quat::from_euler(
-        glam::EulerRot::YXZ,
-        t.rotation_degrees[1].to_radians(),
-        t.rotation_degrees[0].to_radians(),
-        t.rotation_degrees[2].to_radians(),
-    )
+    // WGSL rotate applies X, then Y, then Z to column vectors.
+    let [x, y, z] = t.rotation_degrees.map(f32::to_radians);
+    let [x, y, z, w] = (glam::Quat::from_rotation_z(z)
+        * glam::Quat::from_rotation_y(y)
+        * glam::Quat::from_rotation_x(x))
     .to_array();
     let rotation = Rotation::from_xyzw(x, y, z, w);
     Pose::from_parts(
@@ -115,6 +115,7 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 
 pub fn validate(state: &State, config: &Config) -> Result<()> {
     if state.rules.is_some()
+        || state.program.is_some()
         || !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
         || config.colliders.is_empty()
@@ -139,6 +140,10 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                 .all(|v| v.is_finite() && v.abs() <= 100.)
             || !t.scale[0].is_finite()
             || t.scale[0] <= 0.
+            || t.scale[0] > 1000.
+            || t.position.iter().any(|v| !v.is_finite() || v.abs() > 1000.)
+            || t.rotation_degrees.iter().any(|v| !v.is_finite())
+            || body.offset_m.iter().any(|v| (*v * t.scale[0]).abs() > 100.)
             || t.scale.iter().any(|v| (*v - t.scale[0]).abs() > 1.0e-6)
             || shape(&body.shape, t.scale[0]).is_none()
             || !pose(t, body.offset_m).translation.is_finite()
@@ -148,13 +153,7 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         }
         actor |= body.entity == config.actor && body.kind == Kind::Kinematic;
     }
-    if !actor
-        || state.program.as_ref().is_some_and(|p| {
-            p.actions
-                .values()
-                .any(|a| a.move_to.as_ref().is_some_and(|(id, _)| ids.contains(id)))
-        })
-    {
+    if !actor {
         return Err(bad());
     }
     Ok(())
@@ -182,13 +181,17 @@ pub struct World {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
+    WorldBoundary {
+        entity: String,
+        tick: u64,
+    },
     Contact {
         entity: String,
         other: String,
         tick: u64,
         normal: [f32; 3],
         point_m: [f32; 3],
-        travel_m: f32,
+        distance_m: f32,
     },
     SensorEnter {
         entity: String,
@@ -315,19 +318,19 @@ impl World {
             let before = self.current;
             let mut displacement = Vector::new(
                 dx as f32 * self.speed * DT,
-                -9.81 * DT * DT,
+                -GROUND_PROBE_M,
                 dz as f32 * self.speed * DT,
             );
-            let target = (before.translation + displacement)
-                .clamp(Vector::splat(-1000.), Vector::splat(1000.));
-            displacement = target - before.translation;
+            let origin = before.translation - self.offset;
+            let target = (origin + displacement).clamp(Vector::splat(-1000.), Vector::splat(1000.));
+            displacement = target - origin;
             let mut hits = vec![];
             let controller = KinematicCharacterController {
                 offset: CharacterLength::Absolute(0.001),
                 snap_to_ground: None,
                 ..Default::default()
             };
-            let movement = controller.move_shape(
+            let mut movement = controller.move_shape(
                 DT,
                 &self.world.query_pipeline_with_filter(
                     QueryFilter::default()
@@ -340,6 +343,17 @@ impl World {
                 displacement,
                 |hit| hits.push(hit),
             );
+            let proposed_origin = before.translation + movement.translation - self.offset;
+            if proposed_origin.abs().max_element() > 1000. {
+                // Static obstacles cannot invalidate the previous pose. Reject
+                // the whole tick's move rather than clamp through a solid slope.
+                movement.translation = Vector::ZERO;
+                hits.clear();
+                tick_events.push(Record::WorldBoundary {
+                    entity: self.actor.clone(),
+                    tick: self.tick + 1,
+                });
+            }
             self.current.translation += movement.translation;
             self.tick += 1;
             // Callback poses preserve the piecewise path when sliding around a corner.
@@ -355,9 +369,11 @@ impl World {
                     entity: self.actor.clone(),
                     other: self.ids[&h.handle].clone(),
                     tick: self.tick,
-                    normal: array(h.character_pos.rotation * h.hit.normal1),
-                    point_m: array(h.character_pos * h.hit.witness1),
-                    travel_m: h.translation_applied.length(),
+                    // Rapier QueryPipeline uses world-space obstacle1 fields;
+                    // only the cast shape2 fields are shape-local.
+                    normal: array(h.hit.normal1),
+                    point_m: array(h.hit.witness1),
+                    distance_m: h.hit.time_of_impact,
                 });
             }
             let mut present = BTreeSet::new();
@@ -447,6 +463,88 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn schema_and_filters_and_shape_changes_are_explicit() {
+        use serde_json::json;
+        assert!(
+            serde_json::from_value::<Body>(
+                json!({"entity":"actor","kind":0,"shape":{"type":"sphere","radius_m":0.35}})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Body>(
+                json!({"entity":"actor","kind":"kinematic","shape":{"type":0,"radius_m":0.35}})
+            )
+            .is_err()
+        );
+        let mut state = fixture();
+        state.physics.as_mut().unwrap().colliders[2].mask = 0;
+        let mut w = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::D, 60).unwrap();
+        assert!(w.position()[0] > 1.5, "{:?}", w.position());
+        let mut disabled = state.clone();
+        disabled.physics.as_mut().unwrap().colliders[2].enabled = false;
+        let mut reference = World::new(&disabled, disabled.physics.as_ref().unwrap()).unwrap();
+        reference.advance(crate::game::Direction::D, 60).unwrap();
+        for (a, b) in w.position().into_iter().zip(reference.position()) {
+            assert!((a - b).abs() < EPS);
+        }
+        assert!(
+            !w.contacts
+                .iter()
+                .any(|e| matches!(e,Record::Contact {other,..} if other=="wall"))
+        );
+        state.physics.as_mut().unwrap().colliders[2].mask = u32::MAX;
+        state.physics.as_mut().unwrap().colliders[2].shape = Shape::Sphere { radius_m: 0.1 };
+        let mut w = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::D, 60).unwrap();
+        assert!(w.position()[0] < 0.6, "{:?}", w.position());
+    }
+    #[test]
+    fn collider_pose_matches_shader_xyz_rotation_and_offsets_preserve_origin_bounds() {
+        let t = Transform {
+            position: [2., 3., 4.],
+            rotation_degrees: [30., 40., 50.],
+            scale: [2.; 3],
+        };
+        let offset = [0.2, 0.3, 0.4];
+        let shader_rotate = |mut p: [f32; 3]| {
+            let [x, y, z] = t.rotation_degrees.map(f32::to_radians);
+            p = [
+                p[0],
+                x.cos() * p[1] - x.sin() * p[2],
+                x.sin() * p[1] + x.cos() * p[2],
+            ];
+            p = [
+                y.cos() * p[0] + y.sin() * p[2],
+                p[1],
+                -y.sin() * p[0] + y.cos() * p[2],
+            ];
+            [
+                z.cos() * p[0] - z.sin() * p[1],
+                z.sin() * p[0] + z.cos() * p[1],
+                p[2],
+            ]
+        };
+        let expected = shader_rotate(offset);
+        let actual = pose(&t, offset);
+        for i in 0..3 {
+            assert!((actual.translation[i] - t.position[i] - expected[i] * 2.).abs() < 1.0e-5);
+        }
+        let mut state = fixture();
+        state.physics.as_mut().unwrap().colliders[0].offset_m[0] = -100.;
+        // No wall/floor interference at this translated collider center.
+        state.objects[0].transform.position = [999., 2., 0.];
+        let mut w = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        w.speed = 600.;
+        w.advance(crate::game::Direction::D, 2).unwrap();
+        assert!(w.position()[0] <= 1000. && w.position()[0] >= 999.);
+        let mut invalid = state.clone();
+        invalid.physics.as_mut().unwrap().colliders[0].offset_m[0] = 100.;
+        invalid.objects[0].transform.scale = [100.; 3];
+        assert!(validate(&invalid, invalid.physics.as_ref().unwrap()).is_err());
+    }
     fn fixture() -> State {
         let mut state = crate::runtime::Runtime::orbit().state;
         state.objects[0].id = "actor".into();
@@ -525,6 +623,53 @@ mod tests {
         assert!(!w.contacts.iter().any(
             |c| matches!(c,Record::Contact {other,..} if other=="wall" || other=="visual-only")
         ));
+    }
+    #[test]
+    fn controller_reports_world_witness_and_stops_slope_projection_at_world_boundary() {
+        let state = fixture();
+        let mut w = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::D, 60).unwrap();
+        let mut saw_wall = false;
+        for event in &w.contacts {
+            if let Record::Contact {
+                other,
+                normal,
+                point_m,
+                ..
+            } = event
+            {
+                if other == "wall" {
+                    assert!((normal[0] + 1.).abs() < EPS);
+                    assert!((point_m[0] - 1.).abs() < EPS);
+                    saw_wall = true;
+                }
+                if other == "floor" {
+                    assert!((normal[1] - 1.).abs() < EPS);
+                    assert!(point_m[1].abs() < EPS);
+                }
+            }
+        }
+        assert!(saw_wall);
+        let mut state = fixture();
+        state.objects[0].transform.position = [1000., 0.6, 0.];
+        state.objects[1].transform.position = [1000., 0., 0.];
+        state.objects[1].transform.rotation_degrees = [0., 0., -30.];
+        let config = state.physics.as_mut().unwrap();
+        config.colliders.truncate(2);
+        config.colliders[0].shape = Shape::Sphere { radius_m: 0.35 };
+        config.colliders[0].offset_m = [0.; 3];
+        let mut w = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::Neutral, 120).unwrap();
+        assert!(
+            w.position()
+                .into_iter()
+                .all(|v| v.is_finite() && v.abs() <= 1000.)
+        );
+        assert!(
+            w.contacts
+                .iter()
+                .any(|r| matches!(r, Record::WorldBoundary { .. }))
+        );
     }
     #[test]
     fn invalid_geometry_rejects_and_invalid_steps_leave_state_intact() {

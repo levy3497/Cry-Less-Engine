@@ -1199,6 +1199,7 @@ fn entity_colliders_are_headless_portable_and_role_independent() {
             let author =
                 c.call(json!({"op":"scene.state","project_id":"kinematic"}))["data"]["state"]
                     .clone();
+            assert!(author.is_object());
             assert_eq!(
                 c.call(json!({"op":"project.capabilities","project_id":"kinematic"}))["data"]["input"],
                 "game.step"
@@ -1233,6 +1234,26 @@ fn entity_colliders_are_headless_portable_and_role_independent() {
             assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":2,"expected_step":0,"direction":"D","steps":1}))["error"]["code"],"run_not_found");
         }
     }
+}
+
+#[test]
+fn invalid_collider_transform_does_not_replace_author_scene() {
+    let mut c = Client::new("collider-atomic");
+    for file in ["cryless.json", "scene-room.json"] {
+        fs::copy(
+            PathBuf::from("examples/projects/kinematic").join(file),
+            c.root.join(file),
+        )
+        .unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let previous = c.call(json!({"op":"scene.state","project_id":"kinematic"}));
+    let result=c.call(json!({"op":"scene.edit","project_id":"kinematic","scene_id":"room","expected_revision":previous["data"]["revision"],"ops":[{"op":"transform","id":"actor","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,2,1]}}]}));
+    assert_eq!(result["error"]["code"], "invalid_physics");
+    assert_eq!(
+        previous,
+        c.call(json!({"op":"scene.state","project_id":"kinematic"}))
+    );
 }
 
 #[test]
