@@ -1,0 +1,29 @@
+{
+  "schema": 2,
+  "id": "cues",
+  "assets": [
+    {
+      "id": "rise",
+      "version": 1,
+      "path": "assets/rise.wav"
+    },
+    {
+      "id": "fall",
+      "version": 1,
+      "path": "assets/fall.wav"
+    }
+  ],
+  "audio_cues": {
+    "rise": {
+      "asset": "rise",
+      "volume": 0.7
+    },
+    "fall": {
+      "asset": "fall",
+      "volume": 0.6
+    }
+  },
+  "startup": {
+    "snapshot": "room"
+  }
+}

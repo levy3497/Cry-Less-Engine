@@ -29,6 +29,8 @@ pub(super) struct Live {
     victory_audio: crate::audio::VictoryAudio,
     walk_audio: crate::audio::WalkAudio,
     action_audio: crate::audio::ActionAudio,
+    pub(super) cue_bank: Option<Arc<crate::audio::resources::Bank>>,
+    cue_player: crate::audio::resources::Player,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -56,7 +58,10 @@ impl Live {
         };
         let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
-        if renderer.suspended() || game.tick() == 0 {
+        if let Some(bank) = &self.cue_bank {
+            self.cue_player
+                .observe(bank, game.cue(), renderer.suspended(), game.tick() == 0);
+        } else if renderer.suspended() || game.tick() == 0 {
             self.action_audio = Default::default();
         } else if game.cue().is_some() {
             self.action_audio.trigger();
@@ -78,6 +83,7 @@ impl Live {
         self.victory_audio = Default::default();
         self.walk_audio = Default::default();
         self.action_audio = Default::default();
+        self.cue_player = Default::default();
         self.presentation = None;
     }
 
@@ -94,6 +100,7 @@ impl Live {
             renderer.poll_minimized();
             if renderer.suspended() {
                 self.action_audio = Default::default();
+                self.cue_player.silence();
                 self.victory_audio.pause();
                 self.walk_audio = Default::default();
             }
