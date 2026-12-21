@@ -14,7 +14,7 @@ def session(binary, project, role, backend=None, env=None):
     command = [binary, "session", "--project", project, "--captures", project / "proof-shots",
                "--role", role]
     if backend:
-        command.extend(("--backend", backend))
+        command[-2:-2] = ["--backend", backend]
     with subprocess.Popen(command, cwd=project.parent, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as process:
         def call(op, code=None, **args):
@@ -105,7 +105,7 @@ def main():
         data["program"]["actions"]["interact"]["material"][1] = "rest"
         scene_path.write_text(json.dumps(snapshot), encoding="utf-8")
         run(binary, relocated, "author", variant=True)
-        with session(binary, relocated, "author", env=dict(os.environ, CRYLESS_SCENE_MIB="0")) as call:
+        with session(binary, relocated, "author", env=dict(os.environ, CRYLESS_SCENE_MIB="1")) as call:
             call("project.open", "asset_limit")
         for backend in sys.argv[2:]:
             run(binary, root, "evaluator", backend)

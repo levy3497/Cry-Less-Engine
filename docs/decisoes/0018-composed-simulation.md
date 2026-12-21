@@ -1,6 +1,6 @@
 # 0018 — Composicao de acoes, controle cinematico e tempo
 
-Proposta implementada em branch. Complementa 0015–0017.
+Agenda composta integrada em #38. Complementa 0015–0017.
 
 ## Decisao
 
