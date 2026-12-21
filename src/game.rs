@@ -66,8 +66,9 @@ pub enum Direction {
     D,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Game {
+    pub history: crate::events::History,
     pub rules: Box<Rules>,
     id: String,
     xz: [i32; 2],
@@ -116,6 +117,7 @@ impl Game {
             return Err(bad());
         }
         Ok(Self {
+            history: crate::events::History::default(),
             rules: r.clone(),
             id: s.id.clone(),
             xz: r.start,
@@ -157,11 +159,37 @@ impl Game {
             self.step += 1;
             applied += 1;
             self.won = contains(self.rules.goal, self.xz);
+            use crate::events::Event;
+            if self.xz != [x, z] {
+                self.history.push(
+                    self.step,
+                    Event::Move {
+                        entity: self.rules.actor.clone(),
+                        xz: self.position(),
+                    },
+                );
+            } else if dx != 0 || dz != 0 {
+                self.history.push(
+                    self.step,
+                    Event::GridContact {
+                        entity: self.rules.actor.clone(),
+                    },
+                );
+            }
+            if self.won {
+                self.history.push(
+                    self.step,
+                    Event::Outcome {
+                        value: crate::actions::Outcome::Success,
+                    },
+                );
+            }
         }
         applied
     }
 
     pub fn reset(&mut self) {
+        self.history.reset();
         self.xz = self.rules.start;
         self.round += 1;
         self.step = 0;
@@ -429,6 +457,11 @@ mod tests {
         assert_eq!(
             game,
             Game {
+                history: {
+                    let mut h = crate::events::History::default();
+                    h.reset();
+                    h
+                },
                 round: 2,
                 ..Game::default()
             }
@@ -437,6 +470,11 @@ mod tests {
         assert_eq!(
             game,
             Game {
+                history: {
+                    let mut h = crate::events::History::default();
+                    h.reset();
+                    h
+                },
                 round: 2,
                 ..Game::default()
             }
@@ -493,6 +531,11 @@ mod tests {
         assert_eq!(
             game,
             Game {
+                history: {
+                    let mut h = crate::events::History::default();
+                    h.reset();
+                    h
+                },
                 round: 2,
                 ..Game::default()
             }
