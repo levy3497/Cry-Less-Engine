@@ -31,6 +31,9 @@ jobs:
       - run: rustup target add --toolchain stable wasm32-unknown-unknown
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable build --locked
+      - name: Portable external projects (headless)
+        timeout-minutes: 3
+        run: python -B tools/verify-projects.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Security boundary tests
         run: cargo +stable test --locked --workspace security_
       - run: cargo +stable test --workspace --locked
