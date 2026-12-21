@@ -166,10 +166,17 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
                 }
             }
             p.rig = Some(rig.clone());
-            for time in [0., 0.5, 1.] {
-                let posed = p.pose(time).ok_or_else(invalid)?;
-                if i == 0 {
-                    samples.push(json!({"seconds":time,"positions":posed.iter().take(8).map(|v|&v[..3]).collect::<Vec<_>>()}));
+            p.pose(None, 0.).ok_or_else(invalid)?;
+            for (clip, definition) in rig.clips.iter().enumerate() {
+                for time in if clip == 0 {
+                    [0., 0.5, 1.]
+                } else {
+                    [0., definition.duration() * 0.5, definition.duration()]
+                } {
+                    let posed = p.pose(Some(clip), time).ok_or_else(invalid)?;
+                    if clip == 0 && i == 0 {
+                        samples.push(json!({"seconds":time,"positions":posed.iter().take(8).map(|v|&v[..3]).collect::<Vec<_>>()}));
+                    }
                 }
             }
         }
@@ -274,7 +281,10 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         "materials":model.materials,"mesh_nodes":mesh_nodes,"triangles_unique":unique,
         "triangles_instanced":total,"world_bounds":[min.to_array(),max.to_array()]});
     if let Some(rig) = rig {
-        summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples});
+        let clips: Vec<_> = rig.clips.iter().enumerate().map(|(index, clip)| {
+            json!({"index":index,"name":clip.name,"duration_s":clip.duration()})
+        }).collect();
+        summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples,"clips":clips});
     }
     let state = State {
         physics: None,

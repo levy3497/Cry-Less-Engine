@@ -104,7 +104,7 @@ const state = z.strictObject({
     assignments: z.record(id, id).optional(),
   }).optional(),
   resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
-  playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
+  playback:z.record(id,z.strictObject({clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),phase_ticks:z.int().min(0).max(4294967295),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
       cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
