@@ -61,7 +61,8 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "rig-actor"
       },
       {
         "id": "floor",
@@ -223,7 +224,8 @@
         },
         "finish": {
           "requires": "entered",
-          "outcome": "success"
+          "outcome": "success",
+          "cue": "finish"
         }
       },
       "bindings": {
@@ -234,6 +236,23 @@
       ],
       "duration": 120,
       "title": "Composed systems"
+    },
+    "resources": [
+      {
+        "mesh": "rig-actor",
+        "asset": "rig",
+        "version": 1,
+        "primitive": 0,
+        "sha256": "7a64d0252987c16a05d4d32ae12e87e71138f6d377898a8cb4d261ccd00e96e7"
+      }
+    ],
+    "playback": {
+      "actor": {
+        "clip": "turn",
+        "phase_ticks": 0,
+        "rate": 1,
+        "mode": "ping_pong"
+      }
     }
   }
 }

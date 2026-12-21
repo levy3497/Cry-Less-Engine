@@ -37,6 +37,9 @@ jobs:
       - name: Portable entity colliders (headless)
         timeout-minutes: 3
         run: python -B tools/verify-physics.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Portable composed system resources
+        timeout-minutes: 3
+        run: python -B tools/verify-systems.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Security boundary tests
         run: cargo +stable test --locked --workspace security_
       - run: cargo +stable test --workspace --locked
