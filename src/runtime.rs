@@ -4,6 +4,7 @@ use std::io::Read;
 
 const MAX_BYTES: usize = 65536;
 pub mod budget;
+pub mod materials;
 type Result<T> = std::result::Result<T, Value>;
 
 // Derived struct visitors also accept positional sequences. Delegate only
@@ -47,6 +48,14 @@ pub struct Finish {
     pub checker: bool,
     pub cast: bool,
     pub receive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlit: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "records"
+    )]
+    pub layers: Vec<materials::Layer>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -455,7 +464,12 @@ impl State {
                 .iter()
                 .map(|o| &o.id)
                 .collect::<std::collections::HashSet<_>>();
-            if env.palette.keys().any(|key| !valid_id(key))
+            if env.palette.len() > materials::MAX_MATERIALS
+                || env.palette.iter().any(|(key, finish)| {
+                    !valid_id(key)
+                        || finish.layers.len() + usize::from(finish.checker) > materials::MAX_LAYERS
+                        || finish.layers.iter().any(|l| !l.valid())
+                })
                 || env
                     .assignments
                     .iter()

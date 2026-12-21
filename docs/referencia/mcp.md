@@ -200,4 +200,17 @@ Em Inspection, `resources` associa cada malha a um ativo, versão, SHA-256 e ín
 
 O campo `environment` controla o piso. `palette` define materiais por ID com RGB de 0 a 255, `cast`, `receive` e um xadrez UV opcional em `checker`. `assignments` relaciona IDs de objetos e materiais. Uma ação pode trocar uma atribuição existente com `material` igual a um par de IDs. Os presets da rua permanecem disponíveis. A luz de piso da grade usa `floor_light_mm` com centro X/Z, raios X/Z e meia largura do perímetro em milímetros. `completion_audio` ativa o som de término da grade.
 
+Cada definição admite `unlit` (falso por padrão), que conserva a cor frente à iluminação, e até quatro camadas ordenadas em `layers`. O atalho `checker: true` ocupa a primeira camada, com escala UV 8 e fator 0,6. A atribuição explícita precede a cor e as flags de sombra do preset. `cast` controla projeção e `receive` controla recepção. Ambos são booleanos obrigatórios.
+
+| Tipo | Parâmetros |
+| --- | --- |
+| `checker` | `scale` e `factor` multiplicam a cor em células alternadas no UV. |
+| `band` | `space`, `axis` (0 ou 1), `center`, `half_width` e `rgb`. `mirrored` aplica valor absoluto antes do teste. |
+| `rect` | `space`, limites `min` e `max` e `rgb`. `scale` assume [1,1], `repeat` assume [false,false], `normal_y_max` assume 2 e `gap_x` assume 0. `clip` testa um par de limites antes de escalar ou repetir. `gradient_to` usa a altura normalizada do retângulo ou a coordenada Y do ladrilho quando Y repete. `unlit` pode manter apenas essa camada sem iluminação. |
+| `side` | `axis` (0, 1 ou 2 no mundo), `threshold`, `positive_rgb` e `negative_rgb`. |
+| `edges` | `space`, `scale`, `lower_y`, `uv_margin` e `factor` escurecem bordas. `affect_unlit` também aplica o efeito a cores sem iluminação. |
+| `grid` | `space`, `scale`, `width` e `rgb` pintam linhas nas células. `absolute` espelha os eixos selecionados. |
+
+`space` aceita `uv`, `world_xz` e `world_vertical`. Este último usa coordenadas X/Y ou Z/Y do mundo conforme a face. Escalas aceitam valores de 0,001 a 1000. Fatores, limiares de célula e larguras da grade vão de 0 a 1. O máximo é 4096 materiais, sujeito ao orçamento da cena.
+
 Execute `python -B tools/verify-projects.py target/release/cryless.exe vulkan dx12` a partir da raiz para verificar os dois pacotes. Omita os backends para rodar só a parte sem janela.

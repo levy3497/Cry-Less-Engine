@@ -68,7 +68,7 @@ fn occluded(world: vec3f) -> f32 {
 @vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     var v = vertex_data(i, instance);
     v.pos = light_clip(v.eye + v.ray);
-    if (v.finish & 0x02000000u) != 0u || v.style == 2.0 { v.pos = vec4f(0,0,2,1); }
+    if !material_casts(v.finish,v.style) { v.pos = vec4f(0,0,2,1); }
     return v;
 }
 
@@ -174,7 +174,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
-                if (bitcast<u32>(obj.size.w) & 0x02000000u) != 0u || obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
+                if !material_casts(bitcast<u32>(obj.size.w),obj.angles.w) || obj.position.w == 0.0 { continue; }
                 let d = p-obj.position.xz;
                 let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
                 let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -203,30 +203,9 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     let world = in.eye + in.ray;
+    var emission=0.0;
+    if material_index(in.finish)==0u {
     switch u32(in.style) {
-        case 9u: {
-            color = vec3f(0.16,0.225,0.31);
-            if abs(abs(world.x)-1.96)<0.034 { color=vec3f(1.0,0.67,0.18); }
-            if abs(world.x)<1.78 && abs(world.z+2.4)<0.72 && fract(world.x*2.0)<0.58 {
-                color=vec3f(0.82,0.88,0.91);
-            }
-        }
-        case 10u: {
-            let seam = min(fract(world.z),fract(abs(world.x)*1.4));
-            color = select(vec3f(0.55,0.60,0.64),vec3f(0.27,0.34,0.39),seam<0.018);
-        }
-        case 11u: {
-            let column = select(world.x,world.z,abs(in.normal.x)>0.5);
-            let tile=fract(vec2f(column,world.y)*vec2f(1.0,0.8));
-            color = select(vec3f(0.37,0.64,0.68),vec3f(0.91,0.51,0.31),world.x>0.0);
-            if abs(in.normal.y)<0.5 && tile.x>0.16 && tile.x<0.84 && tile.y>0.25 && tile.y<0.85 {
-                color=vec3f(0.062,0.15,0.235);
-                if tile.y>0.3 && tile.y<0.8 && abs(tile.x-0.5)>0.022 {
-                    return vec4f(mix(vec3f(0.13,0.28,0.39),vec3f(0.45,0.71,0.78),tile.y),1.0);
-                }
-            }
-            if tile.y<0.055 || margin<0.025 { color*=0.65; }
-        }
         case 1u: { color = vec3f(0.22,0.29,0.40); }
         case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
         case 3u: {
@@ -239,23 +218,22 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         }
         default: {}
     }
-    if (in.finish & 0x01000000u) != 0u { color = unpack4x8unorm(in.finish).rgb; }
-    if (in.finish & 0x10000000u) != 0u {
-        let cell = vec2i(floor(in.uv * 8.0));
-        if ((cell.x ^ cell.y) & 1) != 0 { color *= 0.6; }
+    } else {
+        let local=material_color(material_index(in.finish),in.uv,world,in.normal);
+        color=local.rgb;emission=local.a;
     }
     if lighting().direction.w > 0.0 {
         let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
         var visibility = 1.0;
-        if lighting().bounds.w > 0.0 && diffuse > 0.0 && (in.finish & 0x04000000u) == 0u {
+        if lighting().bounds.w > 0.0 && diffuse > 0.0 && material_receives(in.finish) {
             visibility -= 0.8 * occluded(in.eye + in.ray);
         }
         let irradiance = lighting().color.rgb * lighting().color.w * diffuse * visibility;
-        return vec4f(color * (vec3f(0.18) + irradiance), 1.0);
+        return vec4f(mix(color * (vec3f(0.18) + irradiance),color,emission), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);
     let edge = min(in.uv,1.0-in.uv);
     let rim = 1.0-smoothstep(0.0,0.012,min(edge.x,edge.y));
-    return vec4f(color*shade + rim*0.24,1);
+    return vec4f(mix(color*shade + rim*0.24,color,emission),1);
 }

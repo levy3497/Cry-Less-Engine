@@ -58,6 +58,28 @@ try {
   }
   const { state } = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
   {
+    const layer = { type: "rect", space: "uv", min: [0, 0], max: [1, 1], rgb: [50, 80, 140] };
+    const withMaterial = {
+      ...state,
+      environment: {
+        floor: false,
+        palette: { paint: { rgb: [0, 0, 0], cast: true, receive: true, layers: [layer] } },
+        assignments: { [state.objects[0].id]: "paint" },
+      },
+    };
+    const created = (await call("scene_create", { project_id, state: withMaterial })).structuredContent;
+    assert.equal(created.ok, true, JSON.stringify(created.error));
+    const serialized = created.data.state.environment.palette.paint.layers[0];
+    assert.equal(serialized.clip, null);
+    assert.equal(serialized.gradient_to, null);
+    const released = (await call("scene_release", { project_id, scene_id: state.id, expected_revision: created.data.revision })).structuredContent;
+    assert.equal(released.ok, true, JSON.stringify(released.error));
+    const replayed = (await call("scene_create", { project_id, state: created.data.state })).structuredContent;
+    assert.equal(replayed.ok, true, JSON.stringify(replayed.error));
+    assert.deepEqual(replayed.data.state, created.data.state);
+    await call("scene_release", { project_id, scene_id: state.id, expected_revision: replayed.data.revision });
+  }
+  {
     const many = Array.from({ length: 100 }, (_, i) => ({ ...state.objects[0], id: "slot" + i }));
     const faceData = [[[0,0,0],[1,0,0],[0,1,0]]];
     const meshes = many.map(({ id }) => ({ id, triangles: faceData }));

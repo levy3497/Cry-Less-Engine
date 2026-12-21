@@ -196,3 +196,208 @@ pub(super) fn check_slots(gpu: &Offscreen) {
         "coat not visible"
     );
 }
+
+pub(super) fn check_material_precedence(gpu: &Offscreen) {
+    let mut scene = crate::game::scene().state;
+    scene.objects.truncate(1);
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    scene.objects[0].transform.position = [0.; 3];
+    scene.objects[0].transform.scale = [0.5; 3];
+    scene.objects[0].material = None;
+    scene.environment=Some(Box::new(serde_json::from_value(serde_json::json!({"floor":true,"palette":{"custom":{"rgb":[80,180,210],"cast":true,"receive":true}},"assignments":{scene.objects[0].id.clone():"custom"}})).unwrap()));
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [1., -1., -0.5],
+        color: [1.; 3],
+        intensity: 1.,
+        shadows: true,
+    });
+    let expected = gpu.render(&scene, Resolution::default());
+    for legacy in [
+        Material::Facade,
+        Material::Goal,
+        Material::Asphalt,
+        Material::Sidewalk,
+        Material::Barrier,
+        Material::Panel,
+    ] {
+        scene.objects[0].material = Some(legacy);
+        assert!(
+            expected == gpu.render(&scene, Resolution::default()),
+            "explicit material lost precedence over {legacy:?}"
+        );
+    }
+    scene.objects[0].material = None;
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("custom")
+        .unwrap()
+        .cast = false;
+    let no_cast = gpu.render(&scene, Resolution::default());
+    assert!(
+        no_cast != expected,
+        "cast=false did not change floor shadow"
+    );
+    scene.sun.as_mut().unwrap().shadows = false;
+    assert!(
+        no_cast == gpu.render(&scene, Resolution::default()),
+        "disabling depth shadows should match cast=false"
+    );
+    scene.sun = None;
+    let fallback = gpu.render(&scene, Resolution::default());
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("custom")
+        .unwrap()
+        .cast = true;
+    assert!(
+        fallback != gpu.render(&scene, Resolution::default()),
+        "cast=false did not change the contact shadow"
+    );
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("custom")
+        .unwrap()
+        .cast = false;
+    scene.objects[0].material = Some(Material::Goal);
+    assert!(
+        fallback == gpu.render(&scene, Resolution::default()),
+        "legacy goal bypassed explicit fallback flags"
+    );
+}
+
+pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
+    let mut scene = crate::game::scene().state;
+    scene.objects.truncate(1);
+    scene.meshes.clear();
+    scene.objects[0].transform.position = [0.; 3];
+    scene.objects[0].transform.scale = [0.5; 3];
+    scene.objects[0].material = None;
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    let id = scene.objects[0].id.clone();
+    scene.environment=Some(Box::new(serde_json::from_value(json!({"floor":false,"palette":{"surface":{"rgb":[50,120,180],"cast":true,"receive":true,"layers":[{"type":"checker","scale":[5,3],"factor":0.25}]}},"assignments":{id:"surface"}})).unwrap()));
+    let original = gpu.render(&scene, Resolution::default());
+    let finish = scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("surface")
+        .unwrap();
+    let checker = std::mem::take(&mut finish.layers);
+    assert!(
+        original != gpu.render(&scene, Resolution::default()),
+        "UV checker did not change pixels"
+    );
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("surface")
+        .unwrap()
+        .layers = checker;
+    scene.objects[0].transform.position = [4., 0., 2.];
+    scene.camera.position = [4., 0., 8.];
+    scene.camera.target = [4., 0., 2.];
+    assert!(
+        original == gpu.render(&scene, Resolution::default()),
+        "UV material changed after translation"
+    );
+    scene.objects[0].transform.position = [0.; 3];
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    let finish = scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("surface")
+        .unwrap();
+    finish.layers=serde_json::from_value(json!([{"type":"band","space":"world_xz","axis":0,"center":0,"half_width":0.15,"rgb":[240,30,20]}])).unwrap();
+    finish.unlit = true;
+    let original = gpu.render(&scene, Resolution::default());
+    let ppm_header = b"P6\n768 512\n255\n";
+    let center = ppm_header.len() + 3 * (256 * 768 + 384);
+    assert_eq!(
+        &original[center..center + 3],
+        &[240, 30, 20],
+        "band lost material-wide unlit"
+    );
+    scene.objects[0].transform.position = [4., 0., 2.];
+    scene.camera.position = [4., 0., 8.];
+    scene.camera.target = [4., 0., 2.];
+    assert!(
+        original != gpu.render(&scene, Resolution::default()),
+        "explicit world coordinates ignored"
+    );
+
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("surface")
+        .unwrap()
+        .unlit = false;
+    scene.objects[0].transform.position = [0.; 3];
+    scene.camera.position = [0., 4., 6.];
+    scene.camera.target = [0., -0.5, 0.];
+    scene.meshes.push(serde_json::from_value(json!({"id":"receiver","triangles":[[[-4,0,-4],[4,0,4],[4,0,-4]],[[-4,0,-4],[-4,0,4],[4,0,4]]]})).unwrap());
+    let mut receiver = scene.objects[0].clone();
+    receiver.id = "receiver".into();
+    receiver.mesh = Some("receiver".into());
+    receiver.transform.position = [0., -1., 0.];
+    receiver.transform.scale = [1.; 3];
+    scene.objects.push(receiver);
+    let env = scene.environment.as_mut().unwrap();
+    env.palette.insert(
+        "receiver".into(),
+        serde_json::from_value(json!({"rgb":[220,220,220],"cast":false,"receive":true})).unwrap(),
+    );
+    env.assignments.insert("receiver".into(), "receiver".into());
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [1., -1., 0.],
+        intensity: 1.,
+        color: [1.; 3],
+        shadows: true,
+    });
+    scene.validate().unwrap();
+    let shadowed = gpu.render(&scene, Resolution::default());
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .get_mut("receiver")
+        .unwrap()
+        .receive = false;
+    let clear = gpu.render(&scene, Resolution::default());
+    let header = b"P6\n768 512\n255\n";
+    let mut darker = 0;
+    for (a, b) in shadowed[header.len()..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(clear[header.len()..].as_chunks::<3>().0.iter())
+    {
+        if a.iter().map(|&v| v as u32).sum::<u32>() + 80 < b.iter().map(|&v| v as u32).sum::<u32>()
+        {
+            darker += 1;
+        }
+    }
+    assert!(
+        darker > 50,
+        "receive flag did not remove semantic shadow pixels"
+    );
+}

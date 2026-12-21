@@ -74,11 +74,16 @@ impl Index {
                     (m.id.clone(), (m.triangles.len(), extra))
                 })
                 .collect(),
-            bytes: charge(0, state.meshes.len(), state.faces()).saturating_add(
-                state.physics.as_ref().map_or(0, |p| {
+            bytes: charge(0, state.meshes.len(), state.faces())
+                .saturating_add(state.physics.as_ref().map_or(0, |p| {
                     (1usize << 20).saturating_add(p.colliders.len().saturating_mul(4096))
-                }),
-            ),
+                }))
+                .saturating_add(
+                    state
+                        .environment
+                        .as_ref()
+                        .map_or(0, |e| e.palette.len().saturating_mul(2048)),
+                ),
             triangles: 0,
         };
         index.admit(&state.objects)?;
