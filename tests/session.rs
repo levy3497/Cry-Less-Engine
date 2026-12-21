@@ -1576,7 +1576,14 @@ fn actions_physics_triggers_and_timer_share_one_schedule() {
     let mut expected_history = None;
     for batch in [1, 2, 60] {
         let mut c = Client::new(&format!("systems-{batch}"));
-        for file in ["cryless.json", "scene-room.json"] {
+        fs::create_dir(c.root.join("assets")).unwrap();
+        for file in [
+            "cryless.json",
+            "scene-room.json",
+            "assets/actor.glb",
+            "assets/click.wav",
+            "assets/finish.wav",
+        ] {
             fs::copy(
                 PathBuf::from("examples/projects/systems").join(file),
                 c.root.join(file),
