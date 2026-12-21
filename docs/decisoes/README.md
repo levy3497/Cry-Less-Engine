@@ -31,6 +31,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0018 — Composição de ações, controle cinemático e tempo](0018-composed-simulation.md)
 - [0019 — Materiais locais resolvidos antes dos passes](0019-local-materials.md)
 - [0020 — Clips de animação por rig](0020-animation-clips.md)
+- [0021 — Cues com áudio do catálogo](0021-audio-resources.md)
 
 ## Modelo
 
