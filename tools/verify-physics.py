@@ -10,7 +10,7 @@ from pathlib import Path
 def check(binary, root, role, batch, backend=None):
     args = [str(binary), "session", "--project", str(root), "--captures", str(root/"shots"), "--role", role]
     if backend:
-        args.extend(["--backend", backend])
+        args[-2:-2] = ["--backend", backend]
     with subprocess.Popen(args, cwd=root.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         def call(op, **fields):
             process.stdin.write(json.dumps(dict(schema=1, request_id="physics", op=op, **fields))+"\n")
