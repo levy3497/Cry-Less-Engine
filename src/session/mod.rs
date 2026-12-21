@@ -702,6 +702,7 @@ impl Session {
                     Some("game.action")
                 } else if state.is_some_and(|s| {
                     s.rules.is_some()
+                        || s.physics.is_some()
                         || self
                             .source
                             .as_ref()

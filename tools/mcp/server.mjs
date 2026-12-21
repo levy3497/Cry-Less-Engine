@@ -78,6 +78,13 @@ const object = z.strictObject({
 });
 const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
+  physics:z.strictObject({actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor"]),
+    shape:z.discriminatedUnion("type",[
+      z.strictObject({type:z.literal("box"),half_extents_m:vec}),
+      z.strictObject({type:z.literal("sphere"),radius_m:z.number()}),
+      z.strictObject({type:z.literal("capsule"),radius_m:z.number(),half_height_m:z.number()})
+    ]),offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
+  })).min(1).max(32)}).optional(),
   environment: z.strictObject({
     floor: z.boolean(),
     palette: z.record(id, z.strictObject({
