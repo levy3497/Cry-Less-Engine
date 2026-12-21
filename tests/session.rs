@@ -69,6 +69,124 @@ impl Client {
         self.call(json!({"op":"scene.create","project_id":"demo","state":v["state"]}))
     }
 }
+fn street_client(name: &str, legacy: bool, role: &str) -> Client {
+    let mut client = Client::with_options(name, &["--backend", "vulkan", "--role", role]);
+    fs::create_dir(client.root.join("assets")).unwrap();
+    fs::write(
+        client.root.join("cryless.json"),
+        include_bytes!("../examples/projects/street/cryless.json"),
+    )
+    .unwrap();
+    fs::write(
+        client.root.join("assets/bear.glb"),
+        include_bytes!("../examples/projects/street/assets/bear.glb"),
+    )
+    .unwrap();
+    let mut snapshot: Value = serde_json::from_str(include_str!(
+        "../examples/projects/street/scene-avenue.json"
+    ))
+    .unwrap();
+    let state = &mut snapshot["state"];
+    let presets = [
+        ("road", "road", "asphalt"),
+        ("curb-1", "paving", "sidewalk"),
+        ("curb1", "paving", "sidewalk"),
+        ("block-1_0", "wall", "facade"),
+        ("block-1_1", "wall", "facade"),
+        ("block-1_2", "wall", "facade"),
+        ("block-1_3", "wall", "facade"),
+        ("block1_0", "wall", "facade"),
+        ("block1_1", "wall", "facade"),
+        ("block1_2", "wall", "facade"),
+        ("block1_3", "wall", "facade"),
+        ("end", "wall", "facade"),
+    ];
+    assert_eq!(
+        state["environment"]["assignments"]
+            .as_object()
+            .unwrap()
+            .len(),
+        presets.len()
+    );
+    for (id, assignment, preset) in presets {
+        assert_eq!(state["environment"]["assignments"][id], assignment);
+        let object = state["objects"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|object| object["id"] == id)
+            .unwrap();
+        assert!(object.get("material").is_none(), "{id} retained the preset");
+        if legacy {
+            object["material"] = json!(preset);
+        }
+    }
+    if legacy {
+        state.as_object_mut().unwrap().remove("environment");
+    }
+    fs::write(
+        client.root.join("scene-avenue.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let opened = client.call(json!({"op":"project.open"}));
+    assert_eq!(
+        opened["data"],
+        json!({"project_id":"street","scenes":["avenue"]}),
+        "{opened}"
+    );
+    client
+}
+
+#[test]
+fn street_material_migration_opens_and_preserves_headless_walk() {
+    for (name, legacy) in [
+        ("street-headless-data", false),
+        ("street-headless-preset", true),
+    ] {
+        let mut client = street_client(name, legacy, "player");
+        let run = client.call(json!({
+            "op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded","headless":true
+        }));
+        assert_eq!(run["ok"], true, "{run}");
+        let step = client.call(json!({
+            "op":"game.step","run_id":run["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"W","steps":60
+        }));
+        assert_eq!(step["data"]["step"], 60, "{step}");
+        assert!(
+            (step["data"]["xz"][1].as_f64().unwrap() - 0.6).abs() < 0.00001,
+            "{step}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a desktop and Vulkan adapter"]
+fn check_street_material_conversion() {
+    let capture = |name, legacy| {
+        let mut client = street_client(name, legacy, "evaluator");
+        let run = client.call(json!({
+            "op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded"
+        }));
+        assert_eq!(run["ok"], true, "{run}");
+        let shot = client.call(json!({"op":"run.capture","run_id":run["data"]["run_id"]}));
+        assert_eq!(shot["ok"], true, "{shot}");
+        let pixels = fs::read(
+            client
+                .root
+                .join("shots")
+                .join(shot["data"]["path"].as_str().unwrap()),
+        )
+        .unwrap();
+        assert!(pixels.starts_with(b"P6\n768 512\n255\n"));
+        pixels
+    };
+    assert!(
+        capture("street-data", false) == capture("street-preset", true),
+        "Street data differ from explicit legacy conversion"
+    );
+}
+
 #[test]
 fn rejected_start_dimensions_preserve_the_stopped_scene() {
     let mut client = Client::new("resolution");
