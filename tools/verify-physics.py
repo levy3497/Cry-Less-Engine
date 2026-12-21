@@ -22,8 +22,13 @@ def check(binary, root, role, batch, backend=None):
         project=call("project.open")["project_id"]
         authored = call("scene.state", project_id=project)["state"]
         run = call("run.start", project_id=project, scene_id="room", control="commanded", headless=not backend)["run_id"]
-        if project=="systems":
-            assert call("game.action", fail=True,run_id=run,round_id=1,expected_step=0,action="interact",steps=1)["code"]=="action_blocked"
+        idle = call("game.step", run_id=run, round_id=1, expected_step=0, direction="neutral", steps=120 if project == "kinematic" else 1)
+        assert all(abs(v) < 0.002 for v in idle["position_m"]), idle
+        if project == "systems":
+            assert idle["signals"] == [], idle
+            assert call("game.action", fail=True,run_id=run,round_id=1,expected_step=1,action="interact",steps=1)["code"]=="action_blocked"
+        call("run.stop", run_id=run)
+        run = call("run.start", project_id=project, scene_id="room", control="commanded", headless=not backend)["run_id"]
         def capture():
             shot = call("run.capture", run_id=run)
             raw = (root/"shots"/shot["path"]).read_bytes()
@@ -33,7 +38,7 @@ def check(binary, root, role, batch, backend=None):
         for tick in range(0,60,batch):
             call("game.step", run_id=run, round_id=1, expected_step=tick, direction="D", steps=batch)
         state = call("game.state", run_id=run)
-        assert abs(state["position_m"][0]-0.649) < 0.002, state
+        assert abs(state["position_m"][0]-0.649) < 0.002 and abs(state["position_m"][1]) < 0.002, state
         final_tick=60
         if project=="systems":
             assert state["signals"]==["entered"]
