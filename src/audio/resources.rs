@@ -2,7 +2,13 @@
 //! bounded latest-command mailbox. New cues replace the playing voice.
 use super::*;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{
+        AtomicBool,
+        Ordering::{Acquire, Release},
+    },
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +107,7 @@ pub struct Player {
 struct ResourceOutput {
     output: Output,
     worker: std::thread::JoinHandle<()>,
+    failed: Arc<AtomicBool>,
 }
 impl Player {
     pub fn observe(
@@ -131,25 +138,24 @@ impl Player {
         if self
             .output
             .as_ref()
-            .is_some_and(|output| output.worker.is_finished())
+            .is_some_and(|output| output.worker.is_finished() || output.failed.load(Acquire))
         {
             self.silence();
         }
         if let Some(output) = &self.output {
-            output
-                .output
-                .signal
-                .store(command, std::sync::atomic::Ordering::Release);
+            output.output.signal.store(command, Release);
         } else {
             let signal = Arc::new(AtomicU64::new(command));
             let pending = Arc::clone(&signal);
             let bank = Arc::clone(bank);
+            let failed = Arc::new(AtomicBool::new(false));
+            let stream_failed = Arc::clone(&failed);
             let (lifetime, close) = mpsc::channel();
             if let Ok(worker) = std::thread::Builder::new()
                 .name("project-cue-output".into())
                 .spawn(move || {
                     let device = cpal::default_host().default_output_device();
-                    if let Some(_stream) = open(device, bank, pending) {
+                    if let Some(_stream) = open(device, bank, pending, stream_failed) {
                         let _ = close.recv();
                     }
                 })
@@ -160,6 +166,7 @@ impl Player {
                         _lifetime: lifetime,
                     },
                     worker,
+                    failed,
                 });
             }
         }
@@ -167,10 +174,7 @@ impl Player {
 
     pub fn silence(&mut self) {
         if let Some(output) = &self.output {
-            output
-                .output
-                .signal
-                .store(0, std::sync::atomic::Ordering::Release);
+            output.output.signal.store(0, Release);
         }
         // A fresh stream has fresh callback state, even if a reset and its
         // first cue occur between two callbacks of the previous stream.
@@ -226,18 +230,22 @@ fn open(
     device: Option<cpal::Device>,
     bank: Arc<Bank>,
     command: Arc<AtomicU64>,
+    failed: Arc<AtomicBool>,
 ) -> Option<cpal::Stream> {
     let device = device?;
     let supported = device.default_output_config().ok()?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.into();
+    if config.channels == 0 || config.sample_rate == 0 {
+        return None;
+    }
     let stream = match format {
-        SampleFormat::F32 => stream::<f32>(&device, config, bank, command),
-        SampleFormat::F64 => stream::<f64>(&device, config, bank, command),
-        SampleFormat::I16 => stream::<i16>(&device, config, bank, command),
-        SampleFormat::U16 => stream::<u16>(&device, config, bank, command),
-        SampleFormat::I32 => stream::<i32>(&device, config, bank, command),
-        SampleFormat::I24 => stream::<cpal::I24>(&device, config, bank, command),
+        SampleFormat::F32 => stream::<f32>(&device, config, bank, command, failed),
+        SampleFormat::F64 => stream::<f64>(&device, config, bank, command, failed),
+        SampleFormat::I16 => stream::<i16>(&device, config, bank, command, failed),
+        SampleFormat::U16 => stream::<u16>(&device, config, bank, command, failed),
+        SampleFormat::I32 => stream::<i32>(&device, config, bank, command, failed),
+        SampleFormat::I24 => stream::<cpal::I24>(&device, config, bank, command, failed),
         _ => return None,
     }
     .ok()?;
@@ -250,6 +258,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
     config: StreamConfig,
     bank: Arc<Bank>,
     command: Arc<AtomicU64>,
+    failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, cpal::Error> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
@@ -257,10 +266,10 @@ fn stream<T: SizedSample + FromSample<f32>>(
     device.build_output_stream(
         config,
         move |samples: &mut [T], _| {
-            let next = command.load(std::sync::atomic::Ordering::Acquire);
+            let next = command.load(Acquire);
             voice.fill(samples, channels, rate, &bank, next);
         },
-        |_| {},
+        move |_| failed.store(true, Release),
         Some(Duration::from_secs(1)),
     )
 }
@@ -298,6 +307,14 @@ mod tests {
         assert_ne!(first, second);
         voice.fill(&mut second, 1, 8000, &bank, 0);
         assert_eq!(second, [0.; 1200]);
-        assert!(open(None, Arc::new(bank), Arc::new(AtomicU64::new(1))).is_none());
+        assert!(
+            open(
+                None,
+                Arc::new(bank),
+                Arc::new(AtomicU64::new(1)),
+                Arc::new(AtomicBool::new(false))
+            )
+            .is_none()
+        );
     }
 }
