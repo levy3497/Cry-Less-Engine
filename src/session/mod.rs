@@ -45,9 +45,24 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
     u32::deserialize(deserializer).map(Some)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventCursor {
+    generation: u64,
+    seq: u64,
+    #[serde(default, deserialize_with = "explicit_run_id")]
+    run_id: Option<String>,
+}
+
+fn explicit_run_id<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 fn explicit_cursor<'de, D: Deserializer<'de>>(
     d: D,
-) -> std::result::Result<Option<crate::events::Cursor>, D::Error> {
+) -> std::result::Result<Option<EventCursor>, D::Error> {
     named(d).map(Some)
 }
 
@@ -142,7 +157,7 @@ enum Op {
     GameEvents {
         run_id: String,
         #[serde(default, deserialize_with = "explicit_cursor")]
-        cursor: Option<crate::events::Cursor>,
+        cursor: Option<EventCursor>,
         limit: u32,
     },
     #[serde(rename = "game.step")]
@@ -452,6 +467,7 @@ impl Session {
         let mode = self.live.control();
         let mut data = self.game(run_id)?.report(mode);
         data["event_cursor"] = json!(self.game(run_id)?.history().cursor());
+        data["event_cursor"]["run_id"] = json!(run_id);
         data["run_id"] = json!(run_id);
         Ok(data)
     }
@@ -729,7 +745,7 @@ impl Session {
                     None
                 };
                 Ok(
-                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq"}}),
+                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq","scope":"run_id"}}),
                 )
             }
             Op::Action {
@@ -763,7 +779,31 @@ impl Session {
                 cursor,
                 limit,
             } => {
-                let mut page = self.game(&run_id)?.history().read(cursor, limit)?;
+                let history = self.game(&run_id)?.history();
+                if cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.run_id.as_deref())
+                    .is_some_and(|scope| scope != run_id)
+                {
+                    return Err(error(
+                        "event_run",
+                        "Cursor belongs to another run",
+                        "Omit cursor to read the current run",
+                    ));
+                }
+                let cursor = cursor.map(|cursor| crate::events::Cursor {
+                    generation: cursor.generation,
+                    seq: cursor.seq,
+                });
+                let mut page = history.read(cursor, limit).map_err(|mut failure| {
+                    if let Some(earliest) = failure.get_mut("earliest") {
+                        earliest["run_id"] = json!(&run_id);
+                    }
+                    failure
+                })?;
+                for field in ["previous", "next", "earliest"] {
+                    page[field]["run_id"] = json!(&run_id);
+                }
                 page["run_id"] = json!(run_id);
                 Ok(page)
             }
