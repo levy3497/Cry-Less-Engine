@@ -1509,6 +1509,7 @@ fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
         json!(null),
         json!([1, 2]),
         json!({"generation":1,"seq":0,"extra":true}),
+        json!({"generation":1,"seq":0,"run_id":null}),
     ] {
         assert_eq!(
             c.call(json!({"op":"game.events","run_id":id,"limit":1,"cursor":invalid}))["ok"],
@@ -1531,6 +1532,22 @@ fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
     assert_eq!(stale["error"]["code"], "event_generation");
     assert_eq!(stale["error"]["reset"], true);
     assert_eq!(c.call(query)["data"]["events"], json!([]));
+    assert_eq!(cursor["run_id"], *id);
+    assert!(
+        c.call(json!({"op":"run.stop","run_id":id}))["ok"]
+            .as_bool()
+            .unwrap()
+    );
+    let another = c.call(json!({"op":"run.start","project_id":"switches","scene_id":"room","control":"commanded","headless":true}));
+    let new_id = &another["data"]["run_id"];
+    assert_ne!(new_id, id);
+    let fresh = json!({"op":"game.action","run_id":new_id,"round_id":1,"expected_step":0,"action":"select","steps":60});
+    assert_eq!(c.call(fresh)["ok"], true);
+    let query = json!({"op":"game.events","run_id":new_id,"limit":1,"cursor":cursor});
+    assert_eq!(c.call(query)["error"]["code"], "event_run");
+    let page = c.call(json!({"op":"game.events","run_id":new_id,"limit":128}));
+    assert_eq!(page["data"]["events"].as_array().unwrap().len(), 2);
+    assert_eq!(page["data"]["next"]["run_id"], *new_id);
 }
 
 #[test]
