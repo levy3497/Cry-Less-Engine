@@ -17,7 +17,7 @@
 
 Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/projeto/roadmap.md) for capabilities and proposals.
 
-Contributions follow a protected pull request workflow. The maintainer enables `next` for integration before promotion to `main`; until then, pull requests target `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
+Contributions follow a protected pull request workflow. Feature and fix pull requests target `next`. The maintainer promotes a validated series from `next` to `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
 
 ## Contributors
 
@@ -59,6 +59,10 @@ cargo run --locked -- game replay
 ```
 
 To check the replay against its expected checkpoints, see the [external replay verifier](docs/validacao/ensaios-com-agentes.md#verificador-externo-de-it-was-right-there).
+
+## Try the current 3D systems
+
+On `next`, the [Systems example](examples/projects/systems/README.md) opens in a window and demonstrates a rigged actor, collision, a sensor, a material change, and an audio cue. Follow [the Systems walkthrough](docs/guias/testar-systems.md) to send the commands from the terminal.
 
 ## Repository structure
 
