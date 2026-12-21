@@ -1,5 +1,7 @@
 # Cenas por JSON — esquema 1
 
+O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. Program/rules e controladores legados permanecem separados neste primeiro recorte.
+
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
 ## Editar a cena em sessão

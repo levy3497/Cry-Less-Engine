@@ -62,6 +62,12 @@ pub struct Environment {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "physics_config"
+    )]
+    pub physics: Option<Box<crate::physics::Config>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Box<Environment>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -88,6 +94,12 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "records")]
     pub meshes: Vec<Mesh>,
+}
+
+fn physics_config<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Box<crate::physics::Config>>, D::Error> {
+    named(d).map(Some)
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -415,6 +427,9 @@ impl State {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(config) = &self.physics {
+            crate::physics::validate(self, config)?;
+        }
         if let Some(sun) = &self.sun {
             let length_squared: f32 = sun.direction.iter().map(|x| x * x).sum();
             if !(1e-12..=1e12).contains(&length_squared)
@@ -611,6 +626,7 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                physics: None,
                 resources: vec![],
                 playback: Default::default(),
                 environment: None,

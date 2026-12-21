@@ -7,6 +7,7 @@ mod events;
 mod game;
 mod import;
 mod model;
+mod physics;
 mod project;
 mod render;
 mod runtime;

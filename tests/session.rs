@@ -1182,6 +1182,81 @@ fn declared_actions_are_transactional_and_resettable() {
 }
 
 #[test]
+fn entity_colliders_are_headless_portable_and_role_independent() {
+    let mut expected = None;
+    for role in ["author", "player", "evaluator"] {
+        for batch in [1, 2, 60] {
+            let mut c =
+                Client::with_options(&format!("colliders-{role}-{batch}"), &["--role", role]);
+            for file in ["cryless.json", "scene-room.json"] {
+                fs::copy(
+                    PathBuf::from("examples/projects/kinematic").join(file),
+                    c.root.join(file),
+                )
+                .unwrap();
+            }
+            assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+            let author =
+                c.call(json!({"op":"scene.state","project_id":"kinematic"}))["data"]["state"]
+                    .clone();
+            assert!(author.is_object());
+            assert_eq!(
+                c.call(json!({"op":"project.capabilities","project_id":"kinematic"}))["data"]["input"],
+                "game.step"
+            );
+            let run=c.call(json!({"op":"run.start","project_id":"kinematic","scene_id":"room","headless":true,"control":"commanded"}));
+            assert_eq!(run["ok"], true, "{run}");
+            let id = &run["data"]["run_id"];
+            let invalid=c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":0}));
+            assert_eq!(invalid["error"]["code"], "invalid_steps");
+            for tick in (0..60).step_by(batch) {
+                assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":batch}))["ok"],true);
+            }
+            let data = c.call(json!({"op":"game.state","run_id":id}));
+            assert_eq!(data["data"]["step"], 60);
+            let position = &data["data"]["position_m"];
+            assert!((position[0].as_f64().unwrap() - 0.649).abs() < 0.002);
+            if let Some(previous) = &expected {
+                assert_eq!(position, previous);
+            } else {
+                expected = Some(position.clone());
+            }
+            assert_eq!(
+                c.call(json!({"op":"scene.state","project_id":"kinematic"}))["data"]["state"],
+                author
+            );
+            assert_eq!(
+                c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":60}))["data"]
+                    ["position_m"],
+                json!([0., 0., 0.])
+            );
+            c.call(json!({"op":"run.stop","run_id":id}));
+            assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":2,"expected_step":0,"direction":"D","steps":1}))["error"]["code"],"run_not_found");
+        }
+    }
+}
+
+#[test]
+fn invalid_collider_transform_does_not_replace_author_scene() {
+    let mut c = Client::new("collider-atomic");
+    for file in ["cryless.json", "scene-room.json"] {
+        fs::copy(
+            PathBuf::from("examples/projects/kinematic").join(file),
+            c.root.join(file),
+        )
+        .unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let previous = c.call(json!({"op":"scene.state","project_id":"kinematic"}));
+    let result=c.call(json!({"op":"scene.edit","project_id":"kinematic","scene_id":"room","expected_revision":previous["data"]["revision"],"ops":[{"op":"transform","id":"actor","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,2,1]}}]}));
+    assert_eq!(result["error"]["code"], "invalid_physics");
+    assert_eq!(
+        previous,
+        c.call(json!({"op":"scene.state","project_id":"kinematic"}))
+    );
+}
+
+#[test]
 fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
     let mut c = Client::new("event-actions");
     for file in ["cryless.json", "scene-room.json"] {

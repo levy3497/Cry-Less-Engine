@@ -27,6 +27,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0014 — Orçamento de cena e carregamento em lotes](0014-scene-budget.md)
 - [0015 — Conteúdo, comandos e recursos de projeto](0015-project-runtime.md)
 - [0016 — Histórico lógico com cursor](0016-simulation-events.md)
+- [0017 — Colisores por entidade e controle cinemático](0017-entity-colliders.md)
 
 ## Modelo
 

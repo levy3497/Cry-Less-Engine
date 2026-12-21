@@ -14,13 +14,33 @@ pub struct Cursor {
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 pub enum Event {
-    InputAction { action: String },
-    Signal { signal: String },
-    PresentationCue { id: String },
-    Move { entity: String, xz: [f32; 2] },
-    TerrainContact { entity: String },
-    GridContact { entity: String },
-    Outcome { value: crate::actions::Outcome },
+    Physics(crate::physics::Record),
+    PhysicsMove {
+        entity: String,
+        position_m: [f32; 3],
+    },
+    InputAction {
+        action: String,
+    },
+    Signal {
+        signal: String,
+    },
+    PresentationCue {
+        id: String,
+    },
+    Move {
+        entity: String,
+        xz: [f32; 2],
+    },
+    TerrainContact {
+        entity: String,
+    },
+    GridContact {
+        entity: String,
+    },
+    Outcome {
+        value: crate::actions::Outcome,
+    },
 }
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Record {
