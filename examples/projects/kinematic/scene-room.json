@@ -9,7 +9,7 @@
       {"id":"actor","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
       {"id":"floor","transform":{"position":[0,-0.1,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
       {"id":"wall","transform":{"position":[1.005,1,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
-      {"id":"sensor","transform":{"position":[0.3,0.95,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
+      {"id":"sensor","transform":{"position":[0.5,0.95,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
       {"id":"visual-only","transform":{"position":[0.5,0.95,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}
     ],
     "physics": {

@@ -1,6 +1,6 @@
 # 0017 — Colisores por entidade e controle cinematico
 
-Proposta implementada, pendente da integracao deste recorte. Complementa 0015/0016.
+Controle cinemático integrado em #37. Complementa os ADRs 0015 e 0016.
 
 ## Decisao e biblioteca
 
@@ -15,6 +15,8 @@ Rapier Apache-2.0 `475caa3ff4646fd9a796b67d14116256f4962bc7`; Parry Apache-2.0 `
 Unidade comum: metros, Y para cima, tick fixo1/60s. A pose usa o Transform autoral. Rotacao aplica X, depois Y, depois Z, como o shader; o adaptador converte arrays para o tipo matematico do backend. Escala uniforme positiva e convertida em formas e offset; escala nao uniforme e rejeitada. Dimensoes convertidas ficam ate100m e offset convertido ate100m por eixo. Origem autoral permanece no intervalo +/-1000m. Collider pode se estender alem desse intervalo pelo offset/raio: a fronteira controla a origem da entidade.
 
 O controlador recebe a direcao mantida de game.step, deslocamento speed/60 e probe vertical fixo de0.003m/tick para contato com piso/rampa. Esse probe nao e gravidade ou dinamica rigida. Nao ha aceleracao, massa, salto ou rotacao durante a simulacao. Contato tem offset0.001m; tolerancia de testes0.002m. Penetracao inicial em solido alem da tolerancia e rejeitada antes de iniciar a execucao; sensores podem sobrepor inicialmente.
+
+A recuperação de penetração do Rapier é aplicada à pose candidata antes da publicação. Ela corrige sobreposições residuais, como o contato quase tangente ao piso. Registros de contato continuam descrevendo os impactos da varredura, que incluem ponto e distância.
 
 O deslocamento pedido respeita a fronteira da origem. Se a reprojecao em uma rampa produzir origem fora do limite, descartar o movimento inteiro daquele tick, conservar a pose anterior e publicar world_boundary. Nao fazer clamp da pose atraves de um solido. Obstaculos sao estaticos neste recorte. Somente a fase fisica escreve a pose do actor transitorio; a cena autoral continua parada. A composicao opcional com program e definida no ADR0018, preservando move_to visual como teleporte explicito e posse exclusiva de poses com collider. Rules e o controlador de caminhada antigo continuam separados.
 
