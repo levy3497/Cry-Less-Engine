@@ -76,6 +76,17 @@ const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: 
 const object = z.strictObject({
   id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
 });
+const pair=z.array(z.number()).length(2);
+const rgb=z.array(z.int().min(0).max(255)).length(3);
+const space=z.enum(["uv","world_xz","world_vertical"]);
+const layer=z.discriminatedUnion("type",[
+ z.strictObject({type:z.literal("checker"),scale:pair,factor:z.number()}),
+ z.strictObject({type:z.literal("band"),space,axis:z.int().min(0).max(1),center:z.number(),half_width:z.number(),mirrored:z.boolean().optional(),rgb}),
+ z.strictObject({type:z.literal("rect"),space,scale:pair.optional(),repeat:z.array(z.boolean()).length(2).optional(),min:pair,max:pair,clip:z.array(pair).length(2).nullish(),normal_y_max:z.number().optional(),gap_x:z.number().optional(),rgb,gradient_to:rgb.nullish(),unlit:z.boolean().optional()}),
+ z.strictObject({type:z.literal("side"),axis:z.int().min(0).max(2),threshold:z.number(),positive_rgb:rgb,negative_rgb:rgb}),
+ z.strictObject({type:z.literal("edges"),space,scale:pair,lower_y:z.number(),uv_margin:z.number(),factor:z.number(),affect_unlit:z.boolean().optional()}),
+ z.strictObject({type:z.literal("grid"),space,scale:pair,absolute:z.array(z.boolean()).length(2).optional(),width:pair,rgb})
+]);
 const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
   physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor"]),
@@ -88,7 +99,7 @@ const state = z.strictObject({
   environment: z.strictObject({
     floor: z.boolean(),
     palette: z.record(id, z.strictObject({
-      checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
+      layers:z.array(layer).max(4).optional(),unlit:z.boolean().optional(),checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
     })).optional(),
     assignments: z.record(id, id).optional(),
   }).optional(),

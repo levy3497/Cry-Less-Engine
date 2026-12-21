@@ -27,6 +27,7 @@ fn material_coordinates(space:f32,uv:vec2f,world:vec3f,normal:vec3f)->vec2f {
     return uv;
 }
 fn material_color(index:u32,uv:vec2f,world:vec3f,normal:vec3f)->vec4f {
+    let unlit=local_materials[index].base.a;
     var color=local_materials[index].base;
     let count=min(local_materials[index].info.z,4u);
     for(var i=0u;i<count;i+=1u) {
@@ -52,7 +53,8 @@ fn material_color(index:u32,uv:vec2f,world:vec3f,normal:vec3f)->vec4f {
                     && all(q>layer.bounds.xy) && all(q<layer.bounds.zw)
                     && abs(normal.y)<layer.params.x
                     && (gap==0.0 || abs(q.x-0.5*(layer.bounds.x+layer.bounds.z))>gap) {
-                    let t=select(0.0,q.y,layer.params.z>0.0);
+                    let height=layer.bounds.w-layer.bounds.y;
+                    let t=select(clamp((q.y-layer.bounds.y)/height,0.0,1.0),q.y,(flags & 2u)!=0u);
                     color=vec4f(mix(layer.color.rgb,layer.alternate.rgb,t),layer.color.a);
                 }
             }
@@ -73,6 +75,7 @@ fn material_color(index:u32,uv:vec2f,world:vec3f,normal:vec3f)->vec4f {
             }
             default: {}
         }
+        color.a=max(color.a,unlit);
     }
     return color;
 }

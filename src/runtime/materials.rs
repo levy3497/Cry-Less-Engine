@@ -232,3 +232,44 @@ pub fn legacy(style: u32) -> Option<super::Finish> {
         layers,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn material_data_reject_nonfinite_parameters_and_unknown_programs() {
+        assert!(
+            !Layer::Checker {
+                scale: [f32::NAN, 1.],
+                factor: 0.5
+            }
+            .valid()
+        );
+        assert!(
+            !Layer::Band {
+                space: Space::Uv,
+                axis: 9,
+                center: 0.,
+                half_width: 0.1,
+                mirrored: false,
+                rgb: [1; 3]
+            }
+            .valid()
+        );
+        assert!(
+            serde_json::from_str::<Layer>(
+                r#"{"type":"checker","scale":[1,1],"factor":0.5,"code":"arbitrary"}"#
+            )
+            .is_err()
+        );
+        let mut state = super::super::Runtime::orbit().state;
+        let mut finish = legacy(11).unwrap();
+        finish.checker = true;
+        state.environment = Some(Box::new(super::super::Environment {
+            floor: true,
+            palette: std::collections::BTreeMap::from([("too-many".into(), finish)]),
+            assignments: Default::default(),
+        }));
+        assert_eq!(state.validate().unwrap_err()["code"], "invalid_material");
+    }
+}

@@ -1731,6 +1731,7 @@ mod tests {
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
         super::offscreen::check_material_precedence(&gpu);
+        super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],
