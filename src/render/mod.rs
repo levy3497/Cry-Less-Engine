@@ -16,6 +16,7 @@ use std::{
 use wgpu::*;
 use winit::window::{Fullscreen, Window};
 mod gpu_timing;
+mod materials;
 mod resolution;
 pub(crate) use resolution::Resolution;
 
@@ -261,7 +262,13 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
 
-fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -> [u8; 48] {
+fn encode_object(
+    state: &State,
+    slot: Option<usize>,
+    obj: &Object,
+    style: f32,
+    finish: u32,
+) -> [u8; 48] {
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -284,25 +291,8 @@ fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -
     [
         vector(t.position, if above { 1. } else { 0. }),
         vector(angles, style),
-        // RGB8, override, disable cast, disable receive. Bit 27 keeps the float normal.
-        vector(
-            t.scale,
-            state
-                .environment
-                .as_ref()
-                .and_then(|e| e.palette.get(e.assignments.get(&obj.id)?))
-                .map_or(0., |m| {
-                    let [r, g, b] = m.rgb;
-                    f32::from_le_bytes([
-                        r,
-                        g,
-                        b,
-                        9 | (u8::from(m.checker) << 4)
-                            | (u8::from(!m.cast) << 1)
-                            | (u8::from(!m.receive) << 2),
-                    ])
-                }),
-        ),
+        // The normal float marker preserves index bits even on FTZ devices.
+        vector(t.scale, f32::from_bits(0x08000000 | finish)),
     ]
     .as_flattened()
     .try_into()
@@ -312,6 +302,7 @@ fn encode_object(state: &State, slot: Option<usize>, obj: &Object, style: f32) -
 // Object slots and mesh references belong to Geometry for the lifetime of
 // a renderer. Camera, projection and per-slot presentation can change here.
 struct Uniforms {
+    material_indices: std::collections::BTreeMap<String, u32>,
     slots: Vec<Option<usize>>,
     camera: Option<Camera>,
     aspect: Option<f32>,
@@ -330,6 +321,7 @@ impl Uniforms {
             .map(|(i, m)| (m.id.as_str(), i))
             .collect::<std::collections::HashMap<_, _>>();
         Self {
+            material_indices: materials::indices(state),
             slots: state
                 .objects
                 .iter()
@@ -422,7 +414,13 @@ impl Uniforms {
                 {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
-                        &encode_object(state, self.slots[i], obj, style(i)),
+                        &encode_object(
+                            state,
+                            self.slots[i],
+                            obj,
+                            style(i),
+                            materials::index(&self.material_indices, state, obj, style(i)),
+                        ),
                     );
                     moved = true;
                     self.transforms[i] = obj.transform.clone();
@@ -442,7 +440,13 @@ impl Uniforms {
             initial.extend(projection);
             initial.extend(vector([x, z, rx], rz));
             for (i, obj) in state.objects.iter().enumerate() {
-                initial.extend(encode_object(state, self.slots[i], obj, style(i)));
+                initial.extend(encode_object(
+                    state,
+                    self.slots[i],
+                    obj,
+                    style(i),
+                    materials::index(&self.material_indices, state, obj, style(i)),
+                ));
             }
             write(0, &initial);
             if let Some(sun) = &state.sun {
@@ -658,7 +662,14 @@ impl ScenePass {
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("cube.wgsl"),
-            source: ShaderSource::Wgsl(include_str!("cube.wgsl").into()),
+            source: ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    include_str!("materials.wgsl"),
+                    include_str!("cube.wgsl")
+                )
+                .into(),
+            ),
         });
         if let Some(e) = pollster::block_on(scope.pop()) {
             let info = pollster::block_on(module.get_compilation_info());
@@ -822,17 +833,23 @@ impl ScenePass {
         if !vertices.is_empty() {
             q.write_buffer(&positions, 0, &vertices);
         }
+        let materials = materials::buffer(device, q, state)?;
         let shadow = shadow::Shadow::new(
             device,
             &module,
             &uniform,
             &positions,
+            &materials,
             state.sun.as_ref().is_some_and(|s| s.shadows),
         )?;
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 5,
+                    resource: materials.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::TextureView(&shadow.view),
@@ -1713,6 +1730,7 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        super::offscreen::check_material_precedence(&gpu);
         super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],

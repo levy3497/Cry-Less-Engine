@@ -196,3 +196,35 @@ pub(super) fn check_slots(gpu: &Offscreen) {
         "coat not visible"
     );
 }
+
+pub(super) fn check_material_precedence(gpu: &Offscreen) {
+    let mut scene = crate::game::scene().state;
+    scene.objects.truncate(1);
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    scene.objects[0].transform.position = [0.; 3];
+    scene.objects[0].transform.scale = [0.5; 3];
+    scene.objects[0].material = None;
+    scene.environment=Some(Box::new(serde_json::from_value(serde_json::json!({"floor":true,"palette":{"custom":{"rgb":[80,180,210],"cast":true,"receive":true}},"assignments":{scene.objects[0].id.clone():"custom"}})).unwrap()));
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [1., -1., -0.5],
+        color: [1.; 3],
+        intensity: 1.,
+        shadows: true,
+    });
+    let expected = gpu.render(&scene, Resolution::default());
+    for legacy in [
+        Material::Facade,
+        Material::Goal,
+        Material::Asphalt,
+        Material::Sidewalk,
+        Material::Barrier,
+        Material::Panel,
+    ] {
+        scene.objects[0].material = Some(legacy);
+        assert!(
+            expected == gpu.render(&scene, Resolution::default()),
+            "explicit material lost precedence over {legacy:?}"
+        );
+    }
+}
