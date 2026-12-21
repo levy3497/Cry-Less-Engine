@@ -86,3 +86,19 @@ Guarde os relatórios e arquivos de trabalho em `target/analytics/`. Em uma revi
 | Faltaram amostras da GPU | Confira `gpu_status`. Use os tempos de CPU e repita com a mesma configuração em um dispositivo que ofereça timestamps para comparar GPU. |
 | A comparação recusou os relatórios | Confira cenário, backend, modo de captura, contagem de quadros e execuções, dimensões efetivas e tipo de dispositivo. |
 | O arquivo de destino já existia | Use outro nome de relatório. |
+
+
+## Escala por fase
+
+Execute a partir da raiz. Redirecione as linhas JSON para um arquivo privado.
+
+```sh
+python -B tools/benchmarks/scene_scale.py target/release/cryless vulkan 1000 10000 100000
+python -B tools/benchmarks/scene_scale.py target/release/cryless vulkan 1000 10000 100000 --shared
+python -B tools/benchmarks/scene_scale.py target/release/cryless vulkan 1000 10000 100000 --shared --rig-project examples/projects/clips
+python -B tools/benchmarks/scene_scale.py target/release/cryless vulkan 1000 10000 100000 --shared --shadows --rig-project examples/projects/clips
+```
+
+A prova separa admissão de lotes, validação ao reabrir e tempo até o primeiro quadro. Depois compara a mesma cena dentro e fora do frustum. O p95 do passo com rig é tempo total da operação, incluindo o tick e a atualização de pose. A telemetria cobre a duração de cada execução, separa os enquadramentos e os quadros de captura e descarta amostras GPU sem quadro CPU correspondente. Execute os cenários com `--rig-project` após incluir o suporte a clips. A preparação inclui os subintervalos de culling e uniforms. `cull` registra o recálculo do frustum e `cull_reuse` registra a verificação quando o resultado é reaproveitado. Tempos GPU representam passes de cor e cópia quando o backend fornece timestamps. Compare rodadas com e sem sombra para observar o custo total da configuração de sombra. Os tamanhos de upload não medem residência. No Windows, contadores de processo expõem memória GPU dedicada e compartilhada quando disponíveis. Valores ausentes ficam nulos.
+
+A contagem de cubos ou malhas compartilhadas mede instâncias estáticas. A variante de rig acrescenta dois atores e não projeta resultados para milhares de rigs. Nenhum resultado local substitui a matriz de CI ou representa outro dispositivo.
