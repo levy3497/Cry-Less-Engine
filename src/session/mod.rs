@@ -399,6 +399,7 @@ impl Session {
         }
         let (id, catalog, source) = crate::project::open(&self.root)?;
         let initial = source.startup(&id, catalog.as_ref())?;
+        self.live.cue_bank = source.audio.clone();
         self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;
@@ -527,6 +528,11 @@ impl Session {
                         )
                     })?;
                 let output = crate::import::inspect(&asset.bytes)?;
+                if output["format"] == "wav" {
+                    let samples = output["samples"].as_array().map_or(0, Vec::len);
+                    return Ok(json!({"format":"wav","sample_rate":output["rate"],
+                        "frames":samples,"channels":1,"version":asset.version}));
+                }
                 if output["format"] == "glb" {
                     return crate::model::build(&asset_id, output).map(|(_, mut summary)| {
                         use sha2::{Digest, Sha256};
@@ -626,11 +632,10 @@ impl Session {
                         "Reuse the scene or call scene.release",
                     ));
                 }
-                self.source
-                    .as_ref()
-                    .unwrap()
-                    .resolve(&mut state, self.catalog.as_ref())?;
+                let source = self.source.as_ref().unwrap();
+                source.resolve(&mut state, self.catalog.as_ref())?;
                 state.validate()?;
+                source.validate_cues(&state)?;
                 Ok(self.install(state))
             }
             Op::Edit {
@@ -667,6 +672,9 @@ impl Session {
                         "Incompatible run options",
                         "Use commanded control and omit display options for headless",
                     ));
+                }
+                if let Some(source) = &self.source {
+                    source.validate_cues(self.live.state.as_ref().unwrap())?;
                 }
                 let game = if control.is_some() {
                     let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
@@ -728,8 +736,13 @@ impl Session {
                 } else {
                     None
                 };
+                let audio_cues = self
+                    .live
+                    .cue_bank
+                    .as_ref()
+                    .map(|bank| bank.names().collect::<Vec<_>>());
                 Ok(
-                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq"}}),
+                    json!({"schema":1,"audio_cues":audio_cues,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq"}}),
                 )
             }
             Op::Action {

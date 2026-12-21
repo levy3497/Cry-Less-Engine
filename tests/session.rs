@@ -188,6 +188,79 @@ fn check_street_material_conversion() {
 }
 
 #[test]
+fn resource_cues_are_validated_and_emit_distinct_headless_events() {
+    let mut client = Client::new("resource-cues");
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/cues");
+    fs::create_dir(client.root.join("assets")).unwrap();
+    for path in [
+        "cryless.json",
+        "scene-room.json",
+        "assets/rise.wav",
+        "assets/fall.wav",
+    ] {
+        fs::copy(project.join(path), client.root.join(path)).unwrap();
+    }
+    let invalid = client.root.join("assets/fall.wav");
+    fs::write(&invalid, b"RIFF invalid").unwrap();
+    let opened = client.call(json!({"op":"project.open"}));
+    assert_eq!(opened["error"]["code"], "invalid_audio", "{opened}");
+    fs::copy(project.join("assets/fall.wav"), invalid).unwrap();
+    let opened = client.call(json!({"op":"project.open"}));
+    assert_eq!(
+        opened["data"],
+        json!({"project_id":"cues","scenes":["room"]}),
+        "{opened}"
+    );
+    let capabilities = client.call(json!({"op":"project.capabilities","project_id":"cues"}));
+    assert_eq!(capabilities["data"]["audio_cues"], json!(["fall", "rise"]));
+    let wav = client.call(json!({"op":"asset.inspect","project_id":"cues","asset_id":"rise"}));
+    assert_eq!(
+        wav["data"],
+        json!({"format":"wav","sample_rate":8000,"frames":1200,"channels":1,"version":1})
+    );
+    let run = client.call(json!({"op":"run.start","project_id":"cues","scene_id":"room","control":"commanded","headless":true}));
+    assert_eq!(run["ok"], true, "{run}");
+    let run_id = &run["data"]["run_id"];
+    for (step, action) in ["first", "second"].into_iter().enumerate() {
+        let response = client.call(json!({"op":"game.action","run_id":run_id,"round_id":1,"expected_step":step,"action":action,"steps":1}));
+        assert_eq!(response["data"]["step"], step + 1, "{response}");
+    }
+    let events = json!({"op":"game.events","run_id":run_id,"limit":128});
+    let page = client.call(events.clone());
+    let cue_names: Vec<_> = page["data"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "presentation_cue")
+        .map(|event| &event["payload"]["id"])
+        .collect();
+    assert_eq!(cue_names, [&json!("rise"), &json!("fall")], "{page}");
+    assert_eq!(page, client.call(events.clone()));
+    assert_eq!(
+        client.call(json!({"op":"game.reset","run_id":run_id,"round_id":1,"expected_step":2}))["ok"],
+        true
+    );
+    assert_eq!(client.call(events)["data"]["events"], json!([]));
+    assert_eq!(
+        client.call(json!({"op":"run.stop","run_id":run_id}))["ok"],
+        true
+    );
+    let authored = client.call(json!({"op":"scene.state","project_id":"cues"}));
+    let released = client.call(
+        json!({"op":"scene.release","project_id":"cues","scene_id":"room",
+        "expected_revision":authored["data"]["revision"]}),
+    );
+    assert_eq!(released["ok"], true, "{released}");
+    let mut invalid = authored["data"]["state"].clone();
+    invalid["program"]["actions"]["first"]["cue"] = json!("unknown");
+    let rejected = client.call(json!({"op":"scene.create","project_id":"cues","state":invalid}));
+    assert_eq!(rejected["error"]["code"], "invalid_audio", "{rejected}");
+    let created = client
+        .call(json!({"op":"scene.create","project_id":"cues","state":authored["data"]["state"]}));
+    assert_eq!(created["ok"], true, "{created}");
+}
+
+#[test]
 fn rejected_start_dimensions_preserve_the_stopped_scene() {
     let mut client = Client::new("resolution");
     client.open();

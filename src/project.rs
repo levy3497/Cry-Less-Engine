@@ -24,6 +24,7 @@ struct Manifest {
     id: String,
     #[serde(default, deserialize_with = "entries")]
     assets: Option<Vec<Entry>>,
+    audio_cues: Option<BTreeMap<String, crate::audio::resources::CueEntry>>,
 }
 fn entries<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -148,6 +149,7 @@ struct Startup {
     walk: Option<crate::simulation::Config>,
 }
 pub struct Source {
+    pub audio: Option<std::sync::Arc<crate::audio::resources::Bank>>,
     startup: Option<Startup>,
     root: Dir,
     manifest: Vec<u8>,
@@ -254,6 +256,26 @@ impl Source {
             .filter(|s| s.snapshot == id)
             .and_then(|s| s.walk.clone())
     }
+    pub fn validate_cues(&self, state: &State) -> Result<()> {
+        if let Some(bank) = &self.audio
+            && let Some(program) = &state.program
+            && let Some(missing) = program
+                .actions
+                .values()
+                .filter_map(|action| action.cue.as_deref())
+                .find(|cue| !bank.contains(cue))
+        {
+            let mut failure = error(
+                "invalid_audio",
+                "Action references an undeclared cue",
+                "Declare the cue in audio_cues",
+            );
+            failure["cue"] = json!(missing);
+            return Err(failure);
+        }
+        Ok(())
+    }
+
     pub fn startup(&self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
         let Some(start) = &self.startup else {
             return Ok(None);
@@ -304,6 +326,7 @@ impl Source {
         }
         self.resolve(&mut state, catalog)?;
         state.validate()?;
+        self.validate_cues(&state)?;
         Ok(state)
     }
 
@@ -323,6 +346,7 @@ impl Source {
         catalog: Option<&Catalog>,
     ) -> Result<Value> {
         use std::io::Write;
+        self.validate_cues(state)?;
         let conflict = || {
             error(
                 "save_conflict",
@@ -419,13 +443,14 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     if manifest.startup.is_some() && manifest.schema != 2 {
         return Err(bad());
     }
-    let source = Source {
+    let mut source = Source {
+        audio: None,
         startup: manifest.startup,
         root,
         manifest: bytes,
     };
     let entries = match (manifest.schema, manifest.assets) {
-        (1, None) => return Ok((manifest.id, None, source)),
+        (1, None) if manifest.audio_cues.is_none() => return Ok((manifest.id, None, source)),
         (2, Some(entries)) if entries.len() <= 256 => entries,
         _ => return Err(bad()),
     };
@@ -451,6 +476,9 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
                 bytes,
             },
         );
+    }
+    if let Some(cues) = manifest.audio_cues {
+        source.audio = Some(crate::audio::resources::Bank::load(cues, &catalog)?);
     }
     Ok((manifest.id, Some(catalog), source))
 }
