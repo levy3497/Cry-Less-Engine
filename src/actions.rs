@@ -145,65 +145,98 @@ impl World {
             cue: None,
         }
     }
-    pub fn advance(&mut self, id: &str, steps: u32) -> Result<u32, crate::diagnostic::EngineError> {
+    pub(crate) fn intention(&self, id: &str) -> Result<Action, crate::diagnostic::EngineError> {
         use crate::diagnostic::EngineError;
-        let a = self
+        let action = self
             .program
             .actions
             .get(id)
             .ok_or(EngineError::UnknownAction)?;
-        if a.requires
+        if action
+            .requires
             .as_ref()
-            .is_some_and(|s| !self.signals.contains(s))
+            .is_some_and(|signal| !self.signals.contains(signal))
         {
             return Err(EngineError::Condition);
         }
+        Ok(action.clone())
+    }
+    pub(crate) fn begin_batch(&mut self) {
         self.events.clear();
-        self.cue = a.cue.as_ref().map(|name| (name.clone(), self.tick + 1));
-        if let Some((name, p)) = &a.move_to {
-            self.positions.insert(name.clone(), *p);
+        self.cue = None;
+    }
+    pub(crate) fn apply_intention(&mut self, action: &Action) {
+        if let Some((entity, position)) = &action.move_to {
+            self.positions.insert(entity.clone(), *position);
         }
-        if let Some((id, key)) = &a.material {
-            self.materials.insert(id.clone(), key.clone());
+        if let Some((entity, key)) = &action.material {
+            self.materials.insert(entity.clone(), key.clone());
         }
-        if let Some(camera) = a.camera {
+        if let Some(camera) = action.camera {
             self.camera = camera;
         }
-        if let Some(s) = &a.signal {
-            self.signals.insert(s.clone());
+    }
+    pub(crate) fn signal(&mut self, signal: &str) -> Option<crate::events::Event> {
+        self.signals
+            .insert(signal.into())
+            .then(|| crate::events::Event::Signal {
+                signal: signal.into(),
+            })
+    }
+    // The scheduler calls this after physics. Returned events are published by
+    // the caller, keeping one authoritative history in a composed simulation.
+    pub(crate) fn finish_tick(
+        &mut self,
+        action: Option<(&str, &Action)>,
+    ) -> Vec<crate::events::Event> {
+        use crate::events::Event;
+        self.tick += 1;
+        let mut events = vec![];
+        if let Some((id, action)) = action {
+            self.events
+                .push(json!({"action":id,"tick":self.tick,"signal":action.signal}));
+            if let Some(signal) = &action.signal {
+                self.signals.insert(signal.clone());
+            }
+            self.cue = action.cue.as_ref().map(|id| (id.clone(), self.tick));
+            self.outcome = action.outcome;
+            events.push(Event::InputAction { action: id.into() });
+            if let Some(signal) = &action.signal {
+                events.push(Event::Signal {
+                    signal: signal.clone(),
+                });
+            }
+            if let Some(cue) = &action.cue {
+                events.push(Event::PresentationCue { id: cue.clone() });
+            }
         }
-        self.events
-            .push(json!({"action":id,"tick":self.tick+1,"signal":a.signal}));
-        let event_tick = self.tick + 1;
-        self.outcome = a.outcome;
-        let n = if self.outcome.is_some() {
-            1
-        } else {
-            u64::from(steps).min(self.program.duration.unwrap_or(u64::MAX) - self.tick) as u32
-        };
-        self.tick += u64::from(n);
         if self.outcome.is_none() && self.program.duration == Some(self.tick) {
             self.outcome = Some(Outcome::Duration);
         }
-        use crate::events::Event;
-        self.history
-            .push(event_tick, Event::InputAction { action: id.into() });
-        if let Some(signal) = &a.signal {
-            self.history.push(
-                event_tick,
-                Event::Signal {
-                    signal: signal.clone(),
-                },
-            );
-        }
-        if let Some(cue) = &a.cue {
-            self.history
-                .push(event_tick, Event::PresentationCue { id: cue.clone() });
-        }
         if let Some(value) = self.outcome {
-            self.history.push(self.tick, Event::Outcome { value });
+            events.push(Event::Outcome { value });
         }
-        Ok(n)
+        events
+    }
+    pub fn advance(&mut self, id: &str, steps: u32) -> Result<u32, crate::diagnostic::EngineError> {
+        if !(1..=crate::game::MAX_BATCH).contains(&steps) {
+            return Err(crate::diagnostic::EngineError::InvalidSteps);
+        }
+        let intention = self.intention(id)?;
+        self.begin_batch();
+        self.apply_intention(&intention);
+        let mut applied = 0;
+        for tick in 0..steps {
+            let events = self.finish_tick((tick == 0).then_some((id, &intention)));
+            for event in events {
+                self.history.push(self.tick, event);
+            }
+            applied += 1;
+            if self.outcome.is_some() {
+                break;
+            }
+        }
+        Ok(applied)
     }
     pub fn reset(&mut self) {
         self.history.reset();
