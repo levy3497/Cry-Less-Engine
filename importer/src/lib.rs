@@ -3,10 +3,14 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 
 mod glb;
+mod wav;
 
 pub fn inspect(bytes: &[u8]) -> Option<Value> {
     if bytes.starts_with(b"glTF") {
         return glb::parse(bytes);
+    }
+    if bytes.starts_with(b"RIFF") {
+        return wav::parse(bytes);
     }
     let mut lines = bytes.splitn(4, |&b| b == b'\n');
     if lines.next()? != b"P6" {
