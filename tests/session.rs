@@ -1257,6 +1257,103 @@ fn invalid_collider_transform_does_not_replace_author_scene() {
 }
 
 #[test]
+fn actions_physics_triggers_and_timer_share_one_schedule() {
+    let mut expected_history = None;
+    for batch in [1, 2, 60] {
+        let mut c = Client::new(&format!("systems-{batch}"));
+        for file in ["cryless.json", "scene-room.json"] {
+            fs::copy(
+                PathBuf::from("examples/projects/systems").join(file),
+                c.root.join(file),
+            )
+            .unwrap();
+        }
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+        let caps = c.call(json!({"op":"project.capabilities","project_id":"systems"}));
+        assert_eq!(caps["data"]["inputs"], json!(["game.action", "game.step"]));
+        let authored =
+            c.call(json!({"op":"scene.state","project_id":"systems"}))["data"]["state"].clone();
+        let run=c.call(json!({"op":"run.start","project_id":"systems","scene_id":"room","headless":true,"control":"commanded"}));
+        assert_eq!(run["ok"], true, "{run}");
+        let id = &run["data"]["run_id"];
+        let query = json!({"op":"game.events","run_id":id,"limit":128});
+        assert_eq!(c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":0,"action":"interact","steps":60}))["error"]["code"],"action_blocked");
+        assert_eq!(c.call(query.clone())["data"]["events"], json!([]));
+        for tick in (0..60).step_by(batch) {
+            assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":batch}))["ok"],true);
+        }
+        assert_eq!(
+            c.call(json!({"op":"game.state","run_id":id}))["data"]["signals"],
+            json!(["entered"])
+        );
+        let action = json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":60,"action":"interact","steps":60});
+        let result = c.call(action.clone());
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["data"]["step"], 120);
+        assert_eq!(result["data"]["outcome"], "duration");
+        assert_eq!(result["data"]["materials"]["visual-only"], "active");
+        assert_eq!(c.call(action)["error"]["code"], "game_conflict");
+        let mut records = vec![];
+        let mut cursor = json!({"generation":1,"seq":0});
+        loop {
+            let page = c.call(json!({"op":"game.events","run_id":id,"cursor":cursor,"limit":128}));
+            assert_eq!(page["ok"], true);
+            assert_eq!(page["data"]["dropped"], 0);
+            let events = page["data"]["events"].as_array().unwrap();
+            records.extend(events.iter().cloned());
+            cursor = page["data"]["next"].clone();
+            if events.len() < 128 {
+                break;
+            }
+        }
+        assert_eq!(
+            records
+                .iter()
+                .filter(|e| e["kind"] == "input_action")
+                .count(),
+            1
+        );
+        assert_eq!(
+            records
+                .iter()
+                .filter(|e| e["kind"] == "presentation_cue")
+                .count(),
+            1
+        );
+        let enter = records
+            .iter()
+            .position(|e| e["kind"] == "physics" && e["payload"]["kind"] == "sensor_enter")
+            .unwrap();
+        let signal = records.iter().position(|e| e["kind"] == "signal").unwrap();
+        assert!(enter < signal);
+        assert_eq!(
+            records
+                .iter()
+                .find(|e| e["kind"] == "input_action")
+                .unwrap()["tick"],
+            61
+        );
+        if let Some(expected) = &expected_history {
+            assert_eq!(&records, expected);
+        } else {
+            expected_history = Some(records);
+        }
+        assert_eq!(
+            c.call(json!({"op":"scene.state","project_id":"systems"}))["data"]["state"],
+            authored
+        );
+        let reset = c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":120}));
+        assert_eq!(
+            reset["data"],
+            c.call(json!({"op":"game.state","run_id":id}))["data"]
+        );
+        assert_eq!(reset["data"]["signals"], json!([]));
+        assert_eq!(reset["data"]["position_m"], json!([0., 0., 0.]));
+        assert_eq!(c.call(query)["data"]["events"], json!([]));
+    }
+}
+
+#[test]
 fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
     let mut c = Client::new("event-actions");
     for file in ["cryless.json", "scene-room.json"] {

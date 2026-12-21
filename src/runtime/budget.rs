@@ -76,7 +76,7 @@ impl Index {
                 .collect(),
             bytes: charge(0, state.meshes.len(), state.faces()).saturating_add(
                 state.physics.as_ref().map_or(0, |p| {
-                    131072usize.saturating_add(p.colliders.len().saturating_mul(4096))
+                    (1usize << 20).saturating_add(p.colliders.len().saturating_mul(4096))
                 }),
             ),
             triangles: 0,

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-for (const project of ["minimal", "switches"]) for (const role of ["player", "evaluator", "author"]) {
+for (const project of ["minimal", "switches", "systems"]) for (const role of ["player", "evaluator", "author"]) {
   const folder = await mkdtemp(join(tmpdir(), "cryless-role-"));
   const client = new Client({ name: "role-test", version: "1" });
   try {
@@ -42,6 +42,17 @@ for (const project of ["minimal", "switches"]) for (const role of ["player", "ev
       assert.deepEqual(await call("game_events", {run_id, limit:128}), page);
       assert.deepEqual((await call("game_events", {run_id, cursor:page.next, limit:128})).events, []);
       await call("run_stop", {run_id});
+    } else if (project === "systems") {
+      const call=async(name,args)=>{
+        const reply=await client.callTool({name,arguments:args});
+        assert.ok(reply.structuredContent?.ok,reply.content[0].text);return reply.structuredContent.data;
+      };
+      assert.deepEqual((await call("project_capabilities",{project_id:project})).inputs,["game.action","game.step"]);
+      const {run_id}=await call("run_start",{project_id:project,scene_id:"room",control:"commanded",headless:true});
+      await call("game_step",{run_id,round_id:1,expected_step:0,direction:"D",steps:60});
+      const action=await call("game_action",{run_id,round_id:1,expected_step:60,action:"interact",steps:60});
+      assert.equal(action.outcome,"duration");assert.equal(action.step,120);
+      await call("run_stop",{run_id});
     } else if (role !== "author") {
       assert.deepEqual(opened.structuredContent.data.scenes, []);
     }

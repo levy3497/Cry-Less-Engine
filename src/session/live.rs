@@ -58,7 +58,7 @@ impl Live {
         renderer.pose(game.tick());
         if renderer.suspended() || game.tick() == 0 {
             self.action_audio = Default::default();
-        } else if matches!(game, Game::Actions(world) if world.cue.is_some()) {
+        } else if game.cue().is_some() {
             self.action_audio.trigger();
         }
         if game.walk_audio() {
@@ -231,7 +231,7 @@ impl ApplicationHandler for Live {
                 && event.logical_key != Key::Named(NamedKey::F11)
                 && self.hybrid
                 && r.window.has_focus()
-                && matches!(self.game, Some(Game::Actions(_))) =>
+                && self.game.as_ref().is_some_and(|g| g.has_actions()) =>
             {
                 if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
                     && let Some(game) = self.game.as_mut()

@@ -1,3 +1,4 @@
+mod systems;
 use crate::{
     game::{Direction, Game},
     runtime::State,
@@ -18,7 +19,7 @@ pub struct Config {
 }
 
 pub enum Simulation {
-    Physics(Box<crate::physics::World>),
+    Systems(Box<systems::Systems>),
     Grid(Game),
     Actions(Box<crate::actions::World>),
     Walking(Walk),
@@ -101,10 +102,20 @@ impl Walk {
 impl Simulation {
     pub fn history(&self) -> &crate::events::History {
         match self {
-            Self::Physics(w) => &w.history,
+            Self::Systems(w) => &w.physics.history,
             Self::Grid(g) => &g.history,
             Self::Actions(w) => &w.history,
             Self::Walking(w) => &w.history,
+        }
+    }
+    pub fn has_actions(&self) -> bool {
+        matches!(self, Self::Actions(_)) || matches!(self,Self::Systems(w) if w.program.is_some())
+    }
+    pub fn cue(&self) -> Option<&(String, u64)> {
+        match self {
+            Self::Actions(w) => w.cue.as_ref(),
+            Self::Systems(w) => w.program.as_ref().and_then(|p| p.cue.as_ref()),
+            _ => None,
         }
     }
     pub fn walk_audio(&self) -> bool {
@@ -112,14 +123,14 @@ impl Simulation {
     }
     pub fn new(state: &State, config: Option<Config>) -> Result<Self> {
         if let Some(physics) = &state.physics {
-            if config.is_some() || state.program.is_some() {
+            if config.is_some() {
                 return Err(error(
                     "invalid_controller",
                     "Physics controller cannot share transform ownership with legacy controllers",
                     "Use the entity physics configuration alone",
                 ));
             }
-            return crate::physics::World::new(state, physics).map(|w| Self::Physics(Box::new(w)));
+            return systems::Systems::new(state, physics).map(|w| Self::Systems(Box::new(w)));
         }
         if let Some(program) = &state.program {
             if config.is_some() || !program.valid(state) {
@@ -181,30 +192,38 @@ impl Simulation {
     }
     pub fn tick(&self) -> u64 {
         match self {
-            Self::Physics(w) => w.tick(),
+            Self::Systems(w) => w.physics.tick(),
             Self::Walking(w) => w.tick,
             Self::Grid(g) => g.tick(),
             Self::Actions(w) => w.tick,
         }
     }
     pub fn finished(&self) -> bool {
-        self.won() || matches!(self,Self::Actions(w) if w.outcome.is_some())
+        self.won()
+            || matches!(self,Self::Actions(w) if w.outcome.is_some())
+            || matches!(self,Self::Systems(w) if w.finished())
     }
     pub fn action(&mut self, id: &str, steps: u32) -> Result<u32> {
         match self {
             Self::Actions(w) => Ok(w.advance(id, steps)?),
+            Self::Systems(w) => w.advance(Direction::Neutral, steps, Some(id)),
             _ => Err(crate::diagnostic::EngineError::UnknownAction.into()),
         }
     }
     pub fn binding(&self, key: &str) -> Option<String> {
         match self {
             Self::Actions(w) => w.program.bindings.get(key).cloned(),
+            Self::Systems(w) => w
+                .program
+                .as_ref()
+                .and_then(|p| p.program.bindings.get(key).cloned()),
             _ => None,
         }
     }
     pub fn title(&self) -> Option<&str> {
         match self {
             Self::Actions(w) => w.program.title.as_deref(),
+            Self::Systems(w) => w.program.as_ref().and_then(|p| p.program.title.as_deref()),
             _ => self.view().map(|v| v.titles[0].as_str()),
         }
     }
@@ -213,7 +232,7 @@ impl Simulation {
     }
     pub fn check_progress(&self, round: u64, step: u64) -> Result<()> {
         match self {
-            Self::Physics(w) if w.round == round && w.tick() == step => Ok(()),
+            Self::Systems(w) if w.physics.round == round && w.physics.tick() == step => Ok(()),
             Self::Grid(g) => g.check_progress(round, step),
             Self::Actions(w) if w.round == round && w.tick == step => Ok(()),
             Self::Walking(w) if w.round == round && w.tick == step => Ok(()),
@@ -226,10 +245,7 @@ impl Simulation {
     }
     pub fn advance(&mut self, d: Direction, n: u32) -> Result<u32> {
         Ok(match self {
-            Self::Physics(w) => {
-                w.advance(d, n)?;
-                n
-            }
+            Self::Systems(w) => w.advance(d, n, None)?,
             Self::Actions(_) => return Err(crate::diagnostic::EngineError::UnknownAction.into()),
             Self::Grid(g) => g.advance(d, n),
             Self::Walking(w) => {
@@ -244,7 +260,7 @@ impl Simulation {
     }
     pub fn reset(&mut self) {
         match self {
-            Self::Physics(w) => w.reset(),
+            Self::Systems(w) => w.reset(),
             Self::Actions(w) => w.reset(),
             Self::Grid(g) => g.reset(),
             Self::Walking(w) => {
@@ -260,7 +276,7 @@ impl Simulation {
     }
     pub fn present(&self, s: &mut State) {
         match self {
-            Self::Physics(w) => w.present(s),
+            Self::Systems(w) => w.present(s),
             Self::Actions(w) => w.present(s),
             Self::Grid(g) => g.present(s),
             Self::Walking(w) => {
@@ -273,7 +289,7 @@ impl Simulation {
     }
     pub fn report(&self, control: &str) -> Value {
         match self {
-            Self::Physics(w) => w.report(control),
+            Self::Systems(w) => w.report(control),
             Self::Actions(w) => w.report(control),
             Self::Grid(g) => g.report(control),
             Self::Walking(w) => {

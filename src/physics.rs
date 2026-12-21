@@ -31,6 +31,18 @@ pub struct Config {
     pub speed_m_s: f32,
     #[serde(deserialize_with = "crate::runtime::records")]
     pub colliders: Vec<Body>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::runtime::records"
+    )]
+    pub triggers: Vec<Trigger>,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trigger {
+    pub sensor: String,
+    pub signal: String,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +127,6 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 
 pub fn validate(state: &State, config: &Config) -> Result<()> {
     if state.rules.is_some()
-        || state.program.is_some()
         || !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
         || config.colliders.is_empty()
@@ -139,12 +150,15 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                 .into_iter()
                 .all(|v| v.is_finite() && v.abs() <= 100.)
             || !t.scale[0].is_finite()
-            || t.scale[0] <= 0.
-            || t.scale[0] > 1000.
+            || !(0.001..=100.).contains(&t.scale[0])
             || t.position.iter().any(|v| !v.is_finite() || v.abs() > 1000.)
-            || t.rotation_degrees.iter().any(|v| !v.is_finite())
+            || t.rotation_degrees
+                .iter()
+                .any(|v| !v.is_finite() || v.abs() > 360.)
             || body.offset_m.iter().any(|v| (*v * t.scale[0]).abs() > 100.)
-            || t.scale.iter().any(|v| (*v - t.scale[0]).abs() > 1.0e-6)
+            || t.scale
+                .iter()
+                .any(|v| !v.is_finite() || (*v - t.scale[0]).abs() > 1.0e-6)
             || shape(&body.shape, t.scale[0]).is_none()
             || !pose(t, body.offset_m).translation.is_finite()
             || body.kind == Kind::Kinematic && (body.entity != config.actor || !body.enabled)
@@ -154,6 +168,30 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         actor |= body.entity == config.actor && body.kind == Kind::Kinematic;
     }
     if !actor {
+        return Err(bad());
+    }
+    if state.program.as_ref().is_some_and(|p| {
+        !p.valid(state)
+            || p.actions
+                .values()
+                .any(|a| a.move_to.as_ref().is_some_and(|(id, _)| ids.contains(id)))
+    }) {
+        return Err(bad());
+    }
+    let mut sensors = BTreeSet::new();
+    if config.triggers.len() > MAX_COLLIDERS
+        || config.triggers.iter().any(|t| {
+            !sensors.insert(&t.sensor)
+                || !config
+                    .colliders
+                    .iter()
+                    .any(|b| b.entity == t.sensor && b.kind == Kind::Sensor)
+                || state
+                    .program
+                    .as_ref()
+                    .is_none_or(|p| !p.sensors.contains(&t.signal))
+        })
+    {
         return Err(bad());
     }
     Ok(())
