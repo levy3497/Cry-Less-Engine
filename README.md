@@ -19,11 +19,6 @@ Cry Less Engine is in early alpha. The current focus is a reproducible Windows a
 
 Contributions follow a protected pull request workflow. Feature and fix pull requests target `next`. The maintainer promotes a validated series from `next` to `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
 
-## Contributors
-
-Levy3497 maintains the project and its integration. OpenAI Codex contributed
-implementation, testing, documentation, and repository workflow planning through
-reviewable pull requests. Repository maintainers approve and merge changes.
 
 ## Features
 
