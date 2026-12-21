@@ -16,7 +16,7 @@ Unidade comum: metros, Y para cima, tick fixo1/60s. A pose usa o Transform autor
 
 O controlador recebe a direcao mantida de game.step, deslocamento speed/60 e probe vertical fixo de0.003m/tick para contato com piso/rampa. Esse probe nao e gravidade ou dinamica rigida. Nao ha aceleracao, massa, salto ou rotacao durante a simulacao. Contato tem offset0.001m; tolerancia de testes0.002m. Penetracao inicial em solido alem da tolerancia e rejeitada antes de iniciar a execucao; sensores podem sobrepor inicialmente.
 
-O deslocamento pedido respeita a fronteira da origem. Se a reprojecao em uma rampa produzir origem fora do limite, descartar o movimento inteiro daquele tick, conservar a pose anterior e publicar world_boundary. Nao fazer clamp da pose atraves de um solido. Obstaculos sao estaticos neste recorte. Somente a fase fisica escreve a pose do actor transitorio; a cena autoral continua parada. Program/rules e controladores legados nao se combinam com physics nesta primeira entrega: a composicao de intencoes, regras e poses exige recorte seguinte, preservando move_to como teleporte explicito.
+O deslocamento pedido respeita a fronteira da origem. Se a reprojecao em uma rampa produzir origem fora do limite, descartar o movimento inteiro daquele tick, conservar a pose anterior e publicar world_boundary. Nao fazer clamp da pose atraves de um solido. Obstaculos sao estaticos neste recorte. Somente a fase fisica escreve a pose do actor transitorio; a cena autoral continua parada. A composicao opcional com program e definida no ADR0018, preservando move_to visual como teleporte explicito e posse exclusiva de poses com collider. Rules e o controlador de caminhada antigo continuam separados.
 
 ## Eventos, reset e seguranca
 

@@ -12,16 +12,18 @@ def check(binary, root, role, batch, backend=None):
     if backend:
         args[-2:-2] = ["--backend", backend]
     with subprocess.Popen(args, cwd=root.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        def call(op, **fields):
+        def call(op, fail=False, **fields):
             process.stdin.write(json.dumps(dict(schema=1, request_id="physics", op=op, **fields))+"\n")
             process.stdin.flush()
             reply = json.loads(process.stdout.readline())
-            assert reply["ok"], reply
-            return reply["data"]
+            assert reply["ok"] != fail, reply
+            return reply["error"] if fail else reply["data"]
 
-        call("project.open")
-        authored = call("scene.state", project_id="kinematic")["state"]
-        run = call("run.start", project_id="kinematic", scene_id="room", control="commanded", headless=not backend)["run_id"]
+        project=call("project.open")["project_id"]
+        authored = call("scene.state", project_id=project)["state"]
+        run = call("run.start", project_id=project, scene_id="room", control="commanded", headless=not backend)["run_id"]
+        if project=="systems":
+            assert call("game.action", fail=True,run_id=run,round_id=1,expected_step=0,action="interact",steps=1)["code"]=="action_blocked"
         def capture():
             shot = call("run.capture", run_id=run)
             raw = (root/"shots"/shot["path"]).read_bytes()
@@ -32,7 +34,15 @@ def check(binary, root, role, batch, backend=None):
             call("game.step", run_id=run, round_id=1, expected_step=tick, direction="D", steps=batch)
         state = call("game.state", run_id=run)
         assert abs(state["position_m"][0]-0.649) < 0.002, state
-        assert call("scene.state", project_id="kinematic")["state"] == authored
+        final_tick=60
+        if project=="systems":
+            assert state["signals"]==["entered"]
+            action=call("game.action",run_id=run,round_id=1,expected_step=60,action="interact",steps=1)
+            assert action["materials"]["visual-only"]=="active"
+            terminal=call("game.step",run_id=run,round_id=1,expected_step=61,direction="neutral",steps=59)
+            assert terminal["outcome"]=="duration" and terminal["step"]==120
+            final_tick=120
+        assert call("scene.state", project_id=project)["state"] == authored
         cursor = dict(generation=1,seq=0)
         history = []
         while True:
@@ -45,7 +55,10 @@ def check(binary, root, role, batch, backend=None):
         assert any(e["kind"] == "physics" and e["payload"]["kind"] == "contact" and e["payload"]["other"] == "wall" for e in history)
         if backend:
             assert capture() != before, "controlled actor did not change pixels"
-        reset = call("game.reset", run_id=run, round_id=1, expected_step=60)
+        if project=="systems":
+            assert sum(e["kind"]=="input_action" for e in history)==1
+            assert sum(e["kind"]=="presentation_cue" for e in history)==1
+        reset = call("game.reset", run_id=run, round_id=1, expected_step=final_tick)
         assert reset == call("game.state", run_id=run)
         if backend:
             assert capture() == before, "reset did not restore pixels"
@@ -54,13 +67,14 @@ def check(binary, root, role, batch, backend=None):
 
 
 with tempfile.TemporaryDirectory() as folder:
-    root = Path(folder)/"content"
     binary = Path(shutil.copy2(Path(sys.argv[1]), folder))
-    shutil.copytree("examples/projects/kinematic",root)
-    expected = check(binary,root,"author",60)
-    for role in ("author","player","evaluator"):
-        for batch in (1,2,60):
-            assert check(binary,root,role,batch) == expected
-    for backend in sys.argv[2:]:
-        assert check(binary,root,"author",60,backend) == expected
-    print("kinematic portable, roles, history and chunking ok")
+    for name in ("kinematic","systems"):
+        root = Path(folder)/name
+        shutil.copytree(Path("examples/projects")/name,root)
+        expected = check(binary,root,"author",60)
+        for role in ("author","player","evaluator"):
+            for batch in (1,2,60):
+                assert check(binary,root,role,batch) == expected
+        for backend in sys.argv[2:]:
+            assert check(binary,root,"author",60,backend) == expected
+        print(name,"portable, roles, history and chunking ok")
