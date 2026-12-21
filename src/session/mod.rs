@@ -45,6 +45,12 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
     u32::deserialize(deserializer).map(Some)
 }
 
+fn explicit_cursor<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<crate::events::Cursor>, D::Error> {
+    named(d).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Op {
@@ -132,6 +138,13 @@ enum Op {
     },
     #[serde(rename = "game.state")]
     GameState { run_id: String },
+    #[serde(rename = "game.events")]
+    GameEvents {
+        run_id: String,
+        #[serde(default, deserialize_with = "explicit_cursor")]
+        cursor: Option<crate::events::Cursor>,
+        limit: u32,
+    },
     #[serde(rename = "game.step")]
     GameStep {
         run_id: String,
@@ -270,6 +283,7 @@ impl Role {
                 | Op::Capabilities { .. }
                 | Op::Action { .. }
                 | Op::GameState { .. }
+                | Op::GameEvents { .. }
                 | Op::GameStep { .. }
                 | Op::GameReset { .. }
                 | Op::Stop { .. } => true,
@@ -713,7 +727,7 @@ impl Session {
                     None
                 };
                 Ok(
-                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.reset","run.stop"],"input":input}),
+                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq"}}),
                 )
             }
             Op::Action {
@@ -741,7 +755,21 @@ impl Session {
                 report["applied_steps"] = json!(n);
                 Ok(report)
             }
-            Op::GameState { run_id } => self.game_report(&run_id),
+            Op::GameState { run_id } => {
+                let cursor = self.game(&run_id)?.history().cursor();
+                let mut report = self.game_report(&run_id)?;
+                report["event_cursor"] = json!(cursor);
+                Ok(report)
+            }
+            Op::GameEvents {
+                run_id,
+                cursor,
+                limit,
+            } => {
+                let mut page = self.game(&run_id)?.history().read(cursor, limit)?;
+                page["run_id"] = json!(run_id);
+                Ok(page)
+            }
             Op::GameStep {
                 run_id,
                 round_id,

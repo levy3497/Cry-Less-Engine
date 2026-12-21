@@ -23,6 +23,7 @@ pub enum Simulation {
     Walking(Walk),
 }
 pub struct Walk {
+    history: crate::events::History,
     config: Config,
     origin: [f32; 3],
     base: [i64; 2],
@@ -46,6 +47,12 @@ impl Walk {
         self.tick += 1;
         if self.config.walk_audio && self.tick == 1 {
             self.audio.push(json!({"id":"street_air","tick":1}));
+            self.history.push(
+                self.tick,
+                crate::events::Event::PresentationCue {
+                    id: "street_air".into(),
+                },
+            );
         }
         let before = self.offset;
         for (axis, delta) in direction.axes().into_iter().enumerate() {
@@ -57,6 +64,12 @@ impl Walk {
         let (pos, height) =
             crate::terrain::slide(&self.config.surfaces, world(before), world(self.offset));
         if pos != world(self.offset) {
+            self.history.push(
+                self.tick,
+                crate::events::Event::TerrainContact {
+                    entity: self.config.object.clone(),
+                },
+            );
             self.events
                 .push(json!({"kind":"contact","tick":self.tick,"object":self.config.object}));
         }
@@ -65,13 +78,33 @@ impl Walk {
         if before != self.offset {
             if self.config.walk_audio && self.tick.is_multiple_of(30) {
                 self.audio.push(json!({"id":"footstep","tick":self.tick}));
+                self.history.push(
+                    self.tick,
+                    crate::events::Event::PresentationCue {
+                        id: "footstep".into(),
+                    },
+                );
             }
             self.events
                 .push(json!({"kind":"move","tick":self.tick,"xz":self.position()}));
+            self.history.push(
+                self.tick,
+                crate::events::Event::Move {
+                    entity: self.config.object.clone(),
+                    xz: self.position(),
+                },
+            );
         }
     }
 }
 impl Simulation {
+    pub fn history(&self) -> &crate::events::History {
+        match self {
+            Self::Grid(g) => &g.history,
+            Self::Actions(w) => &w.history,
+            Self::Walking(w) => &w.history,
+        }
+    }
     pub fn walk_audio(&self) -> bool {
         matches!(self, Self::Walking(w) if w.config.walk_audio)
     }
@@ -107,6 +140,7 @@ impl Simulation {
                 return Err(invalid());
             }
             Ok(Self::Walking(Walk {
+                history: crate::events::History::default(),
                 config,
                 origin,
                 base,
@@ -196,6 +230,7 @@ impl Simulation {
             Self::Grid(g) => g.reset(),
             Self::Walking(w) => {
                 w.round += 1;
+                w.history.reset();
                 w.tick = 0;
                 w.height = 0;
                 w.offset = [0; 2];
