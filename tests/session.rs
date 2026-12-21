@@ -80,6 +80,27 @@ fn clips_client(name: &str) -> Client {
 }
 
 #[test]
+fn unsupported_clip_channel_is_rejected_by_the_worker() {
+    use sha2::{Digest, Sha256};
+    let mut client = clips_client("clips-unsupported-channel");
+    let glb_path = client.root.join("assets/triangles.glb");
+    let mut glb = fs::read(&glb_path).unwrap();
+    let token = b"translation";
+    let offset = glb
+        .windows(token.len())
+        .position(|slice| slice == token)
+        .unwrap();
+    glb[offset..offset + token.len()].copy_from_slice(b"unsupported");
+    fs::write(glb_path, &glb).unwrap();
+    let scene_path = client.root.join("scene-room.json");
+    let mut scene: Value = serde_json::from_slice(&fs::read(&scene_path).unwrap()).unwrap();
+    scene["state"]["resources"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&glb)));
+    fs::write(scene_path, serde_json::to_vec(&scene).unwrap()).unwrap();
+    let response = client.call(json!({"op":"project.open"}));
+    assert_eq!(response["error"]["code"], "invalid_asset", "{response}");
+}
+
+#[test]
 fn multiple_clips_import_and_validate_through_the_worker() {
     let mut c = clips_client("clips-headless");
     let path = c.root.join("scene-room.json");

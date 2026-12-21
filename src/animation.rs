@@ -224,7 +224,15 @@ impl crate::model::Primitive {
                     return None;
                 }
                 v[..3].copy_from_slice(&pos.to_array());
-                v[4..7].copy_from_slice(&normal.try_normalize()?.to_array());
+                // Opposing influences can cancel. Use the strongest
+                // influence as a stable normal at that exact sample.
+                let unit = normal.try_normalize().or_else(|| {
+                    let i = (0..4).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap();
+                    normals[j[i] as usize]
+                        .transform_vector3(Vec3::from_slice(&v[4..]))
+                        .try_normalize()
+                })?;
+                v[4..7].copy_from_slice(&unit.to_array());
                 Some(v)
             })
             .collect()

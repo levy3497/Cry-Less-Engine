@@ -617,6 +617,8 @@ struct Coat {
     layers: u32,
 }
 struct PoseTrack {
+    object: usize,
+    radius: std::cell::Cell<f32>,
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
     phase: u32,
@@ -634,6 +636,12 @@ impl PoseTrack {
         let Some(vertices) = primitive.pose(clip, time) else {
             return false;
         };
+        self.radius.set(
+            vertices
+                .iter()
+                .map(|v| glam::Vec3::from_slice(v).length())
+                .fold(0., f32::max),
+        );
         let bytes: Vec<_> = vertices
             .into_iter()
             .enumerate()
@@ -660,6 +668,18 @@ struct ScenePass {
 }
 
 impl ScenePass {
+    fn upload_animated_shadow_bounds(&self, queue: &Queue, state: &State) -> bool {
+        if self.tracks.is_empty() || !state.sun.as_ref().is_some_and(|sun| sun.shadows) {
+            return false;
+        }
+        queue.write_buffer(
+            &self.uniform,
+            OBJECTS_OFFSET + state.objects.len() as u64 * 48 + 32,
+            &shadow::bounds_animated(state, &self.tracks),
+        );
+        true
+    }
+
     fn new(device: &Device, q: &Queue, state: &State, format: TextureFormat) -> Result<Self> {
         let paint = texture(
             device,
@@ -807,6 +827,8 @@ impl ScenePass {
                         )
                     })?;
                 tracks.push(PoseTrack {
+                    object: i,
+                    radius: Default::default(),
                     source: p.clone(),
                     offset,
                     phase: playback.map_or(0, |p| p.phase_ticks),
@@ -1495,6 +1517,10 @@ impl Renderer {
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
             });
+        if self.scene.upload_animated_shadow_bounds(&self.queue, state) {
+            self.uniform_writes += 1;
+            self.uniform_bytes += 16;
+        }
     }
 
     fn check_gpu(&self) -> Result<()> {
