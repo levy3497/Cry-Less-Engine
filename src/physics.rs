@@ -161,6 +161,7 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
 }
 
 pub struct World {
+    pub history: crate::events::History,
     world: PhysicsWorld,
     ids: HashMap<ColliderHandle, String>,
     handles: BTreeMap<String, ColliderHandle>,
@@ -178,7 +179,7 @@ pub struct World {
     pub contacts: Vec<Record>,
     dropped: usize,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
     Contact {
@@ -262,6 +263,7 @@ impl World {
             }
         }
         Ok(Self {
+            history: crate::events::History::default(),
             world,
             ids,
             handles,
@@ -287,6 +289,7 @@ impl World {
         array(self.current.translation - self.offset)
     }
     pub fn reset(&mut self) {
+        self.history.reset();
         self.round += 1;
         self.current = self.start;
         self.tick = 0;
@@ -408,7 +411,18 @@ impl World {
                 }
             }
             self.sensors = present;
+            if self.current.translation != before.translation {
+                self.history.push(
+                    self.tick,
+                    crate::events::Event::PhysicsMove {
+                        entity: self.actor.clone(),
+                        position_m: self.position(),
+                    },
+                );
+            }
             for event in tick_events {
+                self.history
+                    .push(self.tick, crate::events::Event::Physics(event.clone()));
                 if self.contacts.len() < 128 {
                     self.contacts.push(event);
                 } else {

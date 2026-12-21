@@ -1234,3 +1234,119 @@ fn entity_colliders_are_headless_portable_and_role_independent() {
         }
     }
 }
+
+#[test]
+fn logical_history_recovers_lost_action_and_rejects_stale_cursors() {
+    let mut c = Client::new("event-actions");
+    for file in ["cryless.json", "scene-room.json"] {
+        fs::copy(
+            PathBuf::from("examples/projects/switches").join(file),
+            c.root.join(file),
+        )
+        .unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run=c.call(json!({"op":"run.start","project_id":"switches","scene_id":"room","control":"commanded","headless":true}));
+    let id = &run["data"]["run_id"];
+    let query = json!({"op":"game.events","run_id":id,"limit":128});
+    assert_eq!(c.call(query.clone())["data"]["events"], json!([]));
+    let blocked = json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":0,"action":"open","steps":60});
+    assert_eq!(c.call(blocked)["error"]["code"], "action_blocked");
+    assert_eq!(c.call(query.clone())["data"]["events"], json!([]));
+    let action = json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":0,"action":"select","steps":60});
+    // Discard the mutation reply as if it were lost.
+    assert_eq!(c.call(action.clone())["ok"], true);
+    let page = c.call(query.clone());
+    assert_eq!(page["data"]["events"].as_array().unwrap().len(), 2);
+    assert_eq!(page["data"]["events"][0]["kind"], "input_action");
+    assert_eq!(page["data"]["events"][1]["kind"], "signal");
+    assert_eq!(page["data"]["events"][0]["tick"], 1);
+    assert_eq!(page, c.call(query.clone()));
+    assert_eq!(c.call(action)["error"]["code"], "game_conflict");
+    assert_eq!(page, c.call(query.clone()));
+    let cursor = &page["data"]["next"];
+    assert_eq!(
+        c.call(json!({"op":"game.state","run_id":id}))["data"]["event_cursor"],
+        *cursor
+    );
+    for invalid in [
+        json!(null),
+        json!([1, 2]),
+        json!({"generation":1,"seq":0,"extra":true}),
+    ] {
+        assert_eq!(
+            c.call(json!({"op":"game.events","run_id":id,"limit":1,"cursor":invalid}))["ok"],
+            false
+        );
+    }
+    assert_eq!(
+        c.call(
+            json!({"op":"game.events","run_id":id,"limit":1,"cursor":{"generation":1,"seq":99}})
+        )["error"]["code"],
+        "event_cursor"
+    );
+    let reset = c.call(json!({"op":"game.reset","run_id":id,"round_id":1,"expected_step":60}));
+    assert_eq!(reset["ok"], true);
+    assert_eq!(
+        reset["data"],
+        c.call(json!({"op":"game.state","run_id":id}))["data"]
+    );
+    let stale = c.call(json!({"op":"game.events","run_id":id,"limit":1,"cursor":cursor}));
+    assert_eq!(stale["error"]["code"], "event_generation");
+    assert_eq!(stale["error"]["reset"], true);
+    assert_eq!(c.call(query)["data"]["events"], json!([]));
+}
+
+#[test]
+fn walk_history_order_is_independent_of_chunking() {
+    let mut expected = None;
+    for batch in [1, 2, 60] {
+        let mut c = Client::new(&format!("event-walk-{batch}"));
+        c.open();
+        c.create();
+        let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":true},"headless":true}));
+        let id = &run["data"]["run_id"];
+        for tick in (0..60).step_by(batch) {
+            assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":batch}))["ok"],true);
+        }
+        let page = c.call(json!({"op":"game.events","run_id":id,"limit":128}));
+        assert_eq!(page["ok"], true, "{page}");
+        let records = page["data"]["events"].clone();
+        assert_eq!(records.as_array().unwrap().len(), 63);
+        if let Some(previous) = &expected {
+            assert_eq!(&records, previous);
+        } else {
+            expected = Some(records);
+        }
+    }
+}
+
+#[test]
+fn delayed_event_reader_observes_overflow_and_queries_do_not_mutate() {
+    let mut c = Client::new("event-overflow");
+    c.open();
+    c.create();
+    let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}));
+    let id = &run["data"]["run_id"];
+    for tick in (0..1200).step_by(120) {
+        assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":120}))["ok"],true);
+    }
+    let query =
+        json!({"op":"game.events","run_id":id,"cursor":{"generation":1,"seq":0},"limit":128});
+    let page = c.call(query.clone());
+    assert_eq!(page["data"]["earliest"]["seq"], 176);
+    assert_eq!(page["data"]["dropped"], 176);
+    assert_eq!(page["data"]["events"].as_array().unwrap().len(), 128);
+    let state = c.call(json!({"op":"game.state","run_id":id}));
+    assert_eq!(
+        c.call(json!({"op":"game.events","run_id":id,"limit":129}))["error"]["code"],
+        "invalid_event_limit"
+    );
+    assert_eq!(c.call(query), page);
+    assert_eq!(c.call(json!({"op":"game.state","run_id":id})), state);
+    assert_eq!(c.call(json!({"op":"run.stop","run_id":id}))["ok"], true);
+    assert_eq!(
+        c.call(json!({"op":"game.events","run_id":id,"limit":1}))["error"]["code"],
+        "run_not_found"
+    );
+}

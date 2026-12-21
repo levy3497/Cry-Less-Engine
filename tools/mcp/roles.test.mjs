@@ -16,6 +16,7 @@ for (const project of ["minimal", "switches"]) for (const role of ["player", "ev
     }));
     const names = new Set((await client.listTools()).tools.map(t => t.name));
     assert.ok(names.has("game_step"));
+    assert.ok(names.has("game_events"));
     for (const name of ["scene_batch", "scene_create", "scene_import", "scene_save", "scene_load", "scene_release", "scene_edit", "asset_inspect", "asset_list"]) {
       assert.equal(names.has(name), role === "author");
     }
@@ -36,6 +37,10 @@ for (const project of ["minimal", "switches"]) for (const role of ["player", "ev
         steps:1, expected_step:0, round_id:1});
       assert.deepEqual(selected.signals, ["pad"]);
       assert.deepEqual(selected.materials, {west:"selected"});
+      const page = await call("game_events", {run_id, limit:128});
+      assert.deepEqual(page.events.map(e=>e.kind), ["input_action","signal"]);
+      assert.deepEqual(await call("game_events", {run_id, limit:128}), page);
+      assert.deepEqual((await call("game_events", {run_id, cursor:page.next, limit:128})).events, []);
       await call("run_stop", {run_id});
     } else if (role !== "author") {
       assert.deepEqual(opened.structuredContent.data.scenes, []);

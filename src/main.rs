@@ -3,6 +3,7 @@ mod actions;
 mod animation;
 mod audio;
 mod diagnostic;
+mod events;
 mod game;
 mod import;
 mod model;

@@ -36,7 +36,7 @@ pub struct Action {
     pub outcome: Option<Outcome>,
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Success,
@@ -89,6 +89,7 @@ impl Program {
 }
 
 pub struct World {
+    pub history: crate::events::History,
     pub program: Program,
     pub tick: u64,
     pub round: u64,
@@ -128,6 +129,7 @@ impl World {
             })
             .collect();
         Self {
+            history: crate::events::History::default(),
             defaults,
             materials: BTreeMap::new(),
             program,
@@ -172,6 +174,7 @@ impl World {
         }
         self.events
             .push(json!({"action":id,"tick":self.tick+1,"signal":a.signal}));
+        let event_tick = self.tick + 1;
         self.outcome = a.outcome;
         let n = if self.outcome.is_some() {
             1
@@ -182,9 +185,28 @@ impl World {
         if self.outcome.is_none() && self.program.duration == Some(self.tick) {
             self.outcome = Some(Outcome::Duration);
         }
+        use crate::events::Event;
+        self.history
+            .push(event_tick, Event::InputAction { action: id.into() });
+        if let Some(signal) = &a.signal {
+            self.history.push(
+                event_tick,
+                Event::Signal {
+                    signal: signal.clone(),
+                },
+            );
+        }
+        if let Some(cue) = &a.cue {
+            self.history
+                .push(event_tick, Event::PresentationCue { id: cue.clone() });
+        }
+        if let Some(value) = self.outcome {
+            self.history.push(self.tick, Event::Outcome { value });
+        }
         Ok(n)
     }
     pub fn reset(&mut self) {
+        self.history.reset();
         self.tick = 0;
         self.cue = None;
         self.round += 1;

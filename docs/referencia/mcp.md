@@ -51,7 +51,10 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 | `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
 | `run_capture` | `run_id` | Salva o PPM no tamanho efetivo e retorna o nome relativo, o quadro e as dimensões. A imagem não é enviada pelo MCP. |
 | `run_stop` | `run_id` | Fecha a janela e mantém a cena para novo início. |
+| `game_events` | `run_id`, `limit` de 1 a 128 e `cursor` opcional `{generation,seq}` | Lê o histórico lógico retido sem consumir registros. A resposta informa `previous`, `next`, `earliest`, `dropped`, `total_dropped`, `reset` e `events`. |
 | `diagnostics_list` | `{}` ou `project_id` | Lista os últimos 128 erros e a contagem de descartes, mesmo antes de abrir um projeto se o ID for omitido. |
+
+O histórico de simulação retém até 1024 registros por execução, separados dos diagnósticos. Consulte `game_events` novamente com o mesmo cursor para reconciliar uma resposta perdida; use `next` para avançar. `dropped` informa registros sobrescritos antes do cursor. Reset invalida a geração antiga com `event_generation` e `reset:true`; cursor adiantado retorna `event_cursor`. `game_state.event_cursor` aponta para a cauda atual. Os envelopes antigos de ação e passo continuam mostrando o último lote, e `expected_step` continua obrigatório para mutações. Consulte o [contrato de eventos](../decisoes/0016-simulation-events.md) para tipos, ordem e limites.
 
 Um projeto, uma cena em memória e uma execução por vez. Para trocar a cena, pare a execução e chame `scene_release` com a revisão que você pretende liberar. Em seguida, crie outra cena. Não há salvamento de cena nem edição ao vivo. A [CLI em lote](cenas.md) continua disponível. A sessão Rust aceita até 65.536 bytes por linha JSON, excluindo LF ou CRLF. Esse limite se aplica ao pedido interno, após o SDK receber a mensagem MCP. O manifesto tem o mesmo limite em bytes.
 
