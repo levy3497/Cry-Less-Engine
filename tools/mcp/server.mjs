@@ -168,7 +168,7 @@ tool("project.capabilities", "Discover actions and control mode for the installe
 tool("game.action", "Perform a declared action once and advance logical time.", {...progress,action:id,steps:z.int().min(1).max(120)});
 tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
 tool("game.events", "Read retained logical events without consuming them. Omit cursor to start at retained history; inspect dropped and reset errors.", {
-  run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative()}).optional(), limit:z.int().min(1).max(128),
+  run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative(),run_id:id.optional()}).optional(), limit:z.int().min(1).max(128),
 });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
