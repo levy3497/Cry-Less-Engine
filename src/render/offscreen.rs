@@ -32,6 +32,7 @@ impl Offscreen {
         Uniforms::new(state, None).write_changes(state, false, layout.aspect, |offset, bytes| {
             self.queue.write_buffer(&scene.uniform, offset, bytes);
         });
+        scene.upload_animated_shadow_bounds(&self.queue, state);
         let color = texture(
             device,
             layout.extent,
