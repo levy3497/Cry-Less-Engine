@@ -26,6 +26,9 @@ impl Offscreen {
         let device = &self.device;
         let format = TextureFormat::Rgba8Unorm;
         let mut scene = ScenePass::new(device, &self.queue, state, format).unwrap();
+        scene
+            .visibility
+            .update(state, layout.aspect, &scene.geometry);
         for coat in &mut scene.coats {
             coat.layers = 3;
         }
@@ -80,6 +83,72 @@ impl Offscreen {
         let mapped = buffer.slice(..).get_mapped_range().unwrap();
         layout.ppm(&mapped, false)
     }
+}
+
+pub(super) fn check_outside_shadow_caster(gpu: &Offscreen) {
+    let mut scene =
+        crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+            .unwrap()
+            .state;
+    scene.camera.position = [0., 10., 1.];
+    scene.camera.target = [0., -1., 0.];
+    let sun = scene.sun.as_mut().unwrap();
+    sun.direction = [-8., -3., 0.];
+    sun.shadows = true;
+    scene.objects[0].transform.position = [8., 2., 0.];
+    scene.objects[0].transform.scale = [0.7; 3];
+    let (geometry, _) = Geometry::prepare(&scene);
+    let mut visibility = visibility::Visibility::new(&scene, &geometry);
+    visibility.update(&scene, 1.5, &geometry);
+    assert_eq!(visibility.count, 0, "caster is inside the color frustum");
+    let shadow = gpu.render(&scene, Resolution::default());
+    scene.objects.clear();
+    let clear = gpu.render(&scene, Resolution::default());
+    let header = b"P6\n768 512\n255\n".len();
+    let darkened = shadow[header..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(clear[header..].as_chunks::<3>().0)
+        .filter(|(a, b)| {
+            let brightness = |pixel: &[u8; 3]| pixel.iter().map(|&v| u32::from(v)).sum::<u32>();
+            brightness(a) + 20 < brightness(b)
+        })
+        .count();
+    assert!(
+        darkened > 50,
+        "caster outside view lost its floor shadow ({darkened} pixels)"
+    );
+}
+
+pub(super) fn check_contact_shadow_limit(gpu: &Offscreen) {
+    let mut scene =
+        crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+            .unwrap()
+            .state;
+    scene.sun = None;
+    scene.camera.position = [0., 10., 1.];
+    scene.camera.target = [0., -1., 0.];
+    let mut distant = scene.objects[0].clone();
+    distant.transform.position = [50., 0., 0.];
+    for i in 1..128 {
+        distant.id = format!("far{i}");
+        scene.objects.push(distant.clone());
+    }
+    let shadow = gpu.render(&scene, Resolution::default());
+    distant.id = "last".into();
+    scene.objects.push(distant);
+    let clear = gpu.render(&scene, Resolution::default());
+    assert!(
+        shadow != clear,
+        "contact shadow must be disabled above 128 objects"
+    );
+    // With only distant objects, increasing the count cannot change the
+    // contact shadow when every footprint is outside the floor view.
+    scene.objects[0].material = Some(Material::Goal);
+    let clear_129 = gpu.render(&scene, Resolution::default());
+    scene.objects.pop();
+    assert!(clear_129 == gpu.render(&scene, Resolution::default()));
 }
 
 pub(super) fn check_shadow(gpu: &Offscreen) {
