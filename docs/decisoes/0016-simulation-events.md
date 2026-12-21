@@ -1,6 +1,6 @@
 # 0016 — Historico logico com cursor
 
-Proposta implementada em branch, pendente de integracao. Complementa 0015.
+Histórico integrado em #35. Complementa o ADR 0015.
 
 ## Problema e decisao
 
@@ -8,7 +8,7 @@ Os envelopes existentes de `game.action` e `game.step` mostram o ultimo lote. Pe
 
 Cada execucao mantem ate 1024 registros tipados com `generation`, `seq`, `tick`, `kind` e `payload`. A geracao comeca em 1; reset incrementa geracao e esvazia a retencao, sem publicar eventos antigos. A sequencia comeca em 0 e cresce dentro da geracao. O cursor sempre se refere ao proximo registro. Seu escopo e a tupla run_id + generation + seq: nao reutilizar cursor em outra execucao.
 
-`game.events` recebe run_id, limit de 1 a 128 e cursor opcional `{generation,seq}` estrito. Omitir cursor pede desde seq 0 da geracao atual. A resposta informa previous, next, earliest, dropped, total_dropped, reset=false e events. Se o cursor precede a retencao, a leitura comeca em earliest e dropped conta exatamente a lacuna ate esse ponto. Leitores independentes recebem a mesma pagina para o mesmo cursor enquanto a retencao nao muda. Cursor adiantado retorna event_cursor; geracao diferente retorna event_generation com reset=true e earliest atual. Consultar erro nao altera estado nem consome historico.
+`game.events` recebe run_id, limit de 1 a 128 e cursor opcional `{generation,seq,run_id}` estrito. Omitir cursor pede desde seq 0 da geracao atual. A resposta informa previous, next, earliest, dropped, total_dropped, reset=false e events. Se o cursor precede a retencao, a leitura comeca em earliest e dropped conta exatamente a lacuna ate esse ponto. Leitores independentes recebem a mesma pagina para o mesmo cursor enquanto a retencao nao muda. Cursor adiantado retorna event_cursor; geracao diferente retorna event_generation com reset=true e earliest atual. Consultar erro nao altera estado nem consome historico. Os cursores retornados carregam run_id. Usá-los em outra execução retorna event_run. Pedidos legados sem run_id no cursor continuam aceitos dentro da execução indicada no pedido.
 
 Os relatorios de jogo, incluindo mutacoes e `game.state`, acrescentam event_cursor, para consultar somente a cauda se desejado e manter a equivalencia de reset com a consulta seguinte. Capabilities descreve capacidade, pagina e leitura nao destrutiva. Os tres papeis podem ler eventos da execucao que ja podem consultar; papeis continuam fixados pelo operador. A nova ferramenta MCP nao introduz transporte nem muda schema 1 ou persistencia de projeto. Campos legados de mutacao continuam representando o ultimo lote.
 
