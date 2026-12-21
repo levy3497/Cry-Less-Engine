@@ -56,6 +56,14 @@ def run(binary, root, role, backend=None, variant=False, save=False):
                 assert ppm.startswith(b"P6\n768 512\n255\n")
                 return ppm
             start = capture()
+            settled = call("game.step", **context, expected_step=0, direction="neutral", steps=1)
+            early_pose = capture()
+            later = call("game.action", **context, expected_step=1, action="wait", steps=20)
+            assert all(abs(a-b) < 0.002 for a, b in zip(settled["position_m"], later["position_m"])), later
+            assert capture() != early_pose, "stationary actor did not animate"
+            initial = call("game.reset", **context, expected_step=21)
+            context["round_id"] = initial["round_id"]
+            assert capture() == start
         call("game.step", **context, expected_step=0, direction="D", steps=60)
         current = call("game.state", run_id=run_id)
         x, y, _ = current["position_m"]
@@ -75,7 +83,11 @@ def run(binary, root, role, backend=None, variant=False, save=False):
         assert call("scene.state", project_id=project_id)["state"] == authored
         if backend:
             assert capture() != start
-        reset = call("game.reset", **context, expected_step=61)
+        finish = call("game.action", **context, expected_step=61, action="finish", steps=1)
+        assert finish["outcome"] == "success", finish
+        last = call("game.events", run_id=run_id, cursor=page["next"], limit=128)
+        assert [e["payload"]["id"] for e in last["events"] if e["kind"] == "presentation_cue"] == ["finish"]
+        reset = call("game.reset", **context, expected_step=62)
         assert reset["step"] == 0 and reset["signals"] == []
         call("game.events", "event_generation", run_id=run_id, cursor=cursor, limit=128)
         if backend:
@@ -106,7 +118,8 @@ def main():
         scene_path.write_text(json.dumps(snapshot), encoding="utf-8")
         run(binary, relocated, "author", variant=True)
         with session(binary, relocated, "author", env=dict(os.environ, CRYLESS_SCENE_MIB="1")) as call:
-            call("project.open", "asset_limit")
+            budget = call("project.open", "asset_limit")
+            assert budget["estimated_bytes"] > budget["max_bytes"] == 1 << 20, budget
         for backend in sys.argv[2:]:
             run(binary, root, "evaluator", backend)
             run(binary, relocated, "evaluator", backend, variant=True)
