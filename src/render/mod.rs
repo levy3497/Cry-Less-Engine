@@ -1345,7 +1345,7 @@ impl Renderer {
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
             });
-        self.upload(state, accent_active);
+        self.upload(state, accent_active, &mut timing);
         let mut passes = 0;
         for (pass_index, dest) in std::iter::once(&screen.texture)
             .chain(output.iter())
@@ -1477,20 +1477,26 @@ impl Renderer {
             track.upload(&self.queue, &self.scene.positions, tick);
         }
     }
-    fn upload(&mut self, state: &State, accent_active: bool) {
-        if self.uniforms.camera != Some(state.camera)
+    fn upload(&mut self, state: &State, accent_active: bool, timing: &mut StageTiming) {
+        let cull = timing.last.map(|_| Instant::now());
+        let dirty = self.uniforms.camera != Some(state.camera)
             || self.uniforms.aspect != Some(self.layout.aspect)
             || self
                 .uniforms
                 .transforms
                 .iter()
                 .zip(&state.objects)
-                .any(|(t, o)| *t != o.transform)
-        {
+                .any(|(t, o)| *t != o.transform);
+        if dirty {
             self.scene
                 .visibility
                 .update(state, self.layout.aspect, &self.scene.geometry);
         }
+        if let Some(start) = cull {
+            let phase = if dirty { "cull" } else { "cull_reuse" };
+            timing.stages.push((phase, start.elapsed().as_nanos()));
+        }
+        let update = timing.last.map(|_| Instant::now());
         for coat in &mut self.scene.coats {
             let p = state.objects[coat.object].transform.position;
             let d =
@@ -1520,6 +1526,9 @@ impl Renderer {
         if self.scene.upload_animated_shadow_bounds(&self.queue, state) {
             self.uniform_writes += 1;
             self.uniform_bytes += 16;
+        }
+        if let Some(start) = update {
+            timing.stages.push(("uniforms", start.elapsed().as_nanos()));
         }
     }
 
@@ -1786,6 +1795,8 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        super::offscreen::check_outside_shadow_caster(&gpu);
+        super::offscreen::check_contact_shadow_limit(&gpu);
         super::offscreen::check_material_precedence(&gpu);
         super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);
