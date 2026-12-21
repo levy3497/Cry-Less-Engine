@@ -80,7 +80,12 @@ def stage_summary(path):
                 capture_frames.add(row["frame"])
             for stage, duration in row["stages_ns"]:
                 samples.setdefault(f"{mode}_cpu_{stage}", []).append(duration)
+        cpu_frames = {row["frame"] for row in cpu}
+        unmatched = 0
         for row in run.get("gpu_timestamps", []):
+            if row["frame"] not in cpu_frames:
+                unmatched += 1
+                continue
             mode = "capture" if row["frame"] in capture_frames else "frame"
             for i, duration in enumerate(row.get("pass_ns", [])):
                 if duration is not None:
@@ -90,6 +95,7 @@ def stage_summary(path):
         result[name] = {
             "timestamp_supported": cpu[-1]["timestamp_supported"],
             "timestamp_enabled": cpu[-1]["timestamp_enabled"],
+            "unmatched_gpu_samples": unmatched,
             "reported_gpu_drops": sum(row.get("dropped_before", 0) for row in run.get("gpu_timestamps", []))
                                   + sum(row.get("dropped_before", 0) for row in run.get("gpu_timestamps_end", [])),
             "stages": {stage: {"samples": len(times), "p95_us": round(p95(times)/1000, 2)}
