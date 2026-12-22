@@ -11,6 +11,7 @@ mod physics;
 mod project;
 mod render;
 mod runtime;
+mod scaffold;
 mod scene;
 mod session;
 mod simulation;
@@ -107,6 +108,14 @@ fn main() -> ExitCode {
         };
     }
     if let Some((command, options)) = args.split_first()
+        && command == "project"
+    {
+        return match scaffold::run(options) {
+            Ok(data) => emit(json!({"schema":1,"ok":true,"data":data}), ExitCode::SUCCESS),
+            Err(error) => failure(error),
+        };
+    }
+    if let Some((command, options)) = args.split_first()
         && command == "session"
     {
         return session::run(options);
@@ -159,8 +168,8 @@ fn main() -> ExitCode {
             let (code, cause, action) = match error {
                 UsageError::Command => (
                     "invalid_command",
-                    "Expected info, scene, session or game",
-                    "Run cryless info, scene, session or game",
+                    "Expected info, scene, session, game or project",
+                    "Run cryless info, scene, session, game or project",
                 ),
                 UsageError::Config => (
                     "invalid_config",

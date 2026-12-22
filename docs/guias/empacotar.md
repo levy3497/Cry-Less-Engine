@@ -15,3 +15,12 @@ A saída não pode ter conteúdo. O comando compila um executável release próp
 Para jogar, copie a pasta inteira e abra o executável. Ele usa a pasta `project/` ao lado dele, com os controles de `game play`: WASD, setas, teclas do projeto, R reinicia e Esc sai. Um projeto sem cena de startup ou inválido não gera pacote. Um arquivo removido depois impede a abertura antes da janela; o console mostra o arquivo e espera Enter.
 
 `python -B tools/verify-package.py` confere o processo com dois projetos de exemplo. A decisão está no [ADR 0024](../decisoes/0024-project-package.md).
+
+## Começar um projeto
+
+```sh
+cryless project new meu-jogo
+cryless game play --project meu-jogo
+```
+
+O primeiro comando cria `cryless.json` e `scene-main.json` numa pasta nova ou vazia. No jogo, WASD move, E aproxima a câmera e Q afasta. Edite a cena e abra de novo. A decisão está no [ADR 0028](../decisoes/0028-new-project.md).
