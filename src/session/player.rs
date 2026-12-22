@@ -2,6 +2,7 @@
 use super::{autonomous, live::Input};
 use crate::{
     game::{Clock, Direction},
+    progress::Store,
     scene::{Result, error},
     simulation::Simulation,
 };
@@ -77,7 +78,7 @@ impl Controls {
     }
 }
 
-/// Result of a finished run. Grid rules only report it as `status`.
+/// Result of a finished run.
 fn outcome(game: &Simulation) -> Option<String> {
     let report = game.report("keyboard");
     game.finished()
@@ -99,6 +100,17 @@ pub fn run(args: &[OsString]) -> Result<String> {
     let (mut session, project_id, scene_id) = autonomous::open(options.project, options.backend)?;
     session.live.input = Some(Input::default());
     autonomous::start(&mut session, &project_id, &scene_id, false)?;
+    // Only a person playing reads and writes progress; scripted runs stay
+    // the same on every machine.
+    let (mut progress, notice) = Store::open(&project_id);
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
+    if let Some(mut game) = session.live.game.take() {
+        game.restore(progress.saved());
+        session.live.present(&game);
+        session.live.game = Some(game);
+    }
 
     let mut controls = Controls::default();
     let mut last = Instant::now();
@@ -121,13 +133,16 @@ pub fn run(args: &[OsString]) -> Result<String> {
         }
         let mut game = live.game.take().expect("commanded run");
         let updated = controls.update(&mut game, &mut input, elapsed, |game| live.present(game));
+        if let Some(notice) = game.saved().and_then(|names| progress.record(names)) {
+            eprintln!("{notice}");
+        }
         let outcome = outcome(&game);
         if outcome != shown_outcome
             && let Some(renderer) = &live.renderer
         {
             let title = game.title().unwrap_or("Cry Less Engine");
             renderer.window.set_title(&match &outcome {
-                Some(result) => format!("{title} | {result} | R reinicia, Esc sai"),
+                Some(result) => format!("{title} | {result}"),
                 None => title.to_owned(),
             });
             shown_outcome = outcome;
@@ -142,6 +157,7 @@ pub fn run(args: &[OsString]) -> Result<String> {
         "scene_id": scene_id,
         "step": game.tick(),
         "status": outcome(game),
+        "saved": progress.saved(),
         "frames": session.live.frame,
     });
     session.live.stop_normally();
@@ -210,6 +226,15 @@ mod tests {
         .unwrap();
         let mut authored = doc["state"].clone();
         authored["program"]["actions"]["wave"] = json!({});
+        // Progress is meant to outlive R; it has its own test below.
+        authored["program"]["actions"]["arrive"]
+            .as_object_mut()
+            .unwrap()
+            .remove("save");
+        authored["program"]["texts"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|line| line.get("saved").is_none());
         authored["program"]["bindings"]["KeyR"] = json!("wave");
         let state: crate::runtime::State = serde_json::from_value(authored).unwrap();
         let mut game = Simulation::new(&state, None).unwrap();
@@ -257,19 +282,36 @@ mod tests {
     }
 
     #[test]
-    fn a_grid_victory_is_reported_as_the_outcome() {
-        let mut game =
-            Simulation::new(&crate::game::external_scene().unwrap().state, None).unwrap();
-        assert_eq!(outcome(&game), None);
-        for (direction, steps) in [
-            (Direction::W, 48),
-            (Direction::D, 48),
-            (Direction::W, 56),
-            (Direction::A, 40),
-        ] {
-            game.advance(direction, steps).unwrap();
+    fn a_win_is_saved_through_reset_and_a_new_game() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../examples/projects/reach/scene-room.json"
+        ))
+        .unwrap();
+        let state: crate::runtime::State = serde_json::from_value(doc["state"].clone()).unwrap();
+        let marked = |game: &Simulation| {
+            let mut presented = state.clone();
+            game.present(&mut presented);
+            presented.shown.iter().any(|line| line.saved.is_some())
+        };
+        let mut game = Simulation::new(&state, None).unwrap();
+        let (mut controls, mut input) = (Controls::default(), Input::default());
+        assert!(!marked(&game));
+        for (key, ticks) in [(KeyCode::KeyD, 108), (KeyCode::KeyW, 52)] {
+            input.held = [key].into();
+            run(&mut game, &mut controls, &mut input, ticks);
         }
-        assert_eq!(outcome(&game).as_deref(), Some("vitoria"));
+        input.held.clear();
+        input.pressed.push(KeyCode::KeyE);
+        run(&mut game, &mut controls, &mut input, 1);
+        let saved = game.saved().unwrap().clone();
+        assert!(saved.contains("reached"));
+        game.reset();
+        assert!(marked(&game), "reset keeps progress");
+
+        let mut next = Simulation::new(&state, None).unwrap();
+        assert!(!marked(&next));
+        next.restore(&saved);
+        assert!(marked(&next));
     }
 
     #[test]

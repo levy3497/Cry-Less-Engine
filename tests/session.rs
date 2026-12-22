@@ -193,66 +193,29 @@ fn multiple_clips_deform_shared_instances_independently() {
     assert!(capture(&mut c) == start, "reset restores both poses");
 }
 
-fn street_client(name: &str, legacy: bool, role: &str) -> Client {
+fn street_client(name: &str, role: &str) -> Client {
     let mut client = Client::with_options(name, &["--backend", "vulkan", "--role", role]);
     fs::create_dir(client.root.join("assets")).unwrap();
-    fs::write(
-        client.root.join("cryless.json"),
-        include_bytes!("../examples/projects/street/cryless.json"),
-    )
-    .unwrap();
-    fs::write(
-        client.root.join("assets/bear.glb"),
-        include_bytes!("../examples/projects/street/assets/bear.glb"),
-    )
-    .unwrap();
-    let mut snapshot: Value = serde_json::from_str(include_str!(
-        "../examples/projects/street/scene-avenue.json"
-    ))
-    .unwrap();
-    let state = &mut snapshot["state"];
-    let presets = [
-        ("road", "road", "asphalt"),
-        ("curb-1", "paving", "sidewalk"),
-        ("curb1", "paving", "sidewalk"),
-        ("block-1_0", "wall", "facade"),
-        ("block-1_1", "wall", "facade"),
-        ("block-1_2", "wall", "facade"),
-        ("block-1_3", "wall", "facade"),
-        ("block1_0", "wall", "facade"),
-        ("block1_1", "wall", "facade"),
-        ("block1_2", "wall", "facade"),
-        ("block1_3", "wall", "facade"),
-        ("end", "wall", "facade"),
-    ];
-    assert_eq!(
-        state["environment"]["assignments"]
-            .as_object()
-            .unwrap()
-            .len(),
-        presets.len()
-    );
-    for (id, assignment, preset) in presets {
-        assert_eq!(state["environment"]["assignments"][id], assignment);
-        let object = state["objects"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|object| object["id"] == id)
-            .unwrap();
-        assert!(object.get("material").is_none(), "{id} retained the preset");
-        if legacy {
-            object["material"] = json!(preset);
-        }
+    for (path, bytes) in [
+        (
+            "cryless.json",
+            &include_bytes!("../examples/projects/street/cryless.json")[..],
+        ),
+        (
+            "assets/bear.glb",
+            include_bytes!("../examples/projects/street/assets/bear.glb"),
+        ),
+        (
+            "assets/step.wav",
+            include_bytes!("../examples/projects/street/assets/step.wav"),
+        ),
+        (
+            "scene-avenue.json",
+            include_bytes!("../examples/projects/street/scene-avenue.json"),
+        ),
+    ] {
+        fs::write(client.root.join(path), bytes).unwrap();
     }
-    if legacy {
-        state.as_object_mut().unwrap().remove("environment");
-    }
-    fs::write(
-        client.root.join("scene-avenue.json"),
-        serde_json::to_vec(&snapshot).unwrap(),
-    )
-    .unwrap();
     let opened = client.call(json!({"op":"project.open"}));
     assert_eq!(
         opened["data"],
@@ -263,12 +226,9 @@ fn street_client(name: &str, legacy: bool, role: &str) -> Client {
 }
 
 #[test]
-fn street_material_migration_opens_and_preserves_headless_walk() {
-    for (name, legacy) in [
-        ("street-headless-data", false),
-        ("street-headless-preset", true),
-    ] {
-        let mut client = street_client(name, legacy, "player");
+fn street_opens_and_walks_headless() {
+    {
+        let mut client = street_client("street-headless", "player");
         let run = client.call(json!({
             "op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded","headless":true
         }));
@@ -282,33 +242,6 @@ fn street_material_migration_opens_and_preserves_headless_walk() {
             "{step}"
         );
     }
-}
-
-#[test]
-#[ignore = "requires a desktop and Vulkan adapter"]
-fn check_street_material_conversion() {
-    let capture = |name, legacy| {
-        let mut client = street_client(name, legacy, "evaluator");
-        let run = client.call(json!({
-            "op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded"
-        }));
-        assert_eq!(run["ok"], true, "{run}");
-        let shot = client.call(json!({"op":"run.capture","run_id":run["data"]["run_id"]}));
-        assert_eq!(shot["ok"], true, "{shot}");
-        let pixels = fs::read(
-            client
-                .root
-                .join("shots")
-                .join(shot["data"]["path"].as_str().unwrap()),
-        )
-        .unwrap();
-        assert!(pixels.starts_with(b"P6\n768 512\n255\n"));
-        pixels
-    };
-    assert!(
-        capture("street-data", false) == capture("street-preset", true),
-        "Street data differ from explicit legacy conversion"
-    );
 }
 
 #[test]
@@ -609,11 +542,10 @@ fn security_roles_are_fixed_by_operator() {
         let before = c.call(inspect.clone());
         assert_eq!(before["data"]["status"], "empty");
         assert_eq!(c.create()["error"]["code"], "permission_denied");
-        assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"it-was-right-there","headless":true,"control":"commanded","walk":{"object":"jogador","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
+        assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"absent","headless":true,"control":"commanded","walk":{"object":"left","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
         assert_eq!(
-            c.call(
-                json!({"op":"scene.release","project_id":"demo","scene_id":"it-was-right-there"})
-            )["error"]["code"],
+            c.call(json!({"op":"scene.release","project_id":"demo","scene_id":"absent"}))["error"]
+                ["code"],
             "permission_denied"
         );
         assert_eq!(
@@ -1161,10 +1093,8 @@ fn stopped_edit_is_atomic_and_revision_checked() {
 fn commanded_game_validates_before_mutating_and_restarts() {
     let mut c = Client::new("commanded");
     c.open();
-    let scene: Value = serde_json::from_str(include_str!(
-        "../examples/games/it-was-right-there/cena-de-referencia.json"
-    ))
-    .unwrap();
+    let scene: Value =
+        serde_json::from_str(include_str!("../examples/projects/reach/scene-room.json")).unwrap();
     let id = &scene["state"]["id"];
     assert_eq!(
         c.call(json!({"op":"scene.create","project_id":"demo","state":scene["state"]}))["ok"],
@@ -1185,7 +1115,7 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let query = json!({"op":"game.state","run_id":run_id});
     let initial = c.call(query.clone())["data"].clone();
     let mut step = json!({"op":"game.step","run_id":run_id,"round_id":initial["round_id"],
-        "expected_step":0,"direction":"W","steps":48});
+        "expected_step":0,"direction":"D","steps":108});
     for (field, bad, code) in [
         ("steps", json!(121), "invalid_steps"),
         ("direction", json!("up"), "invalid_request"),
@@ -1199,28 +1129,17 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     }
     let _ = c.call(step.clone()); // Simulate a lost mutation response.
     let recovered = c.call(query.clone())["data"].clone();
-    assert_eq!(recovered["step"], 48);
-    assert_eq!(recovered["xz"], json!([0., 1.]));
+    assert_eq!(recovered["step"], 108);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
-    for (direction, steps, previous, result) in [
-        ("D", 48, 48, 96),
-        ("W", 56, 96, 152),
-        ("A", 39, 152, 191),
-        ("A", 120, 191, 192),
-    ] {
-        step["expected_step"] = json!(previous);
-        step["direction"] = json!(direction);
-        step["steps"] = json!(steps);
-        let answer = c.call(step.clone());
-        assert_eq!(answer["data"]["step"], result);
-        assert_eq!(answer["data"]["applied_steps"], result - previous);
-        assert_eq!(
-            answer["data"]["status"],
-            if result == 192 { "vitoria" } else { "em_jogo" }
-        );
-    }
+    step["expected_step"] = json!(108);
+    step["direction"] = json!("W");
+    step["steps"] = json!(52);
+    assert_eq!(c.call(step.clone())["data"]["step"], 160);
+    let answer = c.call(json!({"op":"game.action","run_id":run_id,
+        "round_id":initial["round_id"],"expected_step":160,"action":"arrive","steps":1}));
+    assert_eq!(answer["data"]["outcome"], "success", "{answer}");
     let won = c.call(query.clone())["data"].clone();
-    step["expected_step"] = json!(192);
+    step["expected_step"] = json!(161);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_finished");
     let shot = c.call(json!({"op":"run.capture","run_id":run_id}));
     assert_eq!(shot["ok"], true, "{shot}");
@@ -1244,15 +1163,15 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     assert_eq!(ppm.len() as u64, header.len() as u64 + width * height * 3);
     assert_eq!(c.call(query.clone())["data"], won);
     let reset =
-        json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":192});
+        json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":161});
     let mut stale_reset = reset.clone();
-    stale_reset["expected_step"] = json!(191);
+    stale_reset["expected_step"] = json!(160);
     assert_eq!(c.call(stale_reset)["error"]["code"], "game_conflict");
     assert_eq!(c.call(query.clone())["data"], won);
     let reset_data = c.call(reset.clone())["data"].clone();
     assert_ne!(reset_data["round_id"], won["round_id"]);
     assert_eq!(reset_data["step"], 0);
-    assert_eq!(reset_data["xz"], initial["xz"]);
+    assert_eq!(reset_data["position_m"], initial["position_m"]);
     step["expected_step"] = json!(0);
     assert_eq!(c.call(step)["error"]["code"], "game_conflict");
     assert_eq!(c.call(reset)["error"]["code"], "game_conflict");
@@ -1269,14 +1188,33 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     check_run_size(&next["data"], (768, 512));
     assert_eq!(c.call(query)["error"]["code"], "run_not_found");
 }
+/// Declares one project cue, "step", in an otherwise empty demo project.
+fn declare_step_cue(c: &Client) {
+    fs::create_dir(c.root.join("assets")).unwrap();
+    fs::write(
+        c.root.join("assets/step.wav"),
+        include_bytes!("../examples/projects/street/assets/step.wav"),
+    )
+    .unwrap();
+    fs::write(
+        c.root.join("cryless.json"),
+        r#"{"schema":2,"id":"demo","assets":[{"id":"step","version":1,"path":"assets/step.wav"}],
+        "audio_cues":{"step":{"asset":"step"}}}"#,
+    )
+    .unwrap();
+}
+
 #[test]
 fn walk_ticks_are_independent_of_presentation() {
     let mut c = Client::new("walk");
-    c.open();
+    declare_step_cue(&c);
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
     c.create();
+    let undeclared = c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":"absent"},"headless":true}));
+    assert_eq!(undeclared["error"]["code"], "invalid_audio", "{undeclared}");
     let mut last = Value::Null;
     for batch in [1, 2, 60] {
-        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":batch==60},"headless":true}));
+        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":(batch==60).then_some("step")},"headless":true}));
         assert_eq!(start["ok"], true, "{start}");
         let id = &start["data"]["run_id"];
         let mut step = json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":batch});
@@ -1286,12 +1224,14 @@ fn walk_ticks_are_independent_of_presentation() {
             assert_eq!(last["ok"], true, "{last}");
         }
         assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
+        assert_eq!(last["data"]["game_id"], "studio");
+        assert_eq!(last["data"]["status"], "playing");
         if batch != 60 {
             assert_eq!(last["data"]["audio"], json!([]));
         } else {
             assert_eq!(
                 last["data"]["audio"],
-                json!([{"id":"street_air","tick":1},{"id":"footstep","tick":30},{"id":"footstep","tick":60}])
+                json!([{"id":"step","tick":30},{"id":"step","tick":60}])
             );
         }
         assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
@@ -1422,29 +1362,6 @@ fn glb_shared_nodes_use_scene_budget() {
 }
 
 #[test]
-fn project_rules_survive_camera_edits_and_changed_goal() {
-    let mut c = Client::new("external-rules");
-    c.open();
-    let mut state = serde_json::from_str::<Value>(include_str!(
-        "../examples/games/it-was-right-there/cena-de-referencia.json"
-    ))
-    .unwrap()["state"]
-        .take();
-    state["id"] = json!("maze");
-    state["camera"]["position"][0] = json!(2);
-    state["rules"]["goal"] = json!([0, 47, 0, 47]);
-    state["objects"].as_array_mut().unwrap().reverse();
-    assert_eq!(
-        c.call(json!({"op":"scene.create","project_id":"demo","state":state}))["ok"],
-        true
-    );
-    let r=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"maze","headless":true,"control":"commanded"}));
-    let step=c.call(json!({"op":"game.step","run_id":r["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"W","steps":60}));
-    assert_eq!(step["data"]["step"], 1, "{step}");
-    assert_eq!(step["data"]["status"], "vitoria");
-}
-
-#[test]
 fn declared_actions_are_transactional_and_resettable() {
     for role in ["author", "player", "evaluator"] {
         let mut c = Client::with_options(&format!("actions-{role}"), &["--role", role]);
@@ -1529,6 +1446,8 @@ fn entity_colliders_are_headless_portable_and_role_independent() {
             }
             let data = c.call(json!({"op":"game.state","run_id":id}));
             assert_eq!(data["data"]["step"], 60);
+            assert_eq!(data["data"]["game_id"], "room");
+            assert_eq!(data["data"]["status"], "playing");
             let position = &data["data"]["position_m"];
             assert!((position[0].as_f64().unwrap() - 0.649).abs() < 0.002);
             if let Some(previous) = &expected {
@@ -1854,9 +1773,10 @@ fn walk_history_order_is_independent_of_chunking() {
     let mut expected = None;
     for batch in [1, 2, 60] {
         let mut c = Client::new(&format!("event-walk-{batch}"));
-        c.open();
+        declare_step_cue(&c);
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
         c.create();
-        let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":true},"headless":true}));
+        let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":"step"},"headless":true}));
         let id = &run["data"]["run_id"];
         for tick in (0..60).step_by(batch) {
             assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":batch}))["ok"],true);
@@ -1864,7 +1784,7 @@ fn walk_history_order_is_independent_of_chunking() {
         let page = c.call(json!({"op":"game.events","run_id":id,"limit":128}));
         assert_eq!(page["ok"], true, "{page}");
         let records = page["data"]["events"].clone();
-        assert_eq!(records.as_array().unwrap().len(), 63);
+        assert_eq!(records.as_array().unwrap().len(), 62);
         if let Some(previous) = &expected {
             assert_eq!(&records, previous);
         } else {
@@ -2104,7 +2024,12 @@ fn reach_is_played_and_observed_without_a_capture() {
         assert_eq!(reply["ok"], true, "{reply}");
     };
     reset(&mut c);
-    assert_eq!(describe(&mut c, false), start);
+    // Progress is the one thing a restart keeps: the start, plus the saved line.
+    let mut again = describe(&mut c, false);
+    assert_eq!(lines(&again)[0], "Você já chegou lá antes.");
+    let restarted = again.clone();
+    again["texts"].as_array_mut().unwrap().remove(0);
+    assert_eq!(again, start);
 
     // Lose by waiting out the clock, then restart again.
     for _ in 0..5 {
@@ -2117,7 +2042,7 @@ fn reach_is_played_and_observed_without_a_capture() {
     );
     assert_eq!(state(&mut c)["outcome"], "failure");
     reset(&mut c);
-    assert_eq!(describe(&mut c, false), start);
+    assert_eq!(describe(&mut c, false), restarted);
 
     let refused = c.call(json!({"op":"run.describe","run_id":run,"limit":0}));
     assert_eq!(refused["error"]["code"], "invalid_limit");

@@ -1665,7 +1665,7 @@
         "KeyE": "arrive"
       },
       "actions": {
-        "arrive": {
+        "arrive": {"save": "reached", 
           "requires": "at_goal",
           "material": [
             "goal",
@@ -1684,6 +1684,7 @@
         }
       ],
       "texts": [
+        {"text": "Você já chegou lá antes.", "position": [0.5, 0.96], "size": 1, "color": [90, 230, 120], "saved": "reached"},
         {
           "text": "Leve a caixa vermelha até o quadrado amarelo.",
           "position": [

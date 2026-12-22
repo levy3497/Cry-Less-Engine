@@ -5,10 +5,10 @@ Siga o [guia de instalação](instalacao.md) e use um checkout limpo da revisão
 ```
 cargo build --locked
 cargo test --workspace --locked
-cargo run --locked -- game replay
+cargo run --locked -- game auto --project examples/projects/werewolf-walk --headless
 ```
 
-O replay não exige uma janela. Para testar a partida interativa e sua integração com MCP, siga os [critérios do jogo de referência](../games/it-was-right-there/VALIDACAO.md) e o [guia MCP](../referencia/mcp.md). Consulte o [workflow](../../.github/workflows/ci.yml) para conhecer a cobertura automatizada.
+A execução autônoma não exige uma janela. Para testar a partida interativa, abra o [exemplo Reach](../../examples/projects/reach/README.md) e siga o [guia MCP](../referencia/mcp.md). Consulte o [workflow](../../.github/workflows/ci.yml) para conhecer a cobertura automatizada.
 
 ## Relatar uma falha
 

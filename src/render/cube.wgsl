@@ -1,4 +1,4 @@
-// A full-screen studio floor followed by six outward-facing quads.
+// A full-screen neutral floor followed by six outward-facing quads.
 struct ObjectData {
     position: vec4f,
     angles: vec4f,
@@ -8,7 +8,7 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
-    floor_light: vec4f,
+    reserved: vec4f,
     objects: array<ObjectData>,
 }
 @group(0) @binding(2) var<storage, read> scene: SceneData;
@@ -86,7 +86,7 @@ fn occluded(world: vec3f) -> f32 {
 @vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     var v = vertex_data(i, instance);
     v.pos = light_clip(v.eye + v.ray);
-    if !material_casts(v.finish,v.style) { v.pos = vec4f(0,0,2,1); }
+    if !material_casts(v.finish) { v.pos = vec4f(0,0,2,1); }
     return v;
 }
 
@@ -179,7 +179,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
-        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
+        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(vec3f(0.08),1.0); }
         let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
         let p = (in.eye + in.ray*distance_to_plane).xz;
         let r = length(p);
@@ -194,7 +194,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
-                if !material_casts(bitcast<u32>(obj.size.w),obj.angles.w) || obj.position.w == 0.0 { continue; }
+                if !material_casts(bitcast<u32>(obj.size.w)) || obj.position.w == 0.0 { continue; }
                 let d = p-obj.position.xz;
                 let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
                 let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -202,20 +202,14 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
                 shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
             }
         }
-        let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
+        let floor = vec3f(0.08) + light*vec3f(0.18);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
-        if scene.projection.y > 0.0 {
-            let opening = (p - scene.floor_light.xy) / scene.floor_light.zw;
-            surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
-            let side = max(abs(p.x), abs(p.y));
-            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-scene.projection.y));
-            surface = surface * select(0.38,1.0,side <= scene.projection.y) + boundary*vec3f(0.22,0.36,0.46);
-        }
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
     if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
-    var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    var color = vec3f(0.7);
+    if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let slot = u32(in.base_color.w + 0.5);
     if slot >= 2u { color *= base_texture(slot-2u, in.uv); }
@@ -226,21 +220,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     let world = in.eye + in.ray;
     var emission=0.0;
-    if material_index(in.finish)==0u {
-    switch u32(in.style) {
-        case 1u: { color = vec3f(0.22,0.29,0.40); }
-        case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        case 3u: {
-            // A bright diamond on the player reads separately from the green goal.
-            let diamond = abs(in.uv.x - 0.5) + abs(in.uv.y - 0.5);
-            if diamond < 0.31 {
-                return vec4f(1.0, 0.74, 0.96, 1.0);
-            }
-            color = vec3f(0.18, 0.09, 0.42);
-        }
-        default: {}
-    }
-    } else {
+    if material_index(in.finish)!=0u {
         let local=material_color(material_index(in.finish),in.uv,world,in.normal);
         color=local.rgb;emission=local.a;
     }

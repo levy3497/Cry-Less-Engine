@@ -489,6 +489,7 @@ impl Session {
         data["run_id"] = json!(run_id);
         // Every game reply agrees with a later game.state, texts included.
         let state = self.live.rendered_state().unwrap();
+        data["game_id"] = json!(state.id);
         data["texts"] = describe::texts(state, self.frame_size());
         Ok(data)
     }
@@ -517,7 +518,6 @@ impl Session {
         let game = self.live.game.as_ref();
         let request = describe::Request {
             state: self.live.rendered_state().unwrap(),
-            view: game.and_then(Game::view),
             actor: game.and_then(Game::actor),
             frame,
             offset,
@@ -753,6 +753,12 @@ impl Session {
                 }
                 let game = if control.is_some() {
                     let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
+                    if let Some(cue) = config.as_ref().and_then(|c| c.step_cue()) {
+                        match &self.source {
+                            Some(source) => source.validate_walk(config.as_ref().unwrap())?,
+                            None => return Err(crate::project::undeclared_cue(cue)),
+                        }
+                    }
                     Some(Game::new(self.live.state.as_ref().unwrap(), config)?)
                 } else {
                     None
@@ -801,8 +807,7 @@ impl Session {
                 let input = if program.is_some() {
                     Some("game.action")
                 } else if state.is_some_and(|s| {
-                    s.rules.is_some()
-                        || s.physics.is_some()
+                    s.physics.is_some()
                         || self
                             .source
                             .as_ref()

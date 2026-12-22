@@ -128,11 +128,7 @@ fn triangles<'a>(
 }
 
 /// How an object is colored, or `None` when nothing declares it.
-fn appearance(
-    state: &State,
-    object: &Object,
-    view: Option<&crate::runtime::Presentation>,
-) -> Option<(&'static str, Value)> {
+fn appearance(state: &State, object: &Object) -> Option<(&'static str, Value)> {
     if let Some(environment) = &state.environment
         && let Some(finish) = environment
             .assignments
@@ -141,13 +137,7 @@ fn appearance(
     {
         return Some(("color", json!(finish.rgb)));
     }
-    let material = object.material.or_else(|| {
-        view?
-            .materials
-            .iter()
-            .find_map(|(id, material)| (&object.id == id).then_some(*material))
-    });
-    if let Some(material) = material {
+    if let Some(material) = object.material {
         return Some(("material", json!(material)));
     }
     let id = object.mesh.as_ref()?;
@@ -197,7 +187,6 @@ pub(super) fn texts(state: &State, frame: (u32, u32)) -> Value {
 
 pub(super) struct Request<'a> {
     pub state: &'a State,
-    pub view: Option<&'a crate::runtime::Presentation>,
     pub actor: Option<&'a str>,
     pub frame: (u32, u32),
     pub offset: u32,
@@ -210,7 +199,6 @@ pub(super) struct Request<'a> {
 pub(super) fn describe(request: Request<'_>, run_id: &str, seen: &mut Option<Seen>) -> Value {
     let Request {
         state,
-        view,
         actor,
         frame,
         offset,
@@ -230,7 +218,7 @@ pub(super) fn describe(request: Request<'_>, run_id: &str, seen: &mut Option<See
         if let Some(rect) = rect {
             entry.insert("rect".into(), json!(rect));
         }
-        match appearance(state, object, view) {
+        match appearance(state, object) {
             Some((key, value)) => {
                 entry.insert(key.into(), value);
             }
@@ -319,7 +307,7 @@ mod tests {
         let mut state = crate::runtime::Runtime::orbit().state;
         state.camera.position = [0., 0., 10.];
         state.camera.target = [0.; 3];
-        state.objects[0].material = Some(crate::runtime::Material::Goal);
+        state.objects[0].material = Some(crate::runtime::Material::Panel);
         state
     }
 
@@ -330,7 +318,6 @@ mod tests {
     fn run(state: &State, seen: &mut Option<Seen>, changes: bool) -> Value {
         let request = Request {
             state,
-            view: None,
             actor: Some("cube"),
             frame: FRAME,
             offset: 0,
@@ -357,7 +344,7 @@ mod tests {
         assert_eq!(codes(&data), [""; 0]);
         let cube = &data["objects"][0];
         assert_eq!(cube["view"], "inside");
-        assert_eq!(cube["material"], "goal");
+        assert_eq!(cube["material"], "panel");
         let [x, y, w, h]: [i64; 4] = serde_json::from_value(cube["rect"].clone()).unwrap();
         assert!((x + w / 2 - 384).abs() <= 1 && (y + h / 2 - 256).abs() <= 1);
         assert_eq!(w, h);
@@ -413,7 +400,6 @@ mod tests {
         state.objects[1].id = "other".into();
         let request = Request {
             state: &state,
-            view: None,
             actor: None,
             frame: FRAME,
             offset: 0,

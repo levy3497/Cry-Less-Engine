@@ -81,15 +81,15 @@ Em JSON por linha, consulte a cena após abrir o projeto. Copie o valor de `data
 
 ## Partida comandada
 
-Carregue o campo `state` da [cena de referência](../../examples/games/it-was-right-there/cena-de-referencia.json) com `scene_create` e use `run_start` com `control: "commanded"`. A grade usa o campo `rules` e aceita edições de câmera. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
+Instale uma cena com `physics` ou `program`, como a do [exemplo Reach](../../examples/projects/reach/scene-room.json), e use `run_start` com `control: "commanded"`. A janela apresenta a evolução da simulação. O teclado, a cadência de quadros, as consultas e as capturas deixam o passo comandado intacto.
 
 | Ferramenta | Argumentos | Efeito |
 | --- | --- | --- |
-| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, `xz`, `status`, `control` e `texts`. |
+| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, posição, `status`, `control` e `texts`. |
 | `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
 | `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
 
-A rodada começa com `status: "em_jogo"`. Um lote para no pulso que completa a vitória, com `status: "vitoria"`. Novos passos nessa rodada retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
+`game_id` é o ID da cena. Movimento simples responde `status: "playing"`; uma cena com programa responde `outcome`, com `success`, `failure` ou `duration` ao encerrar. Um lote para no pulso que encerra a rodada. Novos passos nela retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
 
 Toda resposta de jogo traz `texts`: as linhas visíveis, cada uma com `rect` `[x, y, largura, altura]` em pixels do quadro.
 
@@ -97,7 +97,7 @@ Toda resposta de jogo traz `texts`: as linhas visíveis, cada uma com `rect` `[x
 
 ## Verificação
 
-Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o cliente sem GPU. Acrescente `--live` para executar o ciclo gráfico, incluindo a demonstração do jogo e suas capturas. Defina `CRYLESS_GAME_EVIDENCE` para guardar os PPMs e os estados em um diretório de sua escolha. No Windows acrescente `.exe` ao nome do binário. No Linux, selecione [Wayland ou X11](../guias/desenvolvimento.md) pelo ambiente.
+Na raiz, rode `node tools/mcp/test.mjs target/debug/cryless` para testar o cliente sem GPU. Acrescente `--live` para executar o ciclo gráfico, incluindo uma rodada do exemplo Reach com capturas. No Windows acrescente `.exe` ao nome do binário. No Linux, selecione [Wayland ou X11](../guias/desenvolvimento.md) pelo ambiente.
 
 Para usar a engine sem Node, execute `target/debug/cryless session --project examples/projects/minimal --captures target/captures` e envie os [pedidos JSON por linha](../historico/t4-sessao-local.md). Encerrar stdin termina a sessão.
 
@@ -168,7 +168,7 @@ Após criar a cena de pair.json, o autor pode enviar
 ```json
 {"schema":1,"request_id":"walk","op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}
 ```
-Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. Sem walk, a simulação depende da configuração do projeto. O preset de som da caminhada exige `walk_audio: true`. Perfis restritos não escolhem o controlador.
+Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. Sem walk, a simulação depende da configuração do projeto. Para som de passo, declare `walk.step_cue` com o nome de um cue do projeto. Perfis restritos não escolhem o controlador.
 
 O campo opcional `walk.surfaces` aceita até 32 retângulos em milímetros, como `[{"min":[100,-500],"max":[101,500],"heights":[3000,3000]}]`. Min inclui a borda XZ e max a exclui. Expanda a área pelo raio do personagem, pois a consulta usa o ponto de apoio. As alturas nas duas extremidades X definem uma rampa linear ou um patamar sobre o chão inicial. Vale a maior altura sobreposta. A partida exige chão livre. O controlador percorre até 1 mm por subpasso em X e depois Z, sobe até 250 mm e acompanha descidas sem gravidade. Sem superfícies, o chão é plano.
 

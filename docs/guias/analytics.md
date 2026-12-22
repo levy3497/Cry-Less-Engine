@@ -39,7 +39,7 @@ python tools/benchmarks/analytics.py collect --binary target/release/cryless.exe
 python3 tools/benchmarks/analytics.py collect --binary target/release/cryless --backend vulkan --scenario orbit --frames 60 --warmup 1 --runs 7 --output target/analytics/base-orbit.json
 ```
 
-Para um teste rápido do procedimento, use `--frames 4 --runs 2 --warmup 0`. Os cenários `pair` e `pyramids` carregaram as cenas JSON de exemplo. Para o jogo de referência com captura, use `--scenario game --capture` e outro nome de arquivo, como `base-jogo-captura.json`. O PPM foi validado pelo cabeçalho e pelo tamanho e ficou somente na pasta temporária da execução. Para medir desenho e cópia na GPU, acrescente `--gpu-timestamps` nas duas coletas. Para medir outra resolução, informe `--width` e `--height` nas duas coletas e confira `effective` no JSON. A área solicitada teve o limite de 2.073.600 pixels.
+Para um teste rápido do procedimento, use `--frames 4 --runs 2 --warmup 0`. Os cenários `pair` e `pyramids` carregaram as cenas JSON de exemplo.json`. O PPM foi validado pelo cabeçalho e pelo tamanho e ficou somente na pasta temporária da execução. Para medir desenho e cópia na GPU, acrescente `--gpu-timestamps` nas duas coletas. Para medir outra resolução, informe `--width` e `--height` nas duas coletas e confira `effective` no JSON. A área solicitada teve o limite de 2.073.600 pixels.
 
 ## 4. Colete a versão candidata e compare
 
@@ -70,10 +70,10 @@ Use a mediana para comparar o comportamento típico e o p95 para investigar os v
 
 ```sh
 cargo test --workspace --locked
-cargo run --release --locked -- game replay
+cargo run --release --locked -- game auto --project examples/projects/werewolf-walk --headless
 ```
 
-No replay do jogo de referência, confira `em_jogo` no passo 191, `vitoria` no 192 e o reset no passo 0. Para validar sessão, entrada, redimensionamento e captura, siga o [roteiro funcional](testes-funcionais.md) e a [validação da partida](../games/it-was-right-there/VALIDACAO.md). Para uso de memória, siga [memória e recursos](../validacao/memoria-e-recursos.md). Para latência de áudio, use uma saída física e meça o intervalo entre a transição de vitória e o começo do sinal na saída. Registre o método junto do resultado.
+Para validar sessão, entrada, redimensionamento e captura, siga o [roteiro funcional](testes-funcionais.md). Para uso de memória, siga [memória e recursos](../validacao/memoria-e-recursos.md). Para latência de áudio, use uma saída física e meça o intervalo entre o evento que pede o som e o começo do sinal na saída. Registre o método junto do resultado.
 
 Guarde os relatórios e arquivos de trabalho em `target/analytics/`. Em uma revisão pública, descreva a pergunta, o cenário, o comando reproduzível, a verificação funcional e o limite da conclusão. Veja os [critérios de medição](../validacao/criterios-de-medicao.md).
 

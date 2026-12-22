@@ -8,6 +8,7 @@ mod game;
 mod import;
 mod model;
 mod physics;
+mod progress;
 mod project;
 mod render;
 mod runtime;
@@ -145,17 +146,11 @@ fn main() -> ExitCode {
     {
         let result = match options {
             [verb, options @ ..] if verb == "auto" => session::autonomous(options),
-            [verb] if verb == "replay" => {
-                game::replay().map(|data| json!({"schema":1,"ok":true,"data":data}).to_string())
-            }
-            [verb, options @ ..] if verb == "play" && options.iter().any(|o| o == "--project") => {
-                session::play(options)
-            }
-            [verb, options @ ..] if verb == "play" => scene::play(options),
+            [verb, options @ ..] if verb == "play" => session::play(options),
             _ => Err(scene::error(
                 "invalid_config",
-                "Expected play, replay or auto",
-                "Run cryless game play, replay or auto",
+                "Expected play or auto",
+                "Run cryless game play or auto",
             )),
         };
         return match result {

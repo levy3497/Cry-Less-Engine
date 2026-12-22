@@ -126,8 +126,7 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 }
 
 pub fn validate(state: &State, config: &Config) -> Result<()> {
-    if state.rules.is_some()
-        || !crate::runtime::valid_id(&config.actor)
+    if !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
         || config.colliders.is_empty()
         || config.colliders.len() > MAX_COLLIDERS
@@ -511,7 +510,7 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
-        serde_json::json!({"game_id":"kinematic","object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"em_jogo","control":control,"events":self.contacts,"events_dropped":self.dropped})
+        serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped})
     }
 }
 
@@ -651,7 +650,7 @@ mod tests {
         }
         let mut changed = state.clone();
         changed.camera.position[0] += 1.;
-        changed.objects[0].material = Some(crate::runtime::Material::Barrier);
+        changed.objects[0].material = Some(crate::runtime::Material::Panel);
         let mut w = World::new(&changed, config).unwrap();
         w.advance(crate::game::Direction::D, 60).unwrap();
         assert_eq!(w.position(), expected.position());

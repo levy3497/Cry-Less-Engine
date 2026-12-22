@@ -7,7 +7,7 @@ A Cry Less Engine está em alfa inicial. O [plano de execução](../planejamento
 - Build Rust e CI em Windows e Linux.
 - Janela e renderização 3D básica, cenas JSON e captura de quadros.
 - Sessão local via CLI e MCP para executar e inspecionar cenas.
-- [It Was Right There](../games/it-was-right-there/README.md), jogo de referência com replay sem janela.
+- [Reach](../../examples/projects/reach/README.md), jogo pequeno feito só com dados.
 
 Essas entregas validam partes do núcleo. Não demonstram suporte geral de produção, desempenho em hardware físico ou cobertura de outros gêneros.
 

@@ -359,7 +359,6 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         playback: Default::default(),
         environment: None,
         program: None,
-        rules: None,
         id: id.into(),
         objects,
         meshes,

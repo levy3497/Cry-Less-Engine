@@ -13,9 +13,9 @@ struct MaterialData {
 }
 @group(0) @binding(5) var<storage,read> local_materials: array<MaterialData>;
 fn material_index(finish:u32)->u32 {return finish & 0x00ffffffu;}
-fn material_casts(finish:u32,style:f32)->bool {
+fn material_casts(finish:u32)->bool {
     let index=material_index(finish);
-    if index==0u {return style!=2.0;}
+    if index==0u {return true;}
     return local_materials[index].info.x!=0u;
 }
 fn material_receives(finish:u32)->bool {

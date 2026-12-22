@@ -21,8 +21,8 @@ const calibration = JSON.stringify({
       ],
     }],
     objects: [
-      { id: "cube", transform: transform([0, 0, 0]) },
-      { id: "mesh", mesh: "square", transform: transform([1.35, 0, 0]) },
+      { id: "cube", material: "panel", transform: transform([0, 0, 0]) },
+      { id: "mesh", mesh: "square", material: "panel", transform: transform([1.35, 0, 0]) },
     ],
   },
 });
@@ -60,7 +60,7 @@ function verifySquares({ data: { width, height }, rgb }) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 3;
-      // The orange front faces stand out from the blue floor and backdrop.
+      // The orange front faces stand out from the grey floor and backdrop.
       if (rgb[i] < 100 || rgb[i] - rgb[i + 2] < 60) continue;
       const box = bounds[x < width / 2 + height * 0.155 ? 0 : 1];
       box.left = Math.min(box.left, x);
@@ -78,22 +78,9 @@ function verifySquares({ data: { width, height }, rgb }) {
   }
 }
 
-function verifyGame({ data, rgb }) {
-  assert.equal(data.game.step, 0);
-  assert.deepEqual(data.game.xz, [0, 3]);
-  let player = 0;
-  let goal = 0;
-  for (let i = 0; i < rgb.length; i += 3) {
-    if (rgb[i] > 140 && rgb[i] - rgb[i + 2] > 80) player++;
-    if (rgb[i + 1] > rgb[i] + 50 && rgb[i + 1] > rgb[i + 2] + 50) goal++;
-  }
-  assert.ok(player > 100 && goal > 100, "player and goal are visible");
-}
-
 try {
   for (const [width, height] of [[641, 480], [1280, 720], [1920, 1080]]) {
     verifySquares(capture(["scene", "--stdin"], width, height, calibration));
-    verifyGame(capture(["game", "play"], width, height));
   }
   console.log("T6 resolution OK");
 } finally {

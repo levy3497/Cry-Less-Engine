@@ -85,8 +85,6 @@ pub struct State {
     pub playback: std::collections::BTreeMap<String, Playback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Box<crate::actions::Program>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
     /// Lines the running program shows now. Never part of a saved scene.
@@ -150,26 +148,9 @@ pub struct Camera {
 #[serde(rename_all = "snake_case")]
 #[derive(Debug)]
 pub enum Material {
-    Asphalt,
-    Sidewalk,
-    Facade,
     FurShell,
     FurCards,
     Panel,
-    Barrier,
-    Goal,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Presentation {
-    pub highlight: String,
-    pub materials: Vec<(String, Material)>,
-    pub titles: [String; 2],
-    #[serde(default)]
-    pub floor_light_mm: Option<[i32; 5]>,
-    #[serde(default)]
-    pub completion_audio: bool,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(
@@ -459,15 +440,11 @@ impl State {
                 ));
             }
         }
-        if self
-            .program
-            .as_ref()
-            .is_some_and(|p| self.rules.is_some() || !p.valid(self))
-        {
+        if self.program.as_ref().is_some_and(|p| !p.valid(self)) {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
         if let Some(program) = &self.program {
-            crate::text::check(&program.texts, &program.sensors)?;
+            crate::text::check(&program.texts, &program.sensors, &program.saves())?;
         }
         if let Some(env) = &self.environment {
             let ids = self
@@ -659,7 +636,6 @@ impl Runtime {
                 playback: Default::default(),
                 environment: None,
                 program: None,
-                rules: None,
                 id: "orbit".into(),
                 sun: None,
                 source_asset: None,
@@ -672,7 +648,7 @@ impl Runtime {
                 meshes: vec![],
                 objects: vec![Object {
                     mesh: None,
-                    material: None,
+                    material: Some(Material::Panel),
                     id: "cube".into(),
                     transform: Transform {
                         position: [0.; 3],

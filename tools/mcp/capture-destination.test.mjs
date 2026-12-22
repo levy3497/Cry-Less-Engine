@@ -29,7 +29,7 @@ async function exercise(commanded) {
     const call = async (name, args = {}) =>
       (await client.callTool({ name, arguments: args })).structuredContent;
     const { project_id } = (await call("project_open")).data;
-    const fixture = commanded ? "examples/games/it-was-right-there/cena-de-referencia.json"
+    const fixture = commanded ? "examples/projects/reach/scene-room.json"
       : "examples/scenes/pair.json";
     const { state } = JSON.parse(await readFile(fixture, "utf8"));
     assert.equal((await call("scene_create", { project_id, state })).ok, true);

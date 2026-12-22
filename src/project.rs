@@ -16,6 +16,15 @@ use std::{
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
 
+pub fn undeclared_cue(cue: &str) -> serde_json::Value {
+    let mut failure = error(
+        "invalid_audio",
+        "Action or walk references an undeclared cue",
+        "Declare the cue in audio_cues",
+    );
+    failure["cue"] = json!(cue);
+    failure
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -302,15 +311,18 @@ impl Source {
                 .filter_map(|action| action.cue.as_deref())
                 .find(|cue| !bank.contains(cue))
         {
-            let mut failure = error(
-                "invalid_audio",
-                "Action references an undeclared cue",
-                "Declare the cue in audio_cues",
-            );
-            failure["cue"] = json!(missing);
-            return Err(failure);
+            return Err(undeclared_cue(missing));
         }
         Ok(())
+    }
+
+    pub fn validate_walk(&self, walk: &crate::simulation::Config) -> Result<()> {
+        match walk.step_cue() {
+            Some(cue) if !self.audio.as_ref().is_some_and(|bank| bank.contains(cue)) => {
+                Err(undeclared_cue(cue))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn startup(&mut self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
@@ -318,7 +330,8 @@ impl Source {
             return Ok(None);
         };
         let state = self.load(id, &start.snapshot, catalog)?;
-        if start.walk.is_some() || state.rules.is_some() {
+        if let Some(walk) = &start.walk {
+            self.validate_walk(walk)?;
             crate::simulation::Simulation::new(&state, start.walk.clone())?;
         }
         self.startup_scene = Some(state.id.clone());
