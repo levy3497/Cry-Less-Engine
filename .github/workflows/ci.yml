@@ -62,7 +62,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get install -y --no-install-recommends libasound2-dev
       - run: cargo +stable fmt --all --check
       - run: rustup target add --toolchain stable wasm32-unknown-unknown
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
@@ -123,10 +123,24 @@ jobs:
             target
           key: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-
+      # The package mirror is sometimes very slow; keep the downloaded packages.
+      - name: Identify the runner image for the package cache
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-vulkan-ubuntu-24.04-${{ steps.image.outputs.version }}
+          restore-keys: apt-vulkan-ubuntu-24.04-
       - name: Install Linux display servers and software Vulkan
         run: |
+          mkdir -p "$HOME/apt-archives/partial"
           sudo apt-get update
-          sudo apt-get install -y weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+          sudo apt-get install -y --no-install-recommends \
+            -o Dir::Cache::Archives="$HOME/apt-archives" -o APT::Keep-Downloaded-Packages=true \
+            weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+          # Root-only files would make the cache step fail to archive.
+          sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
       - run: rustup target add --toolchain stable wasm32-unknown-unknown
       - run: cargo +stable build --locked
       - run: npm ci --prefix tools/mcp --ignore-scripts
