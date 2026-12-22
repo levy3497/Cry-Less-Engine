@@ -206,6 +206,10 @@ fn street_client(name: &str, role: &str) -> Client {
             include_bytes!("../examples/projects/street/assets/bear.glb"),
         ),
         (
+            "assets/step.wav",
+            include_bytes!("../examples/projects/street/assets/step.wav"),
+        ),
+        (
             "scene-avenue.json",
             include_bytes!("../examples/projects/street/scene-avenue.json"),
         ),
@@ -1184,14 +1188,33 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     check_run_size(&next["data"], (768, 512));
     assert_eq!(c.call(query)["error"]["code"], "run_not_found");
 }
+/// Declares one project cue, "step", in an otherwise empty demo project.
+fn declare_step_cue(c: &Client) {
+    fs::create_dir(c.root.join("assets")).unwrap();
+    fs::write(
+        c.root.join("assets/step.wav"),
+        include_bytes!("../examples/projects/street/assets/step.wav"),
+    )
+    .unwrap();
+    fs::write(
+        c.root.join("cryless.json"),
+        r#"{"schema":2,"id":"demo","assets":[{"id":"step","version":1,"path":"assets/step.wav"}],
+        "audio_cues":{"step":{"asset":"step"}}}"#,
+    )
+    .unwrap();
+}
+
 #[test]
 fn walk_ticks_are_independent_of_presentation() {
     let mut c = Client::new("walk");
-    c.open();
+    declare_step_cue(&c);
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
     c.create();
+    let undeclared = c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":"absent"},"headless":true}));
+    assert_eq!(undeclared["error"]["code"], "invalid_audio", "{undeclared}");
     let mut last = Value::Null;
     for batch in [1, 2, 60] {
-        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":batch==60},"headless":true}));
+        let start=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":(batch==60).then_some("step")},"headless":true}));
         assert_eq!(start["ok"], true, "{start}");
         let id = &start["data"]["run_id"];
         let mut step = json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":0,"direction":"D","steps":batch});
@@ -1208,7 +1231,7 @@ fn walk_ticks_are_independent_of_presentation() {
         } else {
             assert_eq!(
                 last["data"]["audio"],
-                json!([{"id":"street_air","tick":1},{"id":"footstep","tick":30},{"id":"footstep","tick":60}])
+                json!([{"id":"step","tick":30},{"id":"step","tick":60}])
             );
         }
         assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
@@ -1750,9 +1773,10 @@ fn walk_history_order_is_independent_of_chunking() {
     let mut expected = None;
     for batch in [1, 2, 60] {
         let mut c = Client::new(&format!("event-walk-{batch}"));
-        c.open();
+        declare_step_cue(&c);
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
         c.create();
-        let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"walk_audio":true},"headless":true}));
+        let run=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000,"step_cue":"step"},"headless":true}));
         let id = &run["data"]["run_id"];
         for tick in (0..60).step_by(batch) {
             assert_eq!(c.call(json!({"op":"game.step","run_id":id,"round_id":1,"expected_step":tick,"direction":"D","steps":batch}))["ok"],true);
@@ -1760,7 +1784,7 @@ fn walk_history_order_is_independent_of_chunking() {
         let page = c.call(json!({"op":"game.events","run_id":id,"limit":128}));
         assert_eq!(page["ok"], true, "{page}");
         let records = page["data"]["events"].clone();
-        assert_eq!(records.as_array().unwrap().len(), 63);
+        assert_eq!(records.as_array().unwrap().len(), 62);
         if let Some(previous) = &expected {
             assert_eq!(&records, previous);
         } else {

@@ -168,7 +168,7 @@ Após criar a cena de pair.json, o autor pode enviar
 ```json
 {"schema":1,"request_id":"walk","op":"run.start","project_id":"demo","scene_id":"studio","control":"commanded","walk":{"object":"left","speed_mm_s":3000},"headless":true}
 ```
-Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. Sem walk, a simulação depende da configuração do projeto. O preset de som da caminhada exige `walk_audio: true`. Perfis restritos não escolhem o controlador.
+Use game.step com a rodada atual, expected_step e 1 a 120 ticks a 60 Hz. Cada resposta traz posição xz e eventos do último lote. game.reset inicia outra rodada na origem. Omitir headless abre a janela. Sem janela não há captura nem opções de tela. Sem walk, a simulação depende da configuração do projeto. Para som de passo, declare `walk.step_cue` com o nome de um cue do projeto. Perfis restritos não escolhem o controlador.
 
 O campo opcional `walk.surfaces` aceita até 32 retângulos em milímetros, como `[{"min":[100,-500],"max":[101,500],"heights":[3000,3000]}]`. Min inclui a borda XZ e max a exclui. Expanda a área pelo raio do personagem, pois a consulta usa o ponto de apoio. As alturas nas duas extremidades X definem uma rampa linear ou um patamar sobre o chão inicial. Vale a maior altura sobreposta. A partida exige chão livre. O controlador percorre até 1 mm por subpasso em X e depois Z, sobe até 250 mm e acompanha descidas sem gravidade. Sem superfícies, o chão é plano.
 
