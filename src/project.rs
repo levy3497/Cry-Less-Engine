@@ -87,7 +87,15 @@ fn checked_length(file: &std::fs::File, limit: u64) -> Result<u64> {
     Ok(meta.len())
 }
 
+/// Failures name the project file, relative to the project directory.
 fn read(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
+    read_file(root, name, limit).map_err(|mut failure| {
+        failure["file"] = json!(name);
+        failure
+    })
+}
+
+fn read_file(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
     if name.len() > 240 {
         return Err(bad());
     }
