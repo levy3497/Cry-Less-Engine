@@ -186,6 +186,8 @@ struct Startup {
 pub struct Source {
     pub audio: Option<std::sync::Arc<crate::audio::resources::Bank>>,
     startup: Option<Startup>,
+    /// Scene ID inside the startup snapshot, which need not match its file name.
+    startup_scene: Option<String>,
     root: Dir,
     manifest: Vec<u8>,
 }
@@ -288,7 +290,7 @@ impl Source {
     pub fn controller(&self, id: &str) -> Option<crate::simulation::Config> {
         self.startup
             .as_ref()
-            .filter(|s| s.snapshot == id)
+            .filter(|_| self.startup_scene.as_deref() == Some(id))
             .and_then(|s| s.walk.clone())
     }
     pub fn validate_cues(&self, state: &State) -> Result<()> {
@@ -311,18 +313,15 @@ impl Source {
         Ok(())
     }
 
-    pub fn startup(&self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
+    pub fn startup(&mut self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
         let Some(start) = &self.startup else {
             return Ok(None);
         };
         let state = self.load(id, &start.snapshot, catalog)?;
-        let file = format!("scene-{}.json", start.snapshot);
-        if state.id != start.snapshot {
-            return Err(invalid(&file, "state.id differs from startup.snapshot"));
-        }
         if start.walk.is_some() || state.rules.is_some() {
             crate::simulation::Simulation::new(&state, start.walk.clone())?;
         }
+        self.startup_scene = Some(state.id.clone());
         Ok(Some(state))
     }
     pub fn load(
@@ -493,6 +492,7 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     let mut source = Source {
         audio: None,
         startup: manifest.startup,
+        startup_scene: None,
         root,
         manifest: bytes,
     };
