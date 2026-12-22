@@ -489,6 +489,7 @@ impl Session {
         data["run_id"] = json!(run_id);
         // Every game reply agrees with a later game.state, texts included.
         let state = self.live.rendered_state().unwrap();
+        data["game_id"] = json!(state.id);
         data["texts"] = describe::texts(state, self.frame_size());
         Ok(data)
     }
