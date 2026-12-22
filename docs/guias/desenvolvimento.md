@@ -66,7 +66,7 @@ Saída 2 indica opções inválidas. Saída 1 indica falha operacional. Consulte
 
 ## Integração contínua
 
-O [workflow](../../.github/workflows/ci.yml) responde a push, pull request e execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Exigir checks para merge depende das regras do repositório.
+O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. O cache de compilação usa `actions/cache`, a action do próprio GitHub (sem terceiros), fixada por SHA; a chave inclui o sistema, a versão do compilador e o `Cargo.lock`. Os estudos de `tools/physics-spike` só rodam quando essa pasta ou o workflow mudam, ou na execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Exigir checks para merge depende das regras do repositório.
 
 | Job | O que verifica |
 | --- | --- |
