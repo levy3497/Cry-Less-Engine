@@ -263,6 +263,8 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
 }
 
 fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) -> [u8; 48] {
+    // Only a named material samples the built-in textures; a bare object is flat.
+    let surface = f32::from(obj.material.is_some());
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -284,7 +286,7 @@ fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) 
     };
     [
         vector(t.position, if above { 1. } else { 0. }),
-        vector(angles, 0.),
+        vector(angles, surface),
         // The normal float marker preserves index bits even on FTZ devices.
         vector(t.scale, f32::from_bits(0x08000000 | finish)),
     ]
@@ -1756,6 +1758,20 @@ mod tests {
             .assignments
             .insert(id, "mark".into());
         let gpu = super::offscreen::Offscreen::new();
+        // A bare object is flat grey; only a named material shows the texture.
+        let mut bare = scene.clone();
+        bare.environment = None;
+        let center = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            [ppm[i], ppm[i + 1], ppm[i + 2]]
+        };
+        bare.objects[0].material = None;
+        let [r, g, b] = center(&bare);
+        assert!(r == g && g == b && r > 100, "{r} {g} {b}");
+        bare.objects[0].material = Some(Material::Panel);
+        let [r, _, b] = center(&bare);
+        assert!(r > b.saturating_add(60), "the panel is orange: {r} {b}");
         let mut solar =
             crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
                 .unwrap()
@@ -1813,7 +1829,8 @@ mod tests {
                 } else {
                     assert_eq!(pixel, &rgb[..3]);
                 }
-                assert!(rgb[1] < 40 && rgb[2] > rgb[1]);
+                // Neutral background: equal channels and dark.
+                assert!(rgb[0] == rgb[1] && rgb[1] == rgb[2] && rgb[1] < 40);
             }
         }
     }

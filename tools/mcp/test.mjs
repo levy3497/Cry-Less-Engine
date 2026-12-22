@@ -157,6 +157,8 @@ try {
   const assets = async () => (await call("asset_list", { project_id })).structuredContent.data.assets;
   assert.equal((await release(state.id)).structuredContent.ok, true);
   const twins = JSON.parse(await readFile("examples/scenes/pyramids.json", "utf8")).state;
+  // The size fixtures below are measured without the panel declaration.
+  for (const object of twins.objects) delete object.material;
   const create = () => call("scene_create", { project_id, state: twins });
   twins.objects[0].mesh = "missing";
   const missing = (await create()).structuredContent;
