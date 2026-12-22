@@ -5,6 +5,7 @@ use std::io::Read;
 const MAX_BYTES: usize = 65536;
 pub mod budget;
 pub mod materials;
+pub mod models;
 pub mod shapes;
 type Result<T> = std::result::Result<T, Value>;
 
@@ -67,6 +68,9 @@ pub struct Environment {
     pub palette: std::collections::BTreeMap<String, Finish>,
     #[serde(default)]
     pub assignments: std::collections::BTreeMap<String, String>,
+    /// Assignments that came from a model and are not written back.
+    #[serde(skip)]
+    pub derived: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -110,6 +114,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "records")]
     pub lights: Vec<Light>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(deserialize_with = "models::models")]
+    pub models: std::collections::BTreeMap<String, models::Model>,
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -192,6 +199,15 @@ pub struct Object {
         deserialize_with = "mesh_id"
     )]
     pub mesh: Option<String>,
+    /// A reusable definition that supplies the mesh, finish and collider.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "mesh_id"
+    )]
+    pub model: Option<String>,
+    #[serde(skip)]
+    pub from_model: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -581,7 +597,8 @@ impl State {
 
     fn apply(&mut self, op: Operation, index: &mut budget::Index) -> Result<()> {
         match op {
-            Operation::Add { object } => {
+            Operation::Add { mut object } => {
+                self.apply_model(&mut object, "object")?;
                 index.admit(std::slice::from_ref(&object))?;
                 self.objects.push(object)
             }
@@ -604,6 +621,7 @@ impl State {
     pub(crate) fn edited(&self, ops: Vec<Operation>) -> Result<Self> {
         let mut candidate = self.clone();
         candidate.apply_batch(ops)?;
+        candidate.expand()?;
         candidate.validate()?;
         Ok(candidate)
     }
@@ -663,8 +681,10 @@ impl Runtime {
             return Err(invalid("schema", "Expected schema 1"));
         }
         let mut state = request.state;
+        state.expand()?;
         state.validate()?;
         state.apply_batch(request.ops)?;
+        state.expand()?;
         state.validate()?;
         Ok(Self {
             state,
@@ -684,6 +704,7 @@ impl Runtime {
                 id: "orbit".into(),
                 sun: None,
                 ambient: None,
+                models: Default::default(),
                 lights: vec![],
                 source_asset: None,
                 shown: vec![],
@@ -696,6 +717,8 @@ impl Runtime {
                 meshes: vec![],
                 objects: vec![Object {
                     mesh: None,
+                    model: None,
+                    from_model: false,
                     material: Some(Material::Panel),
                     id: "cube".into(),
                     transform: Transform {

@@ -51,6 +51,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0038 — Troca de clipe com transição](0038-clip-transitions.md)
 - [0039 — Corpos dinâmicos](0039-dynamic-bodies.md)
 - [0040 — Formato curto: formas prontas](0040-ready-shapes.md)
+- [0041 — Modelos reusáveis](0041-reusable-models.md)
 
 ## Modelo
 

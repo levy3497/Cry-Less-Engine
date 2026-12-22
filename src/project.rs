@@ -377,6 +377,7 @@ impl Source {
             state.source_asset = Some(reference.id);
         }
         self.resolve(&mut state, catalog)
+            .and_then(|()| state.expand())
             .and_then(|()| state.validate())
             .and_then(|()| self.validate_cues(&state))
             .map_err(|mut failure| {
@@ -420,7 +421,7 @@ impl Source {
         if !self.unchanged(catalog) {
             return Err(changed());
         }
-        let mut stored = state.clone();
+        let mut stored = state.stored().into_owned();
         stored.meshes.retain(|m| m.primitive.is_none());
         let model = if let Some(id) = &state.source_asset {
             stored.meshes.clear();

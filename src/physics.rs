@@ -33,7 +33,8 @@ fn all() -> u32 {
 pub struct Config {
     pub actor: String,
     pub speed_m_s: f32,
-    #[serde(deserialize_with = "crate::runtime::records")]
+    /// Bodies that models do not already give.
+    #[serde(default, deserialize_with = "crate::runtime::records")]
     pub colliders: Vec<Body>,
     #[serde(
         default,
@@ -51,6 +52,8 @@ pub struct Trigger {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Body {
+    #[serde(skip)]
+    pub from_model: bool,
     pub entity: String,
     pub kind: Kind,
     #[serde(deserialize_with = "crate::runtime::named")]

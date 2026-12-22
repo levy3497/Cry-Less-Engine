@@ -78,6 +78,8 @@ def push(binary, root, batch, reverse=False):
     if reverse:
         document = json.loads(original)
         document["state"]["physics"]["colliders"].reverse()
+        # Bodies that come from models follow the object order.
+        document["state"]["objects"].reverse()
         scene.write_text(json.dumps(document), encoding="utf-8")
     args = [str(binary), "session", "--project", str(root), "--captures", str(root/"shots"), "--role", "author"]
     with subprocess.Popen(args, cwd=root.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:

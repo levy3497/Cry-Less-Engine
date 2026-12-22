@@ -240,6 +240,8 @@ pub(super) fn check_slots(gpu: &Offscreen) {
     let left = scene.objects.pop().unwrap();
     scene.objects = (0..2050)
         .map(|i| Object {
+            model: None,
+            from_model: false,
             id: format!("hidden{i}"),
             ..hidden.clone()
         })

@@ -1,268 +1,63 @@
 {
- "schema": 2,
- "project_id": "crates",
- "state": {
-  "id": "room",
-  "camera": {
-   "position": [
-    0,
-    5,
-    8
-   ],
-   "target": [
-    0,
-    -1,
-    0
-   ],
-   "fov_y_degrees": 45
-  },
-  "sun": {
-   "direction": [
-    -0.4,
-    -1,
-    -0.3
-   ],
-   "color": [
-    1,
-    0.97,
-    0.9
-   ],
-   "intensity": 1.2,
-   "shadows": true
-  },
-  "environment": {
-   "floor": true,
-   "palette": {
-    "player": {
-     "rgb": [
-      60,
-      140,
-      230
-     ],
-     "cast": true,
-     "receive": true
+  "schema": 2,
+  "project_id": "crates",
+  "state": {
+    "id": "room",
+    "camera": {"position": [0, 5, 8], "target": [0, -1, 0], "fov_y_degrees": 45},
+    "sun": {"direction": [-0.4, -1, -0.3], "color": [1, 0.97, 0.9], "intensity": 1.2, "shadows": true},
+    "environment": {
+      "floor": true,
+      "palette": {
+        "player": {"rgb": [60, 140, 230], "cast": true, "receive": true},
+        "light": {"rgb": [230, 190, 90], "cast": true, "receive": true},
+        "heavy": {"rgb": [190, 70, 50], "cast": true, "receive": true}
+      },
+      "assignments": {"actor": "player"}
     },
-    "light": {
-     "rgb": [
-      230,
-      190,
-      90
-     ],
-     "cast": true,
-     "receive": true
-    },
-    "heavy": {
-     "rgb": [
-      190,
-      70,
-      50
-     ],
-     "cast": true,
-     "receive": true
-    }
-   },
-   "assignments": {
-    "actor": "player",
-    "crate-a": "light",
-    "crate-b": "light",
-    "crate-c": "heavy"
-   }
-  },
-  "meshes": [
-   {
-    "id": "under",
-    "triangles": [
-     [
-      [
-       -1,
-       -0.5,
-       -1
-      ],
-      [
-       -1,
-       -0.5,
-       1
-      ],
-      [
-       1,
-       -0.5,
-       1
+    "meshes": [{"id": "under", "triangles": [[[-1, -0.5, -1], [-1, -0.5, 1], [1, -0.5, 1]]]}],
+    "objects": [
+      {
+        "id": "actor",
+        "transform": {"position": [-2.5, -0.6, 0], "rotation_degrees": [0, 0, 0], "scale": [0.4, 0.4, 0.4]}
+      },
+      {
+        "id": "floor",
+        "transform": {"position": [0, -1.1, 0], "rotation_degrees": [0, 0, 0], "scale": [1, 1, 1]},
+        "mesh": "under"
+      },
+      {
+        "id": "crate-a",
+        "transform": {"position": [-1, -0.6, 0], "rotation_degrees": [0, 0, 0], "scale": [0.4, 0.4, 0.4]},
+        "model": "light"
+      },
+      {
+        "id": "crate-b",
+        "transform": {"position": [0.2, -0.6, 0], "rotation_degrees": [0, 0, 0], "scale": [0.4, 0.4, 0.4]},
+        "model": "light"
+      },
+      {
+        "id": "crate-c",
+        "transform": {"position": [0.5, -0.6, -1.8], "rotation_degrees": [0, 0, 0], "scale": [0.4, 0.4, 0.4]},
+        "model": "heavy"
+      }
+    ],
+    "physics": {
+      "actor": "actor",
+      "speed_m_s": 3,
+      "colliders": [
+        {"entity": "actor", "kind": "kinematic", "shape": {"type": "box", "half_extents_m": [1, 1, 1]}},
+        {"entity": "floor", "kind": "static", "shape": {"type": "box", "half_extents_m": [10, 0.1, 10]}}
       ]
-     ]
-    ]
-   }
-  ],
-  "objects": [
-   {
-    "id": "actor",
-    "transform": {
-     "position": [
-      -2.5,
-      -0.6,
-      0
-     ],
-     "rotation_degrees": [
-      0,
-      0,
-      0
-     ],
-     "scale": [
-      0.4,
-      0.4,
-      0.4
-     ]
-    }
-   },
-   {
-    "id": "floor",
-    "transform": {
-     "position": [
-      0,
-      -1.1,
-      0
-     ],
-     "rotation_degrees": [
-      0,
-      0,
-      0
-     ],
-     "scale": [
-      1,
-      1,
-      1
-     ]
     },
-    "mesh": "under"
-   },
-   {
-    "id": "crate-a",
-    "transform": {
-     "position": [
-      -1,
-      -0.6,
-      0
-     ],
-     "rotation_degrees": [
-      0,
-      0,
-      0
-     ],
-     "scale": [
-      0.4,
-      0.4,
-      0.4
-     ]
+    "models": {
+      "light": {
+        "finish": "light",
+        "collider": {"kind": "dynamic", "mass_kg": 5, "shape": {"type": "box", "half_extents_m": [1, 1, 1]}}
+      },
+      "heavy": {
+        "finish": "heavy",
+        "collider": {"kind": "dynamic", "mass_kg": 200, "shape": {"type": "box", "half_extents_m": [1, 1, 1]}}
+      }
     }
-   },
-   {
-    "id": "crate-b",
-    "transform": {
-     "position": [
-      0.2,
-      -0.6,
-      0
-     ],
-     "rotation_degrees": [
-      0,
-      0,
-      0
-     ],
-     "scale": [
-      0.4,
-      0.4,
-      0.4
-     ]
-    }
-   },
-   {
-    "id": "crate-c",
-    "transform": {
-     "position": [
-      0.5,
-      -0.6,
-      -1.8
-     ],
-     "rotation_degrees": [
-      0,
-      0,
-      0
-     ],
-     "scale": [
-      0.4,
-      0.4,
-      0.4
-     ]
-    }
-   }
-  ],
-  "physics": {
-   "actor": "actor",
-   "speed_m_s": 3,
-   "colliders": [
-    {
-     "entity": "actor",
-     "kind": "kinematic",
-     "shape": {
-      "type": "box",
-      "half_extents_m": [
-       1,
-       1,
-       1
-      ]
-     }
-    },
-    {
-     "entity": "floor",
-     "kind": "static",
-     "shape": {
-      "type": "box",
-      "half_extents_m": [
-       10,
-       0.1,
-       10
-      ]
-     }
-    },
-    {
-     "entity": "crate-a",
-     "kind": "dynamic",
-     "shape": {
-      "type": "box",
-      "half_extents_m": [
-       1,
-       1,
-       1
-      ]
-     },
-     "mass_kg": 5
-    },
-    {
-     "entity": "crate-b",
-     "kind": "dynamic",
-     "shape": {
-      "type": "box",
-      "half_extents_m": [
-       1,
-       1,
-       1
-      ]
-     },
-     "mass_kg": 5
-    },
-    {
-     "entity": "crate-c",
-     "kind": "dynamic",
-     "shape": {
-      "type": "box",
-      "half_extents_m": [
-       1,
-       1,
-       1
-      ]
-     },
-     "mass_kg": 200
-    }
-   ]
   }
- }
 }
