@@ -15,6 +15,19 @@ pub struct Program {
     pub title: Option<String>,
     #[serde(default)]
     pub sensors: BTreeSet<String>,
+    /// Actions the clock fires by itself, in increasing tick order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<Mark>,
+}
+
+pub const MAX_MARKS: usize = 256;
+pub const MAX_CAMERA_BLEND: u32 = 3600;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    pub tick: u64,
+    pub action: String,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -34,6 +47,9 @@ pub struct Action {
     pub camera: Option<Camera>,
     #[serde(default)]
     pub outcome: Option<Outcome>,
+    /// Ticks to travel to `camera`. Without it the camera cuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_blend: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +75,14 @@ impl Program {
                 .as_ref()
                 .is_none_or(|s| s.len() <= 128 && !s.contains(char::is_control))
             && self.duration != Some(0)
+            && self.timeline.len() <= MAX_MARKS
+            // Increasing ticks also means one mark, and one camera, per tick.
+            && self.timeline.first().is_none_or(|m| m.tick > 0)
+            && self.timeline.is_sorted_by(|a, b| a.tick < b.tick)
+            && self.timeline.iter().all(|m| {
+                self.actions.contains_key(&m.action)
+                    && self.duration.is_none_or(|end| m.tick <= end)
+            })
             && self
                 .sensors
                 .iter()
@@ -84,7 +108,34 @@ impl Program {
                             && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
                     })
                     && a.camera.is_none_or(crate::runtime::valid_camera)
+                    && a.camera_blend.is_none_or(|ticks| {
+                        a.camera.is_some() && (1..=MAX_CAMERA_BLEND).contains(&ticks)
+                    })
             })
+    }
+}
+
+/// A camera move in progress, measured on the program clock.
+struct Blend {
+    from: Camera,
+    to: Camera,
+    since: u64,
+    ticks: u32,
+}
+
+impl Blend {
+    fn at(&self, tick: u64) -> Camera {
+        let elapsed = tick - self.since;
+        if elapsed >= u64::from(self.ticks) {
+            return self.to;
+        }
+        let t = elapsed as f32 / self.ticks as f32;
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Camera {
+            position: std::array::from_fn(|i| mix(self.from.position[i], self.to.position[i])),
+            target: std::array::from_fn(|i| mix(self.from.target[i], self.to.target[i])),
+            fov_y_degrees: mix(self.from.fov_y_degrees, self.to.fov_y_degrees),
+        }
     }
 }
 
@@ -100,6 +151,7 @@ pub struct World {
     positions: BTreeMap<String, [f32; 3]>,
     camera: Camera,
     start: Camera,
+    blend: Option<Blend>,
     signals: BTreeSet<String>,
     events: Vec<Value>,
     pub cue: Option<(String, u64)>,
@@ -140,6 +192,7 @@ impl World {
             positions: BTreeMap::new(),
             camera: state.camera,
             start: state.camera,
+            blend: None,
             signals: BTreeSet::new(),
             events: vec![],
             cue: None,
@@ -166,14 +219,32 @@ impl World {
         self.cue = None;
     }
     pub(crate) fn apply_intention(&mut self, action: &Action) {
+        self.apply(action, self.tick + 1);
+    }
+    /// Applies the presentation of an action taking effect on tick `at`.
+    fn apply(&mut self, action: &Action, at: u64) {
         if let Some((entity, position)) = &action.move_to {
             self.positions.insert(entity.clone(), *position);
         }
         if let Some((entity, key)) = &action.material {
             self.materials.insert(entity.clone(), key.clone());
         }
-        if let Some(camera) = action.camera {
-            self.camera = camera;
+        if let Some(to) = action.camera {
+            match action.camera_blend {
+                // Starting from the shown pose never jumps, even mid-move.
+                Some(ticks) => {
+                    self.blend = Some(Blend {
+                        from: self.camera,
+                        to,
+                        since: at,
+                        ticks,
+                    })
+                }
+                None => {
+                    self.blend = None;
+                    self.camera = to;
+                }
+            }
         }
     }
     pub(crate) fn signal(&mut self, signal: &str) -> Option<crate::events::Event> {
@@ -193,21 +264,32 @@ impl World {
         self.tick += 1;
         let mut events = vec![];
         if let Some((id, action)) = action {
-            self.events
-                .push(json!({"action":id,"tick":self.tick,"signal":action.signal}));
-            if let Some(signal) = &action.signal {
-                self.signals.insert(signal.clone());
-            }
-            self.cue = action.cue.as_ref().map(|id| (id.clone(), self.tick));
-            self.outcome = action.outcome;
             events.push(Event::InputAction { action: id.into() });
-            if let Some(signal) = &action.signal {
-                events.push(Event::Signal {
-                    signal: signal.clone(),
-                });
+            self.publish(id, action, &mut events);
+        }
+        // Marks follow the input of the same tick, so the script has the last word.
+        if let Ok(index) = self
+            .program
+            .timeline
+            .binary_search_by_key(&self.tick, |m| m.tick)
+        {
+            let id = self.program.timeline[index].action.clone();
+            // An unmet condition skips the mark, as it blocks a key press.
+            if let Ok(action) = self.intention(&id) {
+                self.apply(&action, self.tick);
+                events.push(Event::TimelineAction { action: id.clone() });
+                self.publish(&id, &action, &mut events);
             }
-            if let Some(cue) = &action.cue {
-                events.push(Event::PresentationCue { id: cue.clone() });
+        }
+        // A pose the renderer cannot frame, such as straight above the target,
+        // keeps the previous one.
+        if let Some(blend) = &self.blend {
+            let pose = blend.at(self.tick);
+            if crate::runtime::valid_camera(pose) {
+                self.camera = pose;
+            }
+            if self.tick >= blend.since + u64::from(blend.ticks) {
+                self.blend = None;
             }
         }
         if self.outcome.is_none() && self.program.duration == Some(self.tick) {
@@ -217,6 +299,24 @@ impl World {
             events.push(Event::Outcome { value });
         }
         events
+    }
+    fn publish(&mut self, id: &str, action: &Action, events: &mut Vec<crate::events::Event>) {
+        use crate::events::Event;
+        self.events
+            .push(json!({"action":id,"tick":self.tick,"signal":action.signal}));
+        if let Some(signal) = &action.signal {
+            self.signals.insert(signal.clone());
+            events.push(Event::Signal {
+                signal: signal.clone(),
+            });
+        }
+        if let Some(cue) = &action.cue {
+            self.cue = Some((cue.clone(), self.tick));
+            events.push(Event::PresentationCue { id: cue.clone() });
+        }
+        if action.outcome.is_some() {
+            self.outcome = action.outcome;
+        }
     }
     pub fn advance(&mut self, id: &str, steps: u32) -> Result<u32, crate::diagnostic::EngineError> {
         if !(1..=crate::game::MAX_BATCH).contains(&steps) {
@@ -261,6 +361,7 @@ impl World {
         self.positions.clear();
         self.materials.clear();
         self.camera = self.start;
+        self.blend = None;
     }
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
@@ -283,5 +384,149 @@ impl World {
     }
     pub fn report(&self, control: &str) -> Value {
         json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        let mut doc: serde_json::Value =
+            serde_json::from_str(include_str!("../examples/projects/systems/scene-room.json"))
+                .unwrap();
+        let mut state: State = serde_json::from_value(doc["state"].take()).unwrap();
+        state.camera = camera(0.);
+        state
+    }
+
+    fn camera(x: f32) -> Camera {
+        Camera {
+            position: [x, 2., 8.],
+            target: [x, 0., 0.],
+            fov_y_degrees: 40. + x,
+        }
+    }
+
+    fn program(marks: &[(u64, &str)]) -> Program {
+        serde_json::from_value(json!({
+            "duration": 100,
+            "sensors": ["open"],
+            "actions": {
+                "wait": {},
+                "travel": {"camera": camera(16.), "camera_blend": 8},
+                "back": {"camera": camera(0.), "camera_blend": 4},
+                "cut": {"camera": camera(-4.), "cue": "click"},
+                "locked": {"requires": "open", "camera": camera(3.)},
+                "open": {"signal": "open"},
+            },
+            "timeline": marks.iter()
+                .map(|(tick, action)| json!({"tick": tick, "action": action}))
+                .collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    fn x(world: &World) -> f32 {
+        world.camera.position[0]
+    }
+
+    #[test]
+    fn marks_fire_and_the_camera_travels_on_the_clock() {
+        let state = state();
+        let program = program(&[(10, "travel"), (14, "back"), (30, "locked"), (40, "cut")]);
+        assert!(program.valid(&state));
+        let mut world = World::new(program.clone(), &state);
+        let mut seen = vec![];
+        for _ in 0..50 {
+            world.elapse(1);
+            seen.push(x(&world));
+        }
+        // Tick t is index t - 1. The mark tick still shows the old pose.
+        assert_eq!(
+            &seen[8..14],
+            [0., 0., 2., 4., 6., 6.],
+            "half way, then turned back"
+        );
+        assert_eq!(&seen[14..18], [4.5, 3., 1.5, 0.]);
+        assert_eq!(seen[29], 0., "a blocked mark is skipped");
+        assert_eq!(&seen[38..40], [0., -4.], "without a blend the camera cuts");
+        let page = world.history.read(None, 128).unwrap();
+        let fired: Vec<_> = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "timeline_action")
+            .map(|e| (e["tick"].as_u64().unwrap(), e["payload"]["action"].clone()))
+            .collect();
+        assert_eq!(
+            fired,
+            [
+                (10, json!("travel")),
+                (14, json!("back")),
+                (40, json!("cut"))
+            ]
+        );
+
+        // Batch size changes neither the poses nor the history.
+        let mut batched = World::new(program, &state);
+        batched.elapse(50);
+        assert_eq!(batched.camera.position, world.camera.position);
+        assert_eq!(batched.history, world.history);
+        world.reset();
+        assert_eq!(x(&world), 0.);
+        world.elapse(12);
+        assert_eq!(x(&world), 4.);
+    }
+
+    #[test]
+    fn a_key_uses_the_same_blend_and_the_mark_of_the_tick_wins() {
+        let state = state();
+        let mut world = World::new(program(&[(3, "cut")]), &state);
+        world.advance("travel", 2).unwrap();
+        assert_eq!(x(&world), 2., "arrives at the pressed tick plus the blend");
+        world.advance("travel", 1).unwrap();
+        assert_eq!(x(&world), -4.);
+        assert_eq!(world.cue, Some(("click".into(), 3)));
+    }
+
+    #[test]
+    fn a_pose_above_the_target_is_not_shown() {
+        let mut state = state();
+        state.camera.position = [0., 2., -8.];
+        let mut world = World::new(program(&[(1, "travel")]), &state);
+        world.program.actions.get_mut("travel").unwrap().camera = Some(camera(0.));
+        world.elapse(4);
+        let before = world.camera.position;
+        world.elapse(1);
+        assert_eq!(world.camera.position, before);
+        world.elapse(4);
+        assert_eq!(world.camera.position, camera(0.).position);
+    }
+
+    #[test]
+    fn invalid_schedules_are_rejected() {
+        let state = state();
+        for marks in [
+            &[(101, "cut")][..],
+            &[(0, "cut")],
+            &[(5, "missing")],
+            &[(5, "cut"), (5, "travel")],
+            &[(6, "cut"), (5, "travel")],
+        ] {
+            assert!(!program(marks).valid(&state), "{marks:?}");
+        }
+        assert!(program(&[(100, "cut")]).valid(&state));
+        for (action, camera, blend) in [
+            ("wait", None, 5),
+            ("cut", Some(camera(1.)), 0),
+            ("cut", Some(camera(1.)), MAX_CAMERA_BLEND + 1),
+        ] {
+            let mut program = program(&[]);
+            let entry = program.actions.get_mut(action).unwrap();
+            entry.camera = camera;
+            entry.camera_blend = Some(blend);
+            assert!(!program.valid(&state), "{action} {blend}");
+        }
     }
 }
