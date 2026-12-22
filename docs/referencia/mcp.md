@@ -155,6 +155,8 @@ O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obt
 
 O subconjunto inicial aceita triângulos com ou sem índices, posições f32, normais e UV0 f32 opcionais, materiais opacos de cor base e TRS sem reflexão ou cisalhamento. Normais ausentes usam faces planas. Um PNG embutido de 8 bits, até 1024×1024, pode ser a `baseColorTexture` com `TEXCOORD_0` e repetição; `doubleSided` duplica as faces. Recusas informam o motivo em `error.cause`. Não há URIs externas, JPEG, outros mapas, alpha, morph, compressão ou câmera importada. Os detalhes estão no [ADR 0025](../decisoes/0025-base-color-texture.md). O decodificador isolado limita cada GLB a 32.768 vértices e 32.768 faces de origem, com limites próprios de bytes, memória e trabalho. Cenas convencionais e importadas compartilham os [orçamentos de cena](cenas.md#orçamento-de-cena).
 
+Para que o salvamento vire a cena inicial, ponha em `startup.snapshot` o nome do arquivo sem `scene-` e `.json`. O ID dentro da cena pode ser outro, e é ele que `project_open` devolve em `scenes` ([ADR 0027](../decisoes/0027-startup-snapshot.md)).
+
 Para reabrir no perfil author, copie a pasta inteira, abra o projeto e envie `scene.load` (MCP `scene_load`) com `project_id` e `snapshot` igual à revisão usada no salvamento. A cena residente deve estar vazia. A engine lê `scene-<revisão>.json` (limitado em bytes por CRYLESS_SCENE_MIB) e gera nova revisão. O esquema 2 guarda o estado editado e referencia o GLB pelo ID relativo ao catálogo, versão e SHA-256 (crate sha2). A divergência gera `asset_changed`. O resumo identifica conteúdo, sem autenticar o autor. O esquema 1 legado aceita cenas autônomas sem referência nem vínculo de projeto. Use apenas pastas confiáveis.
 
 ### Caminhada comandada
@@ -187,6 +189,10 @@ A resposta informa revision, objects e meshes como contagens, estimated_bytes e 
 - Por padrão a página contém objects da cena de autoria. Use catalog=true para metadados de malhas ou mesh com o ID para obter triangles. Com run_id a consulta lê a apresentação da execução atual. A revisão identifica a cena de autoria, não congela o avanço da partida. Evite avançar a simulação entre páginas.
 
 Consulte os [orçamentos do operador](cenas.md#orçamento-de-cena).
+
+## Erros ao abrir um projeto
+
+O erro indica `file`, relativo à pasta do projeto. Em JSON inválido ou campo desconhecido traz também `line`, `column` e `detail`, com o campo recusado. `cause` distingue arquivo ausente, identificador inválido e versão de esquema. Os códigos não mudaram. Salve os arquivos em UTF-8 sem BOM.
 
 ## Projetos com ações
 

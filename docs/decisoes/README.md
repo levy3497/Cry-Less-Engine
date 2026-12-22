@@ -36,6 +36,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0023 — Jogo interativo de projeto](0023-interactive-play.md)
 - [0024 — Pacote genérico de projeto](0024-project-package.md)
 - [0025 — Textura de cor base em GLB](0025-base-color-texture.md)
+- [0027 — Snapshot salvo como cena inicial](0027-startup-snapshot.md)
 - [0028 — Criação de projeto](0028-new-project.md)
 
 ## Modelo
