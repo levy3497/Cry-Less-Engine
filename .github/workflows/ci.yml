@@ -83,6 +83,7 @@ jobs:
       - run: npm ci --prefix tools/mcp --ignore-scripts
       - run: node --test tools/mcp/exchange.test.mjs
       - run: node tools/mcp/roles.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: node tools/mcp/parity.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo +stable run --quiet --locked -- info --log info
       - name: Isolated Parry query study
