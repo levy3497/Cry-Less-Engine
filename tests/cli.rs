@@ -632,3 +632,53 @@ fn invalid_autonomous_options_fail_before_opening_a_window() {
         assert_eq!(response["error"]["code"], "invalid_config");
     }
 }
+
+#[test]
+fn a_broken_project_names_the_file_line_and_field() {
+    let root = std::env::temp_dir().join(format!("cryless-errors-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let manifest = std::fs::read_to_string(format!("{WALK}/cryless.json")).unwrap();
+    let scene = std::fs::read_to_string(format!("{WALK}/scene-stage.json")).unwrap();
+    std::fs::copy(
+        format!("{WALK}/assets/triangles.glb"),
+        root.join("assets/triangles.glb"),
+    )
+    .unwrap();
+    let open = |manifest: &str, scene: &str| {
+        std::fs::write(root.join("cryless.json"), manifest).unwrap();
+        std::fs::write(root.join("scene-stage.json"), scene).unwrap();
+        let project = root.to_str().unwrap();
+        run(&["game", "auto", "--project", project, "--headless"], 1).0["error"].take()
+    };
+
+    let error = open("{\n  \"schema\": 2,\n}", &scene);
+    assert_eq!(error["code"], "invalid_project");
+    assert_eq!(error["file"], "cryless.json");
+    assert_eq!(error["line"], 3);
+
+    let error = open(
+        &manifest,
+        &scene.replacen("\"fov_y_degrees\"", "\"fov\"", 1),
+    );
+    assert_eq!(error["file"], "scene-stage.json");
+    assert!(error["line"].as_u64().unwrap() > 1);
+    let detail = error["detail"].as_str().unwrap();
+    assert!(detail.contains("unknown field `fov`"), "{detail}");
+
+    let error = open(
+        &manifest.replace("assets/triangles.glb", "assets/gone.glb"),
+        &scene,
+    );
+    assert_eq!(error["file"], "assets/gone.glb");
+    assert_eq!(error["cause"], "Project file is missing");
+
+    let mut value: Value = serde_json::from_str(&scene).unwrap();
+    value["state"]["camera"]["fov_y_degrees"] = json!(500);
+    let error = open(&manifest, &value.to_string());
+    assert_eq!(error["code"], "invalid_camera");
+    assert_eq!(error["file"], "scene-stage.json");
+
+    let error = open(&format!("\u{feff}{manifest}"), &scene);
+    assert!(error["cause"].as_str().unwrap().contains("BOM"));
+    std::fs::remove_dir_all(root).unwrap();
+}
