@@ -74,6 +74,38 @@ fn accented(c: char) -> Option<[u8; 8]> {
     Some(rows)
 }
 
+/// Where one line lands in a frame, in pixels from the top left.
+pub(crate) struct Placed {
+    pub origin: [i32; 2],
+    pub extent: [i32; 2],
+    /// Side of one font pixel.
+    pub unit: i32,
+    /// The declared size did not fit the frame width.
+    pub shrunk: bool,
+}
+
+/// Shared by the overlay and by the text description of a run.
+pub(crate) fn place(line: &Text, width: u32, height: u32) -> Placed {
+    let (width, height) = (width as i32, height as i32);
+    let length = line.text.chars().count() as i32;
+    // Font pixels scale with the frame, and shrink so the line still fits.
+    let wanted = ((height + 120) / 240).max(1) * i32::from(line.size);
+    let unit = wanted.min((width / (length * 8 + 1)).max(1));
+    let extent = [length * 8 * unit, 8 * unit];
+    let origin = std::array::from_fn(|i| {
+        let frame = [width, height][i];
+        let start = (line.position[i] * frame as f32) as i32 - extent[i] / 2;
+        // Room for the shadow keeps a line at the edge whole.
+        start.min(frame - extent[i] - unit).max(0)
+    });
+    Placed {
+        origin,
+        extent,
+        unit,
+        shrunk: unit < wanted,
+    }
+}
+
 /// Names the line and field an author has to fix.
 pub(crate) fn check(
     texts: &[Text],

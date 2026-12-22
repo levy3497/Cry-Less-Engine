@@ -502,6 +502,9 @@ impl World {
         }
         Ok(())
     }
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
     pub fn present(&self, state: &mut State) {
         if let Some(object) = state.objects.iter_mut().find(|o| o.id == self.actor) {
             object.transform.position = self.position();

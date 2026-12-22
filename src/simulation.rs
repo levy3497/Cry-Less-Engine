@@ -178,6 +178,15 @@ impl Simulation {
             Game::from_state(state).map(Self::Grid)
         }
     }
+    /// The object the player steers, when there is one.
+    pub fn actor(&self) -> Option<&str> {
+        match self {
+            Self::Systems(w) => Some(w.physics.actor()),
+            Self::Grid(g) => Some(g.actor()),
+            Self::Walking(w) => Some(&w.config.object),
+            Self::Actions(_) => None,
+        }
+    }
     pub fn view(&self) -> Option<&crate::runtime::Presentation> {
         match self {
             Self::Grid(g) => Some(&g.rules.view),

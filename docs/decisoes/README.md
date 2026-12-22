@@ -40,6 +40,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0027 — Snapshot salvo como cena inicial](0027-startup-snapshot.md)
 - [0028 — Criação de projeto](0028-new-project.md)
 - [0029 — Texto na tela](0029-screen-text.md)
+- [0030 — Observar a execução por texto](0030-describe-run.md)
 
 ## Modelo
 

@@ -87,6 +87,9 @@ impl Game {
     pub fn tick(&self) -> u64 {
         self.step
     }
+    pub fn actor(&self) -> &str {
+        &self.rules.actor
+    }
     pub fn from_state(s: &State) -> Result<Self> {
         let bad = || {
             error(
