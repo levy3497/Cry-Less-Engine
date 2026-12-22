@@ -117,6 +117,7 @@ const state = z.strictObject({
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
+  ambient: vec.optional(), lights: z.array(z.strictObject({ position: vec, color: vec, intensity: z.number().min(0).max(100), range: z.number().positive().max(1000) })).max(4).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1),

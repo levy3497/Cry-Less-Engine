@@ -364,6 +364,8 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         meshes,
         camera,
         sun: None,
+        ambient: None,
+        lights: vec![],
         source_asset: Some(id.into()),
         shown: vec![],
     };

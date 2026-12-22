@@ -248,7 +248,7 @@ const OBJECTS_OFFSET: u64 = 64;
 fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
     (count as u64)
         .checked_mul(48)
-        .and_then(|n| n.checked_add(112))
+        .and_then(|n| n.checked_add(256))
         .filter(|&n| n <= limit && count <= 1 << 24)
         .ok_or_else(|| {
             error(
@@ -258,6 +258,22 @@ fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
             )
         })
 }
+/// Three records after the sun's: ambient, then position and color per light.
+/// Scenes that declare neither leave them zero.
+fn lights(state: &State) -> Option<[u8; 144]> {
+    if state.ambient.is_none() && state.lights.is_empty() {
+        return None;
+    }
+    let mut tail = [0; 144];
+    let ambient = state.ambient.unwrap_or([0.18; 3]);
+    tail[..16].copy_from_slice(&vector(ambient, state.lights.len() as f32 + 1.));
+    for (light, slot) in state.lights.iter().zip(tail[16..].chunks_mut(32)) {
+        slot[..16].copy_from_slice(&vector(light.position, light.range));
+        slot[16..].copy_from_slice(&vector(light.color, light.intensity));
+    }
+    Some(tail)
+}
+
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
@@ -413,6 +429,12 @@ impl Uniforms {
                     light[32..].copy_from_slice(&shadow::bounds(state));
                 }
                 write(OBJECTS_OFFSET + state.objects.len() as u64 * 48, &light);
+            }
+            if let Some(tail) = lights(state) {
+                write(
+                    OBJECTS_OFFSET + (state.objects.len() as u64 + 1) * 48,
+                    &tail,
+                );
             }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
                 *saved = obj.transform.clone();
@@ -1758,6 +1780,32 @@ mod tests {
             .assignments
             .insert(id, "mark".into());
         let gpu = super::offscreen::Offscreen::new();
+        // Ambient and point lights change the face; a far light does not.
+        let face = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            u32::from(ppm[i]) + u32::from(ppm[i + 1]) + u32::from(ppm[i + 2])
+        };
+        let mut lit = scene.clone();
+        lit.environment = None;
+        lit.objects[0].material = None;
+        lit.ambient = Some([0.1; 3]);
+        let dim = face(&lit);
+        lit.lights = vec![crate::runtime::Light {
+            position: [0., 0., 3.],
+            color: [1.; 3],
+            intensity: 1.,
+            range: 1.,
+        }];
+        assert_eq!(face(&lit), dim, "a light out of range adds nothing");
+        lit.lights[0].range = 20.;
+        let near = face(&lit);
+        assert!(near > dim + 150, "{near} {dim}");
+        lit.lights[0].position = [0., 0., -3.];
+        assert_eq!(face(&lit), dim, "a light behind the face adds nothing");
+        lit.lights = vec![lit.lights[0].clone(); crate::runtime::MAX_LIGHTS + 1];
+        assert!(lit.validate().is_err());
+
         // A bare object is flat grey; only a named material shows the texture.
         let mut bare = scene.clone();
         bare.environment = None;
@@ -2154,8 +2202,8 @@ mod tests {
 
     #[test]
     fn shared_instances_batch_without_duplicating_vertices() {
-        assert_eq!(scene_bytes(100, 4912).unwrap(), 4912);
-        assert!(scene_bytes(100, 4911).is_err());
+        assert_eq!(scene_bytes(100, 5056).unwrap(), 5056);
+        assert!(scene_bytes(100, 5055).is_err());
         assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
         let mut scene = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],
