@@ -84,7 +84,6 @@ function compare(files) {
         "VRAM residente DRM MiB": mib(stats(active.map(row => row?.drmResidentVramBytes))?.max),
         "RAM disponível MiB": stats(active.map(row => row?.availableSystemMiB))?.min ?? null,
         bancada: allowed(test?.status, ["passed", "failed"]),
-        partida: allowed(report.game?.status, ["passed", "failed"]),
         revisão: /^[0-9a-f]{40}$/.test(report.revision ?? "") ? report.revision.slice(0, 7) : "unknown",
       };
     });
@@ -104,9 +103,8 @@ function collect() {
   const git = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
   const revision = git.stdout?.trim();
   if (!/^[0-9a-f]{40}$/.test(revision ?? "")) throw new Error("Execute na raiz de um clone Git da engine.");
-  const diff = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "Cargo.toml", "Cargo.lock", "src", "examples/scenes/pyramids.json",
-    "examples/games/it-was-right-there/cena-de-referencia.json", "examples/games/it-was-right-there/roteiro-de-referencia.json"]);
-  if (diff.status !== 0) throw new Error("Use uma cópia com o runtime e os dados da partida iguais à revisão Git.");
+  const diff = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "Cargo.toml", "Cargo.lock", "src", "examples/scenes/pyramids.json"]);
+  if (diff.status !== 0) throw new Error("Use uma cópia com o runtime e as cenas iguais à revisão Git.");
 
   const id = randomUUID();
   const output = join("target", "evidence", "t5-reports", `cryless-t5-${id}.json`);
@@ -150,14 +148,10 @@ function collect() {
           errorCode: reportableErrors.includes(receivedCode) ? receivedCode : null, runFault };
       }
     }
-    const game = run("game", process.execPath, ["tools/mcp/test.mjs", engine, "--live"]);
-    const passed = game.status === 0 && /It Was Right There OK[\s\S]*191,\s*192,\s*0[\s\S]*MCP OK/.test(game.stdout);
-    report.game = { status: passed ? "passed" : "failed", exitCode: numeric(game.status),
-      checkpoints: passed ? [0, 48, 96, 152, 191, 192, 0] : null };
   }
   writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
   console.log(output);
-  if (report.game?.status !== "passed" || Object.values(report.benchmarks).some(test => test.status !== "passed")) process.exitCode = 1;
+  if (report.build.status !== "passed" || Object.values(report.benchmarks).some(test => test.status !== "passed")) process.exitCode = 1;
 }
 
 try {

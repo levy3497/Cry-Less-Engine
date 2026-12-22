@@ -318,7 +318,7 @@ impl Source {
             return Ok(None);
         };
         let state = self.load(id, &start.snapshot, catalog)?;
-        if start.walk.is_some() || state.rules.is_some() {
+        if start.walk.is_some() {
             crate::simulation::Simulation::new(&state, start.walk.clone())?;
         }
         self.startup_scene = Some(state.id.clone());

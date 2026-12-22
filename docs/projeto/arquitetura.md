@@ -50,9 +50,9 @@ Foi sugerido um workspace com crates para core, plataforma, renderização, ECS/
 - Protocolo e modelo de permissões das ferramentas de agentes.
 - Política de compatibilidade de projetos e assets.
 
-## Simulação do jogo de validação
+## Passo de simulação
 
-[It Was Right There](../games/it-was-right-there/DESIGN.md) mantém a posição XZ em inteiros de 1/16. Teclado, replay e sessão comandada executam a mesma transição a 60 passos por segundo. No teclado, o acumulador aplica até oito passos por atualização, retém a fração de tempo e descarta passos inteiros excedentes. Foco perdido e reset zeram entradas e acumulador. Uma nova pressão inicia o relógio da entrada. Na sessão comandada, as mutações explícitas aguardam a execução, rodada e passo esperados. A apresentação lê a posição da partida e atualiza o slot do jogador sem alterar a cena instalada.
+Teclado, execução autônoma e sessão comandada aplicam a mesma transição a 60 passos por segundo. No teclado, o acumulador aplica até oito passos por atualização, retém a fração de tempo e descarta passos inteiros excedentes. Na sessão comandada, as mutações aguardam a execução, a rodada e o passo esperados. A apresentação lê a simulação e não altera a cena instalada.
 
 ## Identidade da cena em sessão
 

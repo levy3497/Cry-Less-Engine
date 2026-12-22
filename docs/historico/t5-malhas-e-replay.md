@@ -1,6 +1,6 @@
 # Cenas, sessões e jogo de referência
 
-A branch principal inclui cenas JSON, sessões locais e a partida de referência [It Was Right There](../games/it-was-right-there/README.md). Esses recursos validam partes do runtime. Não constituem um pipeline geral de produção de jogos.
+A branch principal inclui cenas JSON, sessões locais e a partida de referência It Was Right There (removido em 12/2026). Esses recursos validam partes do runtime. Não constituem um pipeline geral de produção de jogos.
 
 ## Cenas e malhas
 
@@ -20,7 +20,7 @@ Falhas transitórias de superfície têm tratamento limitado. A captura não sub
 
 ## Verificação funcional
 
-Use o [guia de desenvolvimento](../guias/desenvolvimento.md), os [testes do jogo](../games/it-was-right-there/VALIDACAO.md) e o [workflow de CI](../../.github/workflows/ci.yml). Publique apenas casos mínimos, resultados da CI e diagnósticos sanitizados. A cobertura de CI gráfica não é uma certificação de hardware físico.
+Use o [guia de desenvolvimento](../guias/desenvolvimento.md), os testes do jogo (removido em 12/2026) e o [workflow de CI](../../.github/workflows/ci.yml). Publique apenas casos mínimos, resultados da CI e diagnósticos sanitizados. A cobertura de CI gráfica não é uma certificação de hardware físico.
 
 ## Fora do escopo atual
 

@@ -609,11 +609,10 @@ fn security_roles_are_fixed_by_operator() {
         let before = c.call(inspect.clone());
         assert_eq!(before["data"]["status"], "empty");
         assert_eq!(c.create()["error"]["code"], "permission_denied");
-        assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"it-was-right-there","headless":true,"control":"commanded","walk":{"object":"jogador","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
+        assert_eq!(c.call(json!({"op":"run.start","project_id":"demo","scene_id":"absent","headless":true,"control":"commanded","walk":{"object":"left","speed_mm_s":2000}}))["error"]["code"],"permission_denied");
         assert_eq!(
-            c.call(
-                json!({"op":"scene.release","project_id":"demo","scene_id":"it-was-right-there"})
-            )["error"]["code"],
+            c.call(json!({"op":"scene.release","project_id":"demo","scene_id":"absent"}))["error"]
+                ["code"],
             "permission_denied"
         );
         assert_eq!(
@@ -1161,10 +1160,8 @@ fn stopped_edit_is_atomic_and_revision_checked() {
 fn commanded_game_validates_before_mutating_and_restarts() {
     let mut c = Client::new("commanded");
     c.open();
-    let scene: Value = serde_json::from_str(include_str!(
-        "../examples/games/it-was-right-there/cena-de-referencia.json"
-    ))
-    .unwrap();
+    let scene: Value =
+        serde_json::from_str(include_str!("../examples/projects/reach/scene-room.json")).unwrap();
     let id = &scene["state"]["id"];
     assert_eq!(
         c.call(json!({"op":"scene.create","project_id":"demo","state":scene["state"]}))["ok"],
@@ -1185,7 +1182,7 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     let query = json!({"op":"game.state","run_id":run_id});
     let initial = c.call(query.clone())["data"].clone();
     let mut step = json!({"op":"game.step","run_id":run_id,"round_id":initial["round_id"],
-        "expected_step":0,"direction":"W","steps":48});
+        "expected_step":0,"direction":"D","steps":108});
     for (field, bad, code) in [
         ("steps", json!(121), "invalid_steps"),
         ("direction", json!("up"), "invalid_request"),
@@ -1199,28 +1196,17 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     }
     let _ = c.call(step.clone()); // Simulate a lost mutation response.
     let recovered = c.call(query.clone())["data"].clone();
-    assert_eq!(recovered["step"], 48);
-    assert_eq!(recovered["xz"], json!([0., 1.]));
+    assert_eq!(recovered["step"], 108);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_conflict");
-    for (direction, steps, previous, result) in [
-        ("D", 48, 48, 96),
-        ("W", 56, 96, 152),
-        ("A", 39, 152, 191),
-        ("A", 120, 191, 192),
-    ] {
-        step["expected_step"] = json!(previous);
-        step["direction"] = json!(direction);
-        step["steps"] = json!(steps);
-        let answer = c.call(step.clone());
-        assert_eq!(answer["data"]["step"], result);
-        assert_eq!(answer["data"]["applied_steps"], result - previous);
-        assert_eq!(
-            answer["data"]["status"],
-            if result == 192 { "vitoria" } else { "em_jogo" }
-        );
-    }
+    step["expected_step"] = json!(108);
+    step["direction"] = json!("W");
+    step["steps"] = json!(52);
+    assert_eq!(c.call(step.clone())["data"]["step"], 160);
+    let answer = c.call(json!({"op":"game.action","run_id":run_id,
+        "round_id":initial["round_id"],"expected_step":160,"action":"arrive","steps":1}));
+    assert_eq!(answer["data"]["outcome"], "success", "{answer}");
     let won = c.call(query.clone())["data"].clone();
-    step["expected_step"] = json!(192);
+    step["expected_step"] = json!(161);
     assert_eq!(c.call(step.clone())["error"]["code"], "game_finished");
     let shot = c.call(json!({"op":"run.capture","run_id":run_id}));
     assert_eq!(shot["ok"], true, "{shot}");
@@ -1244,15 +1230,15 @@ fn commanded_game_validates_before_mutating_and_restarts() {
     assert_eq!(ppm.len() as u64, header.len() as u64 + width * height * 3);
     assert_eq!(c.call(query.clone())["data"], won);
     let reset =
-        json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":192});
+        json!({"op":"game.reset","run_id":run_id,"round_id":won["round_id"],"expected_step":161});
     let mut stale_reset = reset.clone();
-    stale_reset["expected_step"] = json!(191);
+    stale_reset["expected_step"] = json!(160);
     assert_eq!(c.call(stale_reset)["error"]["code"], "game_conflict");
     assert_eq!(c.call(query.clone())["data"], won);
     let reset_data = c.call(reset.clone())["data"].clone();
     assert_ne!(reset_data["round_id"], won["round_id"]);
     assert_eq!(reset_data["step"], 0);
-    assert_eq!(reset_data["xz"], initial["xz"]);
+    assert_eq!(reset_data["position_m"], initial["position_m"]);
     step["expected_step"] = json!(0);
     assert_eq!(c.call(step)["error"]["code"], "game_conflict");
     assert_eq!(c.call(reset)["error"]["code"], "game_conflict");
@@ -1419,29 +1405,6 @@ fn glb_shared_nodes_use_scene_budget() {
     assert_eq!(r["data"]["object_count"], count, "{r}");
     assert_eq!(r["data"]["model"]["triangles_unique"], 1);
     assert_eq!(r["data"]["model"]["triangles_instanced"], count);
-}
-
-#[test]
-fn project_rules_survive_camera_edits_and_changed_goal() {
-    let mut c = Client::new("external-rules");
-    c.open();
-    let mut state = serde_json::from_str::<Value>(include_str!(
-        "../examples/games/it-was-right-there/cena-de-referencia.json"
-    ))
-    .unwrap()["state"]
-        .take();
-    state["id"] = json!("maze");
-    state["camera"]["position"][0] = json!(2);
-    state["rules"]["goal"] = json!([0, 47, 0, 47]);
-    state["objects"].as_array_mut().unwrap().reverse();
-    assert_eq!(
-        c.call(json!({"op":"scene.create","project_id":"demo","state":state}))["ok"],
-        true
-    );
-    let r=c.call(json!({"op":"run.start","project_id":"demo","scene_id":"maze","headless":true,"control":"commanded"}));
-    let step=c.call(json!({"op":"game.step","run_id":r["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"W","steps":60}));
-    assert_eq!(step["data"]["step"], 1, "{step}");
-    assert_eq!(step["data"]["status"], "vitoria");
 }
 
 #[test]

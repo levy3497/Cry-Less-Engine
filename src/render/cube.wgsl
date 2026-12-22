@@ -8,7 +8,7 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
-    floor_light: vec4f,
+    reserved: vec4f,
     objects: array<ObjectData>,
 }
 @group(0) @binding(2) var<storage, read> scene: SceneData;
@@ -204,13 +204,6 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         }
         let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
-        if scene.projection.y > 0.0 {
-            let opening = (p - scene.floor_light.xy) / scene.floor_light.zw;
-            surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
-            let side = max(abs(p.x), abs(p.y));
-            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-scene.projection.y));
-            surface = surface * select(0.38,1.0,side <= scene.projection.y) + boundary*vec3f(0.22,0.36,0.46);
-        }
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
@@ -230,14 +223,6 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     switch u32(in.style) {
         case 1u: { color = vec3f(0.22,0.29,0.40); }
         case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        case 3u: {
-            // A bright diamond on the player reads separately from the green goal.
-            let diamond = abs(in.uv.x - 0.5) + abs(in.uv.y - 0.5);
-            if diamond < 0.31 {
-                return vec4f(1.0, 0.74, 0.96, 1.0);
-            }
-            color = vec3f(0.18, 0.09, 0.42);
-        }
         default: {}
     }
     } else {

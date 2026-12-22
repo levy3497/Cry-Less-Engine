@@ -32,7 +32,7 @@ impl Offscreen {
         for coat in &mut scene.coats {
             coat.layers = 3;
         }
-        Uniforms::new(state, None).write_changes(state, false, layout.aspect, |offset, bytes| {
+        Uniforms::new(state).write_changes(state, layout.aspect, |offset, bytes| {
             self.queue.write_buffer(&scene.uniform, offset, bytes);
         });
         scene.upload_animated_shadow_bounds(&self.queue, state);
@@ -271,7 +271,7 @@ pub(super) fn check_slots(gpu: &Offscreen) {
 }
 
 pub(super) fn check_material_precedence(gpu: &Offscreen) {
-    let mut scene = crate::game::scene().state;
+    let mut scene = super::test_scene();
     scene.objects.truncate(1);
     scene.camera.position = [0., 0., 6.];
     scene.camera.target = [0.; 3];
@@ -349,7 +349,7 @@ pub(super) fn check_material_precedence(gpu: &Offscreen) {
 }
 
 pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
-    let mut scene = crate::game::scene().state;
+    let mut scene = super::test_scene();
     scene.objects.truncate(1);
     scene.meshes.clear();
     scene.objects[0].transform.position = [0.; 3];
@@ -477,7 +477,7 @@ pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
 
 /// Declared text reaches the pixels, over geometry, and only while shown.
 pub(super) fn check_text(gpu: &Offscreen) {
-    let mut scene = crate::game::scene().state;
+    let mut scene = super::test_scene();
     scene.objects.truncate(1);
     scene.camera.position = [0., 0., 6.];
     scene.camera.target = [0.; 3];

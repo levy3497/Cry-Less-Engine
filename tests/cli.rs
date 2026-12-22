@@ -69,7 +69,6 @@ fn invalid_scene_options_fail_before_opening_a_window() {
         &["scene", "--frames"],
         &["scene", "--inspect", "--fullscreen"],
         &["scene", "--fullscreen", "--fullscreen"],
-        &["game", "replay", "--fullscreen"],
     ] {
         let (response, out) = run(args, 2);
         assert_eq!(response["error"]["code"], "invalid_config");
@@ -98,10 +97,8 @@ fn invalid_resolution_is_rejected_before_display_setup() {
             );
         }
     }
-    for command in [&["scene", "--inspect"][..], &["game", "replay"]] {
-        let args = [command, &["--width", "641", "--height", "480"]].concat();
-        assert_eq!(run(&args, 2).0["error"]["code"], "invalid_config");
-    }
+    let args = ["scene", "--inspect", "--width", "641", "--height", "480"];
+    assert_eq!(run(&args, 2).0["error"]["code"], "invalid_config");
 }
 
 #[cfg(target_os = "linux")]
@@ -516,56 +513,6 @@ fn cyclic_thin_triangle_and_numeric_edges() {
         inspect(doc.to_string().as_bytes(), 2)["error"]["code"],
         "invalid_camera"
     );
-}
-
-#[test]
-fn game_replays_the_reference_twice_without_a_window() {
-    let run = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_cryless"))
-            .args(["game", "replay"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-        serde_json::from_slice::<Value>(&out.stdout).unwrap()
-    };
-    let first = run();
-    assert_eq!(first, run());
-    let reference: Value = serde_json::from_str(include_str!(
-        "../examples/games/it-was-right-there/roteiro-de-referencia.json"
-    ))
-    .unwrap();
-    assert_eq!(first["schema"], 1);
-    assert_eq!(first["ok"], true);
-    assert_eq!(first["data"]["game_id"], "it-was-right-there");
-    assert_eq!(
-        first["data"]["steps_per_second"],
-        reference["passos_por_segundo"]
-    );
-    let checkpoints = first["data"]["checkpoints"].as_array().unwrap();
-    assert_eq!(checkpoints.len(), 7);
-    for (actual, expected) in checkpoints.iter().zip(
-        std::iter::once(&reference["inicio"]).chain(
-            reference["sequencia"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| &e["esperado"]),
-        ),
-    ) {
-        assert_eq!(actual["xz"][0].as_f64(), expected["xz"][0].as_f64());
-        assert_eq!(actual["xz"][1].as_f64(), expected["xz"][1].as_f64());
-        assert_eq!(actual["step"], expected["passo"]);
-        assert_eq!(actual["status"], expected["status"]);
-    }
-    for (point, round) in checkpoints.iter().zip([1, 1, 1, 1, 1, 1, 2]) {
-        assert_eq!(point["round_id"], round);
-        assert_eq!(point["control"], "commanded");
-        assert_eq!(point["game_id"], first["data"]["game_id"]);
-    }
 }
 
 #[test]

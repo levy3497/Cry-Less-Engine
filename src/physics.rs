@@ -126,8 +126,7 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 }
 
 pub fn validate(state: &State, config: &Config) -> Result<()> {
-    if state.rules.is_some()
-        || !crate::runtime::valid_id(&config.actor)
+    if !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
         || config.colliders.is_empty()
         || config.colliders.len() > MAX_COLLIDERS

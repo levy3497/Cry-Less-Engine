@@ -13,7 +13,7 @@ A edição mantém as definições das malhas ao remover a última referência. 
 
 ### Materiais de objeto
 
-O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão. A partida de referência preservou os materiais associados ao jogador, à barreira e à meta.
+O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão.
 
 ## Executar
 
