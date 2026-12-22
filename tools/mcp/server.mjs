@@ -74,7 +74,7 @@ const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
 const object = z.strictObject({
-  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
+  id, mesh: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform,
 });
 const pair=z.array(z.number()).length(2);
 const rgb=z.array(z.int().min(0).max(255)).length(3);

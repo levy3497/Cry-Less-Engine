@@ -13,7 +13,7 @@ A edição mantém as definições das malhas ao remover a última referência. 
 
 ### Materiais de objeto
 
-O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão.
+O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos são `panel` para o painel texturizado, `fur_shell` e `fur_cards`. Outras aparências usam `environment.palette`. Os nomes `barrier`, `goal`, `asphalt`, `sidewalk` e `facade` saíram ([ADR 0032](../decisoes/0032-remove-named-materials.md)).
 
 ## Executar
 

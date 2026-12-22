@@ -388,9 +388,11 @@ try {
   assert.deepEqual((await readScene()).state.sun, solar.sun);
   assert.ok((await release(solar.id)).structuredContent.ok);
   const pairFixture = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
+  const finish = rgb => ({ rgb, checker: false, cast: true, receive: true });
   const materialScene = { ...pairFixture.state, id: "material-test",
-    objects: [{ ...pairFixture.state.objects[0], material: "barrier" },
-      { ...pairFixture.ops[0].object, material: "goal" }] };
+    objects: [{ ...pairFixture.state.objects[0] }, { ...pairFixture.ops[0].object }],
+    environment: { floor: true, palette: { wall: finish([56, 74, 102]), mark: { ...finish([5, 125, 26]), unlit: true } },
+      assignments: { [pairFixture.state.objects[0].id]: "wall", [pairFixture.ops[0].object.id]: "mark" } } };
   const materials = await call("scene_create", { project_id, state: materialScene });
   assert.equal(materials.structuredContent?.ok, true, materials.content[0].text);
   assert.deepEqual((await readScene()).state, materialScene);
@@ -410,8 +412,8 @@ try {
     };
     const [wallR, , wallB] = pixel(220, 270);
     const [goalR, goalG, goalB] = pixel(480, 330);
-    assert.ok(wallB > wallR + 20, "the barrier material is blue");
-    assert.ok(goalG > goalR + 50 && goalG > goalB + 50, "the goal material is green");
+    assert.ok(wallB > wallR + 20, "the wall finish is blue");
+    assert.ok(goalG > goalR + 50 && goalG > goalB + 50, "the mark finish is green");
     assert.equal((await call("run_stop", { run_id: run.run_id })).structuredContent.ok, true);
   }
   assert.equal((await release(materialScene.id)).structuredContent.ok, true);

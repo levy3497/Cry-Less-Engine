@@ -34,10 +34,10 @@
             0,
             0
           ]
-        },
-        "material": "barrier"
+        }
       }
     ],
+    "environment": {"floor": true, "palette": {"wall": {"rgb": [56, 74, 102], "cast": true, "receive": true}}, "assignments": {"box": "wall"}},
     "sun": {
       "direction": [
         0,

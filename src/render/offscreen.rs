@@ -149,7 +149,21 @@ pub(super) fn check_contact_shadow_limit(gpu: &Offscreen) {
     );
     // With only distant objects, increasing the count cannot change the
     // contact shadow when every footprint is outside the floor view.
-    scene.objects[0].material = Some(Material::Goal);
+    let mark =
+        serde_json::from_value(json!({"rgb":[40,200,60],"cast":false,"receive":true})).unwrap();
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .insert("mark".into(), mark);
+    let id = scene.objects[0].id.clone();
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .assignments
+        .insert(id, "mark".into());
     let clear_129 = gpu.render(&scene, Resolution::default());
     scene.objects.pop();
     assert!(clear_129 == gpu.render(&scene, Resolution::default()));
@@ -168,6 +182,7 @@ pub(super) fn check_shadow(gpu: &Offscreen) {
         state["objects"][0]["transform"]["rotation_degrees"][1] = json!(angle);
         if !caster {
             state["objects"] = json!([]);
+            state["environment"]["assignments"] = json!({});
         }
         let scene = crate::runtime::Runtime::read(input.to_string().as_bytes())
             .unwrap()
@@ -221,7 +236,6 @@ pub(super) fn check_slots(gpu: &Offscreen) {
     hidden.transform.position = [0., 0., 0.];
     hidden.transform.scale = [0.001; 3];
     let mut right = scene.objects.pop().unwrap();
-    right.material = Some(Material::Barrier);
     right.transform.position[2] = -0.5;
     let left = scene.objects.pop().unwrap();
     scene.objects = (0..2050)
@@ -232,6 +246,9 @@ pub(super) fn check_slots(gpu: &Offscreen) {
         .collect();
     scene.objects[2047] = left;
     scene.objects[2048] = right;
+    let blue = serde_json::json!({"floor":true,"palette":{"wall":{"rgb":[56,74,102],"cast":true,"receive":true}},
+        "assignments":{scene.objects[2048].id.clone():"wall"}});
+    scene.environment = Some(Box::new(serde_json::from_value(blue).unwrap()));
     scene.validate().unwrap();
     for shadows in [true, false] {
         scene.sun.as_mut().unwrap().shadows = shadows;
@@ -286,20 +303,11 @@ pub(super) fn check_material_precedence(gpu: &Offscreen) {
         shadows: true,
     });
     let expected = gpu.render(&scene, Resolution::default());
-    for legacy in [
-        Material::Facade,
-        Material::Goal,
-        Material::Asphalt,
-        Material::Sidewalk,
-        Material::Barrier,
-        Material::Panel,
-    ] {
-        scene.objects[0].material = Some(legacy);
-        assert!(
-            expected == gpu.render(&scene, Resolution::default()),
-            "explicit material lost precedence over {legacy:?}"
-        );
-    }
+    scene.objects[0].material = Some(Material::Panel);
+    assert!(
+        expected == gpu.render(&scene, Resolution::default()),
+        "the palette lost precedence over the named material"
+    );
     scene.objects[0].material = None;
     scene
         .environment
@@ -341,11 +349,6 @@ pub(super) fn check_material_precedence(gpu: &Offscreen) {
         .get_mut("custom")
         .unwrap()
         .cast = false;
-    scene.objects[0].material = Some(Material::Goal);
-    assert!(
-        fallback == gpu.render(&scene, Resolution::default()),
-        "legacy goal bypassed explicit fallback flags"
-    );
 }
 
 pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {

@@ -135,104 +135,6 @@ impl Layer {
     }
 }
 
-// Explicit compatibility conversion. New projects can author these same data.
-pub fn legacy(style: u32) -> Option<super::Finish> {
-    use Layer::*;
-    use Space::*;
-    let (rgb, layers) = match style {
-        9 => (
-            [41, 57, 79],
-            vec![
-                Band {
-                    space: WorldXz,
-                    axis: 0,
-                    center: 1.96,
-                    half_width: 0.034,
-                    mirrored: true,
-                    rgb: [255, 171, 46],
-                },
-                Rect {
-                    space: WorldXz,
-                    scale: [2., 1.],
-                    repeat: [true, false],
-                    min: [0., -3.12],
-                    max: [0.58, -1.68],
-                    clip: Some([[-1.78, -3.12], [1.78, -1.68]]),
-                    normal_y_max: 2.,
-                    gap_x: 0.,
-                    rgb: [209, 224, 232],
-                    gradient_to: None,
-                    unlit: false,
-                },
-            ],
-        ),
-        10 => (
-            [140, 153, 163],
-            vec![Grid {
-                space: WorldXz,
-                scale: [1.4, 1.],
-                absolute: [true, false],
-                width: [0.018; 2],
-                rgb: [69, 87, 99],
-            }],
-        ),
-        11 => (
-            [94, 163, 173],
-            vec![
-                Side {
-                    axis: 0,
-                    threshold: 0.,
-                    positive_rgb: [232, 130, 79],
-                    negative_rgb: [94, 163, 173],
-                },
-                Rect {
-                    space: WorldVertical,
-                    scale: [1., 0.8],
-                    repeat: [true; 2],
-                    min: [0.16, 0.25],
-                    max: [0.84, 0.85],
-                    clip: None,
-                    normal_y_max: 0.5,
-                    gap_x: 0.,
-                    rgb: [16, 38, 60],
-                    gradient_to: None,
-                    unlit: false,
-                },
-                Rect {
-                    space: WorldVertical,
-                    scale: [1., 0.8],
-                    repeat: [true; 2],
-                    min: [0.16, 0.3],
-                    max: [0.84, 0.8],
-                    clip: None,
-                    normal_y_max: 0.5,
-                    gap_x: 0.022,
-                    rgb: [33, 71, 99],
-                    gradient_to: Some([115, 181, 199]),
-                    unlit: true,
-                },
-                Edges {
-                    space: WorldVertical,
-                    scale: [1., 0.8],
-                    lower_y: 0.055,
-                    uv_margin: 0.025,
-                    factor: 0.65,
-                    affect_unlit: false,
-                },
-            ],
-        ),
-        _ => return None,
-    };
-    Some(super::Finish {
-        rgb,
-        checker: false,
-        cast: true,
-        receive: true,
-        unlit: false,
-        layers,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,8 +165,20 @@ mod tests {
             .is_err()
         );
         let mut state = super::super::Runtime::orbit().state;
-        let mut finish = legacy(11).unwrap();
-        finish.checker = true;
+        let finish = super::super::Finish {
+            rgb: [0; 3],
+            checker: true,
+            cast: true,
+            receive: true,
+            unlit: false,
+            layers: vec![
+                Layer::Checker {
+                    scale: [1.; 2],
+                    factor: 0.5
+                };
+                MAX_LAYERS
+            ],
+        };
         state.environment = Some(Box::new(super::super::Environment {
             floor: true,
             palette: std::collections::BTreeMap::from([("too-many".into(), finish)]),

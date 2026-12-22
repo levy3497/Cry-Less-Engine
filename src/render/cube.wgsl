@@ -86,7 +86,7 @@ fn occluded(world: vec3f) -> f32 {
 @vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     var v = vertex_data(i, instance);
     v.pos = light_clip(v.eye + v.ray);
-    if !material_casts(v.finish,v.style) { v.pos = vec4f(0,0,2,1); }
+    if !material_casts(v.finish) { v.pos = vec4f(0,0,2,1); }
     return v;
 }
 
@@ -138,7 +138,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         // Coat layers replace the UV, so they keep only the tint.
         if layer > 0u { base_color.w = min(base_color.w, 1.0); }
         var local = position * obj.size.xyz;
-        var style = obj.angles.w;
+        var style = 0.0;
         if layer > 0u {
             style = 4.0 + f32(layer);
             if layer == 4u {
@@ -194,7 +194,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
-                if !material_casts(bitcast<u32>(obj.size.w),obj.angles.w) || obj.position.w == 0.0 { continue; }
+                if !material_casts(bitcast<u32>(obj.size.w)) || obj.position.w == 0.0 { continue; }
                 let d = p-obj.position.xz;
                 let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
                 let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -219,13 +219,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     let world = in.eye + in.ray;
     var emission=0.0;
-    if material_index(in.finish)==0u {
-    switch u32(in.style) {
-        case 1u: { color = vec3f(0.22,0.29,0.40); }
-        case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        default: {}
-    }
-    } else {
+    if material_index(in.finish)!=0u {
         let local=material_color(material_index(in.finish),in.uv,world,in.normal);
         color=local.rgb;emission=local.a;
     }

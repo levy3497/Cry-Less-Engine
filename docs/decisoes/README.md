@@ -42,6 +42,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0029 — Texto na tela](0029-screen-text.md)
 - [0030 — Observar a execução por texto](0030-describe-run.md)
 - [0031 — Remover o jogo de grade embutido](0031-remove-grid-game.md)
+- [0032 — Remover nomes de material de um jogo](0032-remove-named-materials.md)
 
 ## Modelo
 
