@@ -44,5 +44,10 @@ opt-level = 3
 [profile.dev.package.wasmi_ir]
 opt-level = 3
 
+# build.rs compiles the importer offline, so a plain `cargo build` on a clean
+# machine must already have downloaded the importer's dependencies.
+[build-dependencies]
+png = "0.18.1"
+
 [dev-dependencies]
 png = "0.18.1"
