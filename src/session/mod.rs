@@ -753,6 +753,12 @@ impl Session {
                 }
                 let game = if control.is_some() {
                     let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
+                    if let Some(cue) = config.as_ref().and_then(|c| c.step_cue()) {
+                        match &self.source {
+                            Some(source) => source.validate_walk(config.as_ref().unwrap())?,
+                            None => return Err(crate::project::undeclared_cue(cue)),
+                        }
+                    }
                     Some(Game::new(self.live.state.as_ref().unwrap(), config)?)
                 } else {
                     None

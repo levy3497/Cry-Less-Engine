@@ -6,14 +6,25 @@
       "id": "avenue",
       "version": 1,
       "path": "assets/bear.glb"
+    },
+    {
+      "id": "step",
+      "version": 1,
+      "path": "assets/step.wav"
     }
   ],
+  "audio_cues": {
+    "step": {
+      "asset": "step",
+      "volume": 1.0
+    }
+  },
   "startup": {
     "snapshot": "avenue",
     "walk": {
       "object": "walker",
       "speed_mm_s": 2400,
-      "walk_audio": true,
+      "step_cue": "step",
       "surfaces": [
         {
           "min": [

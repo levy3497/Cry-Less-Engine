@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 pub struct Config {
     object: String,
     speed_mm_s: i64,
+    /// Project cue played every half second of movement.
     #[serde(default)]
-    walk_audio: bool,
+    step_cue: Option<String>,
     #[serde(default, deserialize_with = "crate::runtime::records")]
     surfaces: Vec<crate::terrain::Surface>,
 }
@@ -35,6 +36,13 @@ pub struct Walk {
     tick: u64,
     events: Vec<Value>,
     audio: Vec<Value>,
+    cue: Option<(String, u64)>,
+}
+
+impl Config {
+    pub fn step_cue(&self) -> Option<&str> {
+        self.step_cue.as_deref()
+    }
 }
 
 impl Walk {
@@ -46,15 +54,6 @@ impl Walk {
     }
     fn tick(&mut self, direction: Direction) {
         self.tick += 1;
-        if self.config.walk_audio && self.tick == 1 {
-            self.audio.push(json!({"id":"street_air","tick":1}));
-            self.history.push(
-                self.tick,
-                crate::events::Event::PresentationCue {
-                    id: "street_air".into(),
-                },
-            );
-        }
         let before = self.offset;
         for (axis, delta) in direction.axes().into_iter().enumerate() {
             let base = self.base[axis];
@@ -77,14 +76,15 @@ impl Walk {
         self.offset = [pos[0] - self.base[0], pos[1] - self.base[1]];
         self.height = height;
         if before != self.offset {
-            if self.config.walk_audio && self.tick.is_multiple_of(30) {
-                self.audio.push(json!({"id":"footstep","tick":self.tick}));
+            if let Some(id) = &self.config.step_cue
+                && self.tick.is_multiple_of(30)
+            {
+                self.audio.push(json!({"id":id,"tick":self.tick}));
                 self.history.push(
                     self.tick,
-                    crate::events::Event::PresentationCue {
-                        id: "footstep".into(),
-                    },
+                    crate::events::Event::PresentationCue { id: id.clone() },
                 );
+                self.cue = Some((id.clone(), self.tick));
             }
             self.events
                 .push(json!({"kind":"move","tick":self.tick,"xz":self.position()}));
@@ -113,11 +113,8 @@ impl Simulation {
         match self {
             Self::Actions(w) => w.cue.as_ref(),
             Self::Systems(w) => w.program.as_ref().and_then(|p| p.cue.as_ref()),
-            _ => None,
+            Self::Walking(w) => w.cue.as_ref(),
         }
-    }
-    pub fn walk_audio(&self) -> bool {
-        matches!(self, Self::Walking(w) if w.config.walk_audio)
     }
     pub fn new(state: &State, config: Option<Config>) -> Result<Self> {
         if let Some(physics) = &state.physics {
@@ -171,6 +168,7 @@ impl Simulation {
                 tick: 0,
                 events: vec![],
                 audio: vec![],
+                cue: None,
             })))
         } else {
             Err(error(
@@ -186,12 +184,6 @@ impl Simulation {
             Self::Systems(w) => Some(w.physics.actor()),
             Self::Walking(w) => Some(&w.config.object),
             Self::Actions(_) => None,
-        }
-    }
-    pub fn footsteps(&self) -> usize {
-        match self {
-            Self::Walking(w) => w.audio.iter().filter(|v| v["id"] == "footstep").count(),
-            _ => 0,
         }
     }
     pub fn tick(&self) -> u64 {
@@ -279,6 +271,7 @@ impl Simulation {
                 w.offset = [0; 2];
                 w.events.clear();
                 w.audio.clear();
+                w.cue = None;
             }
         }
     }

@@ -45,6 +45,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0032 — Remover nomes de material de um jogo](0032-remove-named-materials.md)
 - [0033 — Aparência padrão neutra](0033-neutral-defaults.md)
 - [0034 — Nomes neutros no estado da partida](0034-game-report-names.md)
+- [0035 — Som de passo declarado pelo projeto](0035-walk-step-cue.md)
 
 ## Modelo
 
