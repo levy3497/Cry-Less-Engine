@@ -44,9 +44,7 @@ def verify(root, backend, role, speed, missing=False):
             request("game.step", "game_conflict", **args)
             assert request("game.state", run_id=rid)["step"] == step + 30
             assert abs(state["xz"][1] - (3-speed*(step+30)/60000)) < 1e-5
-            sounds = [dict(id="footstep", tick=step+30)]
-            if step == 0:
-                sounds.insert(0, dict(id="street_air", tick=1))
+            sounds = [dict(id="step", tick=step+30)]
             assert state["audio"] == sounds
             replay.append((state["events"], sounds))
         image = None
