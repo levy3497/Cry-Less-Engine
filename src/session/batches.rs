@@ -9,7 +9,7 @@ pub(super) struct Batch {
     pub expected_revision: String,
     #[serde(default, deserialize_with = "records")]
     objects: Vec<Object>,
-    #[serde(default, deserialize_with = "records")]
+    #[serde(default, deserialize_with = "crate::runtime::shapes::meshes")]
     meshes: Vec<Mesh>,
     #[serde(default)]
     extend: bool,
@@ -89,6 +89,7 @@ impl Session {
                     if m.triangles.is_empty() {
                         return Err(invalid());
                     }
+                    next.meshes[*i].shape = None;
                     next.meshes[*i].triangles.extend(m.triangles);
                 }
             } else {

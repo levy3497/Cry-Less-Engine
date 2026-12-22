@@ -79,6 +79,24 @@ Falhas de entrada saem com código 2 e `error.stage` igual a `input`. Verifique 
 
 Em `state.meshes`, declare definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
 
+### Formas prontas
+
+Uma entrada pode trocar `triangles` por uma forma ([ADR 0040](../decisoes/0040-ready-shapes.md)). Salvar e `scene.state` devolvem a forma curta. `extend` sobre uma forma a converte em triângulos.
+
+| Campo | Valor | Resultado |
+| --- | --- | --- |
+| `box` | `[largura, altura, profundidade]` | 12 triângulos |
+| `plane` | `[largura, profundidade]` | 2 triângulos, virados para +Y |
+| `sphere` | raio | 224 triângulos com o padrão de 16 segmentos |
+| `segments` | 3 a 64, só em `sphere` | mais ou menos faces |
+| `center` | `[x, y, z]`, padrão na origem | desloca a forma dentro da malha |
+
+```json
+{"id":"wall","box":[8.4,0.4,0.2],"center":[0,0.2,0]}
+```
+
+Cada malha usa exatamente um entre `triangles`, `box`, `plane` e `sphere`. Tamanho zero, negativo ou acima de 2000 retorna `invalid_mesh`. Os vértices e o orçamento seguem as regras abaixo.
+
 - IDs únicos entre malhas seguem a sintaxe dos objetos. Cada triângulo usa três posições locais XYZ de −1000 a 1000. A frente segue a ordem anti-horária vista de fora. A engine calcula o produto vetorial em f64 a partir das posições f32, com a mesma origem para as três permutações cíclicas. O quadrado do comprimento deve ser pelo menos 1e−12. A normal plana é normalizada na CPU e enviada à GPU.
 - Exige-se pelo menos um triângulo por malha e a cena deve respeitar o orçamento do operador. O teto de 65.536 bytes continua valendo, inclusive ao reenviar o estado. A representação decimal da resposta pode ser maior que a entrada. Veja a [recuperação sem perda](#continuar-uma-edição-perto-do-limite).
 - `invalid_asset_id` sinaliza ID inválido ou duplicado, `asset_not_found` indica referência ausente, `invalid_mesh` sinaliza lista vazia ou face inválida e `asset_limit` indica excesso de definições ou faces. Quando aplicável, consulte `asset_id` e `triangle_index` a partir de zero. Tipos e dimensões incorretos seguem os erros de estrutura do transporte.

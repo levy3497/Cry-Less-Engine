@@ -122,7 +122,9 @@ const state = z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1),
       z.string().max(65536),
-    ]),
+    ]).optional(),
+    box: vec.optional(), plane: z.array(z.number()).length(2).optional(), sphere: z.number().optional(),
+    segments: z.int().min(3).max(64).optional(), center: vec.optional(),
   })).optional(),
   objects: z.array(object),
 });
@@ -147,7 +149,7 @@ tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
 tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
-tool("scene.create", "Load triangle arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
+tool("scene.create", "Load a scene. A mesh is box:[w,h,d], plane:[w,d] or sphere:radius (optional center, segments), or triangles: arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
 tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is lost, read scene_state before retrying.", {
   project_id: id, scene_id: id, expected_revision: id,
   ops: z.array(z.discriminatedUnion("op", [

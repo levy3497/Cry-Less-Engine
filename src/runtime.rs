@@ -5,6 +5,7 @@ use std::io::Read;
 const MAX_BYTES: usize = 65536;
 pub mod budget;
 pub mod materials;
+pub mod shapes;
 type Result<T> = std::result::Result<T, Value>;
 
 // Derived struct visitors also accept positional sequences. Delegate only
@@ -112,7 +113,7 @@ pub struct State {
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde(deserialize_with = "records")]
+    #[serde(deserialize_with = "shapes::meshes")]
     pub meshes: Vec<Mesh>,
 }
 
@@ -148,13 +149,13 @@ fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun
     named(d).map(Some)
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(try_from = "shapes::Wire")]
 pub struct Mesh {
-    #[serde(skip)]
     pub primitive: Option<std::sync::Arc<crate::model::Primitive>>,
+    /// The short form the triangles came from, kept so that saving writes it.
+    pub shape: Option<shapes::Shape>,
     pub id: String,
-    #[serde(deserialize_with = "triangles")]
     pub triangles: Vec<[[f32; 3]; 3]>,
 }
 
@@ -426,6 +427,13 @@ impl State {
                     "invalid_asset_id",
                     &m.id,
                     "Expected a valid unique mesh ID",
+                ));
+            }
+            if m.shape.as_ref().is_some_and(|s| !s.valid()) {
+                return Err(asset_error(
+                    "invalid_mesh",
+                    &m.id,
+                    "Shape needs sizes above 0 up to 2000 and segments 3 to 64",
                 ));
             }
             if m.triangles.is_empty() {

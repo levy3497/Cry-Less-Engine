@@ -278,6 +278,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
             return Err(invalid());
         }
         meshes.push(Mesh {
+            shape: None,
             id: format!("primitive{i}"),
             triangles,
             primitive: Some(Arc::new(p)),
