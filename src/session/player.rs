@@ -40,17 +40,19 @@ impl Controls {
         mut present: impl FnMut(&Simulation),
     ) -> Result<()> {
         for key in std::mem::take(&mut input.pressed) {
-            // Project bindings come first; R restarts only when unbound.
-            if let Some(action) = game.binding(&format!("{key:?}")) {
+            // Project bindings come first. Once the round is over they cannot
+            // act, so R always restarts it.
+            let binding = game.binding(&format!("{key:?}"));
+            if key == KeyCode::KeyR && (binding.is_none() || game.finished()) {
+                game.reset();
+                *self = Self::default();
+                present(game);
+            } else if let Some(action) = binding {
                 self.started = true;
                 // A blocked condition is part of play, not a failure.
                 if !game.finished() && game.action(&action, 1).is_ok() {
                     present(game);
                 }
-            } else if key == KeyCode::KeyR {
-                game.reset();
-                *self = Self::default();
-                present(game);
             }
         }
         let direction = direction(input);
@@ -198,6 +200,60 @@ mod tests {
         run(&mut game, &mut controls, &mut input, 30);
         assert!(!game.finished());
         assert_eq!(game.tick(), 0);
+    }
+
+    #[test]
+    fn r_restores_the_start_after_winning_or_losing_even_when_bound() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../examples/projects/reach/scene-room.json"
+        ))
+        .unwrap();
+        let mut authored = doc["state"].clone();
+        authored["program"]["actions"]["wave"] = json!({});
+        authored["program"]["bindings"]["KeyR"] = json!("wave");
+        let state: crate::runtime::State = serde_json::from_value(authored).unwrap();
+        let mut game = Simulation::new(&state, None).unwrap();
+        let shown = |game: &Simulation| {
+            let mut presented = state.clone();
+            game.present(&mut presented);
+            let value = serde_json::to_value(&presented).unwrap();
+            let lines: Vec<String> = presented.shown.iter().map(|l| l.text.clone()).collect();
+            (value, lines)
+        };
+        let start = shown(&game);
+        let (mut controls, mut input) = (Controls::default(), Input::default());
+        let press = |key| Input {
+            pressed: vec![key],
+            ..Input::default()
+        };
+
+        // During the round the project keeps its R.
+        input.pressed.push(KeyCode::KeyR);
+        run(&mut game, &mut controls, &mut input, 1);
+        assert!(game.tick() > 0);
+
+        for (keys, result) in [
+            (&[KeyCode::KeyD, KeyCode::KeyW][..], "success"),
+            (&[][..], "failure"),
+        ] {
+            for &key in keys {
+                input.held = [key].into();
+                run(
+                    &mut game,
+                    &mut controls,
+                    &mut input,
+                    if key == KeyCode::KeyD { 108 } else { 52 },
+                );
+            }
+            input = press(KeyCode::KeyE);
+            run(&mut game, &mut controls, &mut input, 700);
+            assert_eq!(outcome(&game).as_deref(), Some(result));
+            assert!(shown(&game) != start);
+            input = press(KeyCode::KeyR);
+            run(&mut game, &mut controls, &mut input, 30);
+            assert_eq!(game.tick(), 0, "waits for input again");
+            assert!(shown(&game) == start, "{result} left something behind");
+        }
     }
 
     #[test]
