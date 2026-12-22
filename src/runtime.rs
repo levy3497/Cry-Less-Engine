@@ -648,7 +648,7 @@ impl Runtime {
                 meshes: vec![],
                 objects: vec![Object {
                     mesh: None,
-                    material: None,
+                    material: Some(Material::Panel),
                     id: "cube".into(),
                     transform: Transform {
                         position: [0.; 3],

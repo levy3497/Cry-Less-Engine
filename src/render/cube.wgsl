@@ -1,4 +1,4 @@
-// A full-screen studio floor followed by six outward-facing quads.
+// A full-screen neutral floor followed by six outward-facing quads.
 struct ObjectData {
     position: vec4f,
     angles: vec4f,
@@ -138,7 +138,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         // Coat layers replace the UV, so they keep only the tint.
         if layer > 0u { base_color.w = min(base_color.w, 1.0); }
         var local = position * obj.size.xyz;
-        var style = 0.0;
+        var style = obj.angles.w;
         if layer > 0u {
             style = 4.0 + f32(layer);
             if layer == 4u {
@@ -179,7 +179,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
-        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
+        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(vec3f(0.08),1.0); }
         let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
         let p = (in.eye + in.ray*distance_to_plane).xz;
         let r = length(p);
@@ -202,13 +202,14 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
                 shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
             }
         }
-        let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
+        let floor = vec3f(0.08) + light*vec3f(0.18);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
     if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
-    var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    var color = vec3f(0.7);
+    if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let slot = u32(in.base_color.w + 0.5);
     if slot >= 2u { color *= base_texture(slot-2u, in.uv); }

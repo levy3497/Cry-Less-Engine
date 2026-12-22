@@ -21,8 +21,8 @@ const calibration = JSON.stringify({
       ],
     }],
     objects: [
-      { id: "cube", transform: transform([0, 0, 0]) },
-      { id: "mesh", mesh: "square", transform: transform([1.35, 0, 0]) },
+      { id: "cube", material: "panel", transform: transform([0, 0, 0]) },
+      { id: "mesh", mesh: "square", material: "panel", transform: transform([1.35, 0, 0]) },
     ],
   },
 });
@@ -60,7 +60,7 @@ function verifySquares({ data: { width, height }, rgb }) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 3;
-      // The orange front faces stand out from the blue floor and backdrop.
+      // The orange front faces stand out from the grey floor and backdrop.
       if (rgb[i] < 100 || rgb[i] - rgb[i + 2] < 60) continue;
       const box = bounds[x < width / 2 + height * 0.155 ? 0 : 1];
       box.left = Math.min(box.left, x);

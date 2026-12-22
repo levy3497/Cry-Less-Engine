@@ -127,7 +127,7 @@ pub fn run(args: &[OsString]) -> Result<String> {
         {
             let title = game.title().unwrap_or("Cry Less Engine");
             renderer.window.set_title(&match &outcome {
-                Some(result) => format!("{title} | {result} | R reinicia, Esc sai"),
+                Some(result) => format!("{title} | {result}"),
                 None => title.to_owned(),
             });
             shown_outcome = outcome;
