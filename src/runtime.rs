@@ -90,6 +90,9 @@ pub struct State {
     /// Lines the running program shows now. Never part of a saved scene.
     #[serde(skip)]
     pub shown: Vec<crate::text::Text>,
+    /// Clips the running program mixes now. Never part of a saved scene.
+    #[serde(skip)]
+    pub layers: std::collections::BTreeMap<String, Vec<crate::animation::Layer>>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
@@ -99,6 +102,13 @@ pub struct State {
         deserialize_with = "sun"
     )]
     pub sun: Option<Sun>,
+    /// Light that reaches every face, in place of the default 0.18.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient: Option<[f32; 3]>,
+    /// Point lights without shadows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "records")]
+    pub lights: Vec<Light>,
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +130,18 @@ pub struct Sun {
     pub intensity: f32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shadows: bool,
+}
+
+pub const MAX_LIGHTS: usize = 4;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Light {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    /// Distance at which the light ends.
+    pub range: f32,
 }
 
 fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun>, D::Error> {
@@ -440,6 +462,21 @@ impl State {
                 ));
             }
         }
+        if self.ambient.is_some_and(|c| !bounded(c, 0., 1.))
+            || self.lights.len() > MAX_LIGHTS
+            || !self.lights.iter().all(|light| {
+                bounded(light.position, -1000., 1000.)
+                    && bounded(light.color, 0., 1.)
+                    && (0.0..=100.).contains(&light.intensity)
+                    && light.range > 0.
+                    && light.range <= 1000.
+            })
+        {
+            return Err(invalid(
+                "invalid_light",
+                "Use ambient RGB 0 to 1 and up to 4 lights: position within 1000, RGB 0 to 1, intensity 0 to 100, range above 0 up to 1000",
+            ));
+        }
         if self.program.as_ref().is_some_and(|p| !p.valid(self)) {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
@@ -638,8 +675,11 @@ impl Runtime {
                 program: None,
                 id: "orbit".into(),
                 sun: None,
+                ambient: None,
+                lights: vec![],
                 source_asset: None,
                 shown: vec![],
+                layers: Default::default(),
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],
@@ -676,4 +716,44 @@ pub fn valid_camera(c: Camera) -> bool {
         || !bounded(c.target, -1000., 1000.)
         || horizontal < 0.001
         || !(10.0..=120.0).contains(&c.fov_y_degrees))
+}
+
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+
+    #[test]
+    fn lights_are_bounded_and_absent_from_older_scenes() {
+        let mut state = Runtime::orbit().state;
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved.get("ambient").is_none() && saved.get("lights").is_none());
+        let light = Light {
+            position: [0.; 3],
+            color: [1.; 3],
+            intensity: 1.,
+            range: 5.,
+        };
+        state.lights = vec![light.clone(); MAX_LIGHTS];
+        state.ambient = Some([0.; 3]);
+        assert!(state.validate().is_ok());
+        for bad in [
+            Light {
+                range: 0.,
+                ..light.clone()
+            },
+            Light {
+                intensity: -1.,
+                ..light.clone()
+            },
+            Light {
+                color: [2., 0., 0.],
+                ..light.clone()
+            },
+        ] {
+            state.lights = vec![bad];
+            assert_eq!(state.validate().unwrap_err()["code"], "invalid_light");
+        }
+        state.lights = vec![light; MAX_LIGHTS + 1];
+        assert_eq!(state.validate().unwrap_err()["code"], "invalid_light");
+    }
 }

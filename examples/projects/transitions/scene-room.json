@@ -1,0 +1,141 @@
+{
+  "schema": 2,
+  "project_id": "transitions",
+  "state": {
+    "id": "room",
+    "camera": {
+      "position": [
+        0,
+        0.5,
+        7
+      ],
+      "target": [
+        0,
+        0.5,
+        0
+      ],
+      "fov_y_degrees": 40
+    },
+    "objects": [
+      {
+        "id": "left",
+        "mesh": "rig-triangles",
+        "transform": {
+          "position": [
+            -1.5,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "right",
+        "mesh": "rig-triangles",
+        "transform": {
+          "position": [
+            1.5,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    ],
+    "resources": [
+      {
+        "mesh": "rig-triangles",
+        "asset": "rig",
+        "version": 1,
+        "primitive": 0,
+        "sha256": "7a64d0252987c16a05d4d32ae12e87e71138f6d377898a8cb4d261ccd00e96e7"
+      }
+    ],
+    "environment": {
+      "floor": false
+    },
+    "playback": {
+      "left": {
+        "clip": "turn",
+        "mode": "loop",
+        "phase_ticks": 0,
+        "rate": 1
+      },
+      "right": {
+        "clip": "reach",
+        "mode": "ping_pong",
+        "phase_ticks": 0,
+        "rate": 1
+      }
+    },
+    "program": {
+      "title": "Transitions",
+      "actions": {
+        "turn": {
+          "play": {
+            "entity": "left",
+            "clip": "turn",
+            "blend": 60,
+            "mode": "loop"
+          }
+        },
+        "reach": {
+          "play": {
+            "entity": "left",
+            "clip": "reach",
+            "blend": 60,
+            "mode": "ping_pong"
+          }
+        },
+        "rest": {
+          "play": {
+            "entity": "left",
+            "clip": "turn",
+            "blend": 60,
+            "mode": "rest"
+          }
+        }
+      },
+      "bindings": {
+        "Digit1": "turn",
+        "Digit2": "reach",
+        "Digit3": "rest"
+      },
+      "texts": [
+        {
+          "text": "1 girar   2 esticar   3 parar",
+          "position": [
+            0.5,
+            0.9
+          ]
+        },
+        {
+          "text": "Só a figura da esquerda muda",
+          "position": [
+            0.5,
+            0.96
+          ],
+          "size": 1
+        }
+      ]
+    }
+  }
+}

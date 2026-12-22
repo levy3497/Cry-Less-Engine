@@ -158,3 +158,12 @@ Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, 
 ## Progresso salvo
 
 `"save": "nome"` numa ação guarda o nome. `"saved": "nome"` num texto mostra a linha enquanto ele estiver guardado. Só o jogo com teclado lê e grava o arquivo, na pasta de dados do usuário ([ADR 0036](../decisoes/0036-saved-progress.md)).
+
+## Ambiente e luzes
+
+```json
+"ambient": [0.06, 0.06, 0.1],
+"lights": [{"position": [2, 1, 0], "color": [1, 0.6, 0.2], "intensity": 2, "range": 6}]
+```
+
+Até 4 luzes pontuais, sem sombra. A sombra continua só em `sun`. Erros usam `invalid_light` ([ADR 0037](../decisoes/0037-ambient-and-point-lights.md)).

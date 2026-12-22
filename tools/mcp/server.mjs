@@ -107,7 +107,7 @@ const state = z.strictObject({
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
       cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
-      camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
+      camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), play: z.strictObject({entity:id,clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),rate:z.number().min(0).max(16).optional(),blend:z.int().min(1).max(600).optional()}).optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     timeline: z.array(z.strictObject({tick:z.int().positive(),action:id})).max(256).optional(),
     texts: z.array(z.strictObject({text:z.string().min(1).max(64),position:z.array(z.number().min(0).max(1)).length(2),size:z.int().min(1).max(8).optional(),color:z.array(z.int().min(0).max(255)).length(3).optional(),from:z.int().nonnegative().optional(),until:z.int().positive().optional(),signal:id.optional(),saved:id.optional(),outcome:z.enum(["success","failure","duration"]).optional()})).max(32).optional(),
@@ -117,6 +117,7 @@ const state = z.strictObject({
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
+  ambient: vec.optional(), lights: z.array(z.strictObject({ position: vec, color: vec, intensity: z.number().min(0).max(100), range: z.number().positive().max(1000) })).max(4).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1),

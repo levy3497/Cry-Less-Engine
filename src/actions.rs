@@ -1,3 +1,4 @@
+use crate::animation::{ClipId, Layer, MAX_CLIP_BLEND, MAX_LAYERS, PlaybackMode};
 use crate::runtime::{Camera, State, valid_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -60,6 +61,58 @@ pub struct Action {
     /// A name kept as the player's progress, across rounds and launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save: Option<String>,
+    /// Changes the clip of an animated entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<Play>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Play {
+    pub entity: String,
+    pub clip: ClipId,
+    #[serde(default, skip_serializing_if = "PlaybackMode::is_default")]
+    pub mode: PlaybackMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f32>,
+    /// Ticks to reach the new clip. Without it the pose cuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<u32>,
+}
+
+impl Play {
+    fn layer(&self, since: u64) -> Layer {
+        Layer {
+            clip: self.clip.clone(),
+            mode: self.mode,
+            rate: self.rate.unwrap_or(1.),
+            phase: 0,
+            since,
+            blend: self.blend.unwrap_or(0),
+        }
+    }
+
+    /// The entity already declares playback and its rig has the clip.
+    fn valid(&self, state: &State) -> bool {
+        state.playback.contains_key(&self.entity)
+            && self.rate.is_none_or(|r| (0.0..=16.0).contains(&r))
+            && self.blend.is_none_or(|b| (1..=MAX_CLIP_BLEND).contains(&b))
+            && state
+                .objects
+                .iter()
+                .find(|o| o.id == self.entity)
+                .and_then(|o| o.mesh.as_ref())
+                .and_then(|id| state.meshes.iter().find(|m| &m.id == id))
+                .and_then(|m| m.primitive.as_ref()?.rig.as_ref())
+                .is_some_and(|rig| rig.clip_index(&self.clip).is_some())
+    }
+}
+
+/// A clip that would only restart itself.
+fn repeats(top: &Layer, next: &Layer) -> bool {
+    next.mode != PlaybackMode::Once
+        && (&top.clip, top.rate) == (&next.clip, next.rate)
+        && top.mode == next.mode
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +178,7 @@ impl Program {
                         ids.contains(id.as_str())
                             && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
                     })
+                    && a.play.as_ref().is_none_or(|p| p.valid(state))
                     && a.camera.is_none_or(crate::runtime::valid_camera)
                     && a.camera_blend.is_none_or(|ticks| {
                         a.camera.is_some() && (1..=MAX_CAMERA_BLEND).contains(&ticks)
@@ -170,6 +224,10 @@ pub struct World {
     camera: Camera,
     start: Camera,
     blend: Option<Blend>,
+    /// Authored playback of the entities an action can change.
+    clips: BTreeMap<String, Layer>,
+    /// Entities that changed clip in this round, oldest layer first.
+    layers: BTreeMap<String, Vec<Layer>>,
     signals: BTreeSet<String>,
     /// Progress: it outlives a reset.
     pub saved: BTreeSet<String>,
@@ -200,7 +258,26 @@ impl World {
                 ))
             })
             .collect();
+        let clips = program
+            .actions
+            .values()
+            .filter_map(|a| {
+                let id = &a.play.as_ref()?.entity;
+                let base = state.playback.get(id)?;
+                let layer = Layer {
+                    clip: base.clip.clone(),
+                    mode: base.mode,
+                    rate: base.rate,
+                    phase: base.phase_ticks,
+                    since: 0,
+                    blend: 0,
+                };
+                Some((id.clone(), layer))
+            })
+            .collect();
         Self {
+            clips,
+            layers: BTreeMap::new(),
             history: crate::events::History::default(),
             defaults,
             materials: BTreeMap::new(),
@@ -233,6 +310,16 @@ impl World {
         {
             return Err(EngineError::Condition);
         }
+        if let Some(play) = &action.play
+            && self.layers.get(&play.entity).is_some_and(|stack| {
+                stack.len() >= MAX_LAYERS
+                    && stack
+                        .last()
+                        .is_some_and(|top| !repeats(top, &play.layer(0)))
+            })
+        {
+            return Err(EngineError::Transition);
+        }
         Ok(action.clone())
     }
     pub(crate) fn begin_batch(&mut self) {
@@ -249,6 +336,25 @@ impl World {
         }
         if let Some((entity, key)) = &action.material {
             self.materials.insert(entity.clone(), key.clone());
+        }
+        if let Some(play) = &action.play
+            && let Some(base) = self.clips.get(&play.entity)
+        {
+            let next = play.layer(at);
+            let stack = self.layers.get(&play.entity);
+            let top = stack.and_then(|s| s.last()).unwrap_or(base);
+            if !repeats(top, &next) {
+                let stack = self
+                    .layers
+                    .entry(play.entity.clone())
+                    .or_insert_with(|| vec![base.clone()]);
+                // Two changes on one tick: the later one wins. Neither has
+                // been shown yet, so nothing jumps.
+                if stack.len() > 1 && stack.last().is_some_and(|top| top.since == at) {
+                    stack.pop();
+                }
+                stack.push(next);
+            }
         }
         if let Some(to) = action.camera {
             match action.camera_blend {
@@ -300,6 +406,15 @@ impl World {
                 self.apply(&action, self.tick);
                 events.push(Event::TimelineAction { action: id.clone() });
                 self.publish(&id, &action, &mut events);
+            }
+        }
+        // A layer at full weight hides everything under it.
+        for stack in self.layers.values_mut() {
+            if let Some(full) = stack
+                .iter()
+                .rposition(|l| l.since <= self.tick && self.tick - l.since >= u64::from(l.blend))
+            {
+                stack.drain(..full);
             }
         }
         // A pose the renderer cannot frame, such as straight above the target,
@@ -386,6 +501,7 @@ impl World {
         self.materials.clear();
         self.camera = self.start;
         self.blend = None;
+        self.layers.clear();
     }
     fn shows(&self, line: &crate::text::Text) -> bool {
         line.outcome == self.outcome
@@ -399,6 +515,7 @@ impl World {
     }
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
+        state.layers.clone_from(&self.layers);
         state.shown = self
             .program
             .texts
@@ -424,7 +541,23 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> Value {
-        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"saved":self.saved,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()})
+        let mut report = json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"saved":self.saved,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()});
+        // Only projects that change clips gain the key.
+        if !self.clips.is_empty() {
+            report["clips"] = self
+                .layers
+                .iter()
+                .map(|(id, stack)| {
+                    let layers: Vec<_> = stack
+                        .iter()
+                        .map(|l| json!({"clip":l.clip,"mode":l.mode,"since":l.since,"blend":l.blend}))
+                        .collect();
+                    (id.clone(), json!(layers))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+        }
+        report
     }
 }
 
@@ -602,5 +735,64 @@ mod tests {
             entry.camera_blend = Some(blend);
             assert!(!program.valid(&state), "{action} {blend}");
         }
+    }
+
+    fn clips_state() -> State {
+        let project: serde_json::Value = serde_json::from_str(include_str!(
+            "../examples/projects/transitions/scene-room.json"
+        ))
+        .unwrap();
+        serde_json::from_value(project["state"].clone()).unwrap()
+    }
+
+    #[test]
+    fn a_clip_change_mixes_on_the_clock_and_never_jumps() {
+        let mut state = clips_state();
+        // The rig lives in the worker; validation is covered by the session test.
+        let mut program = *state.program.take().unwrap();
+        program.timeline =
+            serde_json::from_value(json!([{"tick": 100, "action": "rest"}])).unwrap();
+        let mut world = World::new(program, &state);
+        let stack = |world: &World| {
+            let mut presented = state.clone();
+            world.present(&mut presented);
+            presented.layers.get("left").map_or(vec![], |stack| {
+                stack
+                    .iter()
+                    .map(|l| (l.since, l.weight(world.tick)))
+                    .collect()
+            })
+        };
+        world.elapse(10);
+        assert!(stack(&world).is_empty(), "authored playback is untouched");
+        world.advance("reach", 30).unwrap();
+        assert_eq!(stack(&world), [(0, 1.), (11, 29. / 60.)]);
+        // Pressing the same clip again does not restart it.
+        world.advance("reach", 1).unwrap();
+        assert_eq!(stack(&world).len(), 2);
+        // A change during a change starts at weight zero on top of the mix.
+        world.advance("turn", 1).unwrap();
+        assert_eq!(stack(&world).last(), Some(&(42, 0.)));
+        assert_eq!(stack(&world).len(), 3);
+        world.advance("reach", 1).unwrap();
+        assert_eq!(stack(&world).len(), MAX_LAYERS);
+        let error = world.advance("turn", 1).unwrap_err();
+        assert!(matches!(error, crate::diagnostic::EngineError::Transition));
+        // Finished transitions drop what they cover, and the mark applies.
+        world.elapse(120);
+        assert_eq!(stack(&world), [(100, 1.)]);
+        assert_eq!(world.report("commanded")["clips"]["left"][0]["since"], 100);
+
+        let mut batched = World::new(world.program.clone(), &state);
+        batched.elapse(10);
+        batched.advance("reach", 30).unwrap();
+        let mut single = World::new(world.program.clone(), &state);
+        single.elapse(10);
+        single.advance("reach", 1).unwrap();
+        single.elapse(29);
+        assert_eq!(batched.report("x")["clips"], single.report("x")["clips"]);
+
+        world.reset();
+        assert!(stack(&world).is_empty());
     }
 }
