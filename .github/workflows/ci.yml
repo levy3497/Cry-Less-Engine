@@ -2,11 +2,17 @@ name: CI
 
 on:
   push:
+    branches: [next, main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  # Smaller build cache. Debug assertions and overflow checks stay on.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   foundation:
@@ -21,7 +27,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Detect changes to the isolated studies
+        id: studies
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Any doubt (unknown base, manual run) runs the studies.
+          run=true
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=HEAD^1 ;;
+            push) base=$BEFORE; git fetch --quiet --depth=1 origin "$base" || base= ;;
+            *) base= ;;
+          esac
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- tools/physics-spike .github/workflows/ci.yml; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Identify the compiler for the build cache
+        id: rustc
+        shell: bash
+        run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-
       - name: Install Linux audio build dependency
         if: runner.os == 'Linux'
         run: |
@@ -51,11 +87,13 @@ jobs:
       - run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo +stable run --quiet --locked -- info --log info
       - name: Isolated Parry query study
+        if: steps.studies.outputs.run == 'true'
         timeout-minutes: 5
         env:
           CARGO_TARGET_DIR: target/collision-studies
         run: cargo +stable test --locked --manifest-path tools/physics-spike/parry/Cargo.toml
       - name: Isolated Rapier controller study
+        if: steps.studies.outputs.run == 'true'
         timeout-minutes: 5
         env:
           CARGO_TARGET_DIR: target/collision-studies
@@ -74,6 +112,18 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
+      - name: Identify the compiler for the build cache
+        id: rustc
+        shell: bash
+        run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-
       - name: Install Linux display servers and software Vulkan
         run: |
           sudo apt-get update
