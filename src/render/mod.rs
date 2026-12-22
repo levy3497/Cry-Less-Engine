@@ -1,4 +1,3 @@
-use crate::runtime::Presentation;
 use crate::runtime::{Camera, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
@@ -17,6 +16,7 @@ use wgpu::*;
 use winit::window::{Fullscreen, Window};
 mod gpu_timing;
 mod materials;
+mod overlay;
 mod resolution;
 pub(crate) use resolution::Resolution;
 
@@ -248,7 +248,7 @@ const OBJECTS_OFFSET: u64 = 64;
 fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
     (count as u64)
         .checked_mul(48)
-        .and_then(|n| n.checked_add(112))
+        .and_then(|n| n.checked_add(256))
         .filter(|&n| n <= limit && count <= 1 << 24)
         .ok_or_else(|| {
             error(
@@ -258,17 +258,29 @@ fn scene_bytes(count: usize, limit: u64) -> Result<u64> {
             )
         })
 }
+/// Three records after the sun's: ambient, then position and color per light.
+/// Scenes that declare neither leave them zero.
+fn lights(state: &State) -> Option<[u8; 144]> {
+    if state.ambient.is_none() && state.lights.is_empty() {
+        return None;
+    }
+    let mut tail = [0; 144];
+    let ambient = state.ambient.unwrap_or([0.18; 3]);
+    tail[..16].copy_from_slice(&vector(ambient, state.lights.len() as f32 + 1.));
+    for (light, slot) in state.lights.iter().zip(tail[16..].chunks_mut(32)) {
+        slot[..16].copy_from_slice(&vector(light.position, light.range));
+        slot[16..].copy_from_slice(&vector(light.color, light.intensity));
+    }
+    Some(tail)
+}
+
 fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
 
-fn encode_object(
-    state: &State,
-    slot: Option<usize>,
-    obj: &Object,
-    style: f32,
-    finish: u32,
-) -> [u8; 48] {
+fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) -> [u8; 48] {
+    // Only a named material samples the built-in textures; a bare object is flat.
+    let surface = f32::from(obj.material.is_some());
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -290,7 +302,7 @@ fn encode_object(
     };
     [
         vector(t.position, if above { 1. } else { 0. }),
-        vector(angles, style),
+        vector(angles, surface),
         // The normal float marker preserves index bits even on FTZ devices.
         vector(t.scale, f32::from_bits(0x08000000 | finish)),
     ]
@@ -300,7 +312,7 @@ fn encode_object(
 }
 
 // Object slots and mesh references belong to Geometry for the lifetime of
-// a renderer. Camera, projection and per-slot presentation can change here.
+// a renderer. Camera, projection and per-slot data can change here.
 struct Uniforms {
     material_indices: std::collections::BTreeMap<String, u32>,
     slots: Vec<Option<usize>>,
@@ -308,12 +320,10 @@ struct Uniforms {
     aspect: Option<f32>,
     finishes: std::collections::BTreeMap<String, String>,
     transforms: Vec<Transform>,
-    presentation: Option<Presentation>,
-    accent_active: bool,
 }
 
 impl Uniforms {
-    fn new(state: &State, presentation: Option<Presentation>) -> Self {
+    fn new(state: &State) -> Self {
         let slots = state
             .meshes
             .iter()
@@ -342,50 +352,16 @@ impl Uniforms {
                 })
                 .collect(),
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
-            presentation,
-            accent_active: false,
         }
     }
 
-    fn write_changes(
-        &mut self,
-        state: &State,
-        accent_active: bool,
-        aspect: f32,
-        mut write: impl FnMut(u64, &[u8]),
-    ) {
-        let presentation = self.presentation.as_ref();
-        let [x, z, rx, rz, extent] = presentation
-            .and_then(|p| p.floor_light_mm)
-            .unwrap_or_default()
-            .map(|v| v as f32 / 1000.);
+    fn write_changes(&mut self, state: &State, aspect: f32, mut write: impl FnMut(u64, &[u8])) {
         let projection = vector(
-            [aspect, extent, f32::from(use_indices(state))],
+            [aspect, 0., f32::from(use_indices(state))],
             f32::from(state.environment.as_ref().is_some_and(|e| !e.floor)),
         );
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
-        let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
-        let style = |index: usize| {
-            let obj = &state.objects[index];
-            if highlighted(obj) && accent_active {
-                return 3.;
-            }
-            let material = obj.material.or_else(|| {
-                presentation?
-                    .materials
-                    .iter()
-                    .find_map(|(id, mat)| (obj.id == *id).then_some(*mat))
-            });
-            match material {
-                Some(Material::Asphalt) => 9.,
-                Some(Material::Sidewalk) => 10.,
-                Some(Material::Facade) => 11.,
-                Some(Material::Barrier) => 1.,
-                Some(Material::Goal) => 2.,
-                Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
-            }
-        };
         if let Some(camera) = self.camera {
             if camera.position != state.camera.position
                 || camera.fov_y_degrees != state.camera.fov_y_degrees
@@ -408,18 +384,14 @@ impl Uniforms {
                     saved.clone_from(current);
                     true
                 });
-                if changed
-                    || self.transforms[i] != obj.transform
-                    || (highlighted(obj) && self.accent_active != accent_active)
-                {
+                if changed || self.transforms[i] != obj.transform {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(
                             state,
                             self.slots[i],
                             obj,
-                            style(i),
-                            materials::index(&self.material_indices, state, obj, style(i)),
+                            materials::index(&self.material_indices, state, obj),
                         ),
                     );
                     moved = true;
@@ -438,14 +410,14 @@ impl Uniforms {
             initial.extend(eye);
             initial.extend(target);
             initial.extend(projection);
-            initial.extend(vector([x, z, rx], rz));
+            // Reserved.
+            initial.extend([0; 16]);
             for (i, obj) in state.objects.iter().enumerate() {
                 initial.extend(encode_object(
                     state,
                     self.slots[i],
                     obj,
-                    style(i),
-                    materials::index(&self.material_indices, state, obj, style(i)),
+                    materials::index(&self.material_indices, state, obj),
                 ));
             }
             write(0, &initial);
@@ -458,12 +430,17 @@ impl Uniforms {
                 }
                 write(OBJECTS_OFFSET + state.objects.len() as u64 * 48, &light);
             }
+            if let Some(tail) = lights(state) {
+                write(
+                    OBJECTS_OFFSET + (state.objects.len() as u64 + 1) * 48,
+                    &tail,
+                );
+            }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
                 *saved = obj.transform.clone();
             }
         }
 
-        self.accent_active = accent_active;
         self.aspect = Some(aspect);
         self.camera = Some(state.camera);
     }
@@ -578,6 +555,7 @@ impl Geometry {
 }
 
 mod indexed;
+mod textures;
 mod visibility;
 // Instance zero is reserved for procedural geometry. Layer blocks have
 // exactly one extra slot, matching the lighting record in the storage buffer.
@@ -617,12 +595,63 @@ struct Coat {
     layers: u32,
 }
 struct PoseTrack {
+    object: usize,
+    id: String,
+    radius: std::cell::Cell<f32>,
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
+    /// Texture selector kept in the W of each posed vertex tint.
+    tag: f32,
     phase: u32,
     rate: f32,
+    clip: usize,
+    mode: crate::animation::PlaybackMode,
+}
+impl PoseTrack {
+    fn upload(
+        &self,
+        queue: &Queue,
+        positions: &Buffer,
+        tick: u64,
+        layers: Option<&Vec<crate::animation::Layer>>,
+    ) -> bool {
+        let primitive = &self.source;
+        let rig = primitive.rig.as_ref().unwrap();
+        let elapsed = (tick as f64 * f64::from(self.rate) + f64::from(self.phase)) / 60.;
+        let time = self.mode.time(elapsed, rig.clips[self.clip].duration());
+        let clip = (self.mode != crate::animation::PlaybackMode::Rest).then_some(self.clip);
+        let posed = match layers {
+            Some(layers) => {
+                let samples: Option<Vec<_>> = layers.iter().map(|l| rig.sample(l, tick)).collect();
+                samples.and_then(|samples| primitive.blend(&samples))
+            }
+            None => primitive.pose(clip, time),
+        };
+        let Some(vertices) = posed else {
+            return false;
+        };
+        self.radius.set(
+            vertices
+                .iter()
+                .map(|v| glam::Vec3::from_slice(v).length())
+                .fold(0., f32::max),
+        );
+        let bytes: Vec<_> = vertices
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, v)| {
+                let [r, g, b, _] = primitive.tint(i);
+                v.into_iter()
+                    .chain([r, g, b, self.tag])
+                    .flat_map(f32::to_le_bytes)
+            })
+            .collect();
+        queue.write_buffer(positions, self.offset, &bytes);
+        true
+    }
 }
 struct ScenePass {
+    overlay: overlay::Overlay,
     visibility: visibility::Visibility,
     coats: Vec<Coat>,
     positions: Buffer,
@@ -635,6 +664,18 @@ struct ScenePass {
 }
 
 impl ScenePass {
+    fn upload_animated_shadow_bounds(&self, queue: &Queue, state: &State) -> bool {
+        if self.tracks.is_empty() || !state.sun.as_ref().is_some_and(|sun| sun.shadows) {
+            return false;
+        }
+        queue.write_buffer(
+            &self.uniform,
+            OBJECTS_OFFSET + state.objects.len() as u64 * 48 + 32,
+            &shadow::bounds_animated(state, &self.tracks),
+        );
+        true
+    }
+
     fn new(device: &Device, q: &Queue, state: &State, format: TextureFormat) -> Result<Self> {
         let paint = texture(
             device,
@@ -735,6 +776,7 @@ impl ScenePass {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let textures = textures::Textures::collect(state)?;
         // Split animated instances only in the GPU layout. Authoring IDs stay stable.
         let mut expanded;
         let mut tracks = Vec::new();
@@ -770,16 +812,31 @@ impl ScenePass {
                     });
                 }
                 faces += src.triangles.len();
+                let playback = state.playback.get(&obj.id);
+                let rig = p.rig.as_ref().unwrap();
+                let clip = playback
+                    .map_or(Some(0), |playback| rig.clip_index(&playback.clip))
+                    .ok_or_else(|| {
+                        error(
+                            "invalid_animation",
+                            "Unknown clip",
+                            "Select an available clip",
+                        )
+                    })?;
                 tracks.push(PoseTrack {
+                    object: i,
+                    id: obj.id.clone(),
+                    radius: Default::default(),
                     source: p.clone(),
                     offset,
-                    phase: state.playback.get(&obj.id).map_or(0, |p| p.phase_ticks),
-                    rate: state
-                        .playback
-                        .get(&obj.id)
+                    tag: textures.tag(p),
+                    phase: playback.map_or(0, |p| p.phase_ticks),
+                    rate: playback
                         .map_or(if state.source_asset.is_some() { 1. } else { 0. }, |p| {
                             p.rate
                         }),
+                    clip,
+                    mode: playback.map_or(Default::default(), |p| p.mode),
                 });
                 offset += 48 * p.vertices.len() as u64;
                 if offset
@@ -817,7 +874,7 @@ impl ScenePass {
                 .iter()
                 .any(|(_, instances)| instances.start != 0)
         {
-            let (data, indices) = indexed::prepare(state, device, q)?;
+            let (data, indices) = indexed::prepare(state, &textures, device, q)?;
             geometry.bytes = data.len() + indices.size() as usize;
             geometry.indices = Some(indices);
             vertices = data;
@@ -833,7 +890,17 @@ impl ScenePass {
         if !vertices.is_empty() {
             q.write_buffer(&positions, 0, &vertices);
         }
+        for track in &tracks {
+            if !track.upload(q, &positions, 0, state.layers.get(&track.id)) {
+                return Err(error(
+                    "invalid_animation",
+                    "Cannot evaluate initial pose",
+                    "Check skinning weights and clips",
+                ));
+            }
+        }
         let materials = materials::buffer(device, q, state)?;
+        let texels = textures.buffer(device, q)?;
         let shadow = shadow::Shadow::new(
             device,
             &module,
@@ -846,6 +913,10 @@ impl ScenePass {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 6,
+                    resource: texels.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 5,
                     resource: materials.as_entire_binding(),
@@ -874,6 +945,7 @@ impl ScenePass {
         });
 
         Ok(Self {
+            overlay: overlay::Overlay::new(device, format),
             shadow,
             pipeline,
             group,
@@ -942,6 +1014,7 @@ impl ScenePass {
                 }
             }
         }
+        self.overlay.draw(&mut pass);
     }
 }
 
@@ -958,7 +1031,6 @@ impl Renderer {
         win: Arc<Window>,
         backend: Option<&str>,
         state: &State,
-        presentation: Option<Presentation>,
         requested: Resolution,
         start_fullscreen: bool,
     ) -> Result<Self> {
@@ -1072,7 +1144,7 @@ impl Renderer {
             capture_mode,
             window: win,
             scene,
-            uniforms: Uniforms::new(state, presentation),
+            uniforms: Uniforms::new(state),
             uniform_writes: 0,
             uniform_bytes: 0,
             depth,
@@ -1228,7 +1300,6 @@ impl Renderer {
         &mut self,
         state: &State,
         frame: &mut u32,
-        accent_active: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
         let fullscreen = self.window.fullscreen().is_some();
@@ -1278,7 +1349,7 @@ impl Renderer {
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
             });
-        self.upload(state, accent_active);
+        self.upload(state, &mut timing);
         let mut passes = 0;
         for (pass_index, dest) in std::iter::once(&screen.texture)
             .chain(output.iter())
@@ -1405,40 +1476,35 @@ impl Renderer {
         Ok(true)
     }
 
-    pub fn pose(&self, tick: u64) {
+    pub fn pose(&self, tick: u64, state: &State) {
         for track in &self.scene.tracks {
-            let p = &track.source;
-            let Some(rig) = &p.rig else { continue };
-            let duration = rig.keys.last().unwrap().0;
-            let t = (((tick as f64 * f64::from(track.rate) + f64::from(track.phase)) / 60.)
-                .rem_euclid(2. * f64::from(duration))) as f32;
-            let Some(vertices) = p.pose(duration - (t - duration).abs()) else {
-                continue;
-            };
-
-            let bytes: Vec<_> = vertices
-                .into_iter()
-                .enumerate()
-                .flat_map(|(i, v)| v.into_iter().chain(p.tint(i)).flat_map(f32::to_le_bytes))
-                .collect();
-            self.queue
-                .write_buffer(&self.scene.positions, track.offset, &bytes);
+            let layers = state.layers.get(&track.id);
+            track.upload(&self.queue, &self.scene.positions, tick, layers);
         }
     }
-    fn upload(&mut self, state: &State, accent_active: bool) {
-        if self.uniforms.camera != Some(state.camera)
+    fn upload(&mut self, state: &State, timing: &mut StageTiming) {
+        let cull = timing.last.map(|_| Instant::now());
+        let dirty = self.uniforms.camera != Some(state.camera)
             || self.uniforms.aspect != Some(self.layout.aspect)
             || self
                 .uniforms
                 .transforms
                 .iter()
                 .zip(&state.objects)
-                .any(|(t, o)| *t != o.transform)
-        {
+                .any(|(t, o)| *t != o.transform);
+        if dirty {
             self.scene
                 .visibility
                 .update(state, self.layout.aspect, &self.scene.geometry);
         }
+        if let Some(start) = cull {
+            let phase = if dirty { "cull" } else { "cull_reuse" };
+            timing.stages.push((phase, start.elapsed().as_nanos()));
+        }
+        self.scene
+            .overlay
+            .update(&self.device, &self.queue, &state.shown, self.layout.extent);
+        let update = timing.last.map(|_| Instant::now());
         for coat in &mut self.scene.coats {
             let p = state.objects[coat.object].transform.position;
             let d =
@@ -1451,20 +1517,19 @@ impl Renderer {
                 0
             };
         }
-        if let Some(p) = self
-            .uniforms
-            .presentation
-            .as_ref()
-            .filter(|_| self.uniforms.accent_active != accent_active)
-        {
-            self.window.set_title(&p.titles[usize::from(accent_active)]);
-        }
         self.uniforms
-            .write_changes(state, accent_active, self.layout.aspect, |offset, bytes| {
+            .write_changes(state, self.layout.aspect, |offset, bytes| {
                 self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
             });
+        if self.scene.upload_animated_shadow_bounds(&self.queue, state) {
+            self.uniform_writes += 1;
+            self.uniform_bytes += 16;
+        }
+        if let Some(start) = update {
+            timing.stages.push(("uniforms", start.elapsed().as_nanos()));
+        }
     }
 
     fn check_gpu(&self) -> Result<()> {
@@ -1663,6 +1728,14 @@ fn publish_capture_with_flush(
     result
 }
 
+/// Three cubes in a row of depth: the shared scene of the pixel tests.
+#[cfg(test)]
+fn test_scene() -> State {
+    crate::runtime::Runtime::read(&include_bytes!("fixtures/cubes.json")[..])
+        .unwrap()
+        .state
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1708,15 +1781,61 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU adapter, no window"]
     fn offscreen_pixels() {
-        let mut scene = crate::game::scene().state;
+        let mut scene = test_scene();
         scene.objects.truncate(1);
         scene.camera.position = [0., 0., 6.];
         scene.camera.target = [0.; 3];
         let obj = &mut scene.objects[0];
         obj.transform.position = [0.; 3];
         obj.transform.scale = [0.5; 3];
-        obj.material = Some(Material::Goal);
+        let id = obj.id.clone();
+        scene
+            .environment
+            .as_mut()
+            .unwrap()
+            .assignments
+            .insert(id, "mark".into());
         let gpu = super::offscreen::Offscreen::new();
+        // Ambient and point lights change the face; a far light does not.
+        let face = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            u32::from(ppm[i]) + u32::from(ppm[i + 1]) + u32::from(ppm[i + 2])
+        };
+        let mut lit = scene.clone();
+        lit.environment = None;
+        lit.objects[0].material = None;
+        lit.ambient = Some([0.1; 3]);
+        let dim = face(&lit);
+        lit.lights = vec![crate::runtime::Light {
+            position: [0., 0., 3.],
+            color: [1.; 3],
+            intensity: 1.,
+            range: 1.,
+        }];
+        assert_eq!(face(&lit), dim, "a light out of range adds nothing");
+        lit.lights[0].range = 20.;
+        let near = face(&lit);
+        assert!(near > dim + 150, "{near} {dim}");
+        lit.lights[0].position = [0., 0., -3.];
+        assert_eq!(face(&lit), dim, "a light behind the face adds nothing");
+        lit.lights = vec![lit.lights[0].clone(); crate::runtime::MAX_LIGHTS + 1];
+        assert!(lit.validate().is_err());
+
+        // A bare object is flat grey; only a named material shows the texture.
+        let mut bare = scene.clone();
+        bare.environment = None;
+        let center = |state: &State| {
+            let ppm = gpu.render(state, Resolution::default());
+            let i = ppm.len() - 3 * (768 * 256 - 384);
+            [ppm[i], ppm[i + 1], ppm[i + 2]]
+        };
+        bare.objects[0].material = None;
+        let [r, g, b] = center(&bare);
+        assert!(r == g && g == b && r > 100, "{r} {g} {b}");
+        bare.objects[0].material = Some(Material::Panel);
+        let [r, _, b] = center(&bare);
+        assert!(r > b.saturating_add(60), "the panel is orange: {r} {b}");
         let mut solar =
             crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
                 .unwrap()
@@ -1730,7 +1849,11 @@ mod tests {
         solar.sun.as_mut().unwrap().direction[2] = 1.;
         assert!(lit > brightness(&solar) + 40);
         super::offscreen::check_shadow(&gpu);
+        super::offscreen::check_outside_shadow_caster(&gpu);
+        super::offscreen::check_contact_shadow_limit(&gpu);
         super::offscreen::check_material_precedence(&gpu);
+        super::offscreen::check_texture(&gpu);
+        super::offscreen::check_text(&gpu);
         super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
@@ -1770,43 +1893,20 @@ mod tests {
                 } else {
                     assert_eq!(pixel, &rgb[..3]);
                 }
-                assert!(rgb[1] < 40 && rgb[2] > rgb[1]);
+                // Neutral background: equal channels and dark.
+                assert!(rgb[0] == rgb[1] && rgb[1] == rgb[2] && rgb[1] < 40);
             }
         }
     }
 
     #[test]
-    fn presentation_survives_reordering() {
-        let mut state = crate::game::scene().state;
-        state.objects.swap(0, 2);
-        state.objects[2].transform.position[0] = 5.;
-        let goal = state.objects[0].transform.clone();
-        crate::game::Game::default().present(&mut state);
-        assert_eq!(state.objects[2].transform.position[0], 0.);
-        assert!(state.objects[0].transform == goal);
-        let mut uniforms = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
-        uniforms.write_changes(&state, false, 1.5, |_, bytes| {
-            for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
-                let start = 64 + slot * 48 + 28;
-                assert_eq!(bytes[start..start + 4], style.to_le_bytes());
-            }
-        });
-        let mut writes = Vec::new();
-        uniforms.write_changes(&state, true, 1.5, |offset, bytes| {
-            writes.push(offset);
-            assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
-        });
-        assert_eq!(writes, [160]);
-    }
-
-    #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
-        let mut state = crate::game::scene().state;
+        let mut state = test_scene();
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
+        let mut updates = Uniforms::new(&state);
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
-        updates.write_changes(&state, false, 1.5, |offset, bytes| {
+        updates.write_changes(&state, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             buffer.extend_from_slice(bytes);
         });
@@ -1816,29 +1916,24 @@ mod tests {
         state.objects[0].transform.position[2] = 1.;
         state.camera.target[0] = 1.;
         writes.clear();
-        updates.write_changes(&state, false, 1.5, |offset, bytes| {
+        updates.write_changes(&state, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(writes, [(16, 16), (64, 48)]);
-        Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone())).write_changes(
-            &state,
-            false,
-            1.5,
-            |offset, bytes| {
-                assert_eq!(offset, 0);
-                assert_eq!(bytes, buffer);
-            },
-        );
-        updates.write_changes(&state, false, 1.5, |_, _| panic!("unchanged frame"));
+        Uniforms::new(&state).write_changes(&state, 1.5, |offset, bytes| {
+            assert_eq!(offset, 0);
+            assert_eq!(bytes, buffer);
+        });
+        updates.write_changes(&state, 1.5, |_, _| panic!("unchanged frame"));
         writes.clear();
-        updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
+        updates.write_changes(&state, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 5., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 0., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
-        updates.write_changes(&original, false, 1.5, |offset, bytes| {
+        updates.write_changes(&original, 1.5, |offset, bytes| {
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
@@ -2123,8 +2218,8 @@ mod tests {
 
     #[test]
     fn shared_instances_batch_without_duplicating_vertices() {
-        assert_eq!(scene_bytes(100, 4912).unwrap(), 4912);
-        assert!(scene_bytes(100, 4911).is_err());
+        assert_eq!(scene_bytes(100, 5056).unwrap(), 5056);
+        assert!(scene_bytes(100, 5055).is_err());
         assert!(scene_bytes(usize::MAX, u64::MAX).is_err());
         let mut scene = crate::runtime::Runtime::read(
             &include_bytes!("../../examples/scenes/pyramids.json")[..],

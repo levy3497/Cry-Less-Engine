@@ -52,6 +52,9 @@ for (const project of ["minimal", "switches", "systems"]) for (const role of ["p
       await call("game_step",{run_id,round_id:1,expected_step:0,direction:"D",steps:60});
       const action=await call("game_action",{run_id,round_id:1,expected_step:60,action:"interact",steps:60});
       assert.equal(action.outcome,"duration");assert.equal(action.step,120);
+      const seen=await call("run_describe",{run_id});
+      assert.equal(seen.step,120);assert.ok(seen.objects.some(o=>o.id==="actor"&&o.rect));
+      assert.equal((await call("run_describe",{run_id,changes:true})).total,0);
       await call("run_stop",{run_id});
     } else if (role !== "author") {
       assert.deepEqual(opened.structuredContent.data.scenes, []);

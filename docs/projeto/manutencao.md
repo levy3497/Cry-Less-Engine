@@ -12,7 +12,7 @@ O [fluxo de contribuição](../../CONTRIBUTING.md) define os princípios, prote�
 | Simulação e física | `src/simulation.rs`, `src/terrain.rs`, `src/game.rs` | Tick, colisões, determinismo e replay |
 | Áudio | `src/audio.rs` | Eventos, orçamento e execução sem dispositivo |
 | Sessão, MCP e segurança | `src/session/`, `tools/mcp/`, testes do protocolo | Schema, revisões, permissões, limites e recuperação |
-| Integração e documentação | `.github/`, `ci/`, `tests/`, `tools/replay/`, `docs/`, manifestos e lockfile | CI, testes independentes, dependências, ADRs e documentação |
+| Integração e documentação | `.github/`, `ci/`, `tests/`, `docs/`, manifestos e lockfile | CI, testes independentes, dependências, ADRs e documentação |
 
 O mapa não altera ownership do código nem cria crates. Mudanças que cruzam áreas precisam identificar os consumidores e rever o contrato com as áreas afetadas.
 

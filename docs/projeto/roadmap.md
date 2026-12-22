@@ -7,7 +7,7 @@ A Cry Less Engine está em alfa inicial. O [plano de execução](../planejamento
 - Build Rust e CI em Windows e Linux.
 - Janela e renderização 3D básica, cenas JSON e captura de quadros.
 - Sessão local via CLI e MCP para executar e inspecionar cenas.
-- [It Was Right There](../games/it-was-right-there/README.md), jogo de referência com replay sem janela.
+- [Reach](../../examples/projects/reach/README.md), jogo pequeno feito só com dados.
 
 Essas entregas validam partes do núcleo. Não demonstram suporte geral de produção, desempenho em hardware físico ou cobertura de outros gêneros.
 
@@ -19,19 +19,24 @@ Manter builds reproduzíveis, contratos claros e regressões para sessão, desen
 
 A [T6](../historico/t6-apresentacao.md) levou a resolução de abertura à CLI, à sessão JSON e ao MCP. A janela passou a acompanhar o tamanho físico, retomar a apresentação preservando a partida e alternar tela cheia. O jogo de referência recebeu feedback visual e sonoro de vitória, além de ajustes de sombra, iluminação e materiais. Os dois ensaios com agentes foram executados e a coleta local de desempenho ficou disponível no [tutorial de analytics](../guias/analytics.md).
 
-## Próximo ciclo proposto
+## Integrado em `next`
 
-A sequência abaixo organiza o trabalho futuro por subsistema. Cada PR usa `subsistema/tipo/assunto`, começa com uma fixture pequena e entra primeiro em `next`. A promoção à `main` continua separada.
+| Área | Capacidade disponível | Evidência |
+| --- | --- | --- |
+| Física e agenda | Um ator cinemático, colisores, sensores e composição com ações e relógio. | [Colisores](../decisoes/0017-entity-colliders.md) e [Systems](../../examples/projects/systems/README.md) |
+| Eventos | Histórico limitado e paginado, com cursor escopado ao run nas respostas. | [ADR 0016](../decisoes/0016-simulation-events.md) |
+| Render | Materiais locais, padrões UV, flags de sombra e migração de Street. | [ADR 0019](../decisoes/0019-local-materials.md) |
+| Animação | Clipes de rotação e translação com seleção e fase por entidade. | [Animação](../referencia/animacao.md) |
+| Áudio | Cues ligados a WAV no catálogo e eventos reproduzíveis em headless. | [ADR 0021](../decisoes/0021-audio-resources.md) |
+| Validação | Projetos portáveis em CI e coleta manual por fase em cenas sintéticas. | [Prova integrada](../../tools/verify-systems.py) e [analytics](../guias/analytics.md) |
 
-| Ordem | Subsistema e branch de exemplo | Critério de aceite | Dependência |
-|---|---|---|---|
-| 1 | Física — `physics/feat/colisores-por-entidade` | Fixture de chão, parede, rampa e dois corpos. Alterar um collider muda contato e movimento; reset e lotes 1/2/60 produzem estado equivalente | Primeiro fixar unidades, limites e resposta. Começar por colisores simples, sem física rígida |
-| 2 | Simulação — `simulation/feat/eventos-com-cursor` | Consultar eventos ordenados por cursor; testar lotes vazios, vários eventos, reset e consulta repetida | Definir retenção e limite da fila sem quebrar `game.action` |
-| 3 | Render — `render/feat/materiais-locais` | O padrão UV acompanha a malha ao transladar; testar piso desligado e combinações de sombras | Migrar presets da rua para dados e retirar coordenadas específicas do shader |
-| 4 | Animação — `assets/feat/multiplos-clipes` | Duas entidades tocam clips e fases independentes; pausa, reset e repouso reproduzíveis | Verificar suporte no importador isolado e rejeitar explicitamente o que não for suportado |
-| 5 | Áudio — `audio/feat/cues-configuraveis` | Dois cues distintos, silêncio sem configuração, pausa ao perder foco e eventos estáveis em lotes distintos | Separar evento de áudio do arquivo reproduzível; headless não abre dispositivo |
-| 6 | MCP — `mcp/test/paridade-de-projetos` | Nos três papéis, cobrir schemas, erros, revisão concorrente, timeout, resposta perdida e permissões | Atualizar junto com cada contrato público anterior |
-| 7 | Desempenho — `perf/test/medir-fases-de-render` | Repetições em 1k/10k/100k medem CPU, GPU, captura e memória por fase | Comparações pareadas; resultados descrevem a máquina testada |
+## Próximas entregas propostas
+
+1. **Execução autônoma e publicação.** Abrir uma cena por dados, avançar o relógio e reproduzir uma sequência de câmera sem pedidos externos. Validar um pacote genérico em outra pasta.
+2. **Fluxo de arte 3D.** Carregar materiais texturizados de GLB e autorar ambiente e luzes artificiais em dados. Conferir uma cena nos backends suportados.
+3. **Personagem e pelugem.** Provar uma transição de clipe e, em um showcase original, regiões de pelo com respostas distintas ao movimento.
+4. **Autoria reutilizável.** Instanciar uma subcena duas vezes, ajustar uma instância e preservar a diferença ao salvar e reabrir.
+5. **Paridade MCP e desempenho.** Estender os testes de contratos e expor os limites efetivos nas capacidades. Medir custo da pose e do passe de sombra em recortes próprios.
 
 ### Reusar bibliotecas Rust antes de implementar
 
@@ -39,7 +44,7 @@ A CLE já depende de bibliotecas Rust para janela, GPU, matemática, áudio de d
 
 | Área | Opção Rust a avaliar primeiro | Uso possível | Limite a verificar |
 |---|---|---|---|
-| Física 2D/3D | Rapier (rapier2d, rapier3d, Apache-2.0) | Corpos rígidos, colisores, juntas, sensores, eventos e snapshots | Integrar o passo determinístico ao relógio de 60 Hz. Validar serialização e repetição de replay |
+| Física 2D/3D | Rapier (rapier3d já integrado ao controlador cinemático, Apache-2.0) | Corpos rígidos, colisores, juntas, sensores, eventos e snapshots | Integrar o passo determinístico ao relógio de 60 Hz. Validar serialização e repetição de replay |
 | Colisão geométrica | Parry, biblioteca Rust de geometria usada pelo ecossistema Rapier | Queries de forma, interseção e contato sem dinâmica rígida | Bom recorte quando o aceite precisa de queries ou movimento cinemático |
 | Alternativa de física | Bindings Rust de Jolt via JoltC (jolt-rust/rolt, Apache-2.0 ou MIT) | Avaliar quando um projeto exigir especificamente Jolt | O wrapper declara desenvolvimento inicial e usa C e submódulos. Justificar FFI e custo de build por plataforma |
 | Render | wgpu, já utilizado pela CLE | Preservar acesso multiplataforma à GPU e adicionar recursos às APIs atuais | Não trocar o backend por framework completo sem requisito concreto |
@@ -53,7 +58,7 @@ Versões e atividade dos projetos mudam. Na issue de cada opção, conferir repo
 
 Para cada candidata, criar um spike Rust pequeno por subsistema. Comparar a mesma fixture, replay, estado observável e casos negativos. Registrar build limpo, tamanho, dependências nativas e operação sem dispositivo ou GPU quando aplicável. Integrar a crate só após demonstrar que atende ao caso com custo menor que manter ou ampliar o módulo atual.
 
-**Prioridade ajustada:** antes de escrever física própria, avaliar Parry para colisão e Rapier para simulação. Testar Jolt em spike separado se Rapier não atender a um requisito concreto. O primeiro PR de produção deve integrar uma dependência apenas depois que um spike Rust for aprovado.
+Rapier já atende ao recorte cinemático 3D da CLE. Dinâmica de corpos e juntas precisam de um critério de projeto e de provas próprias. Avaliar outro backend quando houver um requisito concreto que a implementação atual não atenda.
 
 ### Ordem de execução
 
@@ -63,17 +68,6 @@ Para cada candidata, criar um spike Rust pequeno por subsistema. Comparar a mesm
 4. Promover uma série estável à `main` por PR, e sincronizar `main` de volta a `next`.
 5. Registrar ADR quando uma decisão alterar contrato público.
 
-O primeiro recorte recomendado é colisão configurável para objetos simples e superfícies. O contato da caminhada serve de referência. Não pressupõe física rígida ou composição simultânea de controladores.
-
-### Decisões a registrar nas issues
-
-- Formas e unidades de collider para o primeiro projeto.
-- Retenção, cursor e limite dos eventos.
-- Se materiais procedurais bastam antes de introduzir texturas.
-- Clips e transições necessários ao primeiro projeto animado.
-- Se um cue identifica somente um evento ou também um recurso de áudio.
-
-A resposta acompanha a issue antes de mudar APIs. O [plano de validação](../planejamento/plano.md#validações-do-próximo-ciclo) continua a reger os ensaios de tela, captura e desempenho da T6.
 ## Em avaliação
 
-Persistência de projetos, importação de conteúdo, física, animação, áudio e scripting exigem contratos próprios. Não há prazo ou compromisso de implementação publicado.
+O suporte a física dinâmica, composição genérica de comportamentos e o caminho de publicação para outras plataformas continuam em avaliação. O [guia de testes funcionais](../guias/testes-funcionais.md) lista as provas executáveis da base atual.

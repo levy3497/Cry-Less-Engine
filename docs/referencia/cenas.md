@@ -13,7 +13,7 @@ A edição mantém as definições das malhas ao remover a última referência. 
 
 ### Materiais de objeto
 
-O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão. A partida de referência preservou os materiais associados ao jogador, à barreira e à meta.
+O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos são `panel` para o painel texturizado, `fur_shell` e `fur_cards`. Sem `material`, o objeto é cinza liso ([ADR 0033](../decisoes/0033-neutral-defaults.md)). Outras aparências usam `environment.palette`. Os nomes `barrier`, `goal`, `asphalt`, `sidewalk` e `facade` saíram ([ADR 0032](../decisoes/0032-remove-named-materials.md)).
 
 ## Executar
 
@@ -120,6 +120,28 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 
 O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
 
+## Texto na tela
+
+`state.program.texts` declara até 32 linhas desenhadas sobre a cena, na janela, na captura e no pacote.
+
+```json
+{"text": "Você venceu!", "position": [0.5, 0.45], "size": 4, "color": [90, 230, 120], "outcome": "success"}
+```
+
+| Campo | Padrão | Regra |
+| --- | --- | --- |
+| `text` | obrigatório | 1 a 64 caracteres ASCII imprimíveis ou Latin-1 (inclui os acentos do português). Sem quebra de linha, travessão, aspas curvas ou emoji |
+| `position` | obrigatório | centro da linha em frações do quadro, de 0 a 1, a partir do canto superior esquerdo |
+| `size` | 2 | 1 a 8 |
+| `color` | branco | RGB de 0 a 255 |
+| `from` | 0 | primeiro tick em que aparece |
+| `until` | sem fim | primeiro tick em que já não aparece |
+| `signal` | nenhum | sinal de `program.sensors` que precisa estar ativo |
+| `outcome` | nenhum | `success`, `failure` ou `duration`. Sem ele a linha some quando a rodada termina |
+| `saved` | nenhum | Nome que uma ação guardou com `save`, nesta abertura ou em outra |
+
+Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe uma sombra preta. Ela encolhe para caber na largura da janela e encosta na borda em vez de sair do quadro. Erros usam `invalid_text` e indicam o campo, por exemplo `state.program.texts[1].text`. O texto só aparece durante uma execução. Veja o projeto [texts](../../examples/projects/texts/README.md) e o [ADR 0029](../decisoes/0029-screen-text.md).
+
 ## Orçamento de cena
 
 O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.
@@ -132,3 +154,16 @@ O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou
 A estimativa soma 512 bytes por objeto ou definição de malha e 256 por face única. Por instância animada, acrescente 128 bytes por vértice e 64 por face ou nó da hierarquia. A segunda cota soma as faces das instâncias, com 12 por cubo. As estimativas não garantem consumo máximo de RAM ou VRAM. Os limites reais dos buffers gráficos e do importador continuam independentes. O orçamento de bytes também limita o tamanho do snapshot em disco.
 
 Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
+
+## Progresso salvo
+
+`"save": "nome"` numa ação guarda o nome. `"saved": "nome"` num texto mostra a linha enquanto ele estiver guardado. Só o jogo com teclado lê e grava o arquivo, na pasta de dados do usuário ([ADR 0036](../decisoes/0036-saved-progress.md)).
+
+## Ambiente e luzes
+
+```json
+"ambient": [0.06, 0.06, 0.1],
+"lights": [{"position": [2, 1, 0], "color": [1, 0.6, 0.2], "intensity": 2, "range": 6}]
+```
+
+Até 4 luzes pontuais, sem sombra. A sombra continua só em `sun`. Erros usam `invalid_light` ([ADR 0037](../decisoes/0037-ambient-and-point-lights.md)).

@@ -85,10 +85,14 @@ pub struct State {
     pub playback: std::collections::BTreeMap<String, Playback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Box<crate::actions::Program>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
+    /// Lines the running program shows now. Never part of a saved scene.
+    #[serde(skip)]
+    pub shown: Vec<crate::text::Text>,
+    /// Clips the running program mixes now. Never part of a saved scene.
+    #[serde(skip)]
+    pub layers: std::collections::BTreeMap<String, Vec<crate::animation::Layer>>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
@@ -98,6 +102,13 @@ pub struct State {
         deserialize_with = "sun"
     )]
     pub sun: Option<Sun>,
+    /// Light that reaches every face, in place of the default 0.18.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient: Option<[f32; 3]>,
+    /// Point lights without shadows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "records")]
+    pub lights: Vec<Light>,
     #[serde(deserialize_with = "records")]
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +130,18 @@ pub struct Sun {
     pub intensity: f32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shadows: bool,
+}
+
+pub const MAX_LIGHTS: usize = 4;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Light {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    /// Distance at which the light ends.
+    pub range: f32,
 }
 
 fn sun<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Sun>, D::Error> {
@@ -147,26 +170,9 @@ pub struct Camera {
 #[serde(rename_all = "snake_case")]
 #[derive(Debug)]
 pub enum Material {
-    Asphalt,
-    Sidewalk,
-    Facade,
     FurShell,
     FurCards,
     Panel,
-    Barrier,
-    Goal,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Presentation {
-    pub highlight: String,
-    pub materials: Vec<(String, Material)>,
-    pub titles: [String; 2],
-    #[serde(default)]
-    pub floor_light_mm: Option<[i32; 5]>,
-    #[serde(default)]
-    pub completion_audio: bool,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(
@@ -365,7 +371,12 @@ pub(crate) fn face_normal(mut face: [[f32; 3]; 3]) -> Option<[f32; 3]> {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Playback {
-    pub clip: u32,
+    pub clip: crate::animation::ClipId,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::animation::PlaybackMode::is_default"
+    )]
+    pub mode: crate::animation::PlaybackMode,
     pub phase_ticks: u32,
     pub rate: f32,
 }
@@ -451,12 +462,26 @@ impl State {
                 ));
             }
         }
-        if self
-            .program
-            .as_ref()
-            .is_some_and(|p| self.rules.is_some() || !p.valid(self))
+        if self.ambient.is_some_and(|c| !bounded(c, 0., 1.))
+            || self.lights.len() > MAX_LIGHTS
+            || !self.lights.iter().all(|light| {
+                bounded(light.position, -1000., 1000.)
+                    && bounded(light.color, 0., 1.)
+                    && (0.0..=100.).contains(&light.intensity)
+                    && light.range > 0.
+                    && light.range <= 1000.
+            })
         {
+            return Err(invalid(
+                "invalid_light",
+                "Use ambient RGB 0 to 1 and up to 4 lights: position within 1000, RGB 0 to 1, intensity 0 to 100, range above 0 up to 1000",
+            ));
+        }
+        if self.program.as_ref().is_some_and(|p| !p.valid(self)) {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
+        }
+        if let Some(program) = &self.program {
+            crate::text::check(&program.texts, &program.sensors, &program.saves())?;
         }
         if let Some(env) = &self.environment {
             let ids = self
@@ -482,37 +507,40 @@ impl State {
             }
         }
         self.validate_meshes()?;
-        let animated = self
+        let animated: std::collections::HashMap<_, _> = self
             .meshes
             .iter()
-            .filter(|m| m.primitive.as_ref().is_some_and(|p| p.rig.is_some()))
-            .map(|m| m.id.as_str())
-            .collect::<std::collections::HashSet<_>>();
+            .filter_map(|mesh| {
+                let rig = mesh.primitive.as_ref()?.rig.as_deref()?;
+                Some((mesh.id.as_str(), rig))
+            })
+            .collect();
         let mut matched = 0;
-        for o in &self.objects {
-            let player = self.playback.get(&o.id);
-            if player.is_some() {
+        for object in &self.objects {
+            let player = self.playback.get(&object.id);
+            let rig = object.mesh.as_deref().and_then(|mesh| animated.get(mesh));
+            if let Some(player) = player {
                 matched += 1;
-            }
-            if (player.is_some()
-                || matches!(o.material, Some(Material::FurShell | Material::FurCards)))
-                && !o.mesh.as_deref().is_some_and(|m| animated.contains(m))
+                if !rig.is_some_and(|rig| rig.clip_index(&player.clip).is_some())
+                    || !(0.0..=16.0).contains(&player.rate)
+                {
+                    return Err(invalid(
+                        "invalid_animation",
+                        "Check entity, clip and playback rate",
+                    ));
+                }
+            } else if matches!(
+                object.material,
+                Some(Material::FurShell | Material::FurCards)
+            ) && rig.is_none()
             {
-                return Err(invalid(
-                    "invalid_animation",
-                    "Animation and fur require a skinned mesh",
-                ));
+                return Err(invalid("invalid_animation", "Fur requires a skinned mesh"));
             }
         }
-        if matched != self.playback.len()
-            || self
-                .playback
-                .values()
-                .any(|p| p.clip != 0 || !(0.0..=16.0).contains(&p.rate))
-        {
+        if matched != self.playback.len() {
             return Err(invalid(
                 "invalid_animation",
-                "Check entity, clip and playback rate",
+                "Playback must reference an existing entity",
             ));
         }
 
@@ -645,10 +673,13 @@ impl Runtime {
                 playback: Default::default(),
                 environment: None,
                 program: None,
-                rules: None,
                 id: "orbit".into(),
                 sun: None,
+                ambient: None,
+                lights: vec![],
                 source_asset: None,
+                shown: vec![],
+                layers: Default::default(),
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],
@@ -657,7 +688,7 @@ impl Runtime {
                 meshes: vec![],
                 objects: vec![Object {
                     mesh: None,
-                    material: None,
+                    material: Some(Material::Panel),
                     id: "cube".into(),
                     transform: Transform {
                         position: [0.; 3],
@@ -685,4 +716,44 @@ pub fn valid_camera(c: Camera) -> bool {
         || !bounded(c.target, -1000., 1000.)
         || horizontal < 0.001
         || !(10.0..=120.0).contains(&c.fov_y_degrees))
+}
+
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+
+    #[test]
+    fn lights_are_bounded_and_absent_from_older_scenes() {
+        let mut state = Runtime::orbit().state;
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved.get("ambient").is_none() && saved.get("lights").is_none());
+        let light = Light {
+            position: [0.; 3],
+            color: [1.; 3],
+            intensity: 1.,
+            range: 5.,
+        };
+        state.lights = vec![light.clone(); MAX_LIGHTS];
+        state.ambient = Some([0.; 3]);
+        assert!(state.validate().is_ok());
+        for bad in [
+            Light {
+                range: 0.,
+                ..light.clone()
+            },
+            Light {
+                intensity: -1.,
+                ..light.clone()
+            },
+            Light {
+                color: [2., 0., 0.],
+                ..light.clone()
+            },
+        ] {
+            state.lights = vec![bad];
+            assert_eq!(state.validate().unwrap_err()["code"], "invalid_light");
+        }
+        state.lights = vec![light; MAX_LIGHTS + 1];
+        assert_eq!(state.validate().unwrap_err()["code"], "invalid_light");
+    }
 }

@@ -11,4 +11,4 @@ A T5 Nightly foi integrada no [PR #6](https://github.com/levy3497/Cry-Less-Engin
 
 ## Aceite
 
-A mudança precisa preservar o [roteiro da partida](../games/it-was-right-there/VALIDACAO.md), os testes de sessão e o [contrato de recuperação](../decisoes/0010-run-recovery.md). Resultados públicos devem vir de testes reproduzíveis ou da CI, sem artefatos brutos, perfis ou dados de computadores pessoais.
+A mudança precisa preservar o roteiro da partida (removido em 12/2026), os testes de sessão e o [contrato de recuperação](../decisoes/0010-run-recovery.md). Resultados públicos devem vir de testes reproduzíveis ou da CI, sem artefatos brutos, perfis ou dados de computadores pessoais.

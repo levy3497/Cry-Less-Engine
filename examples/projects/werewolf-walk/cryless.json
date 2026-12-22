@@ -1,0 +1,6 @@
+{
+  "schema": 2,
+  "id": "werewolf-walk",
+  "assets": [{ "id": "rig", "version": 1, "path": "assets/triangles.glb" }],
+  "startup": { "snapshot": "stage" }
+}

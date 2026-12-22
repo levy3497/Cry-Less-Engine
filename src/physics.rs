@@ -126,8 +126,7 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 }
 
 pub fn validate(state: &State, config: &Config) -> Result<()> {
-    if state.rules.is_some()
-        || !crate::runtime::valid_id(&config.actor)
+    if !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
         || config.colliders.is_empty()
         || config.colliders.len() > MAX_COLLIDERS
@@ -368,19 +367,33 @@ impl World {
                 snap_to_ground: None,
                 ..Default::default()
             };
+            let queries = self.world.query_pipeline_with_filter(
+                QueryFilter::default()
+                    .exclude_collider(self.actor_handle)
+                    .exclude_sensors()
+                    .groups(self.actor_groups),
+            );
             let mut movement = controller.move_shape(
                 DT,
-                &self.world.query_pipeline_with_filter(
-                    QueryFilter::default()
-                        .exclude_collider(self.actor_handle)
-                        .exclude_sensors()
-                        .groups(self.actor_groups),
-                ),
+                &queries,
                 &*self.actor_shape,
                 &before,
                 displacement,
                 |hit| hits.push(hit),
             );
+            // Sweeps can miss an almost tangent contact. Rapier resolves residual
+            // penetration when called at the candidate pose with zero movement.
+            let mut candidate = before;
+            candidate.translation += movement.translation;
+            let correction = controller.move_shape(
+                DT,
+                &queries,
+                &*self.actor_shape,
+                &candidate,
+                Vector::ZERO,
+                |_| {},
+            );
+            movement.translation += correction.translation;
             let proposed_origin = before.translation + movement.translation - self.offset;
             if proposed_origin.abs().max_element() > 1000. {
                 // Static obstacles cannot invalidate the previous pose. Reject
@@ -488,13 +501,16 @@ impl World {
         }
         Ok(())
     }
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
     pub fn present(&self, state: &mut State) {
         if let Some(object) = state.objects.iter_mut().find(|o| o.id == self.actor) {
             object.transform.position = self.position();
         }
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
-        serde_json::json!({"game_id":"kinematic","object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"em_jogo","control":control,"events":self.contacts,"events_dropped":self.dropped})
+        serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped})
     }
 }
 
@@ -591,7 +607,7 @@ mod tests {
         for (id, pos) in [
             ("floor", [0., -0.1, 0.]),
             ("wall", [1.005, 1., 0.]),
-            ("sensor", [0.3, 0.95, 0.]),
+            ("sensor", [0.5, 0.95, 0.]),
             ("visual-only", [0.5, 0.95, 0.]),
         ] {
             let mut object = template.clone();
@@ -634,11 +650,33 @@ mod tests {
         }
         let mut changed = state.clone();
         changed.camera.position[0] += 1.;
-        changed.objects[0].material = Some(crate::runtime::Material::Barrier);
+        changed.objects[0].material = Some(crate::runtime::Material::Panel);
         let mut w = World::new(&changed, config).unwrap();
         w.advance(crate::game::Direction::D, 60).unwrap();
         assert_eq!(w.position(), expected.position());
     }
+    #[test]
+    fn tangent_capsule_stays_above_the_solid_floor() {
+        use crate::game::Direction;
+        let state = fixture();
+        let mut world = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        world.advance(Direction::Neutral, 120).unwrap();
+        let [x, y, z] = world.position();
+        assert!(
+            x.abs() < EPS && y.abs() < EPS && z.abs() < EPS,
+            "idle actor drifted: {x}, {y}, {z}"
+        );
+        for direction in [Direction::D, Direction::Neutral] {
+            world.advance(direction, 120).unwrap();
+            assert!(
+                world.position()[1].abs() < EPS,
+                "actor sank against floor and wall: {:?}",
+                world.position()
+            );
+        }
+        assert!((world.position()[0] - 0.649).abs() < EPS);
+    }
+
     #[test]
     fn swept_sensor_and_disable_are_effective_at_high_speed() {
         let mut state = fixture();

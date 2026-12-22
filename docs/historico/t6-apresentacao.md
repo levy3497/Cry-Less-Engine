@@ -1,6 +1,6 @@
 # T6 · Resolução e apresentação verificável
 
-**Primeira entrega integrada.** A T6-01 fixou a linha de base. A T6-02 e a T6-03 entregaram resolução de abertura no escopo da [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13). O [jogo de referência](../games/it-was-right-there/VALIDACAO.md) fornece os critérios funcionais. A T6-04 tratou redimensionamento e retomada em PR separado após a base T6-02–03.
+**Primeira entrega integrada.** A T6-01 fixou a linha de base. A T6-02 e a T6-03 entregaram resolução de abertura no escopo da [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13). O jogo de referência (removido em 12/2026) fornece os critérios funcionais. A T6-04 tratou redimensionamento e retomada em PR separado após a base T6-02–03.
 
 ## Problemas e ordem de trabalho
 
@@ -16,7 +16,7 @@
 
 ## T6-01 · Fixar a linha de base
 
-Em um checkout limpo, executar Orbit, Pair, a demonstração MCP e o replay. Verificar os passos, a captura e o reset pelo [roteiro do jogo](../games/it-was-right-there/VALIDACAO.md). Usar a CI como referência pública; não anexar perfis, logs brutos, inventário de hardware ou medições de máquinas pessoais.
+Em um checkout limpo, executar Orbit, Pair, a demonstração MCP e o replay. Verificar os passos, a captura e o reset pelo roteiro do jogo (removido em 12/2026). Usar a CI como referência pública; não anexar perfis, logs brutos, inventário de hardware ou medições de máquinas pessoais.
 
 ## T6-02 e T6-03 · Primeira entrega de resolução
 
@@ -64,7 +64,7 @@ A janela passou a aceitar redimensionamento. O renderer passou a aplicar a últi
 
 A suspensão detectada por tamanho zero, oclusão ou minimização passou a impedir novos quadros. Na sessão, a captura passou a esgotar o prazo com erro recuperável sem publicar arquivo parcial; a restauração preservou o ID. No teclado, a suspensão passou a limpar entrada e relógio. O estado comandado permaneceu inalterado durante resize, suspensão e captura. A detecção depende das notificações e da consulta disponíveis no sistema de janelas: no Wayland, `is_minimized` não fornece estado e a minimização pode não ser comunicada. Nesse caso a engine não pode garantir a suspensão até receber sinal utilizável do compositor.
 
-No Windows, o [ensaio](../../ci/windows-resize.py) passou com Vulkan e D3D12: redimensionou 641 × 480 para 803 × 521 no passo 191, verificou cabeçalho e tamanho das capturas, minimizou, confirmou timeout sem arquivo, restaurou, e verificou vitória e reset. Os testes existentes conferiram limpeza de entrada e relógio e atualização da projeção. Em X11 com Xvfb e Vulkan por software, um ensaio independente passou por resize, oclusão total, timeout de captura, restauração e sequência 191/192/reset. Em Wayland, Weston aninhado no Xvfb ajustou a área cliente de 1024 × 768 para 803 × 521 no passo 191; captura, relatório, vitória e reset passaram. Em Sway headless, alterar a escala de 1 para 2 levou a captura de 480 × 300 a 960 × 600 no passo 191; após mover a janela ao scratchpad, a captura expirou sem publicar arquivo e a restauração preservou o ID até vitória e reset. O roteiro gráfico de CI em Wayland também passou com a notificação de apresentação ativada. Ainda faltam mudança física entre monitores e inspeção visual das proporções extremas.
+No Windows, o ensaio (removido em 12/2026) passou com Vulkan e D3D12: redimensionou 641 × 480 para 803 × 521 no passo 191, verificou cabeçalho e tamanho das capturas, minimizou, confirmou timeout sem arquivo, restaurou, e verificou vitória e reset. Os testes existentes conferiram limpeza de entrada e relógio e atualização da projeção. Em X11 com Xvfb e Vulkan por software, um ensaio independente passou por resize, oclusão total, timeout de captura, restauração e sequência 191/192/reset. Em Wayland, Weston aninhado no Xvfb ajustou a área cliente de 1024 × 768 para 803 × 521 no passo 191; captura, relatório, vitória e reset passaram. Em Sway headless, alterar a escala de 1 para 2 levou a captura de 480 × 300 a 960 × 600 no passo 191; após mover a janela ao scratchpad, a captura expirou sem publicar arquivo e a restauração preservou o ID até vitória e reset. O roteiro gráfico de CI em Wayland também passou com a notificação de apresentação ativada. Ainda faltam mudança física entre monitores e inspeção visual das proporções extremas.
 
 ## Tela cheia sem bordas
 

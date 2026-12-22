@@ -5,13 +5,13 @@
     "id": "room",
     "camera": {
       "position": [
-        3,
-        3,
+        -3,
+        2.4,
         6
       ],
       "target": [
         0.5,
-        1,
+        0.7,
         0
       ],
       "fov_y_degrees": 40
@@ -61,7 +61,8 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "rig-actor"
       },
       {
         "id": "floor",
@@ -81,7 +82,8 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "floor-visual"
       },
       {
         "id": "wall",
@@ -101,13 +103,14 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "wall-visual"
       },
       {
         "id": "sensor",
         "transform": {
           "position": [
-            0.3,
+            0.5,
             0.95,
             0
           ],
@@ -121,7 +124,8 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "marker"
       },
       {
         "id": "visual-only",
@@ -141,7 +145,8 @@
             1,
             1
           ]
-        }
+        },
+        "mesh": "marker"
       }
     ],
     "physics": {
@@ -223,7 +228,8 @@
         },
         "finish": {
           "requires": "entered",
-          "outcome": "success"
+          "outcome": "success",
+          "cue": "finish"
         }
       },
       "bindings": {
@@ -234,6 +240,125 @@
       ],
       "duration": 120,
       "title": "Composed systems"
-    }
+    },
+    "resources": [
+      {
+        "mesh": "rig-actor",
+        "asset": "rig",
+        "version": 1,
+        "primitive": 0,
+        "sha256": "7a64d0252987c16a05d4d32ae12e87e71138f6d377898a8cb4d261ccd00e96e7"
+      }
+    ],
+    "playback": {
+      "actor": {
+        "clip": "turn",
+        "phase_ticks": 0,
+        "rate": 1,
+        "mode": "ping_pong"
+      }
+    },
+    "meshes": [
+      {
+        "id": "floor-visual",
+        "triangles": [
+          [
+            [
+              -3,
+              0.1,
+              -2
+            ],
+            [
+              3,
+              0.1,
+              2
+            ],
+            [
+              3,
+              0.1,
+              -2
+            ]
+          ],
+          [
+            [
+              -3,
+              0.1,
+              -2
+            ],
+            [
+              -3,
+              0.1,
+              2
+            ],
+            [
+              3,
+              0.1,
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "wall-visual",
+        "triangles": [
+          [
+            [
+              0,
+              -1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              1.5
+            ]
+          ],
+          [
+            [
+              0,
+              -1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              1.5
+            ],
+            [
+              0,
+              -1,
+              1.5
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "marker",
+        "triangles": [
+          [
+            [
+              -0.06,
+              -0.06,
+              0.3
+            ],
+            [
+              0.06,
+              -0.06,
+              0.3
+            ],
+            [
+              0,
+              0.06,
+              0.3
+            ]
+          ]
+        ]
+      }
+    ]
   }
 }

@@ -1,6 +1,6 @@
 # 0015 — Conteúdo, comandos e recursos de projeto
 
-Estado proposto. A implementação está em avaliação local.
+Contrato inicial integrado em #22. Veja os ADRs seguintes para extensões.
 
 ## Contexto
 
@@ -16,6 +16,6 @@ O contrato inicial oferece ações declarativas sem executar código do projeto.
 
 O modo comandado só avança por comandos. O modo híbrido permite teclas físicas na janela. O cliente deve consultar a rodada e o passo após uma alteração concorrente. A sessão continua responsável por autorizações, limites e diagnóstico.
 
-A cena pode referenciar primitivas por ID local. A versão e o SHA-256 vinculam o índice da primitiva à sequência de bytes escolhida. Uma exportação com ordem diferente requer atualizar as referências. A animação ainda aceita somente o clipe zero. O índice das instâncias no shader usa a capacidade da lista de objetos, incluindo uma posição reservada. Mudar o layout exige repetir os testes de captura, profundidade e contagem de bytes.
+A cena pode referenciar primitivas por ID local. A versão e o SHA-256 vinculam o índice da primitiva à sequência de bytes escolhida. Uma exportação com ordem diferente requer atualizar as referências. O clipe zero continua aceito. O ADR 0020 estende a seleção para múltiplos clipes. O índice das instâncias no shader usa a capacidade da lista de objetos, incluindo uma posição reservada. Mudar o layout exige repetir os testes de captura, profundidade e contagem de bytes.
 
 Verificar com `cargo test --workspace --locked`, `tools/verify-projects.py`, `tools/mcp/roles.test.mjs` e `tools/mcp/scale.test.mjs`. Reavaliar a separação quando outro controlador exigir composição simultânea, quando houver múltiplos clipes ou quando as cópias do documento dominarem o uso de memória.

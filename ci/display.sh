@@ -158,6 +158,8 @@ next_phase portable-projects
 timeout 180 python3 -B tools/verify-projects.py "$engine" vulkan
 next_phase entity-colliders
 timeout 180 python3 -B tools/verify-physics.py "$engine" vulkan
+next_phase systems-resources
+timeout 180 python3 -B tools/verify-systems.py "$engine" vulkan
 next_phase sdk-demo
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs "${CRYLESS_REVISION:-$(git rev-parse HEAD)}"
 check_display

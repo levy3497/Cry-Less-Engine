@@ -22,6 +22,9 @@ pub enum Event {
     InputAction {
         action: String,
     },
+    TimelineAction {
+        action: String,
+    },
     Signal {
         signal: String,
     },
@@ -33,9 +36,6 @@ pub enum Event {
         xz: [f32; 2],
     },
     TerrainContact {
-        entity: String,
-    },
-    GridContact {
         entity: String,
     },
     Outcome {

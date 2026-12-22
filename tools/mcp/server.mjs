@@ -55,7 +55,7 @@ const exchange = serialExchange(async (op, args) => {
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
 const allowed = new Set(["project.open", "project.capabilities","game.action","scene.state", "scene.page", "run.start", "run.state", "run.stop",
-  "game.state", "game.events", "game.step", "game.reset"]);
+  "game.state", "game.events", "game.step", "game.reset", "run.describe"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
   allowed.add("diagnostics.list");
@@ -74,7 +74,7 @@ const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
 const object = z.strictObject({
-  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
+  id, mesh: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform,
 });
 const pair=z.array(z.number()).length(2);
 const rgb=z.array(z.int().min(0).max(255)).length(3);
@@ -87,7 +87,6 @@ const layer=z.discriminatedUnion("type",[
  z.strictObject({type:z.literal("edges"),space,scale:pair,lower_y:z.number(),uv_margin:z.number(),factor:z.number(),affect_unlit:z.boolean().optional()}),
  z.strictObject({type:z.literal("grid"),space,scale:pair,absolute:z.array(z.boolean()).length(2).optional(),width:pair,rgb})
 ]);
-const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
   physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor"]),
     shape:z.discriminatedUnion("type",[
@@ -104,19 +103,21 @@ const state = z.strictObject({
     assignments: z.record(id, id).optional(),
   }).optional(),
   resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
-  playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
+  playback:z.record(id,z.strictObject({clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),phase_ticks:z.int().min(0).max(4294967295),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
       cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
-      camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
+      camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), play: z.strictObject({entity:id,clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),rate:z.number().min(0).max(16).optional(),blend:z.int().min(1).max(600).optional()}).optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
+    timeline: z.array(z.strictObject({tick:z.int().positive(),action:id})).max(256).optional(),
+    texts: z.array(z.strictObject({text:z.string().min(1).max(64),position:z.array(z.number().min(0).max(1)).length(2),size:z.int().min(1).max(8).optional(),color:z.array(z.int().min(0).max(255)).length(3).optional(),from:z.int().nonnegative().optional(),until:z.int().positive().optional(),signal:id.optional(),saved:id.optional(),outcome:z.enum(["success","failure","duration"]).optional()})).max(32).optional(),
     bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
     title:z.string().max(128).optional(), duration:z.int().positive().optional(),
   }).optional(),
- rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_light_mm:z.array(z.int()).length(5).nullable().optional(),completion_audio:z.boolean().optional()})}).optional(),
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
+  ambient: vec.optional(), lights: z.array(z.strictObject({ position: vec, color: vec, intensity: z.number().min(0).max(100), range: z.number().positive().max(1000) })).max(4).optional(),
   meshes: z.array(z.strictObject({
     id, triangles: z.union([
       z.array(z.array(vec).length(3)).min(1),
@@ -157,10 +158,13 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
   ])).max(128),
 });
 const dimension = z.int().min(1).max(4096).optional();
-tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
+tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded to drive it by steps.", {
+  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,step_cue:id.optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
+tool("run.describe", "Read what is on screen as text: per object the pixel rect, color or material and whether it is out of frame; visible texts and ready warnings. Works headless and ignores occlusion. Prefer this to captures; capture only to judge looks. changes=true returns only objects that differ from the previous call.", {
+  run_id: id, offset: z.int().nonnegative().optional(), limit: z.int().min(1).max(128).optional(), changes: z.boolean().optional(),
+});
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };
@@ -168,7 +172,7 @@ tool("project.capabilities", "Discover actions and control mode for the installe
 tool("game.action", "Perform a declared action once and advance logical time.", {...progress,action:id,steps:z.int().min(1).max(120)});
 tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
 tool("game.events", "Read retained logical events without consuming them. Omit cursor to start at retained history; inspect dropped and reset errors.", {
-  run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative()}).optional(), limit:z.int().min(1).max(128),
+  run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative(),run_id:id.optional()}).optional(), limit:z.int().min(1).max(128),
 });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),

@@ -13,4 +13,4 @@ O [workflow de CI](../../.github/workflows/ci.yml) compila e testa a engine em W
 3. Prefira uma regressão automatizada ou um caso funcional pequeno.
 4. Vincule resultados de CI revisados. Mantenha perfis, logs brutos, identificadores e dados de dispositivos fora do repositório.
 
-O [tutorial de analytics](../guias/analytics.md) reuniu os comandos de coleta, a interpretação dos percentis e a comparação em condições equivalentes. Veja também os [comandos de desenvolvimento](../guias/desenvolvimento.md) e os [critérios do jogo de referência](../games/it-was-right-there/VALIDACAO.md).
+O [tutorial de analytics](../guias/analytics.md) reuniu os comandos de coleta, a interpretação dos percentis e a comparação em condições equivalentes. Veja também os [comandos de desenvolvimento](../guias/desenvolvimento.md) e os critérios do jogo de referência (removida em 12/2026).

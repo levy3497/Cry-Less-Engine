@@ -16,6 +16,15 @@ use std::{
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
 
+pub fn undeclared_cue(cue: &str) -> serde_json::Value {
+    let mut failure = error(
+        "invalid_audio",
+        "Action or walk references an undeclared cue",
+        "Declare the cue in audio_cues",
+    );
+    failure["cue"] = json!(cue);
+    failure
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -24,6 +33,7 @@ struct Manifest {
     id: String,
     #[serde(default, deserialize_with = "entries")]
     assets: Option<Vec<Entry>>,
+    audio_cues: Option<BTreeMap<String, crate::audio::resources::CueEntry>>,
 }
 fn entries<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -52,6 +62,27 @@ fn bad() -> Value {
         "Invalid manifest or project asset",
         "Check cryless.json, unique IDs, versions, asset paths and budgets",
     )
+}
+
+/// The same failure, naming what an author has to fix.
+fn invalid(file: &str, cause: &str) -> Value {
+    let mut failure = bad();
+    failure["cause"] = json!(cause);
+    failure["file"] = json!(file);
+    failure
+}
+
+/// JSON and schema errors point at the line and field. The detail quotes the
+/// author's own file and is bounded.
+fn parse<T: serde::de::DeserializeOwned>(file: &str, bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|e| {
+        let mut failure = invalid(file, "Invalid JSON or unexpected field");
+        failure["action"] = json!("Fix that line; save as UTF-8 and reopen");
+        failure["line"] = json!(e.line());
+        failure["column"] = json!(e.column());
+        failure["detail"] = json!(e.to_string().chars().take(200).collect::<String>());
+        failure
+    })
 }
 
 fn portable(part: &str) -> bool {
@@ -86,7 +117,15 @@ fn checked_length(file: &std::fs::File, limit: u64) -> Result<u64> {
     Ok(meta.len())
 }
 
+/// Failures name the project file, relative to the project directory.
 fn read(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
+    read_file(root, name, limit).map_err(|mut failure| {
+        failure["file"] = json!(name);
+        failure
+    })
+}
+
+fn read_file(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
     if name.len() > 240 {
         return Err(bad());
     }
@@ -96,7 +135,13 @@ fn read(root: &Dir, name: &str, limit: u64) -> Result<Vec<u8>> {
             return Err(bad());
         }
         path.push(part);
-        let meta = root.symlink_metadata(&path).map_err(|_| bad())?;
+        let meta = root.symlink_metadata(&path).map_err(|e| {
+            let mut failure = bad();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                failure["cause"] = json!("Project file is missing");
+            }
+            failure
+        })?;
         if meta.is_symlink() || !(meta.is_dir() || meta.is_file()) {
             return Err(bad());
         }
@@ -148,7 +193,10 @@ struct Startup {
     walk: Option<crate::simulation::Config>,
 }
 pub struct Source {
+    pub audio: Option<std::sync::Arc<crate::audio::resources::Bank>>,
     startup: Option<Startup>,
+    /// Scene ID inside the startup snapshot, which need not match its file name.
+    startup_scene: Option<String>,
     root: Dir,
     manifest: Vec<u8>,
 }
@@ -251,20 +299,42 @@ impl Source {
     pub fn controller(&self, id: &str) -> Option<crate::simulation::Config> {
         self.startup
             .as_ref()
-            .filter(|s| s.snapshot == id)
+            .filter(|_| self.startup_scene.as_deref() == Some(id))
             .and_then(|s| s.walk.clone())
     }
-    pub fn startup(&self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
+    pub fn validate_cues(&self, state: &State) -> Result<()> {
+        if let Some(bank) = &self.audio
+            && let Some(program) = &state.program
+            && let Some(missing) = program
+                .actions
+                .values()
+                .filter_map(|action| action.cue.as_deref())
+                .find(|cue| !bank.contains(cue))
+        {
+            return Err(undeclared_cue(missing));
+        }
+        Ok(())
+    }
+
+    pub fn validate_walk(&self, walk: &crate::simulation::Config) -> Result<()> {
+        match walk.step_cue() {
+            Some(cue) if !self.audio.as_ref().is_some_and(|bank| bank.contains(cue)) => {
+                Err(undeclared_cue(cue))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn startup(&mut self, id: &str, catalog: Option<&Catalog>) -> Result<Option<State>> {
         let Some(start) = &self.startup else {
             return Ok(None);
         };
         let state = self.load(id, &start.snapshot, catalog)?;
-        if state.id != start.snapshot {
-            return Err(bad());
-        }
-        if start.walk.is_some() || state.rules.is_some() {
+        if let Some(walk) = &start.walk {
+            self.validate_walk(walk)?;
             crate::simulation::Simulation::new(&state, start.walk.clone())?;
         }
+        self.startup_scene = Some(state.id.clone());
         Ok(Some(state))
     }
     pub fn load(
@@ -274,17 +344,21 @@ impl Source {
         catalog: Option<&Catalog>,
     ) -> Result<State> {
         if !valid_id(snapshot) {
-            return Err(bad());
+            return Err(invalid("cryless.json", "Invalid snapshot ID"));
         }
+        let file = format!("scene-{snapshot}.json");
         let bytes = read(
             &self.root,
-            &format!("scene-{snapshot}.json"),
+            &file,
             crate::runtime::budget::limits().bytes as u64,
         )?;
-        let saved: Snapshot = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+        let saved: Snapshot = parse(&file, &bytes)?;
         let legacy = saved.schema == 1 && saved.project_id.is_empty() && saved.model.is_none();
         if !legacy && (saved.schema != 2 || saved.project_id != project_id) {
-            return Err(bad());
+            return Err(invalid(
+                &file,
+                "Snapshot needs schema 2 and the project_id of cryless.json",
+            ));
         }
         let mut state = saved.state;
         if let Some(reference) = saved.model {
@@ -302,8 +376,13 @@ impl Source {
             state.meshes = model.meshes;
             state.source_asset = Some(reference.id);
         }
-        self.resolve(&mut state, catalog)?;
-        state.validate()?;
+        self.resolve(&mut state, catalog)
+            .and_then(|()| state.validate())
+            .and_then(|()| self.validate_cues(&state))
+            .map_err(|mut failure| {
+                failure["file"] = json!(file);
+                failure
+            })?;
         Ok(state)
     }
 
@@ -323,6 +402,7 @@ impl Source {
         catalog: Option<&Catalog>,
     ) -> Result<Value> {
         use std::io::Write;
+        self.validate_cues(state)?;
         let conflict = || {
             error(
                 "save_conflict",
@@ -410,24 +490,34 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     let root = Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| bad())?;
     let bytes = read(&root, "cryless.json", 65536)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(bad());
+        return Err(invalid(
+            "cryless.json",
+            "Expected a JSON object in UTF-8 without BOM",
+        ));
     }
-    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+    let manifest: Manifest = parse("cryless.json", &bytes)?;
     if !valid_id(&manifest.id) {
-        return Err(bad());
+        return Err(invalid("cryless.json", "Invalid project id"));
     }
     if manifest.startup.is_some() && manifest.schema != 2 {
-        return Err(bad());
+        return Err(invalid("cryless.json", "startup requires schema 2"));
     }
-    let source = Source {
+    let mut source = Source {
+        audio: None,
         startup: manifest.startup,
+        startup_scene: None,
         root,
         manifest: bytes,
     };
     let entries = match (manifest.schema, manifest.assets) {
-        (1, None) => return Ok((manifest.id, None, source)),
+        (1, None) if manifest.audio_cues.is_none() => return Ok((manifest.id, None, source)),
         (2, Some(entries)) if entries.len() <= 256 => entries,
-        _ => return Err(bad()),
+        _ => {
+            return Err(invalid(
+                "cryless.json",
+                "Use schema 2 with at most 256 assets, or schema 1 without assets and cues",
+            ));
+        }
     };
     let mut remaining = TOTAL_LIMIT;
     let mut seen = HashSet::new();
@@ -439,7 +529,12 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
             || !seen.insert(item.path.to_ascii_lowercase())
             || catalog.contains_key(&item.id)
         {
-            return Err(bad());
+            let mut failure = invalid(
+                "cryless.json",
+                "Asset needs a unique id and path, version above 0 and a path under assets/",
+            );
+            failure["asset"] = json!(item.id);
+            return Err(failure);
         }
         let bytes = read(&source.root, &item.path, remaining.min(FILE_LIMIT))?;
         remaining -= bytes.len() as u64;
@@ -451,6 +546,9 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
                 bytes,
             },
         );
+    }
+    if let Some(cues) = manifest.audio_cues {
+        source.audio = Some(crate::audio::resources::Bank::load(cues, &catalog)?);
     }
     Ok((manifest.id, Some(catalog), source))
 }

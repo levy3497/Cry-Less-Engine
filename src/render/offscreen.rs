@@ -26,12 +26,19 @@ impl Offscreen {
         let device = &self.device;
         let format = TextureFormat::Rgba8Unorm;
         let mut scene = ScenePass::new(device, &self.queue, state, format).unwrap();
+        scene
+            .visibility
+            .update(state, layout.aspect, &scene.geometry);
         for coat in &mut scene.coats {
             coat.layers = 3;
         }
-        Uniforms::new(state, None).write_changes(state, false, layout.aspect, |offset, bytes| {
+        Uniforms::new(state).write_changes(state, layout.aspect, |offset, bytes| {
             self.queue.write_buffer(&scene.uniform, offset, bytes);
         });
+        scene.upload_animated_shadow_bounds(&self.queue, state);
+        scene
+            .overlay
+            .update(device, &self.queue, &state.shown, layout.extent);
         let color = texture(
             device,
             layout.extent,
@@ -82,6 +89,86 @@ impl Offscreen {
     }
 }
 
+pub(super) fn check_outside_shadow_caster(gpu: &Offscreen) {
+    let mut scene =
+        crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+            .unwrap()
+            .state;
+    scene.camera.position = [0., 10., 1.];
+    scene.camera.target = [0., -1., 0.];
+    let sun = scene.sun.as_mut().unwrap();
+    sun.direction = [-8., -3., 0.];
+    sun.shadows = true;
+    scene.objects[0].transform.position = [8., 2., 0.];
+    scene.objects[0].transform.scale = [0.7; 3];
+    let (geometry, _) = Geometry::prepare(&scene);
+    let mut visibility = visibility::Visibility::new(&scene, &geometry);
+    visibility.update(&scene, 1.5, &geometry);
+    assert_eq!(visibility.count, 0, "caster is inside the color frustum");
+    let shadow = gpu.render(&scene, Resolution::default());
+    scene.objects.clear();
+    let clear = gpu.render(&scene, Resolution::default());
+    let header = b"P6\n768 512\n255\n".len();
+    let darkened = shadow[header..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(clear[header..].as_chunks::<3>().0)
+        .filter(|(a, b)| {
+            let brightness = |pixel: &[u8; 3]| pixel.iter().map(|&v| u32::from(v)).sum::<u32>();
+            brightness(a) + 20 < brightness(b)
+        })
+        .count();
+    assert!(
+        darkened > 50,
+        "caster outside view lost its floor shadow ({darkened} pixels)"
+    );
+}
+
+pub(super) fn check_contact_shadow_limit(gpu: &Offscreen) {
+    let mut scene =
+        crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])
+            .unwrap()
+            .state;
+    scene.sun = None;
+    scene.camera.position = [0., 10., 1.];
+    scene.camera.target = [0., -1., 0.];
+    let mut distant = scene.objects[0].clone();
+    distant.transform.position = [50., 0., 0.];
+    for i in 1..128 {
+        distant.id = format!("far{i}");
+        scene.objects.push(distant.clone());
+    }
+    let shadow = gpu.render(&scene, Resolution::default());
+    distant.id = "last".into();
+    scene.objects.push(distant);
+    let clear = gpu.render(&scene, Resolution::default());
+    assert!(
+        shadow != clear,
+        "contact shadow must be disabled above 128 objects"
+    );
+    // With only distant objects, increasing the count cannot change the
+    // contact shadow when every footprint is outside the floor view.
+    let mark =
+        serde_json::from_value(json!({"rgb":[40,200,60],"cast":false,"receive":true})).unwrap();
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .palette
+        .insert("mark".into(), mark);
+    let id = scene.objects[0].id.clone();
+    scene
+        .environment
+        .as_mut()
+        .unwrap()
+        .assignments
+        .insert(id, "mark".into());
+    let clear_129 = gpu.render(&scene, Resolution::default());
+    scene.objects.pop();
+    assert!(clear_129 == gpu.render(&scene, Resolution::default()));
+}
+
 pub(super) fn check_shadow(gpu: &Offscreen) {
     let request: Value =
         serde_json::from_slice(include_bytes!("../../examples/scenes/solar.json")).unwrap();
@@ -95,6 +182,7 @@ pub(super) fn check_shadow(gpu: &Offscreen) {
         state["objects"][0]["transform"]["rotation_degrees"][1] = json!(angle);
         if !caster {
             state["objects"] = json!([]);
+            state["environment"]["assignments"] = json!({});
         }
         let scene = crate::runtime::Runtime::read(input.to_string().as_bytes())
             .unwrap()
@@ -148,7 +236,6 @@ pub(super) fn check_slots(gpu: &Offscreen) {
     hidden.transform.position = [0., 0., 0.];
     hidden.transform.scale = [0.001; 3];
     let mut right = scene.objects.pop().unwrap();
-    right.material = Some(Material::Barrier);
     right.transform.position[2] = -0.5;
     let left = scene.objects.pop().unwrap();
     scene.objects = (0..2050)
@@ -159,6 +246,9 @@ pub(super) fn check_slots(gpu: &Offscreen) {
         .collect();
     scene.objects[2047] = left;
     scene.objects[2048] = right;
+    let blue = serde_json::json!({"floor":true,"palette":{"wall":{"rgb":[56,74,102],"cast":true,"receive":true}},
+        "assignments":{scene.objects[2048].id.clone():"wall"}});
+    scene.environment = Some(Box::new(serde_json::from_value(blue).unwrap()));
     scene.validate().unwrap();
     for shadows in [true, false] {
         scene.sun.as_mut().unwrap().shadows = shadows;
@@ -198,7 +288,7 @@ pub(super) fn check_slots(gpu: &Offscreen) {
 }
 
 pub(super) fn check_material_precedence(gpu: &Offscreen) {
-    let mut scene = crate::game::scene().state;
+    let mut scene = super::test_scene();
     scene.objects.truncate(1);
     scene.camera.position = [0., 0., 6.];
     scene.camera.target = [0.; 3];
@@ -213,20 +303,11 @@ pub(super) fn check_material_precedence(gpu: &Offscreen) {
         shadows: true,
     });
     let expected = gpu.render(&scene, Resolution::default());
-    for legacy in [
-        Material::Facade,
-        Material::Goal,
-        Material::Asphalt,
-        Material::Sidewalk,
-        Material::Barrier,
-        Material::Panel,
-    ] {
-        scene.objects[0].material = Some(legacy);
-        assert!(
-            expected == gpu.render(&scene, Resolution::default()),
-            "explicit material lost precedence over {legacy:?}"
-        );
-    }
+    scene.objects[0].material = Some(Material::Panel);
+    assert!(
+        expected == gpu.render(&scene, Resolution::default()),
+        "the palette lost precedence over the named material"
+    );
     scene.objects[0].material = None;
     scene
         .environment
@@ -268,15 +349,10 @@ pub(super) fn check_material_precedence(gpu: &Offscreen) {
         .get_mut("custom")
         .unwrap()
         .cast = false;
-    scene.objects[0].material = Some(Material::Goal);
-    assert!(
-        fallback == gpu.render(&scene, Resolution::default()),
-        "legacy goal bypassed explicit fallback flags"
-    );
 }
 
 pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
-    let mut scene = crate::game::scene().state;
+    let mut scene = super::test_scene();
     scene.objects.truncate(1);
     scene.meshes.clear();
     scene.objects[0].transform.position = [0.; 3];
@@ -399,5 +475,83 @@ pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
     assert!(
         darker > 50,
         "receive flag did not remove semantic shadow pixels"
+    );
+}
+
+/// Declared text reaches the pixels, over geometry, and only while shown.
+pub(super) fn check_text(gpu: &Offscreen) {
+    let mut scene = super::test_scene();
+    scene.objects.truncate(1);
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    scene.objects[0].transform.position = [0.; 3];
+    let size = Resolution::default();
+    let clear = gpu.render(&scene, size);
+    scene.shown = vec![
+        serde_json::from_value(
+            json!({"text":"ÁÇÃO","position":[0.5,0.5],"size":4,"color":[255,0,255]}),
+        )
+        .unwrap(),
+    ];
+    let written = gpu.render(&scene, size);
+    let header = b"P6\n768 512\n255\n".len();
+    let magenta = |frame: &[u8]| {
+        frame[header..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel == [255, 0, 255])
+            .count()
+    };
+    assert_eq!(magenta(&clear), 0);
+    assert!(magenta(&written) > 500, "text is missing from the frame");
+    // The top of the frame is untouched: text sits where it was declared.
+    assert_eq!(
+        &written[..header + 768 * 3 * 100],
+        &clear[..header + 768 * 3 * 100]
+    );
+}
+
+/// Exact texel colors, upright UVs and a visible reverse side.
+pub(super) fn check_texture(gpu: &Offscreen) {
+    let bytes = include_bytes!("../../examples/projects/textured/assets/quad.glb");
+    let (mut scene, _) = crate::model::build("quad", crate::import::decode_fixture(bytes)).unwrap();
+    scene.camera.position = [0., 0., 3.2];
+    // A head-on light whose diffuse plus ambient adds to one.
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [0., 0., -1.],
+        color: [1.; 3],
+        intensity: 0.82,
+        shadows: false,
+    });
+    let size = Resolution::default();
+    let header = b"P6\n768 512\n255\n".len();
+    let quadrants = |frame: &[u8]| {
+        [(324, 196), (444, 196), (324, 316), (444, 316)].map(|(x, y): (usize, usize)| {
+            let at = header + (y * 768 + x) * 3;
+            [frame[at], frame[at + 1], frame[at + 2]]
+        })
+    };
+    let near = |seen: [[u8; 3]; 4], wanted: [[u8; 3]; 4]| {
+        assert!(
+            seen.iter()
+                .flatten()
+                .zip(wanted.iter().flatten())
+                .all(|(&a, &b)| a.abs_diff(b) <= 1),
+            "{seen:?} instead of {wanted:?}"
+        );
+    };
+    let (red, green) = ([220, 40, 40], [40, 200, 60]);
+    let (blue, white) = ([40, 70, 220], [235, 235, 235]);
+    near(
+        quadrants(&gpu.render(&scene, size)),
+        [red, green, blue, white],
+    );
+    // From behind the image is mirrored; without the reverse side it is culled.
+    scene.camera.position = [0., 0., -3.2];
+    scene.sun.as_mut().unwrap().direction = [0., 0., 1.];
+    near(
+        quadrants(&gpu.render(&scene, size)),
+        [green, red, white, blue],
     );
 }

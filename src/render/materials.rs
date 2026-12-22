@@ -12,28 +12,15 @@ pub(super) fn indices(state: &State) -> BTreeMap<String, u32> {
         .iter()
         .flat_map(|e| e.palette.keys())
         .enumerate()
-        .map(|(i, key)| (key.clone(), i as u32 + 4))
+        .map(|(i, key)| (key.clone(), i as u32 + 1))
         .collect()
 }
-pub(super) fn index(
-    indices: &BTreeMap<String, u32>,
-    state: &State,
-    obj: &Object,
-    style: f32,
-) -> u32 {
+pub(super) fn index(indices: &BTreeMap<String, u32>, state: &State, obj: &Object) -> u32 {
     state
         .environment
         .as_ref()
         .and_then(|e| e.assignments.get(&obj.id))
-        .map_or_else(
-            || match style as u32 {
-                9 => 1,
-                10 => 2,
-                11 => 3,
-                _ => 0,
-            },
-            |key| indices[key],
-        )
+        .map_or(0, |key| indices[key])
 }
 fn rgba(rgb: [u8; 3], a: f32) -> [f32; 4] {
     [
@@ -169,7 +156,7 @@ fn append(bytes: &mut Vec<u8>, finish: &Finish) {
 }
 pub(super) fn bytes(state: &State) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(
-        STRIDE * (4 + state.environment.as_ref().map_or(0, |e| e.palette.len())),
+        STRIDE * (1 + state.environment.as_ref().map_or(0, |e| e.palette.len())),
     );
     append(
         &mut bytes,
@@ -182,12 +169,6 @@ pub(super) fn bytes(state: &State) -> Vec<u8> {
             layers: vec![],
         },
     );
-    for style in [9, 10, 11] {
-        append(
-            &mut bytes,
-            &crate::runtime::materials::legacy(style).unwrap(),
-        );
-    }
     if let Some(env) = &state.environment {
         for finish in env.palette.values() {
             append(&mut bytes, finish);
@@ -222,12 +203,8 @@ pub(super) fn buffer(device: &Device, queue: &Queue, state: &State) -> Result<Bu
 mod tests {
     use super::*;
     #[test]
-    fn local_material_table_has_fixed_stride_and_valid_legacy_data() {
+    fn local_material_table_has_fixed_stride() {
         let state = crate::runtime::Runtime::orbit().state;
-        assert_eq!(bytes(&state).len(), 4 * STRIDE);
-        for style in [9, 10, 11] {
-            let m = crate::runtime::materials::legacy(style).unwrap();
-            assert!(m.layers.len() <= 4 && m.layers.iter().all(Layer::valid));
-        }
+        assert_eq!(bytes(&state).len(), STRIDE);
     }
 }
