@@ -88,7 +88,7 @@ const layer=z.discriminatedUnion("type",[
  z.strictObject({type:z.literal("grid"),space,scale:pair,absolute:z.array(z.boolean()).length(2).optional(),width:pair,rgb})
 ]);
 const state = z.strictObject({
-  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor"]),
+  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
     shape:z.discriminatedUnion("type",[
       z.strictObject({type:z.literal("box"),half_extents_m:vec}),
       z.strictObject({type:z.literal("sphere"),radius_m:z.number()}),

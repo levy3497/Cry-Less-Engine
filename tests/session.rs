@@ -373,6 +373,10 @@ fn resource_cues_are_validated_and_emit_distinct_headless_events() {
     );
     let capabilities = client.call(json!({"op":"project.capabilities","project_id":"cues"}));
     assert_eq!(capabilities["data"]["audio_cues"], json!(["fall", "rise"]));
+    assert_eq!(
+        capabilities["data"]["limits"],
+        json!({"max_request_bytes":65536,"max_scene_bytes":134217728,"max_scene_triangles":4000000,"max_posed_vertices":250000})
+    );
     let wav = client.call(json!({"op":"asset.inspect","project_id":"cues","asset_id":"rise"}));
     assert_eq!(
         wav["data"],
