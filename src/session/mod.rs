@@ -123,7 +123,7 @@ enum Op {
     Create {
         project_id: String,
         #[serde(deserialize_with = "named")]
-        state: State,
+        state: Box<State>,
     },
     #[serde(rename = "diagnostics.list")]
     Diagnostics {
@@ -709,9 +709,10 @@ impl Session {
                 }
                 let source = self.source.as_ref().unwrap();
                 source.resolve(&mut state, self.catalog.as_ref())?;
+                state.expand()?;
                 state.validate()?;
                 source.validate_cues(&state)?;
-                Ok(self.install(state))
+                Ok(self.install(*state))
             }
             Op::Edit {
                 project_id,

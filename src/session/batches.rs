@@ -40,10 +40,13 @@ impl Session {
         if !resizing
             && b.meshes.is_empty()
             && b.objects.iter().all(|o| {
-                !matches!(
-                    o.material,
-                    Some(crate::runtime::Material::FurShell | crate::runtime::Material::FurCards)
-                )
+                o.model.is_none()
+                    && !matches!(
+                        o.material,
+                        Some(
+                            crate::runtime::Material::FurShell | crate::runtime::Material::FurCards
+                        )
+                    )
             })
         {
             if self.index.is_none() {
@@ -98,6 +101,7 @@ impl Session {
                 next.meshes.splice(slot..slot, b.meshes);
             }
             next.objects.extend(b.objects);
+            next.expand()?;
             next.validate()?;
             self.index = Some(budget::Index::build(&next)?);
             *state = next;
@@ -162,6 +166,13 @@ impl Session {
                     .iter()
                     .skip(offset)
                     .take(limit)
+                    .map(|object| {
+                        let mut object = object.clone();
+                        if object.from_model {
+                            object.mesh = None;
+                        }
+                        object
+                    })
                     .collect::<Vec<_>>()
             );
             state.objects.len()

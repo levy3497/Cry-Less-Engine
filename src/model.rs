@@ -325,6 +325,8 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
                 max = max.max(point);
             }
             objects.push(Object {
+                model: None,
+                from_model: false,
                 id: format!("node{i}_part{j}"),
                 mesh: Some(mesh.id.clone()),
                 material: None,
@@ -366,6 +368,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         camera,
         sun: None,
         ambient: None,
+        models: Default::default(),
         lights: vec![],
         source_asset: Some(id.into()),
         shown: vec![],

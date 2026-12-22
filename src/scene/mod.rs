@@ -36,7 +36,7 @@ struct Data<'a> {
     #[serde(flatten)]
     fields: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    state: Option<&'a State>,
+    state: Option<std::borrow::Cow<'a, State>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     camera: Option<Projection<'a>>,
 }
@@ -58,7 +58,7 @@ impl<'a> Data<'a> {
             });
         Self {
             fields,
-            state,
+            state: state.map(State::stored),
             camera,
         }
     }

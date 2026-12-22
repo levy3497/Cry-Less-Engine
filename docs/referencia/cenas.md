@@ -112,6 +112,23 @@ $doc | target/debug/cryless.exe scene --stdin --frames 3 --capture twins.ppm
 
 No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyramids.json`. Para renderizar substitua `--inspect` por `--frames 3 --capture twins.ppm`.
 
+## Modelos reusáveis
+
+`state.models` declara uma vez o que várias instâncias usam ([ADR 0041](../decisoes/0041-reusable-models.md)). O objeto diz `"model"` e só repete o que é dele.
+
+```json
+"models": {"crate": {"mesh":"cube","finish":"wood","collider":{"kind":"dynamic","mass_kg":5,"shape":{"type":"box","half_extents_m":[0.5,0.5,0.5]}}}},
+"objects": [{"id":"a","model":"crate","transform":{"position":[2,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]
+```
+
+| Campo do modelo | Uso |
+| --- | --- |
+| `mesh` | ID de `meshes` ou de `resources`. Sem ele, o cubo |
+| `finish` | entrada de `environment.palette`. `environment.assignments` do objeto tem prioridade |
+| `collider` | `kind` (`static`, `dynamic` ou `sensor`), `shape` e, se preciso, `offset_m`, `group`, `mask` e `mass_kg`. Exige `physics` na cena |
+
+São até 64 modelos. Um objeto com `model` não aceita `mesh`. Nome inexistente retorna `invalid_model` com o campo em `field`; ao abrir um projeto, também `file`. Os colisores vindos de modelos contam nos limites de física. Salvar, `scene.state` e `scene.page` devolvem a forma curta.
+
 ## Continuar uma edição perto do limite
 
 O limite de 65.536 bytes vale para o **pedido inteiro**. Na CLI conte o JSON UTF-8, inclusive espaços e quebras de linha até EOF. Uma resposta pode ser maior. Conserve o último estado válido até receber sucesso. Para reenviar, use somente `{"schema":1,"state":...}` e, quando necessário, acrescente `ops`. Não inclua os metadados da resposta.

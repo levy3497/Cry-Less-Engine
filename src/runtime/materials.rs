@@ -183,6 +183,7 @@ mod tests {
             floor: true,
             palette: std::collections::BTreeMap::from([("too-many".into(), finish)]),
             assignments: Default::default(),
+            derived: Default::default(),
         }));
         assert_eq!(state.validate().unwrap_err()["code"], "invalid_material");
     }

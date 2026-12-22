@@ -74,9 +74,14 @@ const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
 const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
 const object = z.strictObject({
-  id, mesh: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform,
+  id, mesh: id.optional(), model: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform,
 });
 const pair=z.array(z.number()).length(2);
+const colliderShape=z.discriminatedUnion("type",[
+  z.strictObject({type:z.literal("box"),half_extents_m:vec}),
+  z.strictObject({type:z.literal("sphere"),radius_m:z.number()}),
+  z.strictObject({type:z.literal("capsule"),radius_m:z.number(),half_height_m:z.number()})
+]);
 const rgb=z.array(z.int().min(0).max(255)).length(3);
 const space=z.enum(["uv","world_xz","world_vertical"]);
 const layer=z.discriminatedUnion("type",[
@@ -87,14 +92,15 @@ const layer=z.discriminatedUnion("type",[
  z.strictObject({type:z.literal("edges"),space,scale:pair,lower_y:z.number(),uv_margin:z.number(),factor:z.number(),affect_unlit:z.boolean().optional()}),
  z.strictObject({type:z.literal("grid"),space,scale:pair,absolute:z.array(z.boolean()).length(2).optional(),width:pair,rgb})
 ]);
+const model = z.strictObject({
+  mesh: id.optional(), finish: id.optional(),
+  collider: z.strictObject({kind:z.enum(["static","dynamic","sensor"]),shape:colliderShape,mass_kg:z.number().min(0.1).max(1000).optional(),offset_m:vec.optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()}).optional(),
+});
 const state = z.strictObject({
+  models: z.record(id, model).optional(),
   physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
-    shape:z.discriminatedUnion("type",[
-      z.strictObject({type:z.literal("box"),half_extents_m:vec}),
-      z.strictObject({type:z.literal("sphere"),radius_m:z.number()}),
-      z.strictObject({type:z.literal("capsule"),radius_m:z.number(),half_height_m:z.number()})
-    ]),offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
-  })).min(1).max(32)}).optional(),
+    shape:colliderShape,offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
+  })).max(32).optional()}).optional(),
   environment: z.strictObject({
     floor: z.boolean(),
     palette: z.record(id, z.strictObject({
