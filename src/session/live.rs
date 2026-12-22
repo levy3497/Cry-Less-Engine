@@ -75,7 +75,7 @@ impl Live {
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        renderer.pose(game.tick());
+        renderer.pose(game.tick(), self.presentation.as_ref().unwrap());
         if let Some(bank) = &self.cue_bank {
             self.cue_player
                 .observe(bank, game.cue(), renderer.suspended(), game.tick() == 0);
@@ -200,7 +200,7 @@ impl ApplicationHandler for Live {
                 )
             }) {
             Ok(r) => {
-                r.pose(0);
+                r.pose(0, self.rendered_state().unwrap());
                 r.window.request_redraw();
                 self.renderer = Some(r);
             }

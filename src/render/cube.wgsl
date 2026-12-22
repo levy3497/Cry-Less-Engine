@@ -23,6 +23,27 @@ fn lighting() -> Lighting {
     return Lighting(tail.position, tail.angles, tail.size);
 }
 
+// The three records after the sun's hold ambient and point lights.
+fn extra(index: u32) -> vec4f {
+    let record = scene.objects[u32(scene.target_count.w) + 1u + index/3u];
+    if index % 3u == 0u { return record.position; }
+    if index % 3u == 1u { return record.angles; }
+    return record.size;
+}
+fn point_light(world: vec3f, normal: vec3f) -> vec3f {
+    var sum = vec3f(0.0);
+    let count = u32(max(extra(0u).w - 1.0, 0.0));
+    for (var i=0u; i<count; i++) {
+        let place = extra(1u + 2u*i);
+        let color = extra(2u + 2u*i);
+        let away = place.xyz - world;
+        let distance = max(length(away), 0.0001);
+        let fade = clamp(1.0 - distance/place.w, 0.0, 1.0);
+        sum += color.rgb * color.w * fade * fade * max(0.0, dot(normal, away/distance));
+    }
+    return sum;
+}
+
 fn rotate(p: vec3f, angles: vec3f) -> vec3f {
     let c = cos(angles);
     let s = sin(angles);
@@ -113,7 +134,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let up = cross(right, forward);
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
-        let stride = arrayLength(&scene.objects);
+        let stride = u32(scene.target_count.w) + 1u;
         let layer = instance / stride;
         let obj = scene.objects[instance % stride - 1u];
         let index = select(i, i/6u, layer == 4u);
@@ -204,6 +225,9 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         }
         let floor = vec3f(0.08) + light*vec3f(0.18);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
+        if extra(0u).w > 0.0 {
+            surface = surface*(extra(0u).rgb/0.18) + 0.35*point_light(vec3f(p.x,-1.0,p.y), vec3f(0,1,0));
+        }
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
@@ -224,14 +248,27 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         let local=material_color(material_index(in.finish),in.uv,world,in.normal);
         color=local.rgb;emission=local.a;
     }
-    if lighting().direction.w > 0.0 {
-        let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
+    let custom = extra(0u).w > 0.0;
+    if lighting().direction.w > 0.0 || custom {
+        var ambient = vec3f(0.18);
+        var points = vec3f(0.0);
+        if custom {
+            ambient = extra(0u).rgb;
+            points = point_light(world, normalize(in.normal));
+        }
+        var diffuse = 0.0;
+        if lighting().direction.w > 0.0 {
+            diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
+        }
         var visibility = 1.0;
         if lighting().bounds.w > 0.0 && diffuse > 0.0 && material_receives(in.finish) {
             visibility -= 0.8 * occluded(in.eye + in.ray);
         }
-        let irradiance = lighting().color.rgb * lighting().color.w * diffuse * visibility;
-        return vec4f(mix(color * (vec3f(0.18) + irradiance),color,emission), 1.0);
+        var irradiance = points;
+        if lighting().direction.w > 0.0 {
+            irradiance += lighting().color.rgb * lighting().color.w * diffuse * visibility;
+        }
+        return vec4f(mix(color * (ambient + irradiance),color,emission), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);

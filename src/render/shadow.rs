@@ -207,6 +207,7 @@ mod tests {
             .fold(0., f32::max);
         let track = PoseTrack {
             object: 0,
+            id: "body".into(),
             radius: radius.into(),
             source: mesh.clone(),
             offset: 0,

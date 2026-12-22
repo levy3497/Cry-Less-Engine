@@ -4,6 +4,7 @@ pub enum EngineError {
     InvalidSteps,
     UnknownAction,
     Condition,
+    Transition,
     InvalidProgram,
 }
 impl From<EngineError> for Value {
@@ -12,6 +13,10 @@ impl From<EngineError> for Value {
             EngineError::InvalidSteps => ("invalid_steps", "Use 1..120 steps"),
             EngineError::UnknownAction => ("unknown_action", "No such action in this project"),
             EngineError::Condition => ("action_blocked", "Required signal is inactive"),
+            EngineError::Transition => (
+                "action_blocked",
+                "Too many clip transitions are still mixing",
+            ),
             EngineError::InvalidProgram => (
                 "invalid_program",
                 "Invalid action, binding or entity reference",

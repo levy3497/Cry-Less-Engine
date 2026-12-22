@@ -232,6 +232,10 @@ Execute `python -B tools/verify-projects.py target/release/cryless.exe vulkan dx
 
 `program.timeline` dispara ações sozinho, por exemplo `[{"tick":60,"action":"plano_alto"}]`. Uma ação com `camera` aceita `camera_blend`, de 1 a 3600 ticks, para a câmera viajar em vez de cortar. Os ticks são crescentes, sem repetição, no máximo 256 e nunca depois de `duration`. O histórico registra `timeline_action`. As regras completas estão no [ADR 0026](../decisoes/0026-timeline-camera.md).
 
+### Troca de clipe
+
+Uma ação com `play` troca o clipe de uma entidade que já declara `playback`, por exemplo `{"play":{"entity":"left","clip":"reach","mode":"loop","blend":30}}`. `blend` vai de 1 a 600 ticks e mistura a pose atual com a nova; sem ele o corte é seco. `mode` e `rate` seguem os de `playback`. O estado da partida ganha `clips`, com as camadas de cada entidade que trocou. As regras completas estão no [ADR 0038](../decisoes/0038-clip-transitions.md).
+
 ## O que está na tela, sem captura
 
 `run_describe` (`run.describe` na sessão JSON) responde com ou sem janela e nos três papéis. Use a captura só para julgar aparência.

@@ -70,13 +70,116 @@ impl Client {
     }
 }
 fn clips_client(name: &str) -> Client {
+    example_client(name, "clips")
+}
+
+fn example_client(name: &str, example: &str) -> Client {
     let client = Client::with_options(name, &["--backend", "vulkan"]);
-    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/clips");
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/projects")
+        .join(example);
     fs::create_dir(client.root.join("assets")).unwrap();
     for path in ["cryless.json", "scene-room.json", "assets/triangles.glb"] {
         fs::copy(project.join(path), client.root.join(path)).unwrap();
     }
     client
+}
+
+/// Changes clips in the middle of a transition and returns the final report.
+fn change_clips(c: &mut Client, id: &Value, mut frame: impl FnMut(&mut Client)) -> Value {
+    let mut step = 0;
+    let mut last = Value::Null;
+    for (action, steps) in [("reach", 30), ("turn", 30), ("rest", 90)] {
+        last = c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":step,"action":action,"steps":steps}));
+        step += steps;
+        assert_eq!(last["data"]["step"], step, "{last}");
+        frame(c);
+    }
+    let mut data = last["data"].take();
+    for key in ["run_id", "event_cursor"] {
+        data.as_object_mut().unwrap().remove(key);
+    }
+    data
+}
+
+#[test]
+fn clip_changes_replay_and_reject_what_the_rig_lacks() {
+    let mut c = example_client("transitions-invalid", "transitions");
+    let path = c.root.join("scene-room.json");
+    let snapshot = fs::read(&path).unwrap();
+    let authored: Value = serde_json::from_slice(&snapshot).unwrap();
+    for (key, value) in [
+        ("clip", json!("missing")),
+        ("entity", json!("nobody")),
+        ("blend", json!(601)),
+        ("rate", json!(17)),
+    ] {
+        let mut invalid = authored.clone();
+        invalid["state"]["program"]["actions"]["turn"]["play"][key] = value;
+        fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        let response = c.call(json!({"op":"project.open"}));
+        assert_eq!(response["ok"], false, "{key}: {response}");
+    }
+
+    let reports: Vec<_> = ["transitions-a", "transitions-b"]
+        .map(|name| {
+            let mut c = example_client(name, "transitions");
+            assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+            let run = c.call(json!({"op":"run.start","project_id":"transitions","scene_id":"room","control":"commanded","headless":true}));
+            change_clips(&mut c, &run["data"]["run_id"], |_| {})
+        })
+        .into();
+    assert_eq!(reports[0], reports[1]);
+    assert_eq!(
+        reports[0]["clips"]["left"][0]["clip"], "turn",
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+#[ignore = "opens a window"]
+fn clip_changes_move_only_their_entity_without_jumping() {
+    let mut c = example_client("transitions-graphics", "transitions");
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(json!({"op":"run.start","project_id":"transitions","scene_id":"room","control":"commanded"}));
+    let id = run["data"]["run_id"].clone();
+    // The left half of the frame above the texts, where only one actor is.
+    let left = |c: &mut Client| {
+        let shot = c.call(json!({"op":"run.capture","run_id":id}));
+        let ppm = fs::read(
+            c.root
+                .join("shots")
+                .join(shot["data"]["path"].as_str().unwrap()),
+        )
+        .unwrap();
+        ppm[b"P6\n768 512\n255\n".len()..]
+            .as_chunks::<{ 768 * 3 }>()
+            .0[..430]
+            .iter()
+            .flat_map(|row| row[..384 * 3].iter().copied())
+            .collect::<Vec<_>>()
+    };
+    let changed = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+    let advance = |c: &mut Client, action: &str, step, steps| {
+        let response = c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":step,"action":action,"steps":steps}));
+        assert_eq!(response["data"]["step"], step + steps, "{response}");
+    };
+    // Rest is reached through a transition, so the pose ends still.
+    advance(&mut c, "rest", 0, 90);
+    let rest = left(&mut c);
+    advance(&mut c, "reach", 90, 1);
+    let first = left(&mut c);
+    assert_eq!(
+        changed(&rest, &first),
+        0,
+        "the first tick shows the old pose"
+    );
+    advance(&mut c, "reach", 91, 30);
+    let middle = left(&mut c);
+    advance(&mut c, "reach", 121, 30);
+    let end = left(&mut c);
+    assert!(changed(&rest, &middle) > 0 && changed(&middle, &end) > 0);
 }
 
 #[test]
