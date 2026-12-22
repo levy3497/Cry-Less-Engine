@@ -23,7 +23,7 @@ A [T6](../historico/t6-apresentacao.md) levou a resolução de abertura à CLI, 
 
 | Área | Capacidade disponível | Evidência |
 | --- | --- | --- |
-| Física e agenda | Um ator cinemático, colisores, sensores e composição com ações e relógio. | [Colisores](../decisoes/0017-entity-colliders.md) e [Systems](../../examples/projects/systems/README.md) |
+| Física e agenda | Um ator cinemático, corpos dinâmicos empurrados por ele, colisores, sensores e composição com ações e relógio. | [Colisores](../decisoes/0017-entity-colliders.md) e [Systems](../../examples/projects/systems/README.md) |
 | Eventos | Histórico limitado e paginado, com cursor escopado ao run nas respostas. | [ADR 0016](../decisoes/0016-simulation-events.md) |
 | Render | Materiais locais, padrões UV, flags de sombra e migração de Street. | [ADR 0019](../decisoes/0019-local-materials.md) |
 | Animação | Clipes de rotação e translação com seleção e fase por entidade. | [Animação](../referencia/animacao.md) |

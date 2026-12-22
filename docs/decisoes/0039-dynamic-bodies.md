@@ -1,6 +1,6 @@
 # 0039 — Corpos dinâmicos
 
-Estado: Proposta, 2026-12-22. Plano; nada implementado.
+Estado: Proposta, 2026-12-22. Primeira fatia implementada.
 
 ## Contexto
 
@@ -44,3 +44,14 @@ O relatório ganha `bodies`, com posição e rotação por entidade, só quando 
 ## Alternativas
 
 Empurrar caixas com regras próprias, sem o solver, evita a dependência de determinismo, mas não faz queda nem pilha. Passar o ator para corpo dinâmico muda o controle que já funciona.
+
+## Como ficou
+
+- Massa padrão de 10 kg. O ator empurra com 80 kg fixos.
+- Corpos não dormem e usam detecção contínua.
+- Corpo dinâmico precisa estar habilitado e não pode começar dentro de outro sólido.
+- Sensores continuam reagindo só ao ator.
+- `bodies` traz `entity`, `position_m`, `rotation_degrees` e `active`, em ordem de ID.
+- Com corpos dinâmicos, o mundo não faz a passada só de colisão depois do passo: no Rapier fixado ela consome mudanças sem avisar o solver.
+
+Exemplo: [crates](../../examples/projects/crates/README.md). `tools/verify-physics.py` repete o empurrão entre processos, com lotes e ordem de colisores diferentes.

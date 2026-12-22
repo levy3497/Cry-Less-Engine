@@ -2,6 +2,8 @@
 
 O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. Physics e program podem compor uma agenda conforme o [ADR0018](../decisoes/0018-composed-simulation.md); rules e o controlador de caminhada legado permanecem separados.
 
+`kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
+
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
 ## Editar a cena em sessão
