@@ -1,4 +1,4 @@
-//! Entity-owned kinematic collision. Rendering and mesh data are not inputs.
+//! Entity-owned collision: one kinematic actor and optional dynamic bodies. Rendering and mesh data are not inputs.
 use crate::{
     runtime::{State, Transform},
     scene::{Result, error},
@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const MAX_COLLIDERS: usize = 32;
+pub const MAX_DYNAMIC: usize = 16;
+/// Mass the actor pushes with. The actor itself stays kinematic.
+const ACTOR_MASS_KG: f32 = 80.;
+const DEFAULT_MASS_KG: f32 = 10.;
 pub const DT: f32 = 1. / 60.;
 const GROUND_PROBE_M: f32 = 0.003;
 const EPS: f32 = 0.002;
@@ -59,6 +63,9 @@ pub struct Body {
     pub group: u32,
     #[serde(default = "all")]
     pub mask: u32,
+    /// Only for dynamic bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_kg: Option<f32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +73,7 @@ pub enum Kind {
     Static,
     Kinematic,
     Sensor,
+    Dynamic,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -78,7 +86,7 @@ fn bad() -> serde_json::Value {
     error(
         "invalid_physics",
         "Invalid collider configuration",
-        "Use unique scene entity IDs, one enabled kinematic actor, finite shapes, uniform scale and at most 32 colliders",
+        "Use unique scene entity IDs, one enabled kinematic actor, finite shapes, uniform scale, at most 32 colliders and 16 dynamic bodies (enabled, 0.1..1000 kg, no initial overlap)",
     )
 }
 fn groups(body: &Body) -> InteractionGroups {
@@ -161,12 +169,17 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
             || shape(&body.shape, t.scale[0]).is_none()
             || !pose(t, body.offset_m).translation.is_finite()
             || body.kind == Kind::Kinematic && (body.entity != config.actor || !body.enabled)
+            || body.kind == Kind::Dynamic && !body.enabled
+            || body
+                .mass_kg
+                .is_some_and(|m| body.kind != Kind::Dynamic || !(0.1..=1000.).contains(&m))
         {
             return Err(bad());
         }
         actor |= body.entity == config.actor && body.kind == Kind::Kinematic;
     }
-    if !actor {
+    let dynamic = config.colliders.iter().filter(|b| b.kind == Kind::Dynamic);
+    if !actor || dynamic.count() > MAX_DYNAMIC {
         return Err(bad());
     }
     if state.program.as_ref().is_some_and(|p| {
@@ -214,7 +227,107 @@ pub struct World {
     sensors: BTreeSet<String>,
     pub contacts: Vec<Record>,
     dropped: usize,
+    /// Scene colliders in insertion order, kept to rebuild the world on reset.
+    source: Vec<(Body, Transform)>,
+    dynamic: BTreeMap<String, Dynamic>,
 }
+struct Dynamic {
+    handle: RigidBodyHandle,
+    authored: Transform,
+    start: Pose,
+    active: bool,
+}
+struct Built {
+    world: PhysicsWorld,
+    ids: HashMap<ColliderHandle, String>,
+    handles: BTreeMap<String, ColliderHandle>,
+    dynamic: BTreeMap<String, Dynamic>,
+}
+fn build(source: &[(Body, Transform)]) -> Result<Built> {
+    let mut world = PhysicsWorld::new();
+    world.integration_parameters.dt = DT;
+    let mut ids = HashMap::new();
+    let mut handles = BTreeMap::new();
+    let mut dynamic = BTreeMap::new();
+    for (body, transform) in source {
+        let scale = transform.scale[0];
+        let collider = ColliderBuilder::new(shape(&body.shape, scale).ok_or_else(bad)?)
+            .sensor(body.kind == Kind::Sensor)
+            .enabled(body.enabled)
+            .collision_groups(groups(body));
+        let handle = if body.kind == Kind::Dynamic {
+            // The body origin is the entity origin, so its pose is the entity pose.
+            let start = pose(transform, [0.; 3]);
+            let [x, y, z] = body.offset_m.map(|v| v * scale);
+            let (rigid, handle) = world.insert(
+                RigidBodyBuilder::dynamic()
+                    .pose(start)
+                    .can_sleep(false)
+                    .ccd_enabled(true),
+                collider
+                    .translation(Vector::new(x, y, z))
+                    .mass(body.mass_kg.unwrap_or(DEFAULT_MASS_KG)),
+            );
+            dynamic.insert(
+                body.entity.clone(),
+                Dynamic {
+                    handle: rigid,
+                    authored: transform.clone(),
+                    start,
+                    active: true,
+                },
+            );
+            handle
+        } else {
+            world.insert_collider(collider.position(pose(transform, body.offset_m)), None)
+        };
+        ids.insert(handle, body.entity.clone());
+        handles.insert(body.entity.clone(), handle);
+    }
+    world.detect_collisions(&(), &());
+    // The collision-only pass consumes the change flags that would register the
+    // bodies with the solver; without this a box never falls until pushed.
+    for body in dynamic.values() {
+        world.bodies[body.handle].wake_up(true);
+    }
+    Ok(Built {
+        world,
+        ids,
+        handles,
+        dynamic,
+    })
+}
+/// Scene rotations apply X, then Y, then Z.
+fn degrees(rotation: Rotation) -> [f32; 3] {
+    let (z, y, x) = glam::Quat::from_xyzw(rotation.x, rotation.y, rotation.z, rotation.w)
+        .to_euler(glam::EulerRot::ZYX);
+    [x, y, z].map(f32::to_degrees)
+}
+/// Initial solid penetration is rejected rather than silently moving author content.
+fn overlapping(source: &[(Body, Transform)], actor: &str) -> Result<bool> {
+    let solid = |b: &Body| b.enabled && b.kind != Kind::Sensor;
+    let moves = |b: &Body| b.entity == actor || b.kind == Kind::Dynamic;
+    for (i, (a, at)) in source.iter().enumerate() {
+        for (b, bt) in &source[i + 1..] {
+            if !(moves(a) || moves(b)) || !solid(a) || !solid(b) || !groups(a).test(groups(b)) {
+                continue;
+            }
+            let found = rapier3d::parry::query::contact(
+                &pose(at, a.offset_m),
+                &*shape(&a.shape, at.scale[0]).ok_or_else(bad)?,
+                &pose(bt, b.offset_m),
+                &*shape(&b.shape, bt.scale[0]).ok_or_else(bad)?,
+                EPS,
+            )
+            .map_err(|_| bad())?;
+            if found.is_some_and(|c| c.dist < -EPS) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
@@ -244,64 +357,35 @@ pub enum Record {
 impl World {
     pub fn new(state: &State, config: &Config) -> Result<Self> {
         validate(state, config)?;
-        let mut world = PhysicsWorld::new();
-        world.integration_parameters.dt = DT;
-        let mut ids = HashMap::new();
-        let mut handles = BTreeMap::new();
+        let object = |id: &str| state.objects.iter().find(|o| o.id == id).ok_or_else(bad);
+        let mut source = vec![];
         for body in &config.colliders {
-            let object = state
-                .objects
-                .iter()
-                .find(|o| o.id == body.entity)
-                .ok_or_else(bad)?;
-            let collider = ColliderBuilder::new(
-                shape(&body.shape, object.transform.scale[0]).ok_or_else(bad)?,
-            )
-            .position(pose(&object.transform, body.offset_m))
-            .sensor(body.kind == Kind::Sensor)
-            .enabled(body.enabled)
-            .collision_groups(groups(body));
-            let handle = world.insert_collider(collider, None);
-            ids.insert(handle, body.entity.clone());
-            handles.insert(body.entity.clone(), handle);
+            source.push((body.clone(), object(&body.entity)?.transform.clone()));
         }
-        world.detect_collisions(&(), &());
+        // With dynamic bodies the solver depends on insertion order, so the file
+        // order must not matter. Scenes without them keep their previous order.
+        if source.iter().any(|(b, _)| b.kind == Kind::Dynamic) {
+            source.sort_by(|a, b| a.0.entity.cmp(&b.0.entity));
+        }
+        if overlapping(&source, &config.actor)? {
+            return Err(bad());
+        }
+        let Built {
+            world,
+            ids,
+            handles,
+            dynamic,
+        } = build(&source)?;
         let actor_handle = handles[&config.actor];
         let actor = &world.colliders[actor_handle];
         let start = *actor.position();
         let actor_shape = actor.shared_shape().clone();
-        let actor_body = config
-            .colliders
+        let (actor_body, actor_transform) = source
             .iter()
-            .find(|b| b.entity == config.actor)
+            .find(|(b, _)| b.entity == config.actor)
             .ok_or_else(bad)?;
-        let object = state
-            .objects
-            .iter()
-            .find(|o| o.id == config.actor)
-            .ok_or_else(bad)?;
-        // Initial solid penetration is rejected rather than silently moving author content.
-        for (handle, other) in world.colliders.iter() {
-            if handle == actor_handle
-                || other.is_sensor()
-                || !other.is_enabled()
-                || !groups(actor_body).test(other.collision_groups())
-            {
-                continue;
-            }
-            if rapier3d::parry::query::contact(
-                &start,
-                &*actor_shape,
-                other.position(),
-                other.shape(),
-                EPS,
-            )
-            .map_err(|_| bad())?
-            .is_some_and(|c| c.dist < -EPS)
-            {
-                return Err(bad());
-            }
-        }
+        let actor_groups = groups(actor_body);
+        let offset = start.rotation * vector(actor_body.offset_m) * actor_transform.scale[0];
         Ok(Self {
             history: crate::events::History::default(),
             world,
@@ -310,8 +394,8 @@ impl World {
             actor: config.actor.clone(),
             actor_handle,
             actor_shape,
-            actor_groups: groups(actor_body),
-            offset: start.rotation * vector(actor_body.offset_m) * object.transform.scale[0],
+            actor_groups,
+            offset,
             start,
             current: start,
             speed: config.speed_m_s,
@@ -320,6 +404,8 @@ impl World {
             sensors: BTreeSet::new(),
             contacts: vec![],
             dropped: 0,
+            source,
+            dynamic,
         })
     }
     pub fn tick(&self) -> u64 {
@@ -336,8 +422,14 @@ impl World {
         self.sensors.clear();
         self.contacts.clear();
         self.dropped = 0;
-        self.world.colliders[self.actor_handle].set_position(self.start);
-        self.world.detect_collisions(&(), &());
+        // A new world carries no solver caches into the next round. The source was
+        // accepted when the world was first built.
+        let built = build(&self.source).expect("validated colliders");
+        self.world = built.world;
+        self.ids = built.ids;
+        self.handles = built.handles;
+        self.dynamic = built.dynamic;
+        self.actor_handle = self.handles[&self.actor];
     }
     pub fn advance(&mut self, direction: crate::game::Direction, n: u32) -> Result<()> {
         if !(1..=crate::game::MAX_BATCH).contains(&n) {
@@ -413,6 +505,27 @@ impl World {
                 path.push(hit.character_pos);
             }
             path.push(self.current);
+            if !self.dynamic.is_empty() {
+                let filter = QueryFilter::default()
+                    .exclude_collider(self.actor_handle)
+                    .exclude_sensors()
+                    .groups(self.actor_groups);
+                let world = &mut self.world;
+                let mut queries = world.broad_phase.as_query_pipeline_mut(
+                    world.narrow_phase.query_dispatcher(),
+                    &mut world.bodies,
+                    &mut world.colliders,
+                    filter,
+                );
+                controller.solve_character_collision_impulses(
+                    DT,
+                    &mut queries,
+                    &*self.actor_shape,
+                    ACTOR_MASS_KG,
+                    &hits,
+                );
+                self.step_bodies(&mut tick_events);
+            }
             hits.sort_by(|a, b| self.ids[&a.handle].cmp(&self.ids[&b.handle]));
             hits.dedup_by_key(|h| h.handle);
             for h in hits {
@@ -496,10 +609,40 @@ impl World {
                     self.dropped += 1;
                 }
             }
-            self.world.colliders[self.actor_handle].set_position(self.current);
-            self.world.detect_collisions(&(), &());
+            // The solver step already refreshed a world with bodies, and a
+            // collision-only pass here would hide a switched-off body from it.
+            if self.dynamic.is_empty() {
+                self.world.colliders[self.actor_handle].set_position(self.current);
+                self.world.detect_collisions(&(), &());
+            }
         }
         Ok(())
+    }
+    /// One solver step. A body leaving the world stays where it was, switched off.
+    fn step_bodies(&mut self, events: &mut Vec<Record>) {
+        self.world.colliders[self.actor_handle].set_position(self.current);
+        let before: Vec<Pose> = self
+            .dynamic
+            .values()
+            .map(|d| *self.world.bodies[d.handle].position())
+            .collect();
+        self.world.step();
+        for ((id, dynamic), previous) in self.dynamic.iter_mut().zip(before) {
+            if !dynamic.active {
+                continue;
+            }
+            let body = &mut self.world.bodies[dynamic.handle];
+            let position = body.position().translation;
+            if !position.is_finite() || position.abs().max_element() > 1000. {
+                body.set_position(previous, false);
+                body.set_enabled(false);
+                dynamic.active = false;
+                events.push(Record::WorldBoundary {
+                    entity: id.clone(),
+                    tick: self.tick,
+                });
+            }
+        }
     }
     pub fn actor(&self) -> &str {
         &self.actor
@@ -508,9 +651,34 @@ impl World {
         if let Some(object) = state.objects.iter_mut().find(|o| o.id == self.actor) {
             object.transform.position = self.position();
         }
+        for (id, dynamic) in &self.dynamic {
+            let Some(object) = state.objects.iter_mut().find(|o| o.id == *id) else {
+                continue;
+            };
+            let pose = self.world.bodies[dynamic.handle].position();
+            // An untouched body keeps the authored numbers, bit for bit.
+            if *pose == dynamic.start {
+                object.transform = dynamic.authored.clone();
+            } else {
+                object.transform.position = array(pose.translation);
+                object.transform.rotation_degrees = degrees(pose.rotation);
+            }
+        }
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
-        serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped})
+        let mut report = serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped});
+        // Absent without dynamic bodies, so older reports do not change.
+        if !self.dynamic.is_empty() {
+            report["bodies"] = self
+                .dynamic
+                .iter()
+                .map(|(id, dynamic)| {
+                    let pose = self.world.bodies[dynamic.handle].position();
+                    serde_json::json!({"entity":id,"position_m":array(pose.translation),"rotation_degrees":degrees(pose.rotation),"active":dynamic.active})
+                })
+                .collect();
+        }
+        report
     }
 }
 
@@ -770,5 +938,130 @@ mod tests {
         let mut invalid = (**config).clone();
         invalid.colliders = (0..33).map(|_| invalid.colliders[0].clone()).collect();
         assert!(World::new(&state, &invalid).is_err());
+    }
+
+    fn crates() -> State {
+        let mut state = fixture();
+        let mut object = state.objects[0].clone();
+        object.id = "crate".into();
+        object.transform.position = [-1.5, 0.4, 0.];
+        state.objects.push(object);
+        state.physics.as_mut().unwrap().colliders.push(
+            serde_json::from_value(
+                serde_json::json!({"entity":"crate","kind":"dynamic","mass_kg":5.,
+                "shape":{"type":"box","half_extents_m":[0.4,0.4,0.4]}}),
+            )
+            .unwrap(),
+        );
+        state
+    }
+    fn play(world: &mut World, batch: u32) -> serde_json::Value {
+        for _ in 0..90 / batch {
+            world.advance(crate::game::Direction::A, batch).unwrap();
+        }
+        let mut report = world.report("commanded");
+        report["events"] = serde_json::Value::Null;
+        report["round_id"] = serde_json::Value::Null;
+        report
+    }
+    #[test]
+    fn the_actor_pushes_a_box_the_same_way_in_any_file_order_and_after_reset() {
+        let state = crates();
+        let config = state.physics.as_ref().unwrap();
+        let mut world = World::new(&state, config).unwrap();
+        let mut untouched = state.clone();
+        world.present(&mut untouched);
+        assert!(untouched == state);
+        let expected = play(&mut world, 1);
+        let x = expected["bodies"][0]["position_m"][0].as_f64().unwrap();
+        assert!(x < -2., "the box did not move: {expected}");
+        let y = expected["bodies"][0]["position_m"][1].as_f64().unwrap();
+        assert!((y - 0.4).abs() < 0.05, "the box left the floor: {expected}");
+        world.reset();
+        assert_eq!(play(&mut world, 30), expected);
+        let mut reversed = state.clone();
+        reversed.physics.as_mut().unwrap().colliders.reverse();
+        let mut world = World::new(&reversed, reversed.physics.as_ref().unwrap()).unwrap();
+        assert_eq!(play(&mut world, 1), expected);
+        let mut presented = state.clone();
+        world.present(&mut presented);
+        assert!(presented.objects.last().unwrap().transform.position[0] < -2.);
+    }
+    #[test]
+    fn presented_rotation_matches_the_body_pose() {
+        let t = Transform {
+            position: [1., 2., 3.],
+            rotation_degrees: [30., 40., 50.],
+            scale: [1.; 3],
+        };
+        for (a, b) in degrees(pose(&t, [0.; 3]).rotation)
+            .into_iter()
+            .zip(t.rotation_degrees)
+        {
+            assert!((a - b).abs() < 1.0e-3, "{a} {b}");
+        }
+    }
+    #[test]
+    fn invalid_dynamic_bodies_are_rejected() {
+        let state = crates();
+        let rejected = |change: &dyn Fn(&mut State)| {
+            let mut state = state.clone();
+            change(&mut state);
+            World::new(&state, state.physics.as_ref().unwrap()).is_err()
+        };
+        assert!(!rejected(&|_| {}));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[4].mass_kg = Some(0.01)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[4].mass_kg = Some(f32::NAN)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[1].mass_kg = Some(1.)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[4].enabled = false
+        ));
+        // Sunk into the floor.
+        assert!(rejected(&|s| s
+            .objects
+            .last_mut()
+            .unwrap()
+            .transform
+            .position[1] = 0.2));
+        assert!(rejected(&|s| {
+            for i in 0..MAX_DYNAMIC {
+                let mut object = s.objects.last().unwrap().clone();
+                object.id = format!("crate{i}");
+                object.transform.position = [-3. - i as f32, 0.4, 3.];
+                s.objects.push(object);
+                let mut body = s.physics.as_ref().unwrap().colliders[4].clone();
+                body.entity = format!("crate{i}");
+                s.physics.as_mut().unwrap().colliders.push(body);
+            }
+        }));
+    }
+    #[test]
+    fn a_body_leaving_the_world_is_switched_off_once() {
+        let mut state = crates();
+        state.objects.last_mut().unwrap().transform.position = [-50., -999., 0.];
+        let mut world = World::new(&state, state.physics.as_ref().unwrap()).unwrap();
+        let mut events = vec![];
+        for _ in 0..3 {
+            world.advance(crate::game::Direction::Neutral, 120).unwrap();
+            events.extend(
+                world
+                    .contacts
+                    .iter()
+                    .filter(
+                        |e| matches!(e, Record::WorldBoundary { entity, .. } if entity == "crate"),
+                    )
+                    .cloned(),
+            );
+        }
+        assert_eq!(events.len(), 1);
+        let report = world.report("commanded");
+        assert_eq!(report["bodies"][0]["active"], false);
+        assert!(report["bodies"][0]["position_m"][1].as_f64().unwrap() >= -1000.);
     }
 }

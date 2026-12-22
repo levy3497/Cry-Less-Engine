@@ -71,6 +71,38 @@ def check(binary, root, role, batch, backend=None):
         return state["position_m"], history
 
 
+def push(binary, root, batch, reverse=False):
+    """Push the crates in a new process and return the body poses."""
+    scene = root/"scene-room.json"
+    original = scene.read_text(encoding="utf-8")
+    if reverse:
+        document = json.loads(original)
+        document["state"]["physics"]["colliders"].reverse()
+        scene.write_text(json.dumps(document), encoding="utf-8")
+    args = [str(binary), "session", "--project", str(root), "--captures", str(root/"shots"), "--role", "author"]
+    with subprocess.Popen(args, cwd=root.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        def call(op, **fields):
+            process.stdin.write(json.dumps(dict(schema=1, request_id="crates", op=op, **fields))+"\n")
+            process.stdin.flush()
+            reply = json.loads(process.stdout.readline())
+            assert reply["ok"], reply
+            return reply["data"]
+
+        project = call("project.open")["project_id"]
+        run = call("run.start", project_id=project, scene_id="room", control="commanded", headless=True)["run_id"]
+        def play():
+            round_id = call("game.state", run_id=run)["round_id"]
+            for tick in range(0, 120, batch):
+                call("game.step", run_id=run, round_id=round_id, expected_step=tick, direction="D", steps=batch)
+            return call("game.state", run_id=run)["bodies"]
+        first = play()
+        call("game.reset", run_id=run, round_id=1, expected_step=120)
+        assert play() == first, "a reset round did not repeat"
+        call("run.stop", run_id=run)
+    scene.write_text(original, encoding="utf-8")
+    return first
+
+
 with tempfile.TemporaryDirectory() as folder:
     binary = Path(shutil.copy2(Path(sys.argv[1]), folder))
     for name in ("kinematic","systems"):
@@ -83,3 +115,10 @@ with tempfile.TemporaryDirectory() as folder:
         for backend in sys.argv[2:]:
             assert check(binary,root,"author",60,backend) == expected
         print(name,"portable, roles, history and chunking ok")
+    root = Path(folder)/"crates"
+    shutil.copytree(Path("examples/projects/crates"), root)
+    expected = push(binary, root, 60)
+    assert expected[0]["entity"] == "crate-a" and expected[0]["position_m"][0] > 0, expected
+    for batch, reverse in ((1, False), (60, True)):
+        assert push(binary, root, batch, reverse) == expected
+    print("crates push repeats across processes, batches and collider order")
