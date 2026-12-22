@@ -84,14 +84,15 @@ fn main() -> ExitCode {
         && command == "game"
     {
         let result = match options {
+            [verb, options @ ..] if verb == "auto" => session::autonomous(options),
             [verb] if verb == "replay" => {
                 game::replay().map(|data| json!({"schema":1,"ok":true,"data":data}).to_string())
             }
             [verb, options @ ..] if verb == "play" => scene::play(options),
             _ => Err(scene::error(
                 "invalid_config",
-                "Expected play or replay",
-                "Run cryless game play or cryless game replay",
+                "Expected play, replay or auto",
+                "Run cryless game play, replay or auto",
             )),
         };
         return match result {

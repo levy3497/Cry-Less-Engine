@@ -232,12 +232,12 @@ impl Game {
 }
 
 #[derive(Default)]
-struct Clock {
+pub(crate) struct Clock {
     fraction: u128,
 }
 
 impl Clock {
-    fn steps(&mut self, elapsed: Duration) -> u32 {
+    pub(crate) fn steps(&mut self, elapsed: Duration) -> u32 {
         let ticks = self.fraction + elapsed.as_nanos() * HZ;
         self.fraction = ticks % NANOS;
         (ticks / NANOS).min(MAX_CATCH_UP) as u32

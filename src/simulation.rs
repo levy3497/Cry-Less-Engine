@@ -198,6 +198,14 @@ impl Simulation {
             Self::Actions(w) => w.tick,
         }
     }
+    /// Lets time pass with no input. Only scheduled scenes support it.
+    pub fn elapse(&mut self, steps: u32) -> Result<u32> {
+        match self {
+            Self::Actions(w) => Ok(w.elapse(steps)),
+            Self::Systems(w) => w.advance(Direction::Neutral, steps, None),
+            _ => Err(crate::diagnostic::EngineError::InvalidProgram.into()),
+        }
+    }
     pub fn finished(&self) -> bool {
         self.won()
             || matches!(self,Self::Actions(w) if w.outcome.is_some())

@@ -1572,6 +1572,34 @@ fn invalid_collider_transform_does_not_replace_author_scene() {
 }
 
 #[test]
+fn autonomous_example_still_accepts_commanded_control() {
+    let mut c = Client::new("walk-commanded");
+    fs::create_dir(c.root.join("assets")).unwrap();
+    for file in ["cryless.json", "scene-stage.json", "assets/triangles.glb"] {
+        fs::copy(
+            PathBuf::from("examples/projects/werewolf-walk").join(file),
+            c.root.join(file),
+        )
+        .unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(json!({"op":"run.start","project_id":"werewolf-walk","scene_id":"stage","headless":true,"control":"commanded"}));
+    assert_eq!(run["ok"], true, "{run}");
+    let id = &run["data"]["run_id"];
+    // The clock only moves when the client asks for it.
+    assert_eq!(
+        c.call(json!({"op":"game.state","run_id":id}))["data"]["step"],
+        0
+    );
+    for (expected, step) in [(0, 120), (120, 240), (240, 300)] {
+        let reply = c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":expected,"action":"wait","steps":120}));
+        assert_eq!(reply["data"]["step"], step, "{reply}");
+    }
+    let state = c.call(json!({"op":"game.state","run_id":id}));
+    assert_eq!(state["data"]["outcome"], "duration");
+}
+
+#[test]
 fn actions_physics_triggers_and_timer_share_one_schedule() {
     let mut expected_history = None;
     for batch in [1, 2, 60] {

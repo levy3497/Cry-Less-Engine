@@ -1,0 +1,97 @@
+{
+  "schema": 2,
+  "project_id": "werewolf-walk",
+  "state": {
+    "id": "stage",
+    "camera": {
+      "position": [
+        0,
+        0.5,
+        6
+      ],
+      "target": [
+        0,
+        0.5,
+        0
+      ],
+      "fov_y_degrees": 40
+    },
+    "objects": [
+      {
+        "id": "left",
+        "mesh": "rig-triangles",
+        "transform": {
+          "position": [
+            -1.5,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "right",
+        "mesh": "rig-triangles",
+        "transform": {
+          "position": [
+            1.5,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    ],
+    "resources": [
+      {
+        "mesh": "rig-triangles",
+        "asset": "rig",
+        "version": 1,
+        "primitive": 0,
+        "sha256": "7a64d0252987c16a05d4d32ae12e87e71138f6d377898a8cb4d261ccd00e96e7"
+      }
+    ],
+    "environment": {
+      "floor": false
+    },
+    "playback": {
+      "left": {
+        "clip": "turn",
+        "mode": "once",
+        "phase_ticks": 0,
+        "rate": 1
+      },
+      "right": {
+        "clip": "reach",
+        "mode": "loop",
+        "phase_ticks": 0,
+        "rate": 1
+      }
+    },
+    "program": {
+      "title": "Werewolf Walk",
+      "duration": 300,
+      "actions": {
+        "wait": {}
+      }
+    }
+  }
+}

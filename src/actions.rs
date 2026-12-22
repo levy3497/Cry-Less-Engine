@@ -238,6 +238,18 @@ impl World {
         }
         Ok(applied)
     }
+    /// Advances the program clock without any intention.
+    pub(crate) fn elapse(&mut self, steps: u32) -> u32 {
+        self.begin_batch();
+        let mut applied = 0;
+        while applied < steps && self.outcome.is_none() {
+            for event in self.finish_tick(None) {
+                self.history.push(self.tick, event);
+            }
+            applied += 1;
+        }
+        applied
+    }
     pub fn reset(&mut self) {
         self.history.reset();
         self.tick = 0;

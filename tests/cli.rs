@@ -575,3 +575,60 @@ fn geometry_can_exceed_the_legacy_triangle_limit() {
         json!(vec![[[0, 0, 0], [1, 0, 0], [0, 1, 0]]; 1025]);
     assert_eq!(inspect(request.to_string().as_bytes(), 0)["ok"], true);
 }
+
+const WALK: &str = "examples/projects/werewolf-walk";
+
+#[test]
+fn autonomous_run_ends_at_the_duration_declared_by_data() {
+    let (value, out) = run(&["game", "auto", "--project", WALK, "--headless"], 0);
+    assert!(out.stderr.is_empty());
+    assert_eq!(value["data"]["duration"], 300);
+    assert_eq!(value["data"]["step"], 300);
+    assert_eq!(value["data"]["status"], "duration");
+
+    // Same binary, same scene, different data: the length follows the file.
+    let root = std::env::temp_dir().join(format!("cryless-auto-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    for file in ["cryless.json", "scene-stage.json", "assets/triangles.glb"] {
+        std::fs::copy(format!("{WALK}/{file}"), root.join(file)).unwrap();
+    }
+    let scene = root.join("scene-stage.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&scene).unwrap()).unwrap();
+    let project = root.to_str().unwrap();
+    doc["state"]["program"]["duration"] = json!(77);
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 0);
+    assert_eq!(value["data"]["step"], 77);
+
+    // Without a duration the run must be refused instead of never ending.
+    doc["state"]["program"]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration");
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 1);
+    assert_eq!(value["error"]["code"], "invalid_project");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn invalid_autonomous_options_fail_before_opening_a_window() {
+    for args in [
+        &["game", "auto"][..],
+        &["game", "auto", "--project"],
+        &["game", "auto", "--project", WALK, "--project", WALK],
+        &["game", "auto", "--project", WALK, "--backend", "unknown"],
+        &[
+            "game",
+            "auto",
+            "--project",
+            WALK,
+            "--headless",
+            "--backend",
+            "vulkan",
+        ],
+    ] {
+        let (response, _) = run(args, 2);
+        assert_eq!(response["error"]["code"], "invalid_config");
+    }
+}
