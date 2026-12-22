@@ -1,6 +1,7 @@
 mod autonomous;
 mod batches;
 mod live;
+mod player;
 use crate::{
     game::{Direction, MAX_BATCH},
     render::Resolution,
@@ -9,6 +10,7 @@ use crate::{
     simulation::{Config, Simulation as Game},
 };
 pub use autonomous::run as autonomous;
+pub use player::run as play;
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
 use std::{

@@ -2,6 +2,14 @@
 
 O projeto [Systems](../../examples/projects/systems/README.md) está disponível em `next`. Ele mostra um ator animado que atravessa um sensor, para diante de uma parede e libera uma interação que muda a cor e a posição de um objeto.
 
+## Jogar pelo teclado
+
+```sh
+cargo run --locked -- game play --project examples/projects/systems --backend vulkan
+```
+
+Ande com WASD ou as setas e aperte E depois de entrar no sensor. O relógio começa na primeira tecla. Esta cena termina em 120 ticks (2 s); o título mostra o resultado e R reinicia. Esc ou o botão de fechar encerram, e o terminal mostra uma linha JSON.
+
 ## Abrir a janela
 
 Na raiz do repositório, execute:

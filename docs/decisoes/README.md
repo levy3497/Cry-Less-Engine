@@ -33,6 +33,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0020 — Clips de animação por rig](0020-animation-clips.md)
 - [0021 — Cues com áudio do catálogo](0021-audio-resources.md)
 - [0022 — Reprodução autônoma](0022-autonomous-playback.md)
+- [0023 — Jogo interativo de projeto](0023-interactive-play.md)
 
 ## Modelo
 
