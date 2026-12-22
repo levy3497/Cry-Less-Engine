@@ -596,6 +596,7 @@ struct Coat {
 }
 struct PoseTrack {
     object: usize,
+    id: String,
     radius: std::cell::Cell<f32>,
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
@@ -607,13 +608,26 @@ struct PoseTrack {
     mode: crate::animation::PlaybackMode,
 }
 impl PoseTrack {
-    fn upload(&self, queue: &Queue, positions: &Buffer, tick: u64) -> bool {
+    fn upload(
+        &self,
+        queue: &Queue,
+        positions: &Buffer,
+        tick: u64,
+        layers: Option<&Vec<crate::animation::Layer>>,
+    ) -> bool {
         let primitive = &self.source;
         let rig = primitive.rig.as_ref().unwrap();
         let elapsed = (tick as f64 * f64::from(self.rate) + f64::from(self.phase)) / 60.;
         let time = self.mode.time(elapsed, rig.clips[self.clip].duration());
         let clip = (self.mode != crate::animation::PlaybackMode::Rest).then_some(self.clip);
-        let Some(vertices) = primitive.pose(clip, time) else {
+        let posed = match layers {
+            Some(layers) => {
+                let samples: Option<Vec<_>> = layers.iter().map(|l| rig.sample(l, tick)).collect();
+                samples.and_then(|samples| primitive.blend(&samples))
+            }
+            None => primitive.pose(clip, time),
+        };
+        let Some(vertices) = posed else {
             return false;
         };
         self.radius.set(
@@ -811,6 +825,7 @@ impl ScenePass {
                     })?;
                 tracks.push(PoseTrack {
                     object: i,
+                    id: obj.id.clone(),
                     radius: Default::default(),
                     source: p.clone(),
                     offset,
@@ -876,7 +891,7 @@ impl ScenePass {
             q.write_buffer(&positions, 0, &vertices);
         }
         for track in &tracks {
-            if !track.upload(q, &positions, 0) {
+            if !track.upload(q, &positions, 0, state.layers.get(&track.id)) {
                 return Err(error(
                     "invalid_animation",
                     "Cannot evaluate initial pose",
@@ -1461,9 +1476,10 @@ impl Renderer {
         Ok(true)
     }
 
-    pub fn pose(&self, tick: u64) {
+    pub fn pose(&self, tick: u64, state: &State) {
         for track in &self.scene.tracks {
-            track.upload(&self.queue, &self.scene.positions, tick);
+            let layers = state.layers.get(&track.id);
+            track.upload(&self.queue, &self.scene.positions, tick, layers);
         }
     }
     fn upload(&mut self, state: &State, timing: &mut StageTiming) {

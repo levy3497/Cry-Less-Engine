@@ -48,6 +48,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0035 — Som de passo declarado pelo projeto](0035-walk-step-cue.md)
 - [0036 — Progresso salvo](0036-saved-progress.md)
 - [0037 — Luz ambiente e luzes pontuais](0037-ambient-and-point-lights.md)
+- [0038 — Troca de clipe com transição](0038-clip-transitions.md)
 
 ## Modelo
 
