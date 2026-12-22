@@ -547,21 +547,22 @@ impl Session {
                             "Use an ID from asset.list",
                         )
                     })?;
-                let output = crate::import::inspect(&asset.bytes)?;
+                let decoded = crate::import::inspect(&asset.bytes)?;
+                let output = &decoded.output;
                 if output["format"] == "wav" {
                     let samples = output["samples"].as_array().map_or(0, Vec::len);
                     return Ok(json!({"format":"wav","sample_rate":output["rate"],
                         "frames":samples,"channels":1,"version":asset.version}));
                 }
                 if output["format"] == "glb" {
-                    return crate::model::build(&asset_id, output).map(|(_, mut summary)| {
+                    return crate::model::build(&asset_id, decoded).map(|(_, mut summary)| {
                         use sha2::{Digest, Sha256};
                         summary["sha256"] = json!(format!("{:x}", Sha256::digest(&asset.bytes)));
                         summary["version"] = json!(asset.version);
                         summary
                     });
                 }
-                Ok(output)
+                Ok(decoded.output)
             }
             Op::Assets { project_id } => {
                 self.check(&project_id)?;

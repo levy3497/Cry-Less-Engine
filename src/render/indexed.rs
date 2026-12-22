@@ -68,7 +68,12 @@ impl Primitive {
     }
 }
 
-pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(Vec<u8>, Buffer)> {
+pub(super) fn prepare(
+    state: &State,
+    textures: &textures::Textures,
+    device: &Device,
+    queue: &Queue,
+) -> Result<(Vec<u8>, Buffer)> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let limits = device.limits();
@@ -114,7 +119,10 @@ pub(super) fn prepare(state: &State, device: &Device, queue: &Queue) -> Result<(
             .checked_add(u32::try_from(primitive.vertices.len()).map_err(|_| invalid())?)
             .ok_or_else(invalid)?;
         for (i, vertex) in primitive.vertices.into_iter().enumerate() {
-            let color = mesh.primitive.as_ref().map_or([0.; 4], |p| p.tint(i));
+            let color = mesh.primitive.as_ref().map_or([0.; 4], |p| {
+                let [r, g, b, _] = p.tint(i);
+                [r, g, b, textures.tag(p)]
+            });
             vertices.extend(vertex.into_iter().chain(color).flat_map(f32::to_le_bytes));
         }
     }

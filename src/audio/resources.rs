@@ -68,7 +68,9 @@ impl Bank {
                 if asset.bytes.len() > 256 * 1024 {
                     return Err(invalid());
                 }
-                let value = crate::import::inspect(&asset.bytes).map_err(|_| invalid())?;
+                let value = crate::import::inspect(&asset.bytes)
+                    .map_err(|_| invalid())?
+                    .output;
                 if value["format"] != "wav" {
                     return Err(invalid());
                 }
@@ -289,7 +291,8 @@ mod tests {
                 .into_iter()
                 .map(|sample| Sound {
                     clip: Arc::new(
-                        serde_json::from_value(crate::import::decode_fixture(sample)).unwrap(),
+                        serde_json::from_value(crate::import::decode_fixture(sample).output)
+                            .unwrap(),
                     ),
                     volume: 0.5,
                 })
