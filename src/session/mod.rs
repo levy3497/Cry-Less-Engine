@@ -416,7 +416,7 @@ impl Session {
                 project,
             ));
         }
-        let (id, catalog, source) = crate::project::open(&self.root)?;
+        let (id, catalog, mut source) = crate::project::open(&self.root)?;
         let initial = source.startup(&id, catalog.as_ref())?;
         self.live.cue_bank = source.audio.clone();
         self.source = Some(source);

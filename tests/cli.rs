@@ -689,3 +689,36 @@ fn a_broken_project_names_the_file_line_and_field() {
     assert!(error["cause"].as_str().unwrap().contains("BOM"));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_new_project_opens_and_never_replaces_files() {
+    let root = std::env::temp_dir().join(format!("cryless-new-{}", std::process::id()));
+    let target = root.join("First Game");
+    let path = target.to_str().unwrap();
+    let (value, _) = run(&["project", "new", path], 0);
+    assert_eq!(value["data"]["project_id"], "my-game");
+    // The template only needs a duration to be playable without a person.
+    let scene = target.join("scene-main.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&scene).unwrap()).unwrap();
+    doc["state"]["program"]["duration"] = json!(5);
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", path, "--headless"], 0);
+    assert_eq!(value["data"]["step"], 5);
+
+    let before = std::fs::read(&scene).unwrap();
+    let (value, _) = run(&["project", "new", path], 1);
+    assert_eq!(value["error"]["code"], "project_exists");
+    assert_eq!(std::fs::read(&scene).unwrap(), before);
+    let named = root.join("cave");
+    let (value, _) = run(&["project", "new", named.to_str().unwrap()], 0);
+    assert_eq!(value["data"]["project_id"], "cave");
+    for args in [
+        &["project"][..],
+        &["project", "new"],
+        &["project", "old", path],
+    ] {
+        let (value, _) = run(args, 2);
+        assert_eq!(value["error"]["code"], "invalid_config");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

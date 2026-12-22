@@ -1,0 +1,6 @@
+{
+ "schema": 2,
+ "id": "my-game",
+ "assets": [],
+ "startup": { "snapshot": "main" }
+}

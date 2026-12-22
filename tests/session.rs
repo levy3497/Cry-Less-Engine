@@ -1902,3 +1902,49 @@ fn delayed_event_reader_observes_overflow_and_queries_do_not_mutate() {
         "run_not_found"
     );
 }
+
+#[test]
+fn a_saved_snapshot_can_be_the_startup_scene() {
+    let source = PathBuf::from("examples/projects/switches");
+    let mut author = Client::new("startup-author");
+    for file in ["cryless.json", "scene-room.json"] {
+        fs::copy(source.join(file), author.root.join(file)).unwrap();
+    }
+    assert_eq!(author.call(json!({"op":"project.open"}))["ok"], true);
+    let state = author.call(json!({"op":"scene.state","project_id":"switches"}));
+    let saved = author.call(json!({"op":"scene.save","project_id":"switches","scene_id":"room","expected_revision":state["data"]["revision"]}));
+    let file = saved["data"]["file"].as_str().unwrap().to_owned();
+    let name = &file["scene-".len()..file.len() - ".json".len()];
+
+    let mut reader = Client::new("startup-reader");
+    fs::copy(author.root.join(&file), reader.root.join(&file)).unwrap();
+    let manifest = |snapshot: &str| {
+        // A walk controller follows the startup scene, whatever its file is called.
+        json!({"schema":2,"id":"switches","assets":[],"startup":{"snapshot":snapshot}}).to_string()
+    };
+    fs::write(reader.root.join("cryless.json"), manifest("absent")).unwrap();
+    let failed = reader.call(json!({"op":"project.open"}));
+    assert_eq!(failed["error"]["file"], "scene-absent.json", "{failed}");
+    fs::write(reader.root.join("cryless.json"), manifest(name)).unwrap();
+    let opened = reader.call(json!({"op":"project.open"}));
+    assert_eq!(opened["data"]["scenes"], json!(["room"]), "{opened}");
+}
+
+#[test]
+fn a_walk_controller_follows_a_renamed_startup_snapshot() {
+    let mut c = Client::new("startup-walk");
+    let scene = json!({"schema":2,"project_id":"walker","state":{
+        "id":"room",
+        "camera":{"position":[3,3,6],"target":[0,0,0],"fov_y_degrees":40},
+        "objects":[{"id":"actor","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]
+    }});
+    fs::write(c.root.join("scene-copy.json"), scene.to_string()).unwrap();
+    let manifest = json!({"schema":2,"id":"walker","assets":[],
+        "startup":{"snapshot":"copy","walk":{"object":"actor","speed_mm_s":1000}}});
+    fs::write(c.root.join("cryless.json"), manifest.to_string()).unwrap();
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(json!({"op":"run.start","project_id":"walker","scene_id":"room","headless":true,"control":"commanded"}));
+    assert_eq!(run["ok"], true, "{run}");
+    let step = c.call(json!({"op":"game.step","run_id":run["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"D","steps":60}));
+    assert_eq!(step["ok"], true, "{step}");
+}
