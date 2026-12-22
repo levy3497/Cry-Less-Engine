@@ -1,5 +1,8 @@
 use std::{env, process::Command};
 
+// Declared only so Cargo downloads it before the offline importer build.
+use png as _;
+
 fn main() {
     for path in ["importer/src", "importer/Cargo.toml", "Cargo.lock"] {
         println!("cargo:rerun-if-changed={path}");

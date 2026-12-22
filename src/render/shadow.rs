@@ -210,6 +210,7 @@ mod tests {
             radius: radius.into(),
             source: mesh.clone(),
             offset: 0,
+            tag: 1.,
             phase: 0,
             rate: 1.,
             clip: 1,

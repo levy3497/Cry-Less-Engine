@@ -1,4 +1,83 @@
+use crate::texture;
 use serde_json::{Value, json};
+
+/// A refusal the author can act on; other malformed input stays anonymous.
+fn reject(reason: &str) -> Option<(Value, Vec<u8>)> {
+    Some((json!({"rejected":reason}), Vec::new()))
+}
+
+/// Features outside the accepted subset, checked before any decoding.
+fn unsupported(doc: &Value) -> Option<&'static str> {
+    let present = |key: &str| array(doc, key).is_none_or(|a| !a.is_empty());
+    if present("cameras") {
+        return Some("Cameras are not supported; export without cameras");
+    }
+    if present("extensionsRequired") || present("extensionsUsed") {
+        return Some("glTF extensions are not supported");
+    }
+    let (images, textures) = (array(doc, "images")?, array(doc, "textures")?);
+    if images.len() > 1 || textures.len() > 1 {
+        return Some("Only one texture per model is supported");
+    }
+    if let Some(image) = images.first() {
+        if image.get("uri").is_some() {
+            return Some("External texture URIs are not supported; embed the PNG in the GLB");
+        }
+        if image["mimeType"] != "image/png" {
+            return Some("Only PNG textures are supported");
+        }
+    }
+    // Sampling always repeats; other wrap modes would look different.
+    if array(doc, "samplers")?.iter().any(|s| {
+        ["wrapS", "wrapT"]
+            .iter()
+            .any(|key| s.get(key).is_some_and(|w| w != 10497))
+    }) {
+        return Some("Only repeating texture wrap is supported");
+    }
+    for material in array(doc, "materials")? {
+        if material.get("alphaMode").is_some_and(|m| m != "OPAQUE") {
+            return Some("Transparent materials (alphaMode) are not supported");
+        }
+        if material.get("normalTexture").is_some() {
+            return Some("Normal maps are not supported");
+        }
+        if material.get("occlusionTexture").is_some() {
+            return Some("Occlusion maps are not supported");
+        }
+        if material.get("emissiveTexture").is_some() {
+            return Some("Emissive maps are not supported");
+        }
+        if material["pbrMetallicRoughness"]
+            .get("metallicRoughnessTexture")
+            .is_some()
+        {
+            return Some("Metallic-roughness maps are not supported");
+        }
+    }
+    None
+}
+
+/// The image referenced by `textures[0]`, if the model has one.
+fn image(doc: &Value, bin: &[u8]) -> Result<Option<texture::Image>, &'static str> {
+    const OUTSIDE: &str = "Texture data lies outside the buffer";
+    let Some(entry) = doc["textures"].get(0) else {
+        return Ok(None);
+    };
+    let source = number(&entry["source"])
+        .and_then(|i| doc["images"].get(i))
+        .ok_or("Texture has no image")?;
+    let bytes = number(&source["bufferView"])
+        .and_then(|i| doc["bufferViews"].get(i))
+        .filter(|view| view["buffer"] == 0)
+        .and_then(|view| {
+            let start = field(view, "byteOffset", 0)?;
+            let length = number(&view["byteLength"])?;
+            bin.get(start..start.checked_add(length)?)
+        })
+        .ok_or(OUTSIDE)?;
+    texture::png(bytes).map(Some)
+}
 
 fn word(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(
@@ -118,7 +197,7 @@ impl Data<'_> {
     }
 }
 
-pub fn parse(bytes: &[u8]) -> Option<Value> {
+pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
     if word(bytes, 0)? != 0x46546c67
         || word(bytes, 4)? != 2
         || word(bytes, 8)? as usize != bytes.len()
@@ -147,16 +226,8 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
     {
         return None;
     }
-    for key in [
-        "cameras",
-        "images",
-        "textures",
-        "extensionsRequired",
-        "extensionsUsed",
-    ] {
-        if !array(&doc, key)?.is_empty() {
-            return None;
-        }
+    if let Some(reason) = unsupported(&doc) {
+        return reject(reason);
     }
     let data = Data {
         doc: &doc,
@@ -231,6 +302,10 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
             json!({"joints":skin["joints"],"bind":matrices,"clips":decoded})
         }
         _ => return None,
+    };
+    let image = match image(&doc, data.bin) {
+        Ok(image) => image,
+        Err(reason) => return reject(reason),
     };
     let nodes = array(&doc, "nodes")?;
     if nodes.iter().any(|n| {
@@ -320,17 +395,25 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
                 vertices.push([x, y, z, u, nx, ny, nz, v]);
             }
             let mut color = json!([1, 1, 1, 1]);
+            let (mut textured, mut double_sided) = (false, false);
             if let Some(id) = p.get("material") {
                 let material = materials.get(number(id)?)?;
-                if !material.is_object()
-                    || material.get("alphaMode").is_some_and(|m| m != "OPAQUE")
-                    || material.get("doubleSided").is_some_and(|v| v != false)
-                {
+                if !material.is_object() {
                     return None;
                 }
+                double_sided = match material.get("doubleSided") {
+                    Some(value) => value.as_bool()?,
+                    None => false,
+                };
                 let pbr = &material["pbrMetallicRoughness"];
-                if pbr.get("baseColorTexture").is_some() {
-                    return None;
+                if let Some(info) = pbr.get("baseColorTexture") {
+                    if field(info, "index", usize::MAX)? != 0 || image.is_none() {
+                        return None;
+                    }
+                    if field(info, "texCoord", 0)? != 0 || uv.is_none() {
+                        return reject("Textured primitives need TEXCOORD_0");
+                    }
+                    textured = true;
                 }
                 if let Some(c) = pbr.get("baseColorFactor") {
                     color = c.clone();
@@ -359,11 +442,22 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
                     colors.push(a.floats::<4>(i)?);
                 }
             }
-            primitives.push(json!({"colors":colors,"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()}));
+            let mut primitive = json!({"colors":colors,"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()});
+            if textured {
+                primitive["textured"] = json!(true);
+            }
+            if double_sided {
+                primitive["double_sided"] = json!(true);
+            }
+            primitives.push(primitive);
         }
     }
-    Some(
-        json!({"rig":rig,"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
-        "meshes":meshes.len(),"materials":materials.len()}),
-    )
+    let mut model = json!({"rig":rig,"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
+        "meshes":meshes.len(),"materials":materials.len()});
+    let mut pixels = Vec::new();
+    if let Some(image) = image {
+        model["texture"] = json!({"width":image.width,"height":image.height});
+        pixels = image.rgba;
+    }
+    Some((model, pixels))
 }

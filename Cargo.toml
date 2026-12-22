@@ -36,3 +36,18 @@ debug = 0
 
 [target."cfg(windows)".dependencies]
 winapi-util = "0.1.11"
+
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
+# build.rs compiles the importer offline, so a plain `cargo build` on a clean
+# machine must already have downloaded the importer's dependencies.
+[build-dependencies]
+png = "0.18.1"
+
+[dev-dependencies]
+png = "0.18.1"
