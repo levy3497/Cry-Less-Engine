@@ -107,10 +107,10 @@ const state = z.strictObject({
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
       cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
-      camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), outcome: z.enum(["success","failure","duration"]).optional(),
+      camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     timeline: z.array(z.strictObject({tick:z.int().positive(),action:id})).max(256).optional(),
-    texts: z.array(z.strictObject({text:z.string().min(1).max(64),position:z.array(z.number().min(0).max(1)).length(2),size:z.int().min(1).max(8).optional(),color:z.array(z.int().min(0).max(255)).length(3).optional(),from:z.int().nonnegative().optional(),until:z.int().positive().optional(),signal:id.optional(),outcome:z.enum(["success","failure","duration"]).optional()})).max(32).optional(),
+    texts: z.array(z.strictObject({text:z.string().min(1).max(64),position:z.array(z.number().min(0).max(1)).length(2),size:z.int().min(1).max(8).optional(),color:z.array(z.int().min(0).max(255)).length(3).optional(),from:z.int().nonnegative().optional(),until:z.int().positive().optional(),signal:id.optional(),saved:id.optional(),outcome:z.enum(["success","failure","duration"]).optional()})).max(32).optional(),
     bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
     title:z.string().max(128).optional(), duration:z.int().positive().optional(),
   }).optional(),

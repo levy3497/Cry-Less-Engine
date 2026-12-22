@@ -138,6 +138,7 @@ O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O veto
 | `until` | sem fim | primeiro tick em que já não aparece |
 | `signal` | nenhum | sinal de `program.sensors` que precisa estar ativo |
 | `outcome` | nenhum | `success`, `failure` ou `duration`. Sem ele a linha some quando a rodada termina |
+| `saved` | nenhum | Nome que uma ação guardou com `save`, nesta abertura ou em outra |
 
 Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe uma sombra preta. Ela encolhe para caber na largura da janela e encosta na borda em vez de sair do quadro. Erros usam `invalid_text` e indicam o campo, por exemplo `state.program.texts[1].text`. O texto só aparece durante uma execução. Veja o projeto [texts](../../examples/projects/texts/README.md) e o [ADR 0029](../decisoes/0029-screen-text.md).
 
@@ -153,3 +154,7 @@ O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou
 A estimativa soma 512 bytes por objeto ou definição de malha e 256 por face única. Por instância animada, acrescente 128 bytes por vértice e 64 por face ou nó da hierarquia. A segunda cota soma as faces das instâncias, com 12 por cubo. As estimativas não garantem consumo máximo de RAM ou VRAM. Os limites reais dos buffers gráficos e do importador continuam independentes. O orçamento de bytes também limita o tamanho do snapshot em disco.
 
 Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
+
+## Progresso salvo
+
+`"save": "nome"` numa ação guarda o nome. `"saved": "nome"` num texto mostra a linha enquanto ele estiver guardado. Só o jogo com teclado lê e grava o arquivo, na pasta de dados do usuário ([ADR 0036](../decisoes/0036-saved-progress.md)).

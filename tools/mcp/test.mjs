@@ -469,7 +469,16 @@ try {
     await loseReply("game_reset", { run_id, round_id, expected_step: at });
     const again = await snapshot();
     assert.notEqual(again.game.round_id, initial.game.round_id);
-    assert.deepEqual(again.image, initial.image);
+    // Progress survives the reset: only the saved line is new on screen.
+    const [x, y, width, height] = again.seen.texts.find(t => t.text === "Você já chegou lá antes.").rect;
+    const blank = image => {
+      const copy = Buffer.from(image);
+      // The shadow reaches one font pixel past the line.
+      for (let row = y; row < y + height + 4; row++) copy.fill(0, 3 * (768 * row + x), 3 * (768 * row + x + width + 4));
+      return copy;
+    };
+    assert.ok(!again.image.equals(initial.image));
+    assert.ok(blank(again.image).equals(blank(initial.image)));
     assert.deepEqual((await readScene()).state, scene.state);
     assert.equal((await readScene()).revision, scene.revision);
     await data("run_stop", { run_id });

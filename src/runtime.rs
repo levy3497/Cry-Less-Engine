@@ -444,7 +444,7 @@ impl State {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
         if let Some(program) = &self.program {
-            crate::text::check(&program.texts, &program.sensors)?;
+            crate::text::check(&program.texts, &program.sensors, &program.saves())?;
         }
         if let Some(env) = &self.environment {
             let ids = self
