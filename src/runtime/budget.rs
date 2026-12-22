@@ -46,7 +46,7 @@ pub fn check(bytes: usize, triangles: usize) -> Result<()> {
     Ok(())
 }
 
-const MAX_POSED_VERTICES: usize = 250_000;
+pub const MAX_POSED_VERTICES: usize = 250_000;
 
 pub struct Index {
     ids: HashSet<String>,
