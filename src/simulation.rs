@@ -198,6 +198,10 @@ impl Simulation {
             Self::Actions(w) => w.tick,
         }
     }
+    /// Whether a direction moves something. Action-only scenes have no actor.
+    pub fn steerable(&self) -> bool {
+        !matches!(self, Self::Actions(_))
+    }
     /// Lets time pass with no input. Only scheduled scenes support it.
     pub fn elapse(&mut self, steps: u32) -> Result<u32> {
         match self {

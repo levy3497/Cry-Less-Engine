@@ -7,18 +7,18 @@ use crate::{
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::PathBuf, time::Instant};
 
-struct Options {
-    project: PathBuf,
-    headless: bool,
-    backend: Option<&'static str>,
+pub(super) struct Options {
+    pub project: PathBuf,
+    pub headless: bool,
+    pub backend: Option<&'static str>,
 }
 
-fn parse(args: &[OsString]) -> Result<Options> {
+pub(super) fn parse(args: &[OsString]) -> Result<Options> {
     let invalid = || {
         error(
             "invalid_config",
             "Unknown, repeated, missing or invalid option",
-            "Run cryless game auto --project DIR [--headless | --backend vulkan|dx12]",
+            "Run cryless game auto|play --project DIR [--backend vulkan|dx12]; only auto takes --headless",
         )
     };
     let (mut project, mut headless, mut backend) = (None, false, None);
@@ -49,38 +49,42 @@ fn parse(args: &[OsString]) -> Result<Options> {
     })
 }
 
-/// Plays the project's startup scene until its declared duration and returns.
-pub fn run(args: &[OsString]) -> Result<String> {
-    let options = parse(args)?;
-    let headless = options.headless;
+fn not_playable(cause: &str) -> serde_json::Value {
+    error(
+        "invalid_project",
+        cause,
+        "Declare a startup snapshot; game auto also needs a program duration",
+    )
+}
+
+/// Opens a project and names its startup scene.
+pub(super) fn open(
+    project: PathBuf,
+    backend: Option<&'static str>,
+) -> Result<(Session, String, String)> {
     let mut session = Session {
-        root: options.project,
+        root: project,
         ..Session::default()
     };
-    session.live.backend = options.backend;
+    session.live.backend = backend;
     session.open()?;
-    let not_playable = |cause: &str| {
-        error(
-            "invalid_project",
-            cause,
-            "Declare a startup snapshot whose program has a duration",
-        )
-    };
     let project_id = session.project.clone().unwrap_or_default();
     let scene_id = match &session.live.state {
         Some(state) => state.id.clone(),
         None => return Err(not_playable("Project has no startup scene")),
     };
-    let duration = session
-        .live
-        .state
-        .as_ref()
-        .and_then(|s| s.program.as_ref())
-        .and_then(|p| p.duration)
-        .ok_or_else(|| not_playable("Startup scene has no duration"))?;
+    Ok((session, project_id, scene_id))
+}
+
+pub(super) fn start(
+    session: &mut Session,
+    project: &str,
+    scene: &str,
+    headless: bool,
+) -> Result<()> {
     session.dispatch(Op::Start {
-        project_id: project_id.clone(),
-        scene_id: scene_id.clone(),
+        project_id: project.into(),
+        scene_id: scene.into(),
         control: Some(Control::Commanded),
         walk: None,
         headless,
@@ -88,6 +92,22 @@ pub fn run(args: &[OsString]) -> Result<String> {
         height: None,
         fullscreen: false,
     })?;
+    Ok(())
+}
+
+/// Plays the project's startup scene until its declared duration and returns.
+pub fn run(args: &[OsString]) -> Result<String> {
+    let options = parse(args)?;
+    let headless = options.headless;
+    let (mut session, project_id, scene_id) = open(options.project, options.backend)?;
+    let duration = session
+        .live
+        .state
+        .as_ref()
+        .and_then(|s| s.program.as_ref())
+        .and_then(|p| p.duration)
+        .ok_or_else(|| not_playable("Startup scene has no duration"))?;
+    start(&mut session, &project_id, &scene_id, headless)?;
 
     let mut clock = Clock::default();
     let mut last = Instant::now();

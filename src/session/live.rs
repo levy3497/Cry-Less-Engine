@@ -13,13 +13,23 @@ use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
-    keyboard::{Key, NamedKey},
+    keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     platform::pump_events::EventLoopExtPumpEvents,
     window::{Fullscreen, Window, WindowId},
 };
 
+/// Raw keyboard of an interactive run. The player loop consumes it.
+#[derive(Default)]
+pub(super) struct Input {
+    pub held: std::collections::BTreeSet<KeyCode>,
+    pub pressed: Vec<KeyCode>,
+    pub closed: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Live {
+    /// Present only while a person drives the run.
+    pub input: Option<Input>,
     pub backend: Option<&'static str>,
     pub resolution: Resolution,
     pub fullscreen: bool,
@@ -49,14 +59,17 @@ impl Live {
     }
 
     pub fn present_game(&mut self) {
-        self.game
-            .as_ref()
-            .unwrap()
-            .present(self.presentation.as_mut().unwrap());
+        let game = self.game.take().expect("active game");
+        self.present(&game);
+        self.game = Some(game);
+    }
+
+    /// Shows a game the caller currently holds outside this host.
+    pub fn present(&mut self, game: &Game) {
+        game.present(self.presentation.as_mut().unwrap());
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        let game = self.game.as_ref().unwrap();
         renderer.pose(game.tick());
         if let Some(bank) = &self.cue_bank {
             self.cue_player
@@ -207,6 +220,32 @@ impl ApplicationHandler for Live {
         if r.window.id() != id {
             return;
         }
+        if let Some(input) = &mut self.input {
+            match &event {
+                // Closing is how a player leaves, not a failed run.
+                WindowEvent::CloseRequested => {
+                    input.closed = true;
+                    return;
+                }
+                WindowEvent::Focused(false) => input.held.clear(),
+                WindowEvent::KeyboardInput {
+                    event,
+                    is_synthetic: false,
+                    ..
+                } if event.logical_key != Key::Named(NamedKey::F11) => {
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        if !event.state.is_pressed() {
+                            input.held.remove(&code);
+                        } else if !event.repeat {
+                            input.held.insert(code);
+                            input.pressed.push(code);
+                        }
+                    }
+                    return;
+                }
+                _ => (),
+            }
+        }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 self.fail(error("interrupted", "Window closed", "Start another run"))
@@ -240,7 +279,7 @@ impl ApplicationHandler for Live {
                 && r.window.has_focus()
                 && self.game.as_ref().is_some_and(|g| g.has_actions()) =>
             {
-                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
+                if let PhysicalKey::Code(code) = event.physical_key
                     && let Some(game) = self.game.as_mut()
                     && !game.finished()
                     && let Some(action) = game.binding(&format!("{code:?}"))

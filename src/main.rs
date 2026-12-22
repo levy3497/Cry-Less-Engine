@@ -88,6 +88,9 @@ fn main() -> ExitCode {
             [verb] if verb == "replay" => {
                 game::replay().map(|data| json!({"schema":1,"ok":true,"data":data}).to_string())
             }
+            [verb, options @ ..] if verb == "play" && options.iter().any(|o| o == "--project") => {
+                session::play(options)
+            }
             [verb, options @ ..] if verb == "play" => scene::play(options),
             _ => Err(scene::error(
                 "invalid_config",
