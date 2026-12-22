@@ -36,7 +36,6 @@ pub(super) struct Live {
     pub hybrid: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
-    victory_audio: crate::audio::VictoryAudio,
     walk_audio: crate::audio::WalkAudio,
     action_audio: crate::audio::ActionAudio,
     pub(super) cue_bank: Option<Arc<crate::audio::resources::Bank>>,
@@ -90,17 +89,12 @@ impl Live {
             self.walk_audio
                 .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
         }
-        self.victory_audio.observe(
-            game.won() && game.view().is_some_and(|v| v.completion_audio),
-            renderer.suspended(),
-        );
         renderer.window.request_redraw();
     }
 
     pub fn stop(&mut self) {
         self.renderer = None;
         self.game = None;
-        self.victory_audio = Default::default();
         self.walk_audio = Default::default();
         self.action_audio = Default::default();
         self.cue_player = Default::default();
@@ -121,7 +115,6 @@ impl Live {
             if renderer.suspended() {
                 self.action_audio = Default::default();
                 self.cue_player.silence();
-                self.victory_audio.pause();
                 self.walk_audio = Default::default();
             }
             if was_suspended && !renderer.suspended() {
@@ -209,7 +202,6 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game.as_ref().and_then(Game::view).cloned(),
                     self.resolution,
                     self.fullscreen,
                 )
@@ -310,7 +302,6 @@ impl ApplicationHandler for Live {
                 match r.draw(
                     self.presentation.as_ref().or(self.state.as_ref()).unwrap(),
                     &mut self.frame,
-                    self.game.as_ref().is_some_and(Game::won),
                     self.capture
                         .as_ref()
                         .map(|(path, deadline)| (path.as_str(), *deadline)),

@@ -49,16 +49,13 @@ To capture a few frames:
 cargo run --locked -- scene --frames 3 --capture orbit.ppm
 ```
 
-## First validation game
+## Play an example
 
-Play [It Was Right There](docs/games/it-was-right-there/README.md) with WASD or the arrow keys and restart with R.
+[Reach](examples/projects/reach/README.md) is a small game made only of data: walk with WASD, press E on the goal and restart with R.
 
 ```sh
-cargo run --locked -- game play
-cargo run --locked -- game replay
+cargo run --locked -- game play --project examples/projects/reach
 ```
-
-To check the replay against its expected checkpoints, see the [external replay verifier](docs/validacao/ensaios-com-agentes.md#verificador-externo-de-it-was-right-there).
 
 ## Try the current 3D systems
 
@@ -72,7 +69,7 @@ Cry-Less-Engine/
 ├── assets/             # Project branding
 ├── ci/                 # Automated platform and graphics checks
 ├── docs/               # Guides, reference, validation, and project history
-├── examples/           # Sample projects, scenes, and reference game data
+├── examples/           # Sample projects and scenes
 ├── src/                # Rust engine and runtime
 ├── tests/              # Automated tests
 ├── tools/              # Local MCP adapter and benchmarks

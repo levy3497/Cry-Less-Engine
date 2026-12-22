@@ -77,7 +77,7 @@ impl Controls {
     }
 }
 
-/// Result of a finished run. Grid rules only report it as `status`.
+/// Result of a finished run.
 fn outcome(game: &Simulation) -> Option<String> {
     let report = game.report("keyboard");
     game.finished()
@@ -254,22 +254,6 @@ mod tests {
             assert_eq!(game.tick(), 0, "waits for input again");
             assert!(shown(&game) == start, "{result} left something behind");
         }
-    }
-
-    #[test]
-    fn a_grid_victory_is_reported_as_the_outcome() {
-        let mut game =
-            Simulation::new(&crate::game::external_scene().unwrap().state, None).unwrap();
-        assert_eq!(outcome(&game), None);
-        for (direction, steps) in [
-            (Direction::W, 48),
-            (Direction::D, 48),
-            (Direction::W, 56),
-            (Direction::A, 40),
-        ] {
-            game.advance(direction, steps).unwrap();
-        }
-        assert_eq!(outcome(&game).as_deref(), Some("vitoria"));
     }
 
     #[test]

@@ -87,7 +87,6 @@ const layer=z.discriminatedUnion("type",[
  z.strictObject({type:z.literal("edges"),space,scale:pair,lower_y:z.number(),uv_margin:z.number(),factor:z.number(),affect_unlit:z.boolean().optional()}),
  z.strictObject({type:z.literal("grid"),space,scale:pair,absolute:z.array(z.boolean()).length(2).optional(),width:pair,rgb})
 ]);
-const rect=z.array(z.int()).length(4);
 const state = z.strictObject({
   physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id})).max(32).optional(),actor:id,speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor"]),
     shape:z.discriminatedUnion("type",[
@@ -115,7 +114,6 @@ const state = z.strictObject({
     bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
     title:z.string().max(128).optional(), duration:z.int().positive().optional(),
   }).optional(),
- rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_light_mm:z.array(z.int()).length(5).nullable().optional(),completion_audio:z.boolean().optional()})}).optional(),
   id,
   camera,
   sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
@@ -159,7 +157,7 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
   ])).max(128),
 });
 const dimension = z.int().min(1).max(4096).optional();
-tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
+tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded to drive it by steps.", {
   project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });

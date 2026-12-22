@@ -517,7 +517,6 @@ impl Session {
         let game = self.live.game.as_ref();
         let request = describe::Request {
             state: self.live.rendered_state().unwrap(),
-            view: game.and_then(Game::view),
             actor: game.and_then(Game::actor),
             frame,
             offset,
@@ -801,8 +800,7 @@ impl Session {
                 let input = if program.is_some() {
                     Some("game.action")
                 } else if state.is_some_and(|s| {
-                    s.rules.is_some()
-                        || s.physics.is_some()
+                    s.physics.is_some()
                         || self
                             .source
                             .as_ref()

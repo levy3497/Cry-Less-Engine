@@ -38,9 +38,6 @@ pub enum Event {
     TerrainContact {
         entity: String,
     },
-    GridContact {
-        entity: String,
-    },
     Outcome {
         value: crate::actions::Outcome,
     },

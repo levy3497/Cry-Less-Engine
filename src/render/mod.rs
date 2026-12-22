@@ -1,4 +1,3 @@
-use crate::runtime::Presentation;
 use crate::runtime::{Camera, Material, Object, State, Transform, face_normal};
 use crate::scene::{Result, error};
 use serde_json::{Value, json};
@@ -301,7 +300,7 @@ fn encode_object(
 }
 
 // Object slots and mesh references belong to Geometry for the lifetime of
-// a renderer. Camera, projection and per-slot presentation can change here.
+// a renderer. Camera, projection and per-slot data can change here.
 struct Uniforms {
     material_indices: std::collections::BTreeMap<String, u32>,
     slots: Vec<Option<usize>>,
@@ -309,12 +308,10 @@ struct Uniforms {
     aspect: Option<f32>,
     finishes: std::collections::BTreeMap<String, String>,
     transforms: Vec<Transform>,
-    presentation: Option<Presentation>,
-    accent_active: bool,
 }
 
 impl Uniforms {
-    fn new(state: &State, presentation: Option<Presentation>) -> Self {
+    fn new(state: &State) -> Self {
         let slots = state
             .meshes
             .iter()
@@ -343,49 +340,23 @@ impl Uniforms {
                 })
                 .collect(),
             transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
-            presentation,
-            accent_active: false,
         }
     }
 
-    fn write_changes(
-        &mut self,
-        state: &State,
-        accent_active: bool,
-        aspect: f32,
-        mut write: impl FnMut(u64, &[u8]),
-    ) {
-        let presentation = self.presentation.as_ref();
-        let [x, z, rx, rz, extent] = presentation
-            .and_then(|p| p.floor_light_mm)
-            .unwrap_or_default()
-            .map(|v| v as f32 / 1000.);
+    fn write_changes(&mut self, state: &State, aspect: f32, mut write: impl FnMut(u64, &[u8])) {
         let projection = vector(
-            [aspect, extent, f32::from(use_indices(state))],
+            [aspect, 0., f32::from(use_indices(state))],
             f32::from(state.environment.as_ref().is_some_and(|e| !e.floor)),
         );
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
-        let highlighted = |obj: &Object| presentation.is_some_and(|p| obj.id == p.highlight);
-        let style = |index: usize| {
-            let obj = &state.objects[index];
-            if highlighted(obj) && accent_active {
-                return 3.;
-            }
-            let material = obj.material.or_else(|| {
-                presentation?
-                    .materials
-                    .iter()
-                    .find_map(|(id, mat)| (obj.id == *id).then_some(*mat))
-            });
-            match material {
-                Some(Material::Asphalt) => 9.,
-                Some(Material::Sidewalk) => 10.,
-                Some(Material::Facade) => 11.,
-                Some(Material::Barrier) => 1.,
-                Some(Material::Goal) => 2.,
-                Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
-            }
+        let style = |index: usize| match state.objects[index].material {
+            Some(Material::Asphalt) => 9.,
+            Some(Material::Sidewalk) => 10.,
+            Some(Material::Facade) => 11.,
+            Some(Material::Barrier) => 1.,
+            Some(Material::Goal) => 2.,
+            Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
         };
         if let Some(camera) = self.camera {
             if camera.position != state.camera.position
@@ -409,10 +380,7 @@ impl Uniforms {
                     saved.clone_from(current);
                     true
                 });
-                if changed
-                    || self.transforms[i] != obj.transform
-                    || (highlighted(obj) && self.accent_active != accent_active)
-                {
+                if changed || self.transforms[i] != obj.transform {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(
@@ -439,7 +407,8 @@ impl Uniforms {
             initial.extend(eye);
             initial.extend(target);
             initial.extend(projection);
-            initial.extend(vector([x, z, rx], rz));
+            // Reserved.
+            initial.extend([0; 16]);
             for (i, obj) in state.objects.iter().enumerate() {
                 initial.extend(encode_object(
                     state,
@@ -464,7 +433,6 @@ impl Uniforms {
             }
         }
 
-        self.accent_active = accent_active;
         self.aspect = Some(aspect);
         self.camera = Some(state.camera);
     }
@@ -1040,7 +1008,6 @@ impl Renderer {
         win: Arc<Window>,
         backend: Option<&str>,
         state: &State,
-        presentation: Option<Presentation>,
         requested: Resolution,
         start_fullscreen: bool,
     ) -> Result<Self> {
@@ -1154,7 +1121,7 @@ impl Renderer {
             capture_mode,
             window: win,
             scene,
-            uniforms: Uniforms::new(state, presentation),
+            uniforms: Uniforms::new(state),
             uniform_writes: 0,
             uniform_bytes: 0,
             depth,
@@ -1310,7 +1277,6 @@ impl Renderer {
         &mut self,
         state: &State,
         frame: &mut u32,
-        accent_active: bool,
         capture: Option<(&str, Instant)>,
     ) -> Result<bool> {
         let fullscreen = self.window.fullscreen().is_some();
@@ -1360,7 +1326,7 @@ impl Renderer {
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 )
             });
-        self.upload(state, accent_active, &mut timing);
+        self.upload(state, &mut timing);
         let mut passes = 0;
         for (pass_index, dest) in std::iter::once(&screen.texture)
             .chain(output.iter())
@@ -1492,7 +1458,7 @@ impl Renderer {
             track.upload(&self.queue, &self.scene.positions, tick);
         }
     }
-    fn upload(&mut self, state: &State, accent_active: bool, timing: &mut StageTiming) {
+    fn upload(&mut self, state: &State, timing: &mut StageTiming) {
         let cull = timing.last.map(|_| Instant::now());
         let dirty = self.uniforms.camera != Some(state.camera)
             || self.uniforms.aspect != Some(self.layout.aspect)
@@ -1527,16 +1493,8 @@ impl Renderer {
                 0
             };
         }
-        if let Some(p) = self
-            .uniforms
-            .presentation
-            .as_ref()
-            .filter(|_| self.uniforms.accent_active != accent_active)
-        {
-            self.window.set_title(&p.titles[usize::from(accent_active)]);
-        }
         self.uniforms
-            .write_changes(state, accent_active, self.layout.aspect, |offset, bytes| {
+            .write_changes(state, self.layout.aspect, |offset, bytes| {
                 self.queue.write_buffer(&self.scene.uniform, offset, bytes);
                 self.uniform_bytes += bytes.len() as u64;
                 self.uniform_writes += 1;
@@ -1746,6 +1704,14 @@ fn publish_capture_with_flush(
     result
 }
 
+/// Three cubes in a row of depth: the shared scene of the pixel tests.
+#[cfg(test)]
+fn test_scene() -> State {
+    crate::runtime::Runtime::read(&include_bytes!("fixtures/cubes.json")[..])
+        .unwrap()
+        .state
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1791,7 +1757,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU adapter, no window"]
     fn offscreen_pixels() {
-        let mut scene = crate::game::scene().state;
+        let mut scene = test_scene();
         scene.objects.truncate(1);
         scene.camera.position = [0., 0., 6.];
         scene.camera.target = [0.; 3];
@@ -1863,37 +1829,13 @@ mod tests {
     }
 
     #[test]
-    fn presentation_survives_reordering() {
-        let mut state = crate::game::scene().state;
-        state.objects.swap(0, 2);
-        state.objects[2].transform.position[0] = 5.;
-        let goal = state.objects[0].transform.clone();
-        crate::game::Game::default().present(&mut state);
-        assert_eq!(state.objects[2].transform.position[0], 0.);
-        assert!(state.objects[0].transform == goal);
-        let mut uniforms = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
-        uniforms.write_changes(&state, false, 1.5, |_, bytes| {
-            for (slot, style) in [2_f32, 1., 0.].into_iter().enumerate() {
-                let start = 64 + slot * 48 + 28;
-                assert_eq!(bytes[start..start + 4], style.to_le_bytes());
-            }
-        });
-        let mut writes = Vec::new();
-        uniforms.write_changes(&state, true, 1.5, |offset, bytes| {
-            writes.push(offset);
-            assert_eq!(bytes[28..32], 3_f32.to_le_bytes());
-        });
-        assert_eq!(writes, [160]);
-    }
-
-    #[test]
     fn incremental_uniforms_match_a_fresh_upload() {
-        let mut state = crate::game::scene().state;
+        let mut state = test_scene();
         let original = state.clone();
-        let mut updates = Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone()));
+        let mut updates = Uniforms::new(&state);
         let mut buffer = Vec::new();
         let mut writes = Vec::new();
-        updates.write_changes(&state, false, 1.5, |offset, bytes| {
+        updates.write_changes(&state, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             buffer.extend_from_slice(bytes);
         });
@@ -1903,29 +1845,24 @@ mod tests {
         state.objects[0].transform.position[2] = 1.;
         state.camera.target[0] = 1.;
         writes.clear();
-        updates.write_changes(&state, false, 1.5, |offset, bytes| {
+        updates.write_changes(&state, 1.5, |offset, bytes| {
             writes.push((offset, bytes.len()));
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });
         assert_eq!(writes, [(16, 16), (64, 48)]);
-        Uniforms::new(&state, Some(state.rules.as_ref().unwrap().view.clone())).write_changes(
-            &state,
-            false,
-            1.5,
-            |offset, bytes| {
-                assert_eq!(offset, 0);
-                assert_eq!(bytes, buffer);
-            },
-        );
-        updates.write_changes(&state, false, 1.5, |_, _| panic!("unchanged frame"));
+        Uniforms::new(&state).write_changes(&state, 1.5, |offset, bytes| {
+            assert_eq!(offset, 0);
+            assert_eq!(bytes, buffer);
+        });
+        updates.write_changes(&state, 1.5, |_, _| panic!("unchanged frame"));
         writes.clear();
-        updates.write_changes(&state, false, 16. / 9., |offset, bytes| {
+        updates.write_changes(&state, 16. / 9., |offset, bytes| {
             writes.push((offset, bytes.len()));
-            assert_eq!(bytes, vector([16. / 9., 5., 0.], 0.));
+            assert_eq!(bytes, vector([16. / 9., 0., 0.], 0.));
         });
         assert_eq!(writes, [(32, 16)]);
-        updates.write_changes(&original, false, 1.5, |offset, bytes| {
+        updates.write_changes(&original, 1.5, |offset, bytes| {
             let i = offset as usize;
             buffer[i..i + bytes.len()].copy_from_slice(bytes);
         });

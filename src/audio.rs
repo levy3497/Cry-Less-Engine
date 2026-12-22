@@ -10,45 +10,10 @@ use std::{
     time::Duration,
 };
 
-#[derive(Default)]
-pub(crate) struct VictoryAudio {
-    won: bool,
-    output: Option<Output>,
-}
-
 struct Output {
     signal: Arc<AtomicU64>,
     // Dropping the sender releases the worker and its stream.
     _lifetime: Sender<()>,
-}
-
-impl VictoryAudio {
-    pub(crate) fn observe(&mut self, won: bool, paused: bool) {
-        let was_won = std::mem::replace(&mut self.won, won);
-        if paused || !won {
-            self.pause();
-        } else if !was_won {
-            let Some(output) = &self.output else {
-                self.output = Output::start();
-                return;
-            };
-            // Only this window thread publishes cues. The callback reads the generation.
-            let generation = output.signal.load(Relaxed) & !1;
-            output.signal.store(generation.wrapping_add(2) | 1, Relaxed);
-        }
-    }
-
-    pub(crate) fn pause(&self) {
-        if let Some(output) = &self.output {
-            output.signal.fetch_and(!1, Relaxed);
-        }
-    }
-}
-
-impl Drop for VictoryAudio {
-    fn drop(&mut self) {
-        self.pause();
-    }
 }
 
 // A monotonic count allows several triggers between callback invocations.
@@ -82,9 +47,6 @@ impl WalkAudio {
     }
 }
 impl Output {
-    fn start() -> Option<Self> {
-        Self::with_signal(1)
-    }
     fn with_signal(initial: u64) -> Option<Self> {
         let (lifetime, close) = mpsc::channel();
         let signal = Arc::new(AtomicU64::new(initial));
@@ -281,63 +243,6 @@ mod tests {
         assert!(out.iter().all(|v| v.abs() < 0.03));
     }
     use super::*;
-    use crate::game::{Direction, Game};
-
-    #[test]
-    fn emits_once_on_192_with_silence_on_191_pause_and_reset() {
-        let mut game = Game::default();
-        for (direction, steps) in [
-            (Direction::W, 48),
-            (Direction::D, 48),
-            (Direction::W, 56),
-            (Direction::A, 39),
-        ] {
-            game.advance(direction, steps);
-        }
-        assert_eq!(game.report("commanded")["step"], 191);
-        let (lifetime, _) = mpsc::channel::<()>();
-        let signal = Arc::new(AtomicU64::new(0));
-        let mut audio = VictoryAudio {
-            won: false,
-            output: Some(Output {
-                signal: Arc::clone(&signal),
-                _lifetime: lifetime,
-            }),
-        };
-        let mut cue = Cue::new(48_000);
-        let mut pcm = vec![0.0_f32; 24_000];
-        audio.observe(game.won(), false);
-        cue.fill(&mut pcm, 2, signal.load(Relaxed));
-        assert!(pcm.iter().all(|s| *s == 0.0));
-        game.advance(Direction::A, 1);
-        audio.observe(game.won(), false);
-        assert_eq!(game.report("commanded")["step"], 192);
-        cue.fill(&mut pcm, 2, signal.load(Relaxed));
-        assert!(pcm.iter().any(|s| s.abs() > 0.1));
-        audio.observe(game.won(), false);
-        cue.fill(&mut pcm, 2, signal.load(Relaxed));
-        assert!(pcm.iter().all(|s| *s == 0.0));
-        audio.observe(game.won(), true);
-        audio.observe(game.won(), false);
-        assert_eq!(signal.load(Relaxed) & 1, 0);
-        game.reset();
-        audio.observe(game.won(), false);
-        for (direction, steps) in [
-            (Direction::W, 48),
-            (Direction::D, 48),
-            (Direction::W, 56),
-            (Direction::A, 40),
-        ] {
-            game.advance(direction, steps);
-        }
-        audio.observe(game.won(), false);
-        cue.fill(&mut pcm[..2_400], 2, signal.load(Relaxed));
-        assert!(pcm[..2_400].iter().any(|s| s.abs() > 0.1));
-        audio.observe(game.won(), true);
-        cue.fill(&mut pcm, 2, signal.load(Relaxed));
-        assert!(pcm.iter().all(|s| *s == 0.0));
-    }
-
     #[test]
     #[ignore = "plays a short sound on the default output"]
     fn street_device_callback() {
