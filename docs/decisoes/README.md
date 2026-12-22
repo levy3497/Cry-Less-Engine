@@ -50,6 +50,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0037 — Luz ambiente e luzes pontuais](0037-ambient-and-point-lights.md)
 - [0038 — Troca de clipe com transição](0038-clip-transitions.md)
 - [0039 — Corpos dinâmicos](0039-dynamic-bodies.md)
+- [0040 — Formato curto: formas prontas](0040-ready-shapes.md)
 
 ## Modelo
 
