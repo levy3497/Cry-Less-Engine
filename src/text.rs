@@ -29,6 +29,9 @@ pub struct Text {
     /// Without it the line leaves the screen when the run ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<crate::actions::Outcome>,
+    /// Shows only after an action has saved this name, in this run or before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
 }
 
 fn size() -> u8 {
@@ -110,6 +113,7 @@ pub(crate) fn place(line: &Text, width: u32, height: u32) -> Placed {
 pub(crate) fn check(
     texts: &[Text],
     sensors: &std::collections::BTreeSet<String>,
+    saves: &std::collections::BTreeSet<&str>,
 ) -> Result<(), Value> {
     let fail = |field: String, cause: String| {
         json!({"code":"invalid_text","cause":cause,"field":field,
@@ -149,6 +153,9 @@ pub(crate) fn check(
         if line.signal.as_ref().is_some_and(|s| !sensors.contains(s)) {
             return Err(fail("signal", "Not declared in program.sensors".into()));
         }
+        if line.saved.as_deref().is_some_and(|s| !saves.contains(s)) {
+            return Err(fail("saved", "No action saves this name".into()));
+        }
     }
     Ok(())
 }
@@ -172,7 +179,7 @@ mod tests {
             assert!(glyph(c).is_some_and(|rows| rows != [0; 8]), "{c}");
         }
         let good = line(json!({"text":"Ação concluída".repeat(4), "signal":"open"}));
-        assert!(check(&[good], &sensors).is_ok());
+        assert!(check(&[good], &sensors, &Default::default()).is_ok());
         for (patch, field) in [
             (json!({"text":""}), "text"),
             (json!({"text":"a".repeat(MAX_CHARS + 1)}), "text"),
@@ -182,8 +189,14 @@ mod tests {
             (json!({"size":0}), "size"),
             (json!({"from":10,"until":10}), "until"),
             (json!({"signal":"missing"}), "signal"),
+            (json!({"saved":"never"}), "saved"),
         ] {
-            let failure = check(&[line(json!({})), line(patch.clone())], &sensors).unwrap_err();
+            let failure = check(
+                &[line(json!({})), line(patch.clone())],
+                &sensors,
+                &Default::default(),
+            )
+            .unwrap_err();
             assert_eq!(failure["code"], "invalid_text");
             assert_eq!(
                 failure["field"],
@@ -191,6 +204,13 @@ mod tests {
                 "{patch}"
             );
         }
-        assert!(check(&vec![line(json!({})); MAX_TEXTS + 1], &sensors).is_err());
+        assert!(
+            check(
+                &vec![line(json!({})); MAX_TEXTS + 1],
+                &sensors,
+                &Default::default()
+            )
+            .is_err()
+        );
     }
 }

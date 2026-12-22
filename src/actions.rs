@@ -57,6 +57,9 @@ pub struct Action {
     /// Ticks to travel to `camera`. Without it the camera cuts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_blend: Option<u32>,
+    /// A name kept as the player's progress, across rounds and launches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +71,12 @@ pub enum Outcome {
 }
 
 impl Program {
+    pub fn saves(&self) -> BTreeSet<&str> {
+        self.actions
+            .values()
+            .filter_map(|a| a.save.as_deref())
+            .collect()
+    }
     pub fn valid(&self, state: &State) -> bool {
         let ids = state
             .objects
@@ -75,6 +84,7 @@ impl Program {
             .map(|o| o.id.as_str())
             .collect::<BTreeSet<_>>();
         self.actions.len() <= 256
+            && self.saves().len() <= crate::progress::MAX_NAMES
             && self.bindings.len() <= 256
             && self.sensors.len() <= 256
             && self
@@ -101,6 +111,7 @@ impl Program {
             && self.actions.iter().all(|(key, a)| {
                 valid_id(key)
                     && a.cue.as_deref().is_none_or(valid_id)
+                    && a.save.as_deref().is_none_or(valid_id)
                     && a.requires
                         .iter()
                         .chain(&a.signal)
@@ -160,6 +171,8 @@ pub struct World {
     start: Camera,
     blend: Option<Blend>,
     signals: BTreeSet<String>,
+    /// Progress: it outlives a reset.
+    pub saved: BTreeSet<String>,
     events: Vec<Value>,
     pub cue: Option<(String, u64)>,
 }
@@ -201,6 +214,7 @@ impl World {
             start: state.camera,
             blend: None,
             signals: BTreeSet::new(),
+            saved: BTreeSet::new(),
             events: vec![],
             cue: None,
         }
@@ -321,6 +335,9 @@ impl World {
             self.cue = Some((cue.clone(), self.tick));
             events.push(Event::PresentationCue { id: cue.clone() });
         }
+        if let Some(name) = &action.save {
+            self.saved.insert(name.clone());
+        }
         if action.outcome.is_some() {
             self.outcome = action.outcome;
         }
@@ -374,6 +391,7 @@ impl World {
         line.outcome == self.outcome
             && line.from <= self.tick
             && line.until.is_none_or(|end| self.tick < end)
+            && line.saved.as_ref().is_none_or(|s| self.saved.contains(s))
             && line
                 .signal
                 .as_ref()
@@ -406,7 +424,7 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> Value {
-        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()})
+        json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"saved":self.saved,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()})
     }
 }
 

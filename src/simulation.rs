@@ -233,6 +233,28 @@ impl Simulation {
             _ => None,
         }
     }
+    fn program(&self) -> Option<&crate::actions::World> {
+        match self {
+            Self::Actions(w) => Some(w),
+            Self::Systems(w) => w.program.as_ref(),
+            Self::Walking(_) => None,
+        }
+    }
+    /// Names the program has saved, when there is a program.
+    pub fn saved(&self) -> Option<&std::collections::BTreeSet<String>> {
+        self.program().map(|w| &w.saved)
+    }
+    /// Gives a new run the progress of earlier ones.
+    pub fn restore(&mut self, saved: &std::collections::BTreeSet<String>) {
+        let program = match self {
+            Self::Actions(w) => Some(w.as_mut()),
+            Self::Systems(w) => w.program.as_mut(),
+            Self::Walking(_) => None,
+        };
+        if let Some(world) = program {
+            world.saved.clone_from(saved);
+        }
+    }
     pub fn check_progress(&self, round: u64, step: u64) -> Result<()> {
         match self {
             Self::Systems(w) if w.physics.round == round && w.physics.tick() == step => Ok(()),

@@ -8,6 +8,7 @@ mod game;
 mod import;
 mod model;
 mod physics;
+mod progress;
 mod project;
 mod render;
 mod runtime;

@@ -2024,7 +2024,12 @@ fn reach_is_played_and_observed_without_a_capture() {
         assert_eq!(reply["ok"], true, "{reply}");
     };
     reset(&mut c);
-    assert_eq!(describe(&mut c, false), start);
+    // Progress is the one thing a restart keeps: the start, plus the saved line.
+    let mut again = describe(&mut c, false);
+    assert_eq!(lines(&again)[0], "Você já chegou lá antes.");
+    let restarted = again.clone();
+    again["texts"].as_array_mut().unwrap().remove(0);
+    assert_eq!(again, start);
 
     // Lose by waiting out the clock, then restart again.
     for _ in 0..5 {
@@ -2037,7 +2042,7 @@ fn reach_is_played_and_observed_without_a_capture() {
     );
     assert_eq!(state(&mut c)["outcome"], "failure");
     reset(&mut c);
-    assert_eq!(describe(&mut c, false), start);
+    assert_eq!(describe(&mut c, false), restarted);
 
     let refused = c.call(json!({"op":"run.describe","run_id":run,"limit":0}));
     assert_eq!(refused["error"]["code"], "invalid_limit");
