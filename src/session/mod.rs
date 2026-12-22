@@ -1,3 +1,4 @@
+mod autonomous;
 mod batches;
 mod live;
 use crate::{
@@ -7,6 +8,7 @@ use crate::{
     scene::{Result, Snapshot, error, success},
     simulation::{Config, Simulation as Game},
 };
+pub use autonomous::run as autonomous;
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
 use std::{
