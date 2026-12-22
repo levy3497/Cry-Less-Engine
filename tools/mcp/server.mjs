@@ -55,7 +55,7 @@ const exchange = serialExchange(async (op, args) => {
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
 const allowed = new Set(["project.open", "project.capabilities","game.action","scene.state", "scene.page", "run.start", "run.state", "run.stop",
-  "game.state", "game.events", "game.step", "game.reset"]);
+  "game.state", "game.events", "game.step", "game.reset", "run.describe"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
   allowed.add("diagnostics.list");
@@ -163,6 +163,9 @@ tool("run.start", "Open a window and report the first rendered frame. Supply bot
   project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
+tool("run.describe", "Read what is on screen as text: per object the pixel rect, color or material and whether it is out of frame; visible texts and ready warnings. Works headless and ignores occlusion. Prefer this to captures; capture only to judge looks. changes=true returns only objects that differ from the previous call.", {
+  run_id: id, offset: z.int().nonnegative().optional(), limit: z.int().min(1).max(128).optional(), changes: z.boolean().optional(),
+});
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };

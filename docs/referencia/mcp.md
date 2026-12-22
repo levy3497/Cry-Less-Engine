@@ -49,6 +49,7 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 | `scene_release` | `project_id`, `scene_id` e `expected_revision` | Descarta cena e malhas em memória. Retorna `released`. Durante execução falha com `already_running`. |
 | `run_start` | `project_id`, `scene_id` e o par opcional `width` e `height` | Aguarda o primeiro quadro e devolve `run_id` e dimensões efetivas. |
 | `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
+| `run_describe` | `run_id`, `offset`, `limit` de 1 a 128 (padrão 64) e `changes` opcionais | [O que está na tela, em texto](#o-que-está-na-tela-sem-captura). |
 | `run_capture` | `run_id` | Salva o PPM no tamanho efetivo e retorna o nome relativo, o quadro e as dimensões. A imagem não é enviada pelo MCP. |
 | `run_stop` | `run_id` | Fecha a janela e mantém a cena para novo início. |
 | `game_events` | `run_id`, `limit` de 1 a 128 e `cursor` opcional `{generation,seq,run_id}` | Lê o histórico lógico retido sem consumir registros. A resposta informa `previous`, `next`, `earliest`, `dropped`, `total_dropped`, `reset` e `events`. |
@@ -84,11 +85,13 @@ Carregue o campo `state` da [cena de referência](../../examples/games/it-was-ri
 
 | Ferramenta | Argumentos | Efeito |
 | --- | --- | --- |
-| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, `xz`, `status` e `control`. |
+| `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, `xz`, `status`, `control` e `texts`. |
 | `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
 | `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
 
 A rodada começa com `status: "em_jogo"`. Um lote para no pulso que completa a vitória, com `status: "vitoria"`. Novos passos nessa rodada retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
+
+Toda resposta de jogo traz `texts`: as linhas visíveis, cada uma com `rect` `[x, y, largura, altura]` em pixels do quadro.
 
 `run_state` completo mostra o objeto na posição da partida. `scene_state` continua mostrando a definição instalada, incluindo a posição inicial. `run_stop` termina a partida e mantém a cena pronta para novo início. Na sessão JSON por linha, use `game.state`, `game.step` e `game.reset`.
 
@@ -228,3 +231,19 @@ Execute `python -B tools/verify-projects.py target/release/cryless.exe vulkan dx
 `program.texts` escreve linhas sobre a cena conforme o tempo, um sinal ou o resultado; as regras estão em [cenas](cenas.md#texto-na-tela).
 
 `program.timeline` dispara ações sozinho, por exemplo `[{"tick":60,"action":"plano_alto"}]`. Uma ação com `camera` aceita `camera_blend`, de 1 a 3600 ticks, para a câmera viajar em vez de cortar. Os ticks são crescentes, sem repetição, no máximo 256 e nunca depois de `duration`. O histórico registra `timeline_action`. As regras completas estão no [ADR 0026](../decisoes/0026-timeline-camera.md).
+
+## O que está na tela, sem captura
+
+`run_describe` (`run.describe` na sessão JSON) responde com ou sem janela e nos três papéis. Use a captura só para julgar aparência.
+
+| Campo | Conteúdo |
+| --- | --- |
+| `frame_size` | Largura e altura do quadro. Sem janela, 768 × 512. |
+| `objects` | Por objeto: `id`; `view` (`inside`, `partial`, `outside`, `behind` ou `empty`, menor que um pixel); `rect` recortado no quadro, quando há; `color` RGB ou nome em `material`. |
+| `texts` | Linhas visíveis com `rect`. |
+| `warnings` | `actor_off_camera`, `no_material`, `text_overlap` e `text_shrunk`, até 32; `warnings_total` aparece quando há mais. |
+| `total`, `next_offset` | Paginação de `objects`. |
+
+Com `changes: true`, `objects` traz só o que mudou desde a última `run_describe` da mesma execução, e `removed` lista os IDs que sumiram. Uma resposta com `changes: false` é completa porque não havia anterior. Se a resposta se perder, chame sem `changes`.
+
+Limites: o retângulo envolve as faces do objeto e não considera oclusão; malha com esqueleto usa a pose de repouso e vem com `approximate: true`; a cor é a declarada, sem iluminação.

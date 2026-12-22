@@ -1,5 +1,6 @@
 mod autonomous;
 mod batches;
+mod describe;
 mod live;
 mod player;
 use crate::{
@@ -185,6 +186,16 @@ enum Op {
         #[serde(default)]
         summary: bool,
     },
+    #[serde(rename = "run.describe")]
+    Describe {
+        run_id: String,
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        limit: Option<u32>,
+        #[serde(default)]
+        changes: bool,
+    },
     #[serde(rename = "run.capture")]
     Capture { run_id: String },
     #[serde(rename = "run.stop")]
@@ -299,6 +310,7 @@ impl Role {
                 | Op::Inspect { .. }
                 | Op::Start { walk: None, .. }
                 | Op::State { .. }
+                | Op::Describe { .. }
                 | Op::Capabilities { .. }
                 | Op::Action { .. }
                 | Op::GameState { .. }
@@ -330,6 +342,7 @@ struct Session {
     revision: String,
     history: VecDeque<Value>,
     dropped: u64,
+    seen: Option<describe::Seen>,
 }
 fn invalid() -> Value {
     error(
@@ -474,6 +487,47 @@ impl Session {
         data["event_cursor"] = json!(self.game(run_id)?.history().cursor());
         data["event_cursor"]["run_id"] = json!(run_id);
         data["run_id"] = json!(run_id);
+        // Every game reply agrees with a later game.state, texts included.
+        let state = self.live.rendered_state().unwrap();
+        data["texts"] = describe::texts(state, self.frame_size());
+        Ok(data)
+    }
+
+    /// Size of the drawn frame. A headless run reports the default window.
+    fn frame_size(&self) -> (u32, u32) {
+        self.live.renderer.as_ref().map_or_else(
+            || {
+                let size = Resolution::default().physical();
+                (size.width, size.height)
+            },
+            |r| r.dimensions(),
+        )
+    }
+
+    fn describe(&mut self, run_id: &str, offset: u32, limit: u32, changes: bool) -> Result<Value> {
+        self.check_run(run_id)?;
+        if !(1..=describe::MAX_PAGE).contains(&limit) {
+            return Err(error(
+                "invalid_limit",
+                "Expected a limit from 1 to 128",
+                "Page with offset and next_offset",
+            ));
+        }
+        let frame = self.frame_size();
+        let game = self.live.game.as_ref();
+        let request = describe::Request {
+            state: self.live.rendered_state().unwrap(),
+            view: game.and_then(Game::view),
+            actor: game.and_then(Game::actor),
+            frame,
+            offset,
+            limit,
+            changes,
+        };
+        let mut data = describe::describe(request, run_id, &mut self.seen);
+        if let Some(game) = game {
+            data["step"] = json!(game.tick());
+        }
         Ok(data)
     }
 
@@ -765,7 +819,7 @@ impl Session {
                     .as_ref()
                     .map(|bank| bank.names().collect::<Vec<_>>());
                 Ok(
-                    json!({"schema":1,"audio_cues":audio_cues,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq","scope":"run_id"}}),
+                    json!({"schema":1,"audio_cues":audio_cues,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","run.describe","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq","scope":"run_id"}}),
                 )
             }
             Op::Action {
@@ -794,6 +848,17 @@ impl Session {
                 Ok(report)
             }
             Op::GameState { run_id } => self.game_report(&run_id),
+            Op::Describe {
+                run_id,
+                offset,
+                limit,
+                changes,
+            } => self.describe(
+                &run_id,
+                offset,
+                limit.unwrap_or(describe::DEFAULT_PAGE),
+                changes,
+            ),
             Op::GameEvents {
                 run_id,
                 cursor,

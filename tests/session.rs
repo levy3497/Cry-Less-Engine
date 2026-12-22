@@ -2006,3 +2006,121 @@ fn commanded_game_captures_declared_text() {
     assert_eq!(reply["ok"], true, "{reply}");
     assert!(count(&mut c, red) > 500, "the failure screen is missing");
 }
+
+/// The whole `reach` round, judged by text alone: no window and no capture.
+#[test]
+fn reach_is_played_and_observed_without_a_capture() {
+    let mut c = Client::new("reach-text");
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/reach");
+    for name in ["cryless.json", "scene-room.json"] {
+        fs::copy(project.join(name), c.root.join(name)).unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(
+        json!({"op":"run.start","project_id":"reach","scene_id":"room",
+        "control":"commanded","headless":true}),
+    );
+    let run = run["data"]["run_id"].as_str().unwrap().to_owned();
+
+    fn object<'a>(data: &'a Value, id: &str) -> &'a Value {
+        let found = data["objects"].as_array().unwrap().iter();
+        found.clone().find(|o| o["id"] == id).unwrap()
+    }
+    let describe = |c: &mut Client, changes: bool| {
+        c.call(json!({"op":"run.describe","run_id":run,"changes":changes}))["data"].clone()
+    };
+    let state = |c: &mut Client| c.call(json!({"op":"game.state","run_id":run}))["data"].clone();
+    let lines = |data: &Value| -> Vec<String> {
+        data["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let step = |c: &mut Client, direction: &str, steps: u32| {
+        let now = state(c);
+        let reply = c.call(
+            json!({"op":"game.step","run_id":run,"round_id":now["round_id"],
+            "expected_step":now["step"],"direction":direction,"steps":steps}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+    };
+    let act = |c: &mut Client| {
+        let now = state(c);
+        let reply = c.call(
+            json!({"op":"game.action","run_id":run,"round_id":now["round_id"],
+            "expected_step":now["step"],"action":"arrive","steps":1}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+    };
+
+    let start = describe(&mut c, false);
+    assert_eq!(start["frame_size"], json!([768, 512]));
+    assert_eq!(start["warnings"], json!([]), "{start}");
+    assert_eq!(object(&start, "actor")["view"], "inside");
+    assert_eq!(object(&start, "goal")["color"], json!([245, 190, 50]));
+    assert!(lines(&start)[0].starts_with("Leve a caixa"), "{start}");
+    assert_eq!(state(&mut c)["texts"], start["texts"]);
+
+    // Walk: only the actor changes, to the right and then up.
+    describe(&mut c, true);
+    step(&mut c, "D", 108);
+    let walked = describe(&mut c, true);
+    assert_eq!(walked["total"], 1, "{walked}");
+    let x = |o: &Value| o["rect"][0].as_i64().unwrap();
+    let y = |o: &Value| o["rect"][1].as_i64().unwrap();
+    assert!(x(object(&walked, "actor")) > x(object(&start, "actor")) + 100);
+    step(&mut c, "W", 52);
+    let arrived = describe(&mut c, false);
+    assert!(y(object(&arrived, "actor")) < y(object(&walked, "actor")) - 20);
+    assert!(
+        lines(&arrived).contains(&"Chegou! Aperte E.".into()),
+        "{arrived}"
+    );
+
+    // Win.
+    act(&mut c);
+    let won = describe(&mut c, false);
+    assert_eq!(object(&won, "goal")["color"], json!([60, 220, 120]));
+    assert_eq!(
+        lines(&won),
+        ["VOCÊ VENCEU!", "Aperte R para jogar de novo."]
+    );
+    // The headline is one character too wide for its declared size.
+    assert_eq!(
+        won["warnings"],
+        json!([{"code":"text_shrunk","text":"VOCÊ VENCEU!"}])
+    );
+    assert_eq!(state(&mut c)["outcome"], "success");
+
+    // Restart shows the start again.
+    let reset = |c: &mut Client| {
+        let now = state(c);
+        let reply = c.call(
+            json!({"op":"game.reset","run_id":run,"round_id":now["round_id"],
+            "expected_step":now["step"]}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+    };
+    reset(&mut c);
+    assert_eq!(describe(&mut c, false), start);
+
+    // Lose by waiting out the clock, then restart again.
+    for _ in 0..5 {
+        step(&mut c, "neutral", 120);
+    }
+    let lost = describe(&mut c, false);
+    assert_eq!(
+        lines(&lost),
+        ["O TEMPO ACABOU", "Aperte R para jogar de novo."]
+    );
+    assert_eq!(state(&mut c)["outcome"], "failure");
+    reset(&mut c);
+    assert_eq!(describe(&mut c, false), start);
+
+    let refused = c.call(json!({"op":"run.describe","run_id":run,"limit":0}));
+    assert_eq!(refused["error"]["code"], "invalid_limit");
+    let unknown = c.call(json!({"op":"run.describe","run_id":"other"}));
+    assert_eq!(unknown["error"]["code"], "run_not_found");
+}

@@ -16,20 +16,11 @@ const STRIDE: u64 = 20;
 
 /// Instance bytes: clip space corners and a color.
 fn instances(texts: &[Text], width: u32, height: u32) -> Vec<u8> {
-    let (width, height) = (width as i32, height as i32);
     let mut bytes = Vec::new();
     for line in texts {
-        let length = line.text.chars().count() as i32;
-        // Font pixels scale with the frame, and shrink so the line still fits.
-        let unit = ((height + 120) / 240).max(1) * i32::from(line.size);
-        let unit = unit.min((width / (length * 8 + 1)).max(1));
-        let extent = [length * 8 * unit, 8 * unit];
-        let origin: [i32; 2] = std::array::from_fn(|i| {
-            let frame = [width, height][i];
-            let start = (line.position[i] * frame as f32) as i32 - extent[i] / 2;
-            // Room for the shadow keeps a line at the edge whole.
-            start.min(frame - extent[i] - unit).max(0)
-        });
+        let placed = crate::text::place(line, width, height);
+        let (origin, unit) = (placed.origin, placed.unit);
+        let (width, height) = (width as i32, height as i32);
         // A dark copy one font pixel away keeps any color readable.
         for (shift, color) in [(unit, [0, 0, 0]), (0, line.color)] {
             for (column, c) in line.text.chars().enumerate() {
