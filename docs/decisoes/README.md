@@ -34,6 +34,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0021 — Cues com áudio do catálogo](0021-audio-resources.md)
 - [0022 — Reprodução autônoma](0022-autonomous-playback.md)
 - [0023 — Jogo interativo de projeto](0023-interactive-play.md)
+- [0026 — Marcações no tempo e câmera interpolada](0026-timeline-camera.md)
 - [0024 — Pacote genérico de projeto](0024-project-package.md)
 
 ## Modelo

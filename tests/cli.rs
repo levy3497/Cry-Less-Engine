@@ -597,6 +597,13 @@ fn autonomous_run_ends_at_the_duration_declared_by_data() {
     let project = root.to_str().unwrap();
     doc["state"]["program"]["duration"] = json!(77);
     std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 1);
+    assert_eq!(value["ok"], false, "a mark past the duration");
+    doc["state"]["program"]
+        .as_object_mut()
+        .unwrap()
+        .remove("timeline");
+    std::fs::write(&scene, doc.to_string()).unwrap();
     let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 0);
     assert_eq!(value["data"]["step"], 77);
 
