@@ -188,6 +188,10 @@ A resposta informa revision, objects e meshes como contagens, estimated_bytes e 
 
 Consulte os [orçamentos do operador](cenas.md#orçamento-de-cena).
 
+## Erros ao abrir um projeto
+
+O erro indica `file`, relativo à pasta do projeto. Em JSON inválido ou campo desconhecido traz também `line`, `column` e `detail`, com o campo recusado. `cause` distingue arquivo ausente, identificador inválido e versão de esquema. Os códigos não mudaram. Salve os arquivos em UTF-8 sem BOM.
+
 ## Projetos com ações
 
 Abra [Switches](../../examples/projects/switches) ou [Inspection](../../examples/projects/inspection). Um projeto sem `startup.snapshot` abre vazio. Consulte `project_open` e depois `project_capabilities` com `project_id`. O campo `input` identifica a operação declarada. Os nomes MCP usam sublinhado no lugar do ponto das operações da sessão. Use `listTools` para obter os esquemas e permissões efetivas.
