@@ -22,6 +22,9 @@ pub enum Event {
     InputAction {
         action: String,
     },
+    TimelineAction {
+        action: String,
+    },
     Signal {
         signal: String,
     },

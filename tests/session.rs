@@ -1600,6 +1600,73 @@ fn autonomous_example_still_accepts_commanded_control() {
 }
 
 #[test]
+fn the_timeline_replays_the_same_shots_in_another_process() {
+    let mut expected = None;
+    // Each client is its own process; only the batch size differs.
+    for batch in [1, 30] {
+        let mut c = Client::new(&format!("timeline-{batch}"));
+        fs::create_dir(c.root.join("assets")).unwrap();
+        for file in ["cryless.json", "scene-stage.json", "assets/triangles.glb"] {
+            fs::copy(
+                PathBuf::from("examples/projects/werewolf-walk").join(file),
+                c.root.join(file),
+            )
+            .unwrap();
+        }
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+        let run = c.call(json!({"op":"run.start","project_id":"werewolf-walk","scene_id":"stage","headless":true,"control":"commanded"}));
+        assert_eq!(run["ok"], true, "{run}");
+        let id = &run["data"]["run_id"];
+        let mut step = 0;
+        let mut cameras = vec![];
+        for stop in [30, 75, 120, 150, 210, 300] {
+            while step < stop {
+                let steps = batch.min(stop - step);
+                let reply = c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":step,"action":"wait","steps":steps}));
+                assert_eq!(reply["ok"], true, "{reply}");
+                step += steps;
+            }
+            cameras.push(c.call(json!({"op":"game.state","run_id":id}))["data"]["camera"].clone());
+        }
+        assert_eq!(cameras[0]["position"], json!([0.0, 0.5, 6.0]));
+        assert_eq!(cameras[1]["position"], json!([2.5, 2.0, 5.0]), "half way");
+        assert_eq!(cameras[2]["position"], json!([5.0, 3.5, 4.0]));
+        assert_eq!(cameras[3]["target"][0], -1.5);
+        assert_eq!(cameras[4]["position"][0], 0.0);
+        assert_eq!(cameras[5]["position"], json!([0.0, 0.5, 6.0]));
+        let mut marks = vec![];
+        let mut cursor = json!({"generation":1,"seq":0});
+        loop {
+            let page = c.call(json!({"op":"game.events","run_id":id,"cursor":cursor,"limit":128}));
+            let events = page["data"]["events"].as_array().unwrap();
+            marks.extend(
+                events
+                    .iter()
+                    .filter(|e| e["kind"] == "timeline_action")
+                    .map(|e| json!([e["tick"], e["payload"]["action"]])),
+            );
+            cursor = page["data"]["next"].clone();
+            if events.len() < 128 {
+                break;
+            }
+        }
+        assert_eq!(
+            marks,
+            [
+                json!([30, "high_side"]),
+                json!([150, "close_left"]),
+                json!([180, "close_right"]),
+                json!([270, "wide"])
+            ]
+        );
+        match &expected {
+            None => expected = Some(cameras),
+            Some(first) => assert_eq!(first, &cameras),
+        }
+    }
+}
+
+#[test]
 fn actions_physics_triggers_and_timer_share_one_schedule() {
     let mut expected_history = None;
     for batch in [1, 2, 60] {

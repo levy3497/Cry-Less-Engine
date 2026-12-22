@@ -8,7 +8,7 @@ Na raiz do repositório:
 cargo run --locked -- game auto --project examples/projects/werewolf-walk
 ```
 
-A janela abre, o ator esquerdo gira uma vez, o direito repete o movimento e a janela fecha aos 300 ticks (5 s). A duração está em `state.program.duration`, em `scene-stage.json`. `--headless` executa a mesma agenda sem janela, sem esperar o relógio. `--backend vulkan|dx12` escolhe o backend.
+A janela abre, o ator esquerdo gira uma vez, o direito repete o movimento e a janela fecha aos 300 ticks (5 s). A câmera segue `state.program.timeline`: sobe para o lado, corta para o ator esquerdo, desliza até o direito e volta ao plano aberto ([ADR 0026](../../../docs/decisoes/0026-timeline-camera.md)). A duração está em `state.program.duration`, em `scene-stage.json`. `--headless` executa a mesma agenda sem janela, sem esperar o relógio. `--backend vulkan|dx12` escolhe o backend.
 
 A saída é uma linha JSON com `step`, `status` e `frames`. Fechar a janela antes do fim retorna o erro `interrupted`.
 
