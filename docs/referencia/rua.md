@@ -19,7 +19,7 @@ Depois de um timeout, consulte game.state antes de reenviar uma ação. Para sim
 
 Para criar uma variante, copie a pasta. Altere speed_mm_s no cryless.json, camera.position e a escala de um bloco em scene-avenue.json. Reabra em processo novo. O nome da cena deve coincidir com startup.snapshot. As colisões são explícitas e precisam acompanhar as alterações de geometria.
 
-A rua usa cubos originais sob a licença MIT do projeto. Consulte LICENSE e THIRD-PARTY.txt. O pacote é local para testes. Para gerá-lo no repositório, execute cargo build --release --locked e python tools/package-street.py PASTA_NOVA.
+A rua usa cubos originais sob a licença MIT do projeto. Consulte LICENSE e THIRD-PARTY.txt. O pacote é local para testes. Para gerá-lo no repositório, execute python -B tools/package-project.py examples/projects/street PASTA_NOVA, conforme [Empacotar um projeto](../guias/empacotar.md).
 
 O operador precisa controlar os arquivos e os argumentos do processo. Forneça ao jogador apenas o canal da sessão, sem escrita no projeto, sem acesso ao avaliador e sem acesso à conta de execução. Uma pessoa com acesso ao binário e ao sistema pode iniciar outra sessão como autor.
 
