@@ -13,7 +13,7 @@ def capture_scene():
         def pair(shadows, backend):
             j['state']['sun']['shadows'] = shadows
             f.write_text(json.dumps(j))
-            p = subprocess.Popen(['target/release/cryless.exe', 'session', '--project', str(root / 'project'), '--captures', str(root / 'shots'), '--backend', backend, '--role', 'evaluator'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            p = subprocess.Popen([str(Path('target/release/cryless.exe').resolve()), 'session', '--project', str(root / 'project'), '--captures', str(root / 'shots'), '--backend', backend, '--role', 'evaluator'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
             def req(op, **args):
                 p.stdin.write(json.dumps(dict(schema=1, op=op, request_id='x', **args)) + '\n')

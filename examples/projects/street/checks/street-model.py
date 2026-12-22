@@ -5,7 +5,7 @@ import hashlib
 import struct
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1] / "examples/projects/street"
+root = Path(__file__).resolve().parents[1]
 data = bytearray()
 views, accessors, points, normals, joints, indices = [], [], [], [], [], []
 
