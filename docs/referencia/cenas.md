@@ -120,6 +120,27 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 
 O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
 
+## Texto na tela
+
+`state.program.texts` declara até 32 linhas desenhadas sobre a cena, na janela, na captura e no pacote.
+
+```json
+{"text": "Você venceu!", "position": [0.5, 0.45], "size": 4, "color": [90, 230, 120], "outcome": "success"}
+```
+
+| Campo | Padrão | Regra |
+| --- | --- | --- |
+| `text` | obrigatório | 1 a 64 caracteres ASCII imprimíveis ou Latin-1 (inclui os acentos do português). Sem quebra de linha, travessão, aspas curvas ou emoji |
+| `position` | obrigatório | centro da linha em frações do quadro, de 0 a 1, a partir do canto superior esquerdo |
+| `size` | 2 | 1 a 8 |
+| `color` | branco | RGB de 0 a 255 |
+| `from` | 0 | primeiro tick em que aparece |
+| `until` | sem fim | primeiro tick em que já não aparece |
+| `signal` | nenhum | sinal de `program.sensors` que precisa estar ativo |
+| `outcome` | nenhum | `success`, `failure` ou `duration`. Sem ele a linha some quando a rodada termina |
+
+Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe uma sombra preta. Ela encolhe para caber na largura da janela e encosta na borda em vez de sair do quadro. Erros usam `invalid_text` e indicam o campo, por exemplo `state.program.texts[1].text`. O texto só aparece durante uma execução. Veja o projeto [texts](../../examples/projects/texts/README.md) e o [ADR 0029](../decisoes/0029-screen-text.md).
+
 ## Orçamento de cena
 
 O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.

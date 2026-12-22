@@ -708,6 +708,7 @@ impl Session {
                     self.live.frame = 0;
                     self.live.game = game;
                     self.live.presentation = self.live.state.clone();
+                    self.live.present_start();
                     self.serial += 1;
                     return Ok(self.report());
                 }
@@ -726,6 +727,7 @@ impl Session {
                 if control.is_some() {
                     self.live.game = game;
                     self.live.presentation = self.live.state.clone();
+                    self.live.present_start();
                 }
                 if let Err(e) = self.live.next(self.events.as_mut().unwrap(), None) {
                     self.live.stop();

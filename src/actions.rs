@@ -18,6 +18,13 @@ pub struct Program {
     /// Actions the clock fires by itself, in increasing tick order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<Mark>,
+    /// Lines drawn over the scene while their conditions hold.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::runtime::records"
+    )]
+    pub texts: Vec<crate::text::Text>,
 }
 
 pub const MAX_MARKS: usize = 256;
@@ -363,8 +370,24 @@ impl World {
         self.camera = self.start;
         self.blend = None;
     }
+    fn shows(&self, line: &crate::text::Text) -> bool {
+        line.outcome == self.outcome
+            && line.from <= self.tick
+            && line.until.is_none_or(|end| self.tick < end)
+            && line
+                .signal
+                .as_ref()
+                .is_none_or(|s| self.signals.contains(s))
+    }
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
+        state.shown = self
+            .program
+            .texts
+            .iter()
+            .filter(|line| self.shows(line))
+            .cloned()
+            .collect();
         if let Some(env) = &mut state.environment {
             for (id, key) in &self.defaults {
                 if let Some(dst) = env.assignments.get_mut(id) {
@@ -502,6 +525,39 @@ mod tests {
         assert_eq!(world.camera.position, before);
         world.elapse(4);
         assert_eq!(world.camera.position, camera(0.).position);
+    }
+
+    #[test]
+    fn texts_follow_the_clock_signals_and_outcome() {
+        let state = state();
+        let mut program = program(&[(4, "open")]);
+        program.texts = serde_json::from_value(json!([
+            {"text":"intro","position":[0.5,0.5],"until":3},
+            {"text":"late","position":[0.5,0.5],"from":3},
+            {"text":"near","position":[0.5,0.5],"signal":"open"},
+            {"text":"won","position":[0.5,0.5],"outcome":"success"},
+            {"text":"timeout","position":[0.5,0.5],"outcome":"duration"},
+        ]))
+        .unwrap();
+        let mut world = World::new(program, &state);
+        let shown = |world: &World| {
+            let mut presented = state.clone();
+            world.present(&mut presented);
+            presented
+                .shown
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&world), ["intro"]);
+        world.elapse(3);
+        assert_eq!(shown(&world), ["late"]);
+        world.elapse(1);
+        assert_eq!(shown(&world), ["late", "near"]);
+        world.elapse(100);
+        assert_eq!(shown(&world), ["timeout"]);
+        world.reset();
+        assert_eq!(shown(&world), ["intro"]);
     }
 
     #[test]

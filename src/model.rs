@@ -366,6 +366,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         camera,
         sun: None,
         source_asset: Some(id.into()),
+        shown: vec![],
     };
     state.validate()?;
     Ok((state, summary))

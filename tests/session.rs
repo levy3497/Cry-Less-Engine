@@ -1948,3 +1948,61 @@ fn a_walk_controller_follows_a_renamed_startup_snapshot() {
     let step = c.call(json!({"op":"game.step","run_id":run["data"]["run_id"],"round_id":1,"expected_step":0,"direction":"D","steps":60}));
     assert_eq!(step["ok"], true, "{step}");
 }
+
+fn texts_client(name: &str, options: &[&str]) -> Client {
+    let client = Client::with_options(name, options);
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/texts");
+    for path in ["cryless.json", "scene-room.json"] {
+        fs::copy(project.join(path), client.root.join(path)).unwrap();
+    }
+    client
+}
+
+#[test]
+fn a_line_the_font_cannot_draw_names_its_field() {
+    let mut c = texts_client("texts-invalid", &[]);
+    let path = c.root.join("scene-room.json");
+    let mut scene: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for text in ["fim 🎉".to_owned(), "a".repeat(65)] {
+        scene["state"]["program"]["texts"][1]["text"] = json!(text);
+        fs::write(&path, serde_json::to_vec(&scene).unwrap()).unwrap();
+        let reply = c.call(json!({"op":"project.open"}));
+        assert_eq!(reply["error"]["code"], "invalid_text", "{reply}");
+        assert_eq!(reply["error"]["field"], "state.program.texts[1].text");
+        assert_eq!(reply["error"]["file"], "scene-room.json");
+    }
+}
+
+#[test]
+#[ignore = "needs a display and a Vulkan adapter"]
+fn commanded_game_captures_declared_text() {
+    let mut c = texts_client(
+        "texts-window",
+        &["--backend", "vulkan", "--role", "evaluator"],
+    );
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    let run = c.call(
+        json!({"op":"run.start","project_id":"texts","scene_id":"room","control":"commanded"}),
+    );
+    assert_eq!(run["ok"], true, "{run}");
+    let id = run["data"]["run_id"].clone();
+    let count = |c: &mut Client, color: [u8; 3]| {
+        let shot = c.call(json!({"op":"run.capture","run_id":id}));
+        let data = &shot["data"];
+        let path = data["capture"]["path"].as_str().or(data["path"].as_str());
+        let ppm = fs::read(c.root.join("shots").join(path.expect("capture path"))).unwrap();
+        let header = format!("P6\n{} {}\n255\n", data["width"], data["height"]).len();
+        ppm[header..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel == color)
+            .count()
+    };
+    let (white, red) = ([255, 255, 255], [240, 90, 80]);
+    assert!(count(&mut c, white) > 100, "the first frame has no text");
+    assert_eq!(count(&mut c, red), 0);
+    let reply = c.call(json!({"op":"game.action","run_id":id,"round_id":1,"expected_step":0,"action":"quit","steps":1}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(count(&mut c, red) > 500, "the failure screen is missing");
+}
