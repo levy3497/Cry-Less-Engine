@@ -510,7 +510,7 @@ impl World {
         }
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
-        serde_json::json!({"game_id":"kinematic","object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"em_jogo","control":control,"events":self.contacts,"events_dropped":self.dropped})
+        serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped})
     }
 }
 

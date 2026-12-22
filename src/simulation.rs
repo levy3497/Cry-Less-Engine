@@ -299,7 +299,7 @@ impl Simulation {
             Self::Systems(w) => w.report(control),
             Self::Actions(w) => w.report(control),
             Self::Walking(w) => {
-                json!({"game_id":"walk","object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"em_jogo","control":control,"events":w.events,"audio":w.audio})
+                json!({"object":w.config.object,"round_id":w.round,"step":w.tick,"y":w.origin[1]+w.height as f32/60000.,"xz":w.position(),"status":"playing","control":control,"events":w.events,"audio":w.audio})
             }
         }
     }

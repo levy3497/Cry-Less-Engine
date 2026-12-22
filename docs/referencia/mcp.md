@@ -89,7 +89,7 @@ Instale uma cena com `physics` ou `program`, como a do [exemplo Reach](../../exa
 | `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
 | `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
 
-Um lote para no pulso que encerra a rodada. Novos passos nela retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
+`game_id` é o ID da cena. Movimento simples responde `status: "playing"`; uma cena com programa responde `outcome`, com `success`, `failure` ou `duration` ao encerrar. Um lote para no pulso que encerra a rodada. Novos passos nela retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.
 
 Toda resposta de jogo traz `texts`: as linhas visíveis, cada uma com `rect` `[x, y, largura, altura]` em pixels do quadro.
 

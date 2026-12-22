@@ -1201,6 +1201,8 @@ fn walk_ticks_are_independent_of_presentation() {
             assert_eq!(last["ok"], true, "{last}");
         }
         assert_eq!(last["data"]["xz"], json!([1.75, 0.0]));
+        assert_eq!(last["data"]["game_id"], "studio");
+        assert_eq!(last["data"]["status"], "playing");
         if batch != 60 {
             assert_eq!(last["data"]["audio"], json!([]));
         } else {
@@ -1421,6 +1423,8 @@ fn entity_colliders_are_headless_portable_and_role_independent() {
             }
             let data = c.call(json!({"op":"game.state","run_id":id}));
             assert_eq!(data["data"]["step"], 60);
+            assert_eq!(data["data"]["game_id"], "room");
+            assert_eq!(data["data"]["status"], "playing");
             let position = &data["data"]["position_m"];
             assert!((position[0].as_f64().unwrap() - 0.649).abs() < 0.002);
             if let Some(previous) = &expected {
