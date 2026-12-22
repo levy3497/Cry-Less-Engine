@@ -47,6 +47,24 @@ struct Vertex {
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
+// Four words per slot (offset, width, height, unused), then RGBA8 texels.
+@group(0) @binding(6) var<storage, read> texels: array<u32>;
+
+// Bilinear and repeating. Stored sRGB bytes reach the Unorm target unchanged,
+// so the lighting below works in the same space as the other colors.
+fn base_texture(slot: u32, uv: vec2f) -> vec3f {
+    let offset = texels[4u*slot];
+    let size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
+    let at = fract(uv)*vec2f(size) - 0.5;
+    let low = vec2i(floor(at));
+    let t = fract(at);
+    var samples: array<vec3f,4>;
+    for (var i=0; i<4; i++) {
+        let p = (low + vec2i(i&1, i>>1) + size) % size;
+        samples[i] = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb;
+    }
+    return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
+}
 
 fn light_clip(world: vec3f) -> vec4f {
     let dir = normalize(lighting().direction.xyz);
@@ -117,6 +135,8 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
         }
         let normal = normalize(n / obj.size.xyz);
+        // Coat layers replace the UV, so they keep only the tint.
+        if layer > 0u { base_color.w = min(base_color.w, 1.0); }
         var local = position * obj.size.xyz;
         var style = obj.angles.w;
         if layer > 0u {
@@ -197,6 +217,8 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
     var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
+    let slot = u32(in.base_color.w + 0.5);
+    if slot >= 2u { color *= base_texture(slot-2u, in.uv); }
     if in.style >= 5.0 && in.style <= 8.0 {
         if !covered(in.style,in.uv) { discard; }
         color *= 1.13;
@@ -234,6 +256,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);
     let edge = min(in.uv,1.0-in.uv);
-    let rim = 1.0-smoothstep(0.0,0.012,min(edge.x,edge.y));
+    // The border highlight would paint over the edges of an image.
+    let rim = select(1.0-smoothstep(0.0,0.012,min(edge.x,edge.y)), 0.0, slot >= 2u);
     return vec4f(mix(color*shade + rim*0.24,color,emission),1);
 }

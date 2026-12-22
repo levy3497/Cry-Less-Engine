@@ -471,3 +471,47 @@ pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
         "receive flag did not remove semantic shadow pixels"
     );
 }
+
+/// Exact texel colors, upright UVs and a visible reverse side.
+pub(super) fn check_texture(gpu: &Offscreen) {
+    let bytes = include_bytes!("../../examples/projects/textured/assets/quad.glb");
+    let (mut scene, _) = crate::model::build("quad", crate::import::decode_fixture(bytes)).unwrap();
+    scene.camera.position = [0., 0., 3.2];
+    // A head-on light whose diffuse plus ambient adds to one.
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [0., 0., -1.],
+        color: [1.; 3],
+        intensity: 0.82,
+        shadows: false,
+    });
+    let size = Resolution::default();
+    let header = b"P6\n768 512\n255\n".len();
+    let quadrants = |frame: &[u8]| {
+        [(324, 196), (444, 196), (324, 316), (444, 316)].map(|(x, y): (usize, usize)| {
+            let at = header + (y * 768 + x) * 3;
+            [frame[at], frame[at + 1], frame[at + 2]]
+        })
+    };
+    let near = |seen: [[u8; 3]; 4], wanted: [[u8; 3]; 4]| {
+        assert!(
+            seen.iter()
+                .flatten()
+                .zip(wanted.iter().flatten())
+                .all(|(&a, &b)| a.abs_diff(b) <= 1),
+            "{seen:?} instead of {wanted:?}"
+        );
+    };
+    let (red, green) = ([220, 40, 40], [40, 200, 60]);
+    let (blue, white) = ([40, 70, 220], [235, 235, 235]);
+    near(
+        quadrants(&gpu.render(&scene, size)),
+        [red, green, blue, white],
+    );
+    // From behind the image is mirrored; without the reverse side it is culled.
+    scene.camera.position = [0., 0., -3.2];
+    scene.sun.as_mut().unwrap().direction = [0., 0., 1.];
+    near(
+        quadrants(&gpu.render(&scene, size)),
+        [green, red, white, blue],
+    );
+}

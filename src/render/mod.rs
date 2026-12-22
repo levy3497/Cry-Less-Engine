@@ -578,6 +578,7 @@ impl Geometry {
 }
 
 mod indexed;
+mod textures;
 mod visibility;
 // Instance zero is reserved for procedural geometry. Layer blocks have
 // exactly one extra slot, matching the lighting record in the storage buffer.
@@ -621,6 +622,8 @@ struct PoseTrack {
     radius: std::cell::Cell<f32>,
     source: std::sync::Arc<crate::model::Primitive>,
     offset: u64,
+    /// Texture selector kept in the W of each posed vertex tint.
+    tag: f32,
     phase: u32,
     rate: f32,
     clip: usize,
@@ -646,8 +649,9 @@ impl PoseTrack {
             .into_iter()
             .enumerate()
             .flat_map(|(i, v)| {
+                let [r, g, b, _] = primitive.tint(i);
                 v.into_iter()
-                    .chain(primitive.tint(i))
+                    .chain([r, g, b, self.tag])
                     .flat_map(f32::to_le_bytes)
             })
             .collect();
@@ -780,6 +784,7 @@ impl ScenePass {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let textures = textures::Textures::collect(state)?;
         // Split animated instances only in the GPU layout. Authoring IDs stay stable.
         let mut expanded;
         let mut tracks = Vec::new();
@@ -831,6 +836,7 @@ impl ScenePass {
                     radius: Default::default(),
                     source: p.clone(),
                     offset,
+                    tag: textures.tag(p),
                     phase: playback.map_or(0, |p| p.phase_ticks),
                     rate: playback
                         .map_or(if state.source_asset.is_some() { 1. } else { 0. }, |p| {
@@ -875,7 +881,7 @@ impl ScenePass {
                 .iter()
                 .any(|(_, instances)| instances.start != 0)
         {
-            let (data, indices) = indexed::prepare(state, device, q)?;
+            let (data, indices) = indexed::prepare(state, &textures, device, q)?;
             geometry.bytes = data.len() + indices.size() as usize;
             geometry.indices = Some(indices);
             vertices = data;
@@ -901,6 +907,7 @@ impl ScenePass {
             }
         }
         let materials = materials::buffer(device, q, state)?;
+        let texels = textures.buffer(device, q)?;
         let shadow = shadow::Shadow::new(
             device,
             &module,
@@ -913,6 +920,10 @@ impl ScenePass {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 6,
+                    resource: texels.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 5,
                     resource: materials.as_entire_binding(),
@@ -1798,6 +1809,7 @@ mod tests {
         super::offscreen::check_outside_shadow_caster(&gpu);
         super::offscreen::check_contact_shadow_limit(&gpu);
         super::offscreen::check_material_precedence(&gpu);
+        super::offscreen::check_texture(&gpu);
         super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(
