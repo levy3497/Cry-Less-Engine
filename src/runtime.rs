@@ -148,14 +148,9 @@ pub struct Camera {
 #[serde(rename_all = "snake_case")]
 #[derive(Debug)]
 pub enum Material {
-    Asphalt,
-    Sidewalk,
-    Facade,
     FurShell,
     FurCards,
     Panel,
-    Barrier,
-    Goal,
 }
 
 fn material<'de, D: serde::Deserializer<'de>>(

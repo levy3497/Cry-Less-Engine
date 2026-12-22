@@ -262,13 +262,7 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
     std::array::from_fn(|i| [v[0], v[1], v[2], w][i / 4].to_le_bytes()[i % 4])
 }
 
-fn encode_object(
-    state: &State,
-    slot: Option<usize>,
-    obj: &Object,
-    style: f32,
-    finish: u32,
-) -> [u8; 48] {
+fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) -> [u8; 48] {
     let t = &obj.transform;
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
@@ -290,7 +284,7 @@ fn encode_object(
     };
     [
         vector(t.position, if above { 1. } else { 0. }),
-        vector(angles, style),
+        vector(angles, 0.),
         // The normal float marker preserves index bits even on FTZ devices.
         vector(t.scale, f32::from_bits(0x08000000 | finish)),
     ]
@@ -350,14 +344,6 @@ impl Uniforms {
         );
         let eye = vector(state.camera.position, state.camera.fov_y_degrees);
         let target = vector(state.camera.target, state.objects.len() as f32);
-        let style = |index: usize| match state.objects[index].material {
-            Some(Material::Asphalt) => 9.,
-            Some(Material::Sidewalk) => 10.,
-            Some(Material::Facade) => 11.,
-            Some(Material::Barrier) => 1.,
-            Some(Material::Goal) => 2.,
-            Some(Material::Panel | Material::FurShell | Material::FurCards) | None => 0.,
-        };
         if let Some(camera) = self.camera {
             if camera.position != state.camera.position
                 || camera.fov_y_degrees != state.camera.fov_y_degrees
@@ -387,8 +373,7 @@ impl Uniforms {
                             state,
                             self.slots[i],
                             obj,
-                            style(i),
-                            materials::index(&self.material_indices, state, obj, style(i)),
+                            materials::index(&self.material_indices, state, obj),
                         ),
                     );
                     moved = true;
@@ -414,8 +399,7 @@ impl Uniforms {
                     state,
                     self.slots[i],
                     obj,
-                    style(i),
-                    materials::index(&self.material_indices, state, obj, style(i)),
+                    materials::index(&self.material_indices, state, obj),
                 ));
             }
             write(0, &initial);
@@ -1764,7 +1748,13 @@ mod tests {
         let obj = &mut scene.objects[0];
         obj.transform.position = [0.; 3];
         obj.transform.scale = [0.5; 3];
-        obj.material = Some(Material::Goal);
+        let id = obj.id.clone();
+        scene
+            .environment
+            .as_mut()
+            .unwrap()
+            .assignments
+            .insert(id, "mark".into());
         let gpu = super::offscreen::Offscreen::new();
         let mut solar =
             crate::runtime::Runtime::read(&include_bytes!("../../examples/scenes/solar.json")[..])

@@ -307,7 +307,7 @@ mod tests {
         let mut state = crate::runtime::Runtime::orbit().state;
         state.camera.position = [0., 0., 10.];
         state.camera.target = [0.; 3];
-        state.objects[0].material = Some(crate::runtime::Material::Goal);
+        state.objects[0].material = Some(crate::runtime::Material::Panel);
         state
     }
 
@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(codes(&data), [""; 0]);
         let cube = &data["objects"][0];
         assert_eq!(cube["view"], "inside");
-        assert_eq!(cube["material"], "goal");
+        assert_eq!(cube["material"], "panel");
         let [x, y, w, h]: [i64; 4] = serde_json::from_value(cube["rect"].clone()).unwrap();
         assert!((x + w / 2 - 384).abs() <= 1 && (y + h / 2 - 256).abs() <= 1);
         assert_eq!(w, h);

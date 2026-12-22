@@ -650,7 +650,7 @@ mod tests {
         }
         let mut changed = state.clone();
         changed.camera.position[0] += 1.;
-        changed.objects[0].material = Some(crate::runtime::Material::Barrier);
+        changed.objects[0].material = Some(crate::runtime::Material::Panel);
         let mut w = World::new(&changed, config).unwrap();
         w.advance(crate::game::Direction::D, 60).unwrap();
         assert_eq!(w.position(), expected.position());
