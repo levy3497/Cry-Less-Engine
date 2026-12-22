@@ -89,6 +89,9 @@ pub struct State {
     pub rules: Option<Box<crate::game::Rules>>,
     #[serde(skip)]
     pub source_asset: Option<String>,
+    /// Lines the running program shows now. Never part of a saved scene.
+    #[serde(skip)]
+    pub shown: Vec<crate::text::Text>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
@@ -463,6 +466,9 @@ impl State {
         {
             return Err(crate::diagnostic::EngineError::InvalidProgram.into());
         }
+        if let Some(program) = &self.program {
+            crate::text::check(&program.texts, &program.sensors)?;
+        }
         if let Some(env) = &self.environment {
             let ids = self
                 .objects
@@ -657,6 +663,7 @@ impl Runtime {
                 id: "orbit".into(),
                 sun: None,
                 source_asset: None,
+                shown: vec![],
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],

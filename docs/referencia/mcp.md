@@ -225,4 +225,6 @@ Execute `python -B tools/verify-projects.py target/release/cryless.exe vulkan dx
 
 ### Marcações no tempo
 
+`program.texts` escreve linhas sobre a cena conforme o tempo, um sinal ou o resultado; as regras estão em [cenas](cenas.md#texto-na-tela).
+
 `program.timeline` dispara ações sozinho, por exemplo `[{"tick":60,"action":"plano_alto"}]`. Uma ação com `camera` aceita `camera_blend`, de 1 a 3600 ticks, para a câmera viajar em vez de cortar. Os ticks são crescentes, sem repetição, no máximo 256 e nunca depois de `duration`. O histórico registra `timeline_action`. As regras completas estão no [ADR 0026](../decisoes/0026-timeline-camera.md).

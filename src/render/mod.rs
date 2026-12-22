@@ -17,6 +17,7 @@ use wgpu::*;
 use winit::window::{Fullscreen, Window};
 mod gpu_timing;
 mod materials;
+mod overlay;
 mod resolution;
 pub(crate) use resolution::Resolution;
 
@@ -660,6 +661,7 @@ impl PoseTrack {
     }
 }
 struct ScenePass {
+    overlay: overlay::Overlay,
     visibility: visibility::Visibility,
     coats: Vec<Coat>,
     positions: Buffer,
@@ -952,6 +954,7 @@ impl ScenePass {
         });
 
         Ok(Self {
+            overlay: overlay::Overlay::new(device, format),
             shadow,
             pipeline,
             group,
@@ -1020,6 +1023,7 @@ impl ScenePass {
                 }
             }
         }
+        self.overlay.draw(&mut pass);
     }
 }
 
@@ -1507,6 +1511,9 @@ impl Renderer {
             let phase = if dirty { "cull" } else { "cull_reuse" };
             timing.stages.push((phase, start.elapsed().as_nanos()));
         }
+        self.scene
+            .overlay
+            .update(&self.device, &self.queue, &state.shown, self.layout.extent);
         let update = timing.last.map(|_| Instant::now());
         for coat in &mut self.scene.coats {
             let p = state.objects[coat.object].transform.position;
@@ -1810,6 +1817,7 @@ mod tests {
         super::offscreen::check_contact_shadow_limit(&gpu);
         super::offscreen::check_material_precedence(&gpu);
         super::offscreen::check_texture(&gpu);
+        super::offscreen::check_text(&gpu);
         super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);
         let mut pyramids = crate::runtime::Runtime::read(

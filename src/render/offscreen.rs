@@ -36,6 +36,9 @@ impl Offscreen {
             self.queue.write_buffer(&scene.uniform, offset, bytes);
         });
         scene.upload_animated_shadow_bounds(&self.queue, state);
+        scene
+            .overlay
+            .update(device, &self.queue, &state.shown, layout.extent);
         let color = texture(
             device,
             layout.extent,
@@ -469,6 +472,40 @@ pub(super) fn check_local_material_coordinates_and_receiving(gpu: &Offscreen) {
     assert!(
         darker > 50,
         "receive flag did not remove semantic shadow pixels"
+    );
+}
+
+/// Declared text reaches the pixels, over geometry, and only while shown.
+pub(super) fn check_text(gpu: &Offscreen) {
+    let mut scene = crate::game::scene().state;
+    scene.objects.truncate(1);
+    scene.camera.position = [0., 0., 6.];
+    scene.camera.target = [0.; 3];
+    scene.objects[0].transform.position = [0.; 3];
+    let size = Resolution::default();
+    let clear = gpu.render(&scene, size);
+    scene.shown = vec![
+        serde_json::from_value(
+            json!({"text":"ÁÇÃO","position":[0.5,0.5],"size":4,"color":[255,0,255]}),
+        )
+        .unwrap(),
+    ];
+    let written = gpu.render(&scene, size);
+    let header = b"P6\n768 512\n255\n".len();
+    let magenta = |frame: &[u8]| {
+        frame[header..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel == [255, 0, 255])
+            .count()
+    };
+    assert_eq!(magenta(&clear), 0);
+    assert!(magenta(&written) > 500, "text is missing from the frame");
+    // The top of the frame is untouched: text sits where it was declared.
+    assert_eq!(
+        &written[..header + 768 * 3 * 100],
+        &clear[..header + 768 * 3 * 100]
     );
 }
 

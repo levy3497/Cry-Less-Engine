@@ -58,6 +58,13 @@ impl Live {
         self.presentation.as_ref().or(self.state.as_ref())
     }
 
+    /// The first frame already shows what tick zero declares. Nothing sounds yet.
+    pub fn present_start(&mut self) {
+        if let (Some(game), Some(state)) = (&self.game, &mut self.presentation) {
+            game.present(state);
+        }
+    }
+
     pub fn present_game(&mut self) {
         let game = self.game.take().expect("active game");
         self.present(&game);
