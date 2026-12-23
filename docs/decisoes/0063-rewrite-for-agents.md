@@ -34,7 +34,7 @@ As três são mantidas e rodam em Windows e Linux. Só `hecs` entra no executáv
 
 ## Limites conhecidos
 
-- Ainda não há física, render, assets, áudio nem interface na engine nova.
+- O render desenha só caixas e esferas, sem sombra; ainda não há física, assets, áudio nem interface na engine nova.
 - Só componentes registrados aparecem na consulta.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.

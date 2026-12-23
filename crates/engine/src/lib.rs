@@ -1,16 +1,23 @@
 //! The game library. A game declares its types, a setup and tick functions;
-//! `Game::run` then answers the `cle` tool over stdin, one JSON object per line.
+//! `Game::run` opens a window, or answers the `cle` tool over stdin with one JSON
+//! object per line when `AGENT` is set.
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
+mod render;
+mod window;
+
 pub use hecs::Component;
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
 const MAX_STEPS: u64 = 36_000;
+/// Set by the tool: serve requests instead of opening a window.
+pub const AGENT: &str = "CLE_AGENT";
+const MAX_EDGE: u64 = 2048;
 
 /// Stable identity: numbered in creation order, so a replay gets the same ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -22,6 +29,34 @@ pub struct Name(pub String);
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Pos(pub [f32; 3]);
 
+/// What an object looks like: full sizes of a box, or the radius of a sphere.
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+pub enum Shape {
+    Box([f32; 3]),
+    Sphere(f32),
+}
+
+/// Red, green and blue from 0 to 1.
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+pub struct Color(pub [f32; 3]);
+
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+pub struct Camera {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub fov_degrees: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            eye: [0.0, 6.0, -8.0],
+            target: [0.0, 0.0, 0.0],
+            fov_degrees: 50.0,
+        }
+    }
+}
+
 /// Everything the game knows. Logic reads time and input only from here.
 #[derive(Default)]
 pub struct World {
@@ -30,6 +65,7 @@ pub struct World {
     next: u64,
     tick: u64,
     held: BTreeSet<String>,
+    pub camera: Camera,
 }
 
 impl World {
@@ -84,11 +120,16 @@ pub struct Game {
     world: World,
     types: Vec<(String, Reader)>,
     ticks: Vec<System>,
+    image: Option<render::Camera2Image>,
 }
 
 impl Game {
     pub fn new() -> Self {
-        Self::default().register::<Name>().register::<Pos>()
+        Self::default()
+            .register::<Name>()
+            .register::<Pos>()
+            .register::<Shape>()
+            .register::<Color>()
     }
 
     /// Makes a component visible to `query`, under its type name.
@@ -116,10 +157,7 @@ impl Game {
             Some("step") => match request["n"].as_u64() {
                 Some(n) if (1..=MAX_STEPS).contains(&n) => {
                     for _ in 0..n {
-                        self.world.tick += 1;
-                        for system in &mut self.ticks {
-                            system(&mut self.world);
-                        }
+                        self.step();
                     }
                     json!({"tick": self.world.tick})
                 }
@@ -154,12 +192,49 @@ impl Game {
                     .collect();
                 json!({"tick": self.world.tick, "objects": objects})
             }
-            _ => json!({"error": "`op` must be step, input or query"}),
+            Some("shot") => match self.shot(request) {
+                Ok(()) => json!({"tick": self.world.tick}),
+                Err(error) => json!({"error": error}),
+            },
+            _ => json!({"error": "`op` must be step, input, query or shot"}),
         }
     }
 
-    /// Serves requests until stdin closes.
-    pub fn run(mut self) {
+    fn step(&mut self) {
+        self.world.tick += 1;
+        for system in &mut self.ticks {
+            system(&mut self.world);
+        }
+    }
+
+    /// Writes the current frame as a PNG file at `path`.
+    fn shot(&mut self, request: &Value) -> Result<(), String> {
+        let edge = |key: &str, default| match request[key].as_u64() {
+            None => Ok(default),
+            Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
+            Some(_) => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
+        };
+        let (width, height) = (edge("width", 960)?, edge("height", 540)?);
+        let path = request["path"].as_str().ok_or("`path` is required")?;
+        let image = match &mut self.image {
+            Some(image) => image,
+            empty => empty.insert(render::Camera2Image::new()?),
+        };
+        let png = image.png(&self.world, width, height)?;
+        std::fs::write(path, png).map_err(|e| format!("cannot write {path}: {e}"))
+    }
+
+    /// Plays in a window, or serves the tool until stdin closes.
+    pub fn run(self) {
+        if std::env::var_os(AGENT).is_some() {
+            self.serve();
+        } else if let Err(error) = window::play(self) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    }
+
+    fn serve(mut self) {
         let mut out = std::io::stdout();
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };

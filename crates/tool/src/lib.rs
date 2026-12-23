@@ -38,6 +38,7 @@ impl Game {
         let exe = built.with_extension(format!("run-{}-{number}.exe", std::process::id()));
         std::fs::copy(built, &exe).map_err(|e| format!("cannot copy the game: {e}"))?;
         let mut child = Command::new(&exe)
+            .env("CLE_AGENT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -195,13 +196,22 @@ impl Session {
         Ok(json!({"tick": tick, "replayed": self.history.len()}))
     }
 
+    /// The current frame as PNG bytes.
+    pub fn shot(&mut self) -> Result<Vec<u8>, String> {
+        let path = std::env::temp_dir().join(format!("cle-shot-{}.png", std::process::id()));
+        self.call(json!({"op": "shot", "path": path.display().to_string()}))?;
+        let png = std::fs::read(&path).map_err(|e| format!("cannot read the image: {e}"));
+        let _ = std::fs::remove_file(&path);
+        png
+    }
+
     pub fn call(&mut self, request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
         let reply = game.call(&request)?;
         if let Some(error) = reply["error"].as_str() {
             return Err(error.to_owned());
         }
-        if request["op"] != "query" {
+        if request["op"] == "step" || request["op"] == "input" {
             self.history.push(request);
         }
         Ok(reply)

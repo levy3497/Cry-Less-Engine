@@ -1,5 +1,6 @@
 //! MCP server over stdio. It stays up while the game is rebuilt underneath.
 
+use base64::Engine as _;
 use cle::Session;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -65,6 +66,18 @@ impl Server {
     #[tool(description = "Set the keys held down")]
     fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "input", "held": p.held})))
+    }
+
+    #[tool(description = "See the current frame as an image")]
+    fn shot(&self) -> CallToolResult {
+        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match session.shot() {
+            Ok(png) => CallToolResult::success(vec![ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(png),
+                "image/png",
+            )]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
+        }
     }
 
     #[tool(description = "Read objects and their registered components")]
