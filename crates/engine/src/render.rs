@@ -6,7 +6,7 @@ use crate::model::Image;
 use crate::overlay::Overlay;
 use crate::{Color, Material, Model, Pattern, Pos, Rotation, Shape, Text, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
-use glam::camera::rh::view::look_at_mat4;
+use glam::camera::rh::view::{look_at_mat4, look_to_mat4};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -144,8 +144,9 @@ fn bytes(values: &[f32]) -> Vec<u8> {
 
 fn view(world: &World, aspect: f32) -> Mat4 {
     let camera = world.camera;
+    let [_, up, forward] = camera.basis();
     perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
-        * look_at_mat4(camera.eye.into(), camera.target.into(), Vec3::Y)
+        * look_to_mat4(camera.eye.into(), forward, up)
 }
 
 fn shade(world: &World) -> Mat4 {
@@ -807,6 +808,18 @@ mod tests {
         });
         let [shaded, open] = look(&world, [[50, 50], [90, 50]]);
         assert!(shaded[0] + 30 < open[0], "open {open:?}, shaded {shaded:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_camera_straight_above_draws_where_describe_says() {
+        let world = world(|w| {
+            w.camera.eye = [0.0, 5.0, 0.0];
+            w.sky.background = [0.0; 3];
+            w.spawn((Pos([1.0, 0.0, 1.0]), Shape::Box([1.0; 3]), Color([1.0; 3])));
+        });
+        let [cube, others @ ..] = look(&world, [[26, 26], [74, 26], [26, 74], [74, 74]]);
+        assert!(cube[0] > 80 && others == [[0; 3]; 3], "{cube:?} {others:?}");
     }
 
     #[test]

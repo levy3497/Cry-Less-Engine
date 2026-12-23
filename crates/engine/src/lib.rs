@@ -93,6 +93,22 @@ impl Default for Camera {
     }
 }
 
+impl Camera {
+    /// Right, up and forward on screen. Straight down or up there is no level
+    /// direction, so +Z is at the top; with nowhere to look, it looks along -Z.
+    pub(crate) fn basis(&self) -> [glam::Vec3; 3] {
+        use glam::Vec3;
+        let toward = Vec3::from(self.target) - Vec3::from(self.eye);
+        let forward = toward.normalize_or(Vec3::NEG_Z);
+        let mut right = forward.cross(Vec3::Y);
+        if right.length_squared() < 1e-8 {
+            right = forward.cross(Vec3::Z);
+        }
+        let right = right.normalize();
+        [right, right.cross(forward), forward]
+    }
+}
+
 /// Everything the game knows. Logic reads time and input only from here.
 #[derive(Default)]
 pub struct World {

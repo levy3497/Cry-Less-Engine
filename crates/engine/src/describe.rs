@@ -27,13 +27,11 @@ pub(crate) struct View {
 impl View {
     pub fn new(world: &World, (width, height): (u32, u32)) -> Self {
         let eye = Vec3::from(world.camera.eye);
-        let forward = (Vec3::from(world.camera.target) - eye).normalize();
-        let right = forward.cross(Vec3::Y).normalize();
         let tangent = (world.camera.fov_degrees.to_radians() * 0.5).tan();
         let size = [width.max(1) as f32, height.max(1) as f32];
         Self {
             eye,
-            basis: [right, right.cross(forward), forward],
+            basis: world.camera.basis(),
             half: [tangent * size[0] / size[1], tangent],
             size,
         }
@@ -316,6 +314,7 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Solid;
 
     const FRAME: (u32, u32) = (768, 512);
 
@@ -406,6 +405,46 @@ mod tests {
         let data = run(&w, &mut None, json!({}));
         assert_eq!(data["lights"].as_array().unwrap().len(), MAX_LIGHTS);
         assert_eq!(data["lights_total"], MAX_LIGHTS + 1);
+    }
+
+    #[test]
+    fn a_vertical_camera_sees_and_points_at_objects() {
+        for (eye, side) in [(10.0, -1), (-10.0, 1)] {
+            let mut g = crate::Game::new().setup(|w| {
+                w.camera.eye = [0.0, eye, 0.0];
+                w.spawn((
+                    Pos([1.0, 0.0, 2.0]),
+                    Shape::Box([1.0; 3]),
+                    Color([1.0; 3]),
+                    Solid,
+                ));
+            });
+            g.handle(&json!({"op": "step", "n": 1}));
+            let data = g.handle(&json!({"op": "describe"}));
+            let cube = &data["objects"][0];
+            assert_eq!(
+                (&cube["view"], &data["drawn"]),
+                (&json!("inside"), &json!(1))
+            );
+            let [x, y, w, h]: [i32; 4] = serde_json::from_value(cube["rect"].clone()).unwrap();
+            assert!(w > 20 && h > 20, "{cube}");
+            let middle = [x + w / 2, y + h / 2];
+            // +Z is at the top; +X is on the left from above, on the right from below.
+            assert!(middle[1] < 270 && (middle[0] - 480) * side > 0, "{cube}");
+            let at = [middle[0] as f32 / 960.0, middle[1] as f32 / 540.0];
+            let (from, to) = g.world.camera_ray(at);
+            assert_eq!(g.world.ray(from, to, None).map(|hit| hit.id), Some(Id(1)));
+        }
+    }
+
+    #[test]
+    fn a_camera_with_nowhere_to_look_looks_along_minus_z() {
+        let mut w = scene([0.0; 3]);
+        w.camera.target = w.camera.eye;
+        let data = run(&w, &mut None, json!({}));
+        assert_eq!(data["objects"][0]["view"], "inside");
+        let (from, to) = w.camera_ray([0.5; 2]);
+        assert!(from.iter().chain(&to).all(|v| v.is_finite()) && to[2] < from[2]);
     }
 
     #[test]
