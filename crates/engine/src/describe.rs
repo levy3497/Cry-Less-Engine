@@ -1,4 +1,4 @@
-//! What the camera sees, as text, so an agent needs no image. It projects the
+//! What the camera sees and hears, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
 use crate::text::{glyph, place};
@@ -10,13 +10,14 @@ use std::collections::BTreeMap;
 const DEFAULT_PAGE: u64 = 64;
 const MAX_PAGE: u64 = 128;
 const MAX_WARNINGS: usize = 32;
-/// Same near plane as the renderer.
+/// Same planes as the renderer.
 const NEAR: f32 = 0.1;
+const FAR: f32 = 1000.0;
 
 /// Object entries of the previous description.
 pub(crate) type Seen = BTreeMap<Id, Value>;
 
-struct View {
+pub(crate) struct View {
     eye: Vec3,
     basis: [Vec3; 3],
     half: [f32; 2],
@@ -24,7 +25,7 @@ struct View {
 }
 
 impl View {
-    fn new(world: &World, (width, height): (u32, u32)) -> Self {
+    pub(crate) fn new(world: &World, (width, height): (u32, u32)) -> Self {
         let eye = Vec3::from(world.camera.eye);
         let forward = (Vec3::from(world.camera.target) - eye).normalize();
         let right = forward.cross(Vec3::Y).normalize();
@@ -50,6 +51,14 @@ impl View {
             (ndc[0] + 1.) * 0.5 * self.size[0],
             (1. - ndc[1]) * 0.5 * self.size[1],
         ]
+    }
+
+    /// From the eye to the far plane, through a fraction of the frame.
+    pub(crate) fn ray(&self, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+        let [right, up, forward] = self.basis;
+        let across = right * ((x * 2. - 1.) * self.half[0]) + up * ((1. - y * 2.) * self.half[1]);
+        let to = self.eye + (forward + across) * FAR;
+        (self.eye.to_array(), to.to_array())
     }
 
     /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
@@ -229,6 +238,7 @@ pub(crate) fn describe(
         .map(|(_, entry)| entry)
         .collect();
     let next = offset + page.len();
+    let (sounds, total_sounds) = world.sounds();
     let mut data = json!({
         "tick": world.tick,
         "frame": [frame.0, frame.1],
@@ -237,6 +247,10 @@ pub(crate) fn describe(
         "texts": texts,
         "warnings": warnings,
     });
+    if total_sounds > sounds.len() {
+        data["sounds_total"] = json!(total_sounds);
+    }
+    data["sounds"] = json!(sounds);
     if next < total {
         data["next_offset"] = json!(next);
     }

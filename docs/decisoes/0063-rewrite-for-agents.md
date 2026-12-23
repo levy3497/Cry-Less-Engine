@@ -29,6 +29,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `crc32fast` | acusa arquivo salvo danificado; já vinha com `png` | MIT ou Apache-2.0 | baixo: só em `save.rs` |
 | `rand_chacha` | gerador do sorteio, com estado que pode ser salvo | MIT ou Apache-2.0 | baixo: só em `random.rs`; trocar muda as sequências |
 | `rand` | faixas, chance e escolha sobre o gerador, sem os recursos padrão | MIT ou Apache-2.0 | junto com `rand_chacha` |
+| `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
 Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora do executável do jogo.
@@ -41,16 +42,19 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora 
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
+- O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
 - A repetição da ferramenta refaz a entrada desde o início; ela não parte de um jogo salvo.
-- O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos ficam pela ordem de carga.
+- O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
+- Ao carregar, as teclas e o cursor ficam como o jogador está. Os sons que tocavam param; as músicas em repetição do jogo salvo voltam do começo, com o mesmo `Voice`. Um som sem repetição não volta.
 - Um arquivo salvo danificado, grande demais, de outro jogo ou de outra versão é recusado com erro e nunca é sobrescrito. Não há migração: mudar um componente invalida os arquivos salvos, e a troca de dois campos do mesmo tipo não é percebida.
 - Com a ferramenta e nos testes, os jogos salvos ficam só em memória.
+- Janela e ferramenta `input` alimentam o mesmo código de teclas e mouse. Movimento, roda e `just_pressed` valem um passo. Prender o cursor e a tela cheia de verdade só existem com janela; sem ela, a consulta mostra só o que foi pedido.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
 ## Reavaliar

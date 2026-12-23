@@ -1,18 +1,24 @@
-//! Playing with a window and a keyboard, at the same fixed 60 Hz.
+//! Playing with a window, a keyboard and a mouse, at the same fixed 60 Hz.
 
 use crate::Game;
+use crate::audio::Speakers;
+use crate::input::Input;
 use crate::render::Renderer;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// At most this many steps are caught up in one frame.
 const MAX_CATCH_UP: u32 = 8;
 const STEP: f64 = 1.0 / 60.0;
+/// Touchpads scroll in pixels; about this many make a wheel notch.
+const NOTCH: f64 = 40.0;
 
 struct Screen {
     window: Arc<Window>,
@@ -20,6 +26,8 @@ struct Screen {
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
     depth: wgpu::TextureView,
+    captured: bool,
+    fullscreen: bool,
 }
 
 impl Screen {
@@ -56,6 +64,8 @@ impl Screen {
             config,
             renderer,
             depth,
+            captured: false,
+            fullscreen: false,
         })
     }
 
@@ -67,6 +77,31 @@ impl Screen {
         self.config.height = height;
         self.surface.configure(&self.renderer.device, &self.config);
         self.depth = self.renderer.depth(width, height);
+    }
+
+    /// Makes the window follow what the game and the player asked for.
+    fn follow(&mut self, input: &Input) {
+        if input.fullscreen != self.fullscreen {
+            self.fullscreen = input.fullscreen;
+            let mode = self.fullscreen.then_some(Fullscreen::Borderless(None));
+            self.window.set_fullscreen(mode);
+        }
+        let captured = input.captured();
+        if captured != self.captured {
+            let grabbed = if captured {
+                // X11 cannot lock, only confine.
+                self.window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined))
+            } else {
+                self.window.set_cursor_grab(CursorGrabMode::None)
+            };
+            // Refused while the window is not ready yet: try again next frame.
+            if grabbed.is_ok() {
+                self.window.set_cursor_visible(!captured);
+                self.captured = captured;
+            }
+        }
     }
 
     fn draw(&mut self, game: &Game) {
@@ -103,6 +138,8 @@ fn key_name(key: &Key) -> Option<String> {
         Key::Named(NamedKey::Enter) => "enter".into(),
         Key::Named(NamedKey::Shift) => "shift".into(),
         Key::Named(NamedKey::Control) => "control".into(),
+        Key::Named(NamedKey::Escape) => "escape".into(),
+        Key::Named(NamedKey::F11) => "f11".into(),
         Key::Named(NamedKey::ArrowUp) => "up".into(),
         Key::Named(NamedKey::ArrowDown) => "down".into(),
         Key::Named(NamedKey::ArrowLeft) => "left".into(),
@@ -111,9 +148,19 @@ fn key_name(key: &Key) -> Option<String> {
     })
 }
 
+fn button_name(button: MouseButton) -> Option<&'static str> {
+    match button {
+        MouseButton::Left => Some("mouse1"),
+        MouseButton::Right => Some("mouse2"),
+        MouseButton::Middle => Some("mouse3"),
+        _ => None,
+    }
+}
+
 struct App {
     game: Game,
     screen: Option<Screen>,
+    speakers: Speakers,
     last: Instant,
     owed: f64,
     error: Option<String>,
@@ -126,6 +173,7 @@ impl ApplicationHandler for App {
         }
         match Screen::new(events, "Cry Less Engine") {
             Ok(screen) => {
+                self.game.world.input.frame = Some((screen.config.width, screen.config.height));
                 screen.window.request_redraw();
                 self.screen = Some(screen);
                 self.last = Instant::now();
@@ -141,21 +189,52 @@ impl ApplicationHandler for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
+        let input = &mut self.game.world.input;
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(size) => screen.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                screen.resize(size.width, size.height);
+                input.frame = Some((screen.config.width, screen.config.height));
+            }
             // Keys released while unfocused would otherwise stay held.
-            WindowEvent::Focused(false) => self.game.world.held.clear(),
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.logical_key == Key::Named(NamedKey::Escape) {
-                    events.exit();
-                } else if let Some(name) = key_name(&event.logical_key) {
-                    match event.state {
-                        ElementState::Pressed => self.game.world.held.insert(name),
-                        ElementState::Released => self.game.world.held.remove(&name),
-                    };
+            WindowEvent::Focused(false) => input.lose_focus(),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let Some(name) = key_name(&event.logical_key) else {
+                    return;
+                };
+                match event.state {
+                    ElementState::Released => input.release(&name),
+                    // Already down when the window got focus.
+                    ElementState::Pressed if is_synthetic => input.hold(name),
+                    ElementState::Pressed if event.repeat => {}
+                    // The first Esc frees a captured cursor, the next one leaves.
+                    ElementState::Pressed if name == "escape" && !input.captured() => events.exit(),
+                    ElementState::Pressed => input.press(name),
                 }
             }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(name) = button_name(button) {
+                    match state {
+                        ElementState::Pressed => input.press(name.into()),
+                        ElementState::Released => input.release(name),
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let (width, height) = (screen.config.width, screen.config.height);
+                input.move_to([
+                    position.x as f32 / width as f32,
+                    position.y as f32 / height as f32,
+                ]);
+            }
+            WindowEvent::MouseWheel { delta, .. } => input.scroll(match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => (p.y / NOTCH) as f32,
+            }),
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 self.owed += now.duration_since(self.last).as_secs_f64();
@@ -165,10 +244,19 @@ impl ApplicationHandler for App {
                     self.game.step();
                     self.owed -= STEP;
                 }
+                self.speakers.follow(&self.game.world);
+                screen.follow(&self.game.world.input);
                 screen.draw(&self.game);
                 screen.window.request_redraw();
             }
             _ => {}
+        }
+    }
+
+    /// Raw motion: goes on when the cursor is held or at the edge of the screen.
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            self.game.world.input.move_by([x as f32, y as f32]);
         }
     }
 }
@@ -178,6 +266,7 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
     let mut app = App {
         game,
         screen: None,
+        speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
         error: None,

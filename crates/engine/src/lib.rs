@@ -4,10 +4,12 @@
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
+mod audio;
 mod describe;
+mod input;
 mod model;
 mod overlay;
 mod physics;
@@ -18,6 +20,7 @@ mod text;
 mod textures;
 mod window;
 
+pub use audio::{Sound, Voice};
 pub use hecs::Component;
 pub use model::{Fade, Model, Playback};
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
@@ -97,12 +100,13 @@ pub struct World {
     ids: BTreeMap<Id, hecs::Entity>,
     next: u64,
     tick: u64,
-    held: BTreeSet<String>,
+    input: input::Input,
     physics: physics::Physics,
     models: Vec<std::sync::Arc<model::Asset>>,
     random: random::Random,
     requests: Vec<save::Request>,
     save_error: Option<String>,
+    audio: audio::Audio,
     pub camera: Camera,
 }
 
@@ -221,10 +225,6 @@ impl World {
         self.physics.ray(from, to, radius, ignore)
     }
 
-    pub fn pressed(&self, key: &str) -> bool {
-        self.held.contains(key)
-    }
-
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -301,12 +301,9 @@ impl Game {
                 }
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
-            Some("input") => match serde_json::from_value(request["held"].clone()) {
-                Ok(held) => {
-                    self.world.held = held;
-                    json!({"tick": self.world.tick})
-                }
-                Err(_) => json!({"error": "`held` must be a list of key names"}),
+            Some("input") => match self.world.input.request(request) {
+                Ok(()) => json!({"tick": self.world.tick}),
+                Err(error) => json!({"error": error}),
             },
             Some("query") => {
                 let wanted = request["name"].as_str();
@@ -344,7 +341,11 @@ impl Game {
                         json!({"clips": clips})
                     })
                     .collect();
-                json!({"tick": self.world.tick, "objects": objects, "models": models})
+                let window = json!({
+                    "captured": self.world.cursor_captured(),
+                    "fullscreen": self.world.input.fullscreen,
+                });
+                json!({"tick": self.world.tick, "objects": objects, "models": models, "window": window})
             }
             Some("describe") => describe::describe(&self.world, request, FRAME, &mut self.seen)
                 .unwrap_or_else(|error| json!({"error": error})),
@@ -363,6 +364,8 @@ impl Game {
         }
         physics::step(&mut self.world);
         self.world.animate();
+        self.world.audio.step(self.world.tick);
+        self.world.input.end_step();
         save::serve(self);
     }
 

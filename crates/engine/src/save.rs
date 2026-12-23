@@ -4,10 +4,12 @@
 //! Physics is not saved, only made again from the components. That loses the
 //! speed and spin of each `Body`, impulses not applied yet and contacts: a body
 //! saved in the air starts to fall again from rest. A `Walker` keeps its velocity.
-//! Not saved either: held keys, models (`Model` keeps the load order, so load the
-//! same ones in `setup`) and variables that a system closure captured.
+//! Not saved either: keys and the cursor, which stay as the player has them;
+//! models and sound files (kept by load order, so load the same ones in `setup`);
+//! sounds that do not repeat; and variables that a system closure captured.
+//! Music that repeats starts again from its beginning.
 
-use crate::{Camera, Component, Game, Id, Model, World, physics, random::Random};
+use crate::{Camera, Component, Game, Id, Model, World, audio::Started, physics, random::Random};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
 use std::collections::BTreeMap;
@@ -27,6 +29,8 @@ struct File {
     tick: u64,
     camera: Camera,
     random: Random,
+    /// The last voice number and the loops playing.
+    audio: (u64, Vec<Started>),
     objects: Vec<Id>,
     /// By type name; each value is encoded on its own.
     components: Vec<(String, Values)>,
@@ -276,6 +280,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         tick: w.tick,
         camera: w.camera,
         random: std::mem::take(&mut w.random),
+        audio: w.audio.saved(),
         objects: w.ids.keys().copied().collect(),
         components,
     };
@@ -309,9 +314,13 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
             return Err("it uses a model or clip that this version of the game has not".into());
         }
     }
+    if !w.audio.has(&file.audio.1) {
+        return Err("it uses a sound that this version of the game has not".into());
+    }
     (w.ecs, w.ids) = (fresh.ecs, fresh.ids);
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.random) = (file.camera, file.random);
+    w.audio.restore(file.audio);
     physics::rebuild(w);
     Ok(())
 }
@@ -488,6 +497,87 @@ mod tests {
         assert_eq!(g.world.get::<Body>(Id(1)).unwrap().mass, 3.0);
         run(&mut g, 1);
         assert!(saved - height(&g) < falling / 10.0);
+    }
+
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Radio(Voice);
+
+    fn music(sounds: usize) -> Game {
+        Game::new()
+            .saves("test")
+            .register::<Radio>()
+            .setup(move |w| {
+                for _ in 0..sounds {
+                    w.load_sound(include_bytes!("../fixtures/fall.ogg"));
+                }
+            })
+    }
+
+    fn sound(asset: usize, looped: bool) -> Sound {
+        Sound {
+            asset,
+            volume: 1.0,
+            looped,
+            at: None,
+        }
+    }
+
+    #[test]
+    fn saved_music_comes_back_under_its_voice() {
+        let mut g = music(2);
+        g.world.play(sound(0, false));
+        let voice = g.world.play(sound(1, true));
+        let radio = g.world.spawn((Radio(voice),));
+        g.world.save("a");
+        run(&mut g, 1);
+
+        // Another run, where the same number is another sound.
+        let mut other = music(2);
+        other.store = std::mem::take(&mut g.store);
+        for _ in 0..5 {
+            other.world.play(sound(0, true));
+        }
+        other.world.load("a");
+        run(&mut other, 1);
+        assert_eq!(other.world.save_error(), None);
+        let (list, total) = other.world.sounds();
+        assert_eq!((total, &list[0]["sound"]), (1, &json!(1)));
+        let Radio(kept) = other.world.get(radio).unwrap();
+        assert_eq!(kept, voice);
+        assert_eq!(other.world.play(sound(0, false)), Voice(3));
+        assert!(other.world.stop(kept));
+
+        let mut fewer = music(1);
+        fewer.store = other.store;
+        let playing = fewer.world.play(sound(0, true));
+        fewer.world.load("a");
+        run(&mut fewer, 1);
+        let error = fewer.world.save_error().unwrap();
+        assert!(error.contains("sound"), "{error}");
+        assert!(fewer.world.stop(playing), "nothing changed");
+    }
+
+    #[test]
+    fn keys_and_cursor_stay_with_the_player() {
+        let mut g = Game::new().saves("test");
+        g.world.save("a");
+        run(&mut g, 1);
+        g.world.capture_cursor(true);
+        g.handle(&json!({"op": "input", "held": ["w"]}));
+        g.world.load("a");
+        run(&mut g, 1);
+        assert_eq!((g.world.save_error(), g.world.tick()), (None, 1));
+        assert!(g.world.pressed("w") && !g.world.just_pressed("w"));
+        assert!(g.world.cursor_captured());
+
+        g.world.save("b");
+        run(&mut g, 1);
+        g.world.capture_cursor(false);
+        g.handle(&json!({"op": "input", "held": []}));
+        g.world.load("b");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        assert!(!g.world.pressed("w") && !g.world.cursor_captured());
     }
 
     #[test]

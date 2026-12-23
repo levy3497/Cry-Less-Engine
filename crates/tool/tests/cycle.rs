@@ -36,13 +36,24 @@ fn edit_rebuild_and_return_to_the_same_point() {
     .unwrap();
     std::fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
     std::fs::create_dir_all(project.join("assets")).unwrap();
-    std::fs::copy(
-        workspace.join("crates/demo/assets/bear.glb"),
-        project.join("assets/bear.glb"),
-    )
-    .unwrap();
+    for asset in ["bear.glb", "gate.wav"] {
+        std::fs::copy(
+            workspace.join("crates/demo/assets").join(asset),
+            project.join("assets").join(asset),
+        )
+        .unwrap();
+    }
     let main = project.join("src/main.rs");
-    let good = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    // A click leaves a mark that records the mouse.
+    let good = demo.replace(
+        ".tick(walk)",
+        ".tick(walk).tick(|w| if w.just_pressed(\"mouse1\") {
+            let at = [w.mouse_moved()[0], w.wheel(), w.cursor()[0]];
+            w.spawn((Name(\"mark\".into()), Pos(at)));
+        })",
+    );
+    assert_ne!(demo, good);
     std::fs::write(&main, &good).unwrap();
 
     let mut session = Session::default();
@@ -63,13 +74,30 @@ fn edit_rebuild_and_return_to_the_same_point() {
         (&after["removed"], &after["texts"]),
         (&json!([gate["id"]]), &json!([]))
     );
+    assert_eq!(before["sounds"], json!([]));
+    assert_eq!(after["sounds"].as_array().unwrap().len(), 1);
+
+    let click = json!({"op": "input", "held": ["mouse1"], "moved": [4.0, 0.0],
+        "cursor": [0.25, 0.5], "wheel": -1.0});
+    session.call(click).unwrap();
+    session.call(json!({"op": "step", "n": 2})).unwrap();
+    let mark = json!({"op": "query", "name": "mark"});
+    let marked = session.call(mark.clone()).unwrap();
+    assert_eq!(marked["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(marked["objects"][0]["Pos"], json!([4.0, -1.0, 0.25]));
 
     // Planted defect: the plate no longer removes the gate.
-    let broken = good.replace("w.despawn(plate.opens);", "let _ = plate.opens;");
+    let broken = good.replace(
+        "w.despawn(plate.opens)",
+        "w.get::<Pos>(plate.opens).is_none()",
+    );
     assert_ne!(broken, good);
     std::fs::write(&main, broken).unwrap();
-    assert_eq!(session.reload().unwrap()["tick"], 45);
+    assert_eq!(session.reload().unwrap()["tick"], 47);
+    assert_eq!(session.call(mark).unwrap(), marked);
     assert!(!gate_is_open(&mut session));
+    let silent = session.call(json!({"op": "describe"})).unwrap();
+    assert_eq!(silent["sounds"], json!([]));
 
     // A compile error names the line and leaves the running game alone.
     std::fs::write(&main, good.replace("fn walk(", "fn walk(&")).unwrap();
