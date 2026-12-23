@@ -2346,3 +2346,95 @@ fn capabilities_name_the_movement_options_only_when_the_scene_declares_them() {
         }
     }
 }
+
+/// Opens a project whose startup scene is `scene`, a snapshot with the given versions.
+fn open_project(name: &str, manifest: u32, snapshot: u32, scene: Value) -> Value {
+    let mut c = Client::new(name);
+    fs::write(
+        c.root.join("cryless.json"),
+        json!({"schema":manifest,"id":"old","assets":[],"startup":{"snapshot":"main"}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        c.root.join("scene-main.json"),
+        json!({"schema":snapshot,"project_id":"old","state":scene}).to_string(),
+    )
+    .unwrap();
+    c.call(json!({"op":"project.open"}))
+}
+
+#[test]
+fn earlier_projects_open_or_say_what_to_change() {
+    // The long form written before shapes, models and omitted defaults.
+    let long = json!({"id":"main",
+        "camera":{"position":[0,1,3],"target":[0,0,0],"fov_y_degrees":60},
+        "environment":{"floor":false,"palette":{"red":{"rgb":[200,0,0],"cast":true,"receive":true}},
+            "assignments":{"a":"red"}},
+        "meshes":[{"id":"m","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}],
+        "objects":[{"id":"a","mesh":"m","transform":
+            {"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]});
+    let reply = open_project("compat-long", 2, 2, long.clone());
+    assert_eq!(reply["ok"], true, "{reply}");
+
+    for (name, manifest, snapshot, file, expected) in [
+        ("compat-snapshot-old", 2, 1, "scene-main.json", json!([2])),
+        ("compat-snapshot-new", 2, 3, "scene-main.json", json!([2])),
+        ("compat-manifest-old", 1, 2, "cryless.json", json!([2])),
+        ("compat-manifest-new", 9, 2, "cryless.json", json!([1, 2])),
+    ] {
+        let error = open_project(name, manifest, snapshot, long.clone())["error"].clone();
+        let found = if file == "cryless.json" {
+            manifest
+        } else {
+            snapshot
+        };
+        assert_eq!(error["file"], file, "{error}");
+        assert_eq!(error["field"], "schema", "{error}");
+        assert_eq!(error["found"], found, "{error}");
+        assert_eq!(error["expected"], expected, "{error}");
+    }
+
+    // Removed contracts stay refused and are named.
+    let mut rules = long.clone();
+    rules["rules"] = json!({});
+    let mut preset = long.clone();
+    preset["objects"][0]["material"] = json!("goal");
+    for (name, scene, word) in [
+        ("compat-rules", rules, "rules"),
+        ("compat-preset", preset, "goal"),
+    ] {
+        let error = open_project(name, 2, 2, scene)["error"].clone();
+        assert_eq!(error["file"], "scene-main.json", "{error}");
+        assert!(error["detail"].as_str().unwrap().contains(word), "{error}");
+    }
+}
+
+#[test]
+fn reading_and_editing_one_object_costs_the_same_in_a_larger_scene() {
+    let mut sizes = Vec::new();
+    for count in [2, 100] {
+        let mut c = Client::new(&format!("payload-{count}"));
+        c.open();
+        let objects: Vec<Value> = (0..count)
+            .map(|i| json!({"id":format!("o{i:03}"),"mesh":"m"}))
+            .collect();
+        let created = c.call(json!({"op":"scene.create","project_id":"demo","state":{
+            "id":"main","camera":{"position":[0,1,3],"target":[0,0,0],"fov_y_degrees":60},
+            "meshes":[{"id":"m","box":[1,1,1]}],"objects":objects}}));
+        assert_eq!(created["ok"], true, "{created}");
+        let page = c.call(json!({"op":"scene.page","project_id":"demo","ids":["o001"]}));
+        let edit = c.call(
+            json!({"op":"scene.edit","project_id":"demo","scene_id":"main",
+            "expected_revision":page["data"]["revision"],
+            "ops":[{"op":"transform","id":"o001","transform":{"position":[1,0,0]}}]}),
+        );
+        assert_eq!(edit["ok"], true, "{edit}");
+        // Revisions differ between processes only in their instance prefix.
+        let size = |mut data: Value| {
+            data["revision"] = json!(0);
+            data.to_string().len()
+        };
+        sizes.push((size(page["data"].clone()), size(edit["data"].clone())));
+    }
+    assert_eq!(sizes[0], sizes[1]);
+}
