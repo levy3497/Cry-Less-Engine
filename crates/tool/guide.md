@@ -6,7 +6,7 @@ Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e v
 
 ## Jogo e mundo
 
-```rust
+```rust,no_run
 use cryless::{Color, Game, Id, Name, Pos, Rotation, Shape, Solid, World};
 use serde::{Deserialize, Serialize};
 
@@ -127,7 +127,7 @@ fn push(w: &mut World, shot: Id) {
 
 fn hurt(w: &mut World) {
     for (id, Life(life)) in w.each::<Life>() {
-        // Só o que começou a encostar no último passo.
+        // Só o que começou a encostar no último passo; `c.id` é o outro objeto.
         let blow: f32 = w.contacts(id).iter().map(|c| c.impulse).sum();
         if blow > 400.0 {
             w.set(id, Life(life - blow * 0.05));
@@ -313,3 +313,8 @@ fn pause_menu(w: &mut World) {
     });
 }
 ```
+
+- A pausa para a física, as rotas, a animação e o som. Os `tick` do jogo e `w.tick()` continuam, para o menu funcionar: os outros, que movem, contam tempo ou leem a entrada, começam com `if w.paused() { return; }`.
+- `quit` fecha a janela no fim do passo. Sem janela, só aparece em `query`, e os passos continuam.
+- `egui::Window` aceita `.collapsible(false)`, `.resizable(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`, para um menu fixo no centro.
+- Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.
