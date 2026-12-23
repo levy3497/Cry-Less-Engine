@@ -12,6 +12,7 @@ mod describe;
 mod input;
 mod light;
 mod model;
+mod navigation;
 mod overlay;
 mod physics;
 mod random;
@@ -25,6 +26,7 @@ pub use audio::{Sound, Voice};
 pub use hecs::Component;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
+pub use navigation::Follow;
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
 pub use text::Text;
 
@@ -120,6 +122,7 @@ pub struct World {
     tick: u64,
     input: input::Input,
     physics: physics::Physics,
+    navigation: navigation::Navigation,
     models: Vec<std::sync::Arc<model::Asset>>,
     random: random::Random,
     requests: Vec<save::Request>,
@@ -272,6 +275,7 @@ impl Game {
             .register::<Solid>()
             .register::<Body>()
             .register::<Walker>()
+            .register::<Follow>()
             .register::<Sensor>()
             .register::<Model>()
             .register::<Rotation>()
@@ -383,6 +387,7 @@ impl Game {
         for system in &mut self.ticks {
             system(&mut self.world);
         }
+        navigation::step(&mut self.world);
         physics::step(&mut self.world);
         self.world.animate();
         self.world.audio.step(self.world.tick);

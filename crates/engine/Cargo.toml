@@ -22,3 +22,4 @@ rapier3d = { git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff464
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "wav", "ogg", "vorbis", "pcm"] }
+rerecast = { version = "1.0.0", default-features = false, features = ["std"] }
