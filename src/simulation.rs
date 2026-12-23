@@ -206,8 +206,44 @@ impl Simulation {
         }
     }
     pub fn finished(&self) -> bool {
-        matches!(self,Self::Actions(w) if w.outcome.is_some())
+        matches!(self,Self::Actions(w) if w.finished())
             || matches!(self,Self::Systems(w) if w.finished())
+    }
+    /// The scene an action asked for, which only the host can load.
+    pub fn next_scene(&self) -> Option<&str> {
+        self.program()?.next.as_deref()
+    }
+    fn round(&self) -> u64 {
+        match self {
+            Self::Systems(w) => w.physics.round,
+            Self::Actions(w) => w.round,
+            Self::Walking(w) => w.round,
+        }
+    }
+    /// Continues the run of `previous` in this scene: a later round, its
+    /// progress, and a history that starts by naming the scene.
+    pub fn follow(&mut self, previous: &Self, scene: &str) {
+        if let Some(saved) = previous.saved() {
+            self.restore(saved);
+        }
+        let round = previous.round() + 1;
+        let mut history = crate::events::History::following(previous.history());
+        history.push(
+            0,
+            crate::events::Event::SceneChange {
+                scene: scene.into(),
+            },
+        );
+        match self {
+            Self::Actions(w) => (w.round, w.history) = (round, history),
+            Self::Systems(w) => {
+                (w.physics.round, w.physics.history) = (round, history);
+                if let Some(program) = &mut w.program {
+                    program.round = round;
+                }
+            }
+            Self::Walking(w) => (w.round, w.history) = (round, history),
+        }
     }
     pub fn action(&mut self, id: &str, steps: u32) -> Result<u32> {
         match self {

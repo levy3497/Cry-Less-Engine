@@ -2188,3 +2188,67 @@ fn reach_is_played_and_observed_without_a_capture() {
     let unknown = c.call(json!({"op":"run.describe","run_id":"other"}));
     assert_eq!(unknown["error"]["code"], "run_not_found");
 }
+
+#[test]
+fn finishing_a_level_starts_the_next_and_replays() {
+    let mut c = Client::new("levels");
+    let scene = |id: &str, actions: Value| {
+        json!({"schema":2,"project_id":"demo","state":{
+            "id":id,"camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+            "objects":[{"id":id}],"program":{"actions":actions}}})
+    };
+    let write = |c: &Client, name: &str, value: &Value| {
+        fs::write(c.root.join(name), value.to_string()).unwrap();
+    };
+    write(
+        &c,
+        "cryless.json",
+        &json!({"schema":2,"id":"demo","startup":{"snapshot":"one"}}),
+    );
+    write(
+        &c,
+        "scene-one.json",
+        &scene("one", json!({"go":{"scene":"two"}})),
+    );
+    let refused = c.call(json!({"op":"project.open"}));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["file"], "scene-one.json", "{refused}");
+    assert_eq!(refused["error"]["cause"], "scene-two.json is missing");
+    write(
+        &c,
+        "scene-two.json",
+        &scene("two", json!({"win":{"outcome":"success"}})),
+    );
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+
+    let play = |c: &mut Client| {
+        let start = c.call(
+            json!({"op":"run.start","project_id":"demo","scene_id":"one",
+            "control":"commanded","headless":true}),
+        );
+        let run = start["data"]["run_id"].clone();
+        let next = c.call(json!({"op":"game.action","run_id":run,"round_id":1,
+            "expected_step":0,"action":"go","steps":30}));
+        let data = &next["data"];
+        assert_eq!(data["game_id"], "two", "{next}");
+        assert_eq!((&data["step"], &data["round_id"]), (&json!(0), &json!(2)));
+        assert_eq!(data["applied_steps"], 1, "the old scene stops at once");
+        let seen = c.call(json!({"op":"run.describe","run_id":run}));
+        assert_eq!(seen["data"]["objects"][0]["id"], "two", "{seen}");
+        let won = c.call(json!({"op":"game.action","run_id":run,"round_id":2,
+            "expected_step":0,"action":"win","steps":1}));
+        assert_eq!(won["data"]["outcome"], "success", "{won}");
+        let events = c.call(json!({"op":"game.events","run_id":run,"limit":32}));
+        assert_eq!(c.call(json!({"op":"run.stop","run_id":run}))["ok"], true);
+        let events: Vec<_> = events["data"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["tick"].clone(), e["kind"].clone(), e["payload"].clone()))
+            .collect();
+        assert_eq!(events[0].1, "scene_change", "{events:?}");
+        events
+    };
+    let first = play(&mut c);
+    assert_eq!(play(&mut c), first);
+}

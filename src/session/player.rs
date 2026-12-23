@@ -150,6 +150,9 @@ pub fn run(args: &[OsString]) -> Result<String> {
         live.game = Some(game);
         live.input = Some(input);
         updated?;
+        if session.follow_scene()? {
+            shown_outcome = None;
+        }
     }
     let game = session.live.game.as_ref().expect("commanded run");
     let data = json!({
