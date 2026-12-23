@@ -5,9 +5,18 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+mod cases;
+mod pack;
+mod project;
+
+pub use cases::test;
+pub use pack::pack;
+pub use project::create;
 
 const REPLY: &str = "@cle ";
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
@@ -34,7 +43,9 @@ fn keep(log: &Log, line: String) {
 
 impl Game {
     /// Runs a copy, so that the next build can overwrite the original on Windows.
-    fn spawn(built: &Path, number: u64) -> Result<Self, String> {
+    fn spawn(built: &Path) -> Result<Self, String> {
+        static COPIES: AtomicU64 = AtomicU64::new(0);
+        let number = COPIES.fetch_add(1, Ordering::Relaxed);
         let exe = built.with_extension(format!("run-{}-{number}.exe", std::process::id()));
         std::fs::copy(built, &exe).map_err(|e| format!("cannot copy the game: {e}"))?;
         let mut child = Command::new(&exe)
@@ -93,7 +104,12 @@ impl Game {
                 log.join("\n")
             ));
         };
-        serde_json::from_str(&reply).map_err(|e| format!("bad reply from the game: {e}"))
+        let reply: Value =
+            serde_json::from_str(&reply).map_err(|e| format!("bad reply from the game: {e}"))?;
+        match reply["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(reply),
+        }
     }
 }
 
@@ -131,14 +147,18 @@ fn explain(message: &Value) -> String {
     text
 }
 
-/// Builds the package at `project` and returns its executable.
-fn build(project: &Path) -> Result<PathBuf, String> {
-    let output = Command::new("cargo")
+/// Builds the package at `project` and returns its executable. `setup` adds to
+/// the Cargo command.
+fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, String> {
+    let mut cargo = Command::new("cargo");
+    cargo
         .args(["build", "--message-format=json", "--manifest-path"])
         .arg("Cargo.toml")
         // A relative CARGO_TARGET_DIR then lands inside the game, and `exe` resolves.
         .current_dir(project)
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    setup(&mut cargo);
+    let output = cargo
         .output()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     let mut errors = vec![];
@@ -168,16 +188,14 @@ pub struct Session {
     project: Option<PathBuf>,
     game: Option<Game>,
     history: Vec<Value>,
-    spawned: u64,
 }
 
 impl Session {
     /// Builds and runs a game from its first step.
     pub fn start(&mut self, project: &Path) -> Result<Value, String> {
-        let built = build(project)?;
+        let built = build(project, |_| {})?;
         self.game = None;
-        self.spawned += 1;
-        self.game = Some(Game::spawn(&built, self.spawned)?);
+        self.game = Some(Game::spawn(&built)?);
         self.project = Some(project.to_owned());
         self.history.clear();
         Ok(json!({"tick": 0}))
@@ -185,9 +203,8 @@ impl Session {
 
     /// Rebuilds and returns to the same point. A build error keeps the old game.
     pub fn reload(&mut self) -> Result<Value, String> {
-        let built = build(self.project.as_deref().ok_or("call start first")?)?;
-        self.spawned += 1;
-        let mut game = Game::spawn(&built, self.spawned)?;
+        let built = build(self.project.as_deref().ok_or("call start first")?, |_| {})?;
+        let mut game = Game::spawn(&built)?;
         let mut tick = json!(0);
         for request in &self.history {
             tick = game.call(request)?["tick"].take();
@@ -208,9 +225,6 @@ impl Session {
     pub fn call(&mut self, request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
         let reply = game.call(&request)?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err(error.to_owned());
-        }
         if request["op"] == "step" || request["op"] == "input" {
             self.history.push(request);
         }

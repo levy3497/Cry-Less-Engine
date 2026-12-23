@@ -1,0 +1,52 @@
+# `cle`: guia para a IA que programa o jogo
+
+O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, roda e confere o jogo por texto. Sem argumentos ele é um servidor MCP.
+
+## O ciclo
+
+1. `new` cria o jogo e `start` o abre do início, sem janela.
+2. Mude `src/main.rs` e chame `reload`: ele recompila e volta ao mesmo ponto, com a mesma entrada.
+3. Olhe com `describe` ou `query`. Use `shot` só quando a dúvida for de aparência.
+4. Escreva o que deve acontecer em `tests/*.toml` e rode `test`.
+5. `pack` gera o que vai para o jogador.
+
+## Ferramentas
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `new` | cria um jogo mínimo numa pasta nova ou vazia |
+| `start` | compila e roda o jogo desde o primeiro passo |
+| `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
+| `input` | define as teclas seguradas a partir de agora |
+| `step` | avança passos fixos; 60 são um segundo |
+| `describe` | diz em texto o que a câmera vê e o que mudou |
+| `query` | lê os objetos e seus componentes registrados |
+| `shot` | devolve a imagem atual |
+| `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |
+| `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
+
+Pela linha de comando: `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
+
+## Casos
+
+```toml
+[[case]]
+name = "w anda para a frente"
+steps = [{ held = ["w"], n = 60 }, { n = 30 }]
+expect = [
+    { object = "player", field = "Pos.2", above = 2.5, below = 3.5 },
+    { object = "player", field = "Walker.grounded", is = true },
+    { object = "gate", count = 0 },
+]
+```
+
+- `held` vale só naquele passo. `n` é o número de passos fixos.
+- `object` é o `Name`. `field` é o componente e o que há dentro dele, como em `query`. Vale para todos os objetos com esse nome.
+- Compare com `is`, `above` ou `below`, ou conte os objetos com `count`.
+- Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio, o sorteio sem semente e a ordem de `HashMap`.
+
+## Pacote
+
+- O pacote leva o executável, `THIRD-PARTY.txt` e os arquivos `LICENSE*` do projeto. Os assets precisam estar no executável, com `include_bytes!`.
+- `pack` recusa um executável que contenha um caminho deste computador.
+- `Cargo.toml` aponta para a pasta da engine neste computador. Troque o caminho se mover a engine.

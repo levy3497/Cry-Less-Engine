@@ -12,7 +12,8 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 
 - O jogo é um programa Rust que usa a engine como biblioteca. Não há JSON de cena, script nem editor.
 - A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
-- O julgamento de um teste fica fora do jogo.
+- O julgamento de um teste fica fora do jogo: casos em TOML, em `tests/*.toml`, que `cle test` roda duas vezes para provar a repetição. O [guia do `cle`](../../crates/tool/README.md) descreve o formato.
+- `cle new` cria um jogo mínimo, e `cle pack` gera a pasta e o .zip do jogador com as licenças e sem caminhos do computador que compilou.
 - O código Rust da engine antiga é portado quando serve, sem os módulos de cena em JSON.
 - Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
 - O código novo nasce ao lado do antigo, em `crates/`. O antigo sai quando uma fatia o substituir. `cle` passa a se chamar `cryless` quando o binário antigo sair.
@@ -26,6 +27,8 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
+| `toml` | lê os casos de teste e o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
+| `zip` | grava o pacote; usa o `flate2`, que já estava no lockfile | MIT | baixo: só em `pack.rs` |
 
 Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` entram no executável do jogo.
 
@@ -44,6 +47,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
+- O pacote é feito para o sistema em que `cle pack` roda; não há compilação cruzada nem assinatura.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
 ## Reavaliar
