@@ -1,8 +1,8 @@
 # ADR 0063 — Jogo em Rust, programado por agentes
 
-> **Estado da implementação:** Primeira fatia da reescrita; direção escolhida pelo mantenedor em 2026-12-23.
+> **Estado da implementação:** Integrada; direção escolhida pelo mantenedor em 2026-12-23. A engine anterior saiu do repositório e continua no [último commit que a tinha](https://github.com/levy3497/Cry-Less-Engine/tree/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab).
 
-- Substitui, à medida que as fatias chegarem, o [ADR 0024](0024-project-package.md), o [ADR 0049](0049-game-logic.md) e os demais contratos de cena em JSON.
+- Substitui o [ADR 0024](0024-project-package.md), o [ADR 0049](0049-game-logic.md) e os demais contratos de cena em JSON.
 
 ## Contexto
 
@@ -14,9 +14,9 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 - A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
 - O julgamento de um teste fica fora do jogo: casos em TOML, em `tests/*.toml`, que `cle test` roda duas vezes para provar a repetição. O [guia do `cle`](../../crates/tool/README.md) descreve o formato.
 - `cle new` cria um jogo mínimo, e `cle pack` gera a pasta e o .zip do jogador com as licenças e sem caminhos do computador que compilou.
-- O código Rust da engine antiga é portado quando serve, sem os módulos de cena em JSON.
+- O código Rust da engine anterior foi portado quando servia, sem os módulos de cena em JSON.
 - Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
-- O código novo nasce ao lado do antigo, em `crates/`. O antigo sai quando uma fatia o substituir. `cle` passa a se chamar `cryless` quando o binário antigo sair.
+- O código fica em `crates/`. Falta renomear `cle` para `cryless`, nome que o binário anterior deixou livre.
 
 ## Dependências novas
 
@@ -25,7 +25,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `hecs` | entidades e componentes, sem agenda nem framework | MIT ou Apache-2.0 | baixo: fica atrás de `World` |
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
-| `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
+| `font8x8` | letras do texto na tela | MIT | baixo: só em `text.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
 | `postcard` | grava o estado salvo em bytes, a partir do `serde` | MIT ou Apache-2.0 | baixo: só em `save.rs`; trocar invalida os arquivos salvos |
 | `crc32fast` | acusa arquivo salvo danificado; já vinha com `png` | MIT ou Apache-2.0 | baixo: só em `save.rs` |
@@ -52,7 +52,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 ## Limites conhecidos
 
 - O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` ficam por cima de tudo, na janela e no `shot`.
-- `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
+- `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine anterior serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
 - O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
 - O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base, com o modo de repetição, as faces de dois lados e o recorte por transparência do arquivo, que vale também na sombra; não há meia transparência. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.

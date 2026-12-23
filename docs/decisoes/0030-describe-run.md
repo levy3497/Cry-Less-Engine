@@ -10,7 +10,7 @@ Para saber o que estava na tela, um agente precisava de capturas. Elas custam mu
 
 ## Decisao
 
-Uma operação nova, `run.describe`, e o campo `texts` nas respostas de jogo. O contrato está em [MCP](../referencia/mcp.md#o-que-está-na-tela-sem-captura).
+Uma operação nova, `run.describe`, e o campo `texts` nas respostas de jogo. O contrato está em [MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md#o-que-está-na-tela-sem-captura).
 
 - A projeção repete, em CPU, a câmera do shader sobre o estado apresentado. Não precisa de adaptador gráfico.
 - Os avisos são calculados pela engine, para o agente não ter de deduzir.

@@ -1,6 +1,6 @@
 # 0010 — Recuperação de execução e publicação de captura
 
-> **Estado da implementação:** A referência vigente de desenho e captura está em [renderização](../referencia/renderizacao.md).
+> **Estado da implementação:** A referência vigente de desenho e captura está em [renderização](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/renderizacao.md).
 
 Aceito em 19/12/2026 na T5-08.
 

@@ -1,8 +1,0 @@
-[
-  {"args": {}, "ok": true},
-  {"args": {"project_id": null}, "ok": true},
-  {"args": {"project_id": "demo"}, "ok": true},
-  {"args": {"project_id": "other"}, "ok": false},
-  {"args": {"project_id": 0}, "ok": false},
-  {"args": {"extra": true}, "ok": false}
-]

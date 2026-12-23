@@ -56,4 +56,4 @@ Empurrar caixas com regras próprias, sem o solver, evita a dependência de dete
 - `bodies` traz `entity`, `position_m`, `rotation_degrees` e `active`, em ordem de ID.
 - Com corpos dinâmicos, o mundo não faz a passada só de colisão depois do passo: no Rapier fixado ela consome mudanças sem avisar o solver.
 
-Exemplo: [crates](../../examples/projects/crates/README.md). `tools/verify-physics.py` repete o empurrão entre processos, com lotes e ordem de colisores diferentes.
+Exemplo: [crates](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/examples/projects/crates/README.md). `tools/verify-physics.py` repete o empurrão entre processos, com lotes e ordem de colisores diferentes.

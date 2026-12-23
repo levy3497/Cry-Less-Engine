@@ -1,6 +1,6 @@
 # ADR 0005 — Sessão local de projetos e execuções
 
-> **Estado da implementação:** O protocolo atual inclui papéis, catálogo, eventos e consultas seletivas. Consulte [MCP](../referencia/mcp.md) antes de usar as operações originais.
+> **Estado da implementação:** O protocolo atual inclui papéis, catálogo, eventos e consultas seletivas. Consulte [MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md) antes de usar as operações originais.
 
 - **Estado:** Aceito
 - **Data:** 2026-12-18
@@ -13,7 +13,7 @@ O [ADR 0004](0004-scene-state.md) permite editar e renderizar uma cena por proce
 
 Adicionar `cryless session` com JSON por linha em stdin e stdout. O operador escolhe o diretório do projeto e o destino das capturas ao iniciar o processo. O agente controla o estado em memória por IDs. Manter o desenho e as mutações na thread principal, sem bloquear a janela à espera de entrada. Preservar os comandos atuais.
 
-O adaptador opcional em `tools/mcp` usa o SDK oficial de MCP para Node.js e Zod. Cada cliente inicia um processo da engine e mantém a sessão aberta via stdio. O SDK cuida da negociação, descoberta e validação de argumentos. Rust mantém a validação do estado, os diagnósticos e o controle da janela. O contrato de ferramentas está no [guia MCP](../referencia/mcp.md).
+O adaptador opcional em `tools/mcp` usa o SDK oficial de MCP para Node.js e Zod. Cada cliente inicia um processo da engine e mantém a sessão aberta via stdio. O SDK cuida da negociação, descoberta e validação de argumentos. Rust mantém a validação do estado, os diagnósticos e o controle da janela. O contrato de ferramentas está no [guia MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md).
 
 Uma thread de entrada e saída encaminha um pedido por vez por canais limitados. A thread principal chama `pump_app_events` do winit durante a execução e aguarda pedidos quando não há janela. A mesma instância do loop atende reinícios. O renderer recebe o estado validado na criação, sem copiar a lógica de validação do modo em lote.
 
@@ -27,4 +27,4 @@ O cliente deve manter o processo e os pipes abertos. Um pedido em trânsito simp
 
 ## Reavaliação
 
-O [contrato de sessão](../referencia/mcp.md) documenta recuperação, reinício e uso do adaptador. Reavaliar se for necessário atender clientes simultâneos ou interromper operações em andamento.
+O [contrato de sessão](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md) documenta recuperação, reinício e uso do adaptador. Reavaliar se for necessário atender clientes simultâneos ou interromper operações em andamento.

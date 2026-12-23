@@ -2,6 +2,8 @@
 
 ADRs registram decisões relevantes, contexto, alternativas, consequências e estado. São registros de decisões no momento de sua formulação; extensões posteriores e o contrato vigente são indicados no início de cada registro quando aplicável. Eles evitam que recomendações ou hipóteses sejam tratadas como decisões aprovadas.
 
+Os registros de 0004 a 0062 tratam da primeira engine, com cenas em JSON, que o [ADR 0063](0063-rewrite-for-agents.md) substituiu; o que citam de código e guias está no [último commit que a tinha](https://github.com/levy3497/Cry-Less-Engine/tree/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab). O [0017](0017-entity-colliders.md) ainda vale para a versão do Rapier.
+
 ## Estados
 
 - **Proposta:** aguardando avaliação.

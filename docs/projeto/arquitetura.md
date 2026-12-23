@@ -1,37 +1,28 @@
 # Arquitetura
 
-A Cry Less Engine separa o documento do projeto, o estado de execução e a apresentação. Um projeto carrega cenas por dados; alterar regras declarativas, geometria ou material não exige recompilar a engine. O motor é Rust e a camada de ferramentas não contém lógica de jogo.
+Um jogo é um programa Rust que usa a engine como biblioteca. Quem o escreve é um agente de IA, que o confere por texto pela ferramenta `cle`. O [ADR 0063](../decisoes/0063-rewrite-for-agents.md) registra essa decisão, as dependências e os limites conhecidos.
 
 ## Mapa do código
 
-| Fronteira | Módulos | Responsabilidade |
+| Fronteira | Onde | Responsabilidade |
 | --- | --- | --- |
-| Entrada | `src/main.rs`, `src/session/`, `tools/mcp/` | CLI, sessão JSONL, papéis, comandos e adaptação MCP local |
-| Projetos e assets | `src/project.rs`, `src/import.rs`, `importer/`, `src/model.rs` | Manifesto, snapshots, referências de catálogo, decodificação WASM e validação do host |
-| Autoria | `src/runtime.rs`, `src/runtime/` | Estado, operações, formas, modelos, materiais, orçamentos e revisão |
-| Simulação | `src/simulation.rs`, `src/simulation/systems.rs`, `src/physics.rs`, `src/actions.rs`, `src/events.rs` | Agenda a 60 Hz, movimento, Rapier, ações, sinais, temporizadores e histórico |
-| Apresentação | `src/scene/`, `src/render/`, `src/animation.rs`, `src/text.rs` | Janela, passes wgpu, pose, texto, buffers, visibilidade, luz e captura |
-| Áudio e progresso | `src/audio/`, `src/audio.rs`, `src/progress.rs` | Cues, dispositivo e progresso limitado |
-| Verificação | `tests/`, `tools/verify-*.py`, `ci/` | Regressões, projetos portáteis e matriz gráfica |
+| Mundo e jogo | `crates/engine/src/lib.rs`, `save.rs`, `random.rs`, `pause.rs` | entidades e componentes, passo fixo, pedidos em texto, jogo salvo, sorteio |
+| Simulação | `physics.rs`, `navigation.rs`, `terrain.rs` | colisão, personagens, contatos, caminhos e terreno |
+| Aparência | `render/`, `render.wgsl`, `model.rs`, `textures.rs`, `light.rs`, `text.rs` | cena, sombra, modelos, animação, luz e texto |
+| Observação | `describe.rs` | o que a câmera vê e ouve, em texto, com avisos |
+| Jogador | `input.rs`, `ui.rs`, `window.rs`, `audio.rs` | teclas, mouse, menus, janela e som |
+| Ferramenta | `crates/tool` | servidor MCP e linha de comando: criar, rodar, olhar, testar e empacotar |
+| Demo | `crates/demo` | jogo pequeno, usado também pelos testes da ferramenta |
+| Verificação | `ci/`, `.github/` | janela real no Linux e escolha do que a CI roda |
 
-O workspace contém o executável e o importador; não existe ECS próprio completo nem divisão em crates de todos os subsistemas. A divisão acompanha as fronteiras reais. [Cargo.toml](../../Cargo.toml) e o [índice de ADRs](../decisoes/README.md) registram dependências e escolhas.
+## Fluxos
 
-## Fluxos de dados
-
-1. O operador abre um projeto e define papel, caminho e orçamento do processo. A engine valida manifesto e assets.
-2. A sessão instala uma cena com revisão opaca. Edições da cena parada exigem a revisão observada; o resultado retorna delta, sem alterar parcialmente um estado inválido.
-3. O run mantém a simulação separada da cena autorada. Ações e movimento obedecem à mesma agenda. A física tem autoridade sobre entidades com colisor. O histórico lógico retém eventos pagináveis; reset e mudança de cena são fronteiras de estado.
-4. A apresentação lê transformações, materiais, câmera, poses e texto. Janela e captura compartilham o desenho; o modo headless não inicializa a GPU nem o dispositivo de áudio.
-5. O agente consulta estado, eventos ou `run.describe` por texto. Capturas servem para propriedades visuais que a representação textual não prova. Salvamentos exigem cena parada e preservam arquivos anteriores.
-
-A [referência de cenas](../referencia/cenas.md), a [referência MCP](../referencia/mcp.md) e o [ADR 0018](../decisoes/0018-composed-simulation.md) detalham esses contratos.
-
-## Relógio, recursos e segurança
-
-Teclado, execução autônoma e sessão comandada compartilham a transição a 60 Hz. No teclado, o acumulador limita a recuperação a oito passos por atualização. Na sessão, mutações aguardam execução, rodada e passo esperados. A apresentação não altera o documento de autoria.
-
-A carga de assets não confiáveis passa pelo importador WASM compilado com a engine; o processo nativo permanece sob autoridade do operador. Papéis, limites e publicação sem sobrescrita são salvaguardas distintas. Consulte [ADR 0013](../decisoes/0013-import-isolation.md) e [ADR 0014](../decisoes/0014-scene-budget.md).
+1. `Game` recebe os componentes do jogo, a montagem inicial e as funções de cada passo. `run` abre a janela ou, quando a ferramenta o inicia, responde a pedidos em JSON, um por linha.
+2. Cada passo roda, nesta ordem: funções do jogo, caminhos, física, animação e som. São 60 por segundo, sem ler o relógio, então a mesma entrada dá o mesmo resultado.
+3. A janela e a ferramenta alimentam o mesmo código de entrada. O que a ferramenta testa por texto é o que o jogador faz.
+4. O desenho só lê o mundo. Sem janela, ele grava uma imagem quando pedida, e o resto funciona sem GPU nem dispositivo de som.
+5. Depois de uma mudança no código, a ferramenta recompila e repete a entrada gravada até o mesmo ponto.
 
 ## Evolução
 
-Não introduzir ECS, novas crates, scripting ou backend sem necessidade verificável. Preservar o runtime generalista, as mensagens pequenas e a propriedade dos dados. Os próximos recortes e seus critérios estão no [roadmap](roadmap.md).
+Uma regra específica de um jogo não entra na engine. Uma capacidade ausente é tratada como mudança geral, com critério de aceite. Os próximos passos estão no [roadmap](roadmap.md).

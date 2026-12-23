@@ -1,8 +1,0 @@
-{
-  "schema": 2,
-  "id": "switches",
-  "assets": [],
-  "startup": {
-    "snapshot": "room"
-  }
-}

@@ -1,6 +1,6 @@
 # ADR 0053 — Ajuste por instância de modelo
 
-> **Estado da implementação:** Proposta junto do código; regras na [referência de cenas](../referencia/cenas.md#modelos-reusáveis).
+> **Estado da implementação:** Proposta junto do código; regras na [referência de cenas](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#modelos-reusáveis).
 
 - Estende o [ADR 0041](0041-reusable-models.md), que adiava os ajustes por instância.
 

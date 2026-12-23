@@ -25,7 +25,7 @@ Os testes cobriram Windows e Linux virtualizado. A captura é de uma textura par
 
 ## Implementação
 
-A [documentação de renderização](../referencia/renderizacao.md) descreve o desenho e a captura do runtime. A seleção de backend não representa garantia de compatibilidade com todo dispositivo.
+A [documentação de renderização](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/renderizacao.md) descreve o desenho e a captura do runtime. A seleção de backend não representa garantia de compatibilidade com todo dispositivo.
 
 ## Em aberto
 

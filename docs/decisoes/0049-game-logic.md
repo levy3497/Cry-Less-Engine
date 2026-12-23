@@ -1,6 +1,6 @@
 # ADR 0049 — Gatilhos por objeto, condições e temporizador
 
-> **Estado da implementação:** Integrada; saída de sensor e cancelamento vêm no [0051](0051-exit-and-cancel.md); as regras de gatilho, condições e temporizador estão na [referência de cenas](../referencia/cenas.md#gatilhos-condições-e-temporizador).
+> **Estado da implementação:** Integrada; saída de sensor e cancelamento vêm no [0051](0051-exit-and-cancel.md); as regras de gatilho, condições e temporizador estão na [referência de cenas](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#gatilhos-condições-e-temporizador).
 
 - **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0016](0016-simulation-events.md) e o [ADR 0026](0026-timeline-camera.md).
