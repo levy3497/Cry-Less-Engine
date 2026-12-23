@@ -31,7 +31,7 @@ fn setup(w: &mut World) {
         Color([0.85, 0.35, 0.25]),
         Solid,
     ));
-    let hint = w.spawn((Text::new("Pise na placa para abrir o portão", [0.5, 0.08]),));
+    let hint = w.spawn((Text::new("Pise na placa amarela", [0.5, 0.08]),));
     w.spawn((
         Name("plate".into()),
         Plate { opens: gate, hint },
