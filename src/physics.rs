@@ -242,7 +242,11 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                 .any(|v| !v.is_finite() || (*v - t.scale[0]).abs() > 1.0e-6)
             || shape(&body.shape, t.scale[0]).is_none()
             || !pose(t, body.offset_m).translation.is_finite()
-            || body.kind == Kind::Kinematic && (body.entity != config.actor || !body.enabled)
+            // Besides the actor, only a patrol moves a kinematic body.
+            || body.kind == Kind::Kinematic
+                && (!body.enabled
+                    || body.entity != config.actor
+                        && !config.patrols.iter().any(|p| p.entity == body.entity))
             || body.kind == Kind::Dynamic && !body.enabled
             || body
                 .mass_kg
@@ -280,11 +284,10 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
             !walkers.insert(&p.entity)
                 || p.entity == config.actor
                 || !state.objects.iter().any(|o| o.id == p.entity)
-                // Only a sensor can move with a patrol; solid bodies would push.
-                || config
-                    .colliders
-                    .iter()
-                    .any(|b| b.entity == p.entity && b.kind != Kind::Sensor)
+                // A sensor only reports; a kinematic body carries and pushes.
+                || config.colliders.iter().any(|b| {
+                    b.entity == p.entity && !matches!(b.kind, Kind::Sensor | Kind::Kinematic)
+                })
                 || !(1..=MAX_WAYPOINTS).contains(&p.to.len())
                 || p.to.iter().flatten().any(|v| !(-1000.0..=1000.0).contains(v))
                 || !(0.001..=600.).contains(&p.speed_m_s)
@@ -741,12 +744,13 @@ impl World {
         let speed = self.speed * length;
         for _ in 0..n {
             let mut tick_events = vec![];
-            let before = self.current;
             let controller = KinematicCharacterController {
                 offset: CharacterLength::Absolute(0.001),
                 snap_to_ground: None,
                 ..Default::default()
             };
+            self.move_solids(&controller);
+            let before = self.current;
             let rise = match self.gravity {
                 None => -GROUND_PROBE_M,
                 Some(gravity) => {
@@ -822,7 +826,9 @@ impl World {
             }
             self.tick += 1;
             for route in &self.routes {
-                if let Some(body) = &route.body {
+                if let Some(body) = &route.body
+                    && body.kind == Kind::Sensor
+                {
                     let mut transform = route.authored.clone();
                     transform.position = route.at(self.tick);
                     self.world.colliders[self.handles[&body.entity]]
@@ -948,6 +954,71 @@ impl World {
             }
         }
         Ok(())
+    }
+    /// Moves the kinematic patrols to the next tick before the actor does. The
+    /// actor goes along when it stood on one, or is now inside it, as far as
+    /// the other solids allow.
+    // shortcut: boxes are pushed by the contact solver but not carried, and an
+    // actor squeezed against a wall overlaps; give movers a velocity or a crush
+    // rule when a game needs either.
+    fn move_solids(&mut self, controller: &KinematicCharacterController) {
+        use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
+        for route in &self.routes {
+            let Some(body) = route.body.as_ref().filter(|b| b.kind == Kind::Kinematic) else {
+                continue;
+            };
+            let handle = self.handles[&body.entity];
+            let mut transform = route.authored.clone();
+            transform.position = route.at(self.tick + 1);
+            let next = pose(&transform, body.offset_m);
+            let collider = &self.world.colliders[handle];
+            let solid =
+                collider.is_enabled() && self.actor_groups.test(collider.collision_groups());
+            let previous = *collider.position();
+            let rides = solid
+                && cast_shapes(
+                    &self.current,
+                    Vector::new(0., -2. * GROUND_PROBE_M, 0.),
+                    &*self.actor_shape,
+                    &previous,
+                    Vector::ZERO,
+                    collider.shape(),
+                    ShapeCastOptions::with_max_time_of_impact(1.),
+                )
+                .is_ok_and(|hit| hit.is_some_and(|h| h.normal2.y > 0.5));
+            let pushes = solid
+                && intersection_test(&self.current, &*self.actor_shape, &next, collider.shape())
+                    .is_ok_and(|hit| hit.intersecting);
+            let collider = &mut self.world.colliders[handle];
+            collider.set_position(next);
+            let aabb = collider.compute_aabb();
+            self.world
+                .broad_phase
+                .set_aabb(&self.world.integration_parameters, handle, aabb);
+            if !(rides || pushes) {
+                continue;
+            }
+            let skip = |other: ColliderHandle, _: &Collider| other != handle;
+            let queries = self.world.query_pipeline_with_filter(
+                QueryFilter::default()
+                    .exclude_collider(self.actor_handle)
+                    .exclude_sensors()
+                    .groups(self.actor_groups)
+                    .predicate(&skip),
+            );
+            let movement = controller.move_shape(
+                DT,
+                &queries,
+                &*self.actor_shape,
+                &self.current,
+                next.translation - previous.translation,
+                |_| {},
+            );
+            let origin = self.current.translation + movement.translation - self.offset;
+            if origin.abs().max_element() <= 1000. {
+                self.current.translation += movement.translation;
+            }
+        }
     }
     fn standing(&self, controller: &KinematicCharacterController) -> bool {
         let queries = self.world.query_pipeline_with_filter(
@@ -1285,6 +1356,72 @@ mod tests {
             {"entity":"sensor","kind":"sensor","shape":{"type":"sphere","radius_m":0.01}}
         ]})).unwrap()));
         state
+    }
+    #[test]
+    fn a_kinematic_patrol_carries_and_pushes_the_actor() {
+        let with = |from: [f32; 3], half: [f32; 3], to: [f32; 3]| {
+            let mut state = fixture();
+            let mut mover = state.objects[0].clone();
+            mover.id = "mover".into();
+            mover.transform.position = from;
+            state.objects.push(mover);
+            let config = state.physics.as_mut().unwrap();
+            config.colliders.push(
+                serde_json::from_value(serde_json::json!({"entity":"mover","kind":"kinematic",
+                    "shape":{"type":"box","half_extents_m":half}}))
+                .unwrap(),
+            );
+            config.patrols = vec![Patrol {
+                entity: "mover".into(),
+                to: vec![to],
+                speed_m_s: 1.,
+            }];
+            state
+        };
+        let run = |state: &State, ticks: u32| {
+            let mut w = World::new(state, state.physics.as_ref().unwrap()).unwrap();
+            for _ in 0..ticks {
+                w.advance(crate::game::Direction::Neutral, 1).unwrap();
+            }
+            w.position()
+        };
+        // A platform under the actor, which starts just above its top face.
+        let mut platform = with([-3., 0.4, 0.], [0.5, 0.1, 0.5], [-4., 0.4, 0.]);
+        platform.objects[0].transform.position = [-3., 0.501, 0.];
+        let ridden = run(&platform, 60);
+        assert!(
+            (ridden[0] + 4.).abs() < 0.05 && ridden[1] > 0.45,
+            "{ridden:?}"
+        );
+        // A block sweeping from the side into a resting actor.
+        let block = with([-1.5, 0.6, 0.], [0.2, 0.5, 0.5], [0.5, 0.6, 0.]);
+        let pushed = run(&block, 90);
+        assert!(pushed[0] > 0.45, "{pushed:?}");
+        let mut w = World::new(&block, block.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::Neutral, 90).unwrap();
+        assert_eq!(w.position(), pushed, "batch size changed the path");
+        w.reset();
+        assert_eq!(w.position(), [0.; 3]);
+        // A dynamic box in the way is shoved ahead of the block.
+        let mut shoved = with([-1.5, 0.6, 4.], [0.2, 0.5, 0.5], [0.5, 0.6, 4.]);
+        let mut crate_box = shoved.objects[0].clone();
+        crate_box.id = "box".into();
+        crate_box.transform.position = [-0.5, 0.21, 4.];
+        shoved.objects.push(crate_box);
+        shoved.physics.as_mut().unwrap().colliders.push(
+            serde_json::from_value(serde_json::json!({"entity":"box","kind":"dynamic",
+                "shape":{"type":"box","half_extents_m":[0.2,0.2,0.2]}}))
+            .unwrap(),
+        );
+        let mut w = World::new(&shoved, shoved.physics.as_ref().unwrap()).unwrap();
+        w.advance(crate::game::Direction::Neutral, 60).unwrap();
+        w.present(&mut shoved);
+        let x = shoved.objects.last().unwrap().transform.position[0];
+        assert!(x > -0.2, "{x}");
+        // Only a patrol may move a second kinematic body.
+        let mut idle = block.clone();
+        idle.physics.as_mut().unwrap().patrols.clear();
+        assert!(validate(&idle, idle.physics.as_ref().unwrap()).is_err());
     }
     #[test]
     fn collision_uses_entity_ids_and_reset_and_chunking_are_stable() {

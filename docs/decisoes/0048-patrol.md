@@ -11,7 +11,7 @@ Só o ator e as caixas empurradas se moviam. Não havia inimigo.
 
 ## Decisão
 
-`physics.patrols` (até 16): `entity`, `to` (1 a 16 pontos) e `speed_m_s`. O objeto sai do lugar declarado, passa pelos pontos e volta, em laço. A posição é função só do passo, então replay e reinício concordam. O colisor, se houver, é um `sensor` e anda junto; um gatilho decide o que o toque faz. O relatório traz `patrols`.
+`physics.patrols` (até 16): `entity`, `to` (1 a 16 pontos) e `speed_m_s`. O objeto sai do lugar declarado, passa pelos pontos e volta, em laço. A posição é função só do passo, então replay e reinício concordam. O colisor, se houver, é um `sensor` (ou `kinematic`, [ADR 0061](0061-kinematic-patrols.md)) e anda junto; um gatilho decide o que o toque faz. O relatório traz `patrols`.
 
 ## Alternativas consideradas
 
