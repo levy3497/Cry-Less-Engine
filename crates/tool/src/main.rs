@@ -1,4 +1,5 @@
 //! MCP server over stdio. It stays up while the game is rebuilt underneath.
+//! With arguments it is a command line for `new`, `test` and `pack`.
 
 use base64::Engine as _;
 use cle::Session;
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 #[derive(Deserialize, schemars::JsonSchema)]
-struct Start {
+struct Project {
     /// Folder of the game, the one with its Cargo.toml.
     project: String,
 }
@@ -56,17 +57,41 @@ struct Server(Arc<Mutex<Session>>);
 impl Server {
     fn with(&self, f: impl FnOnce(&mut Session) -> Result<Value, String>) -> CallToolResult {
         let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match f(&mut session) {
-            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
-        }
+        answer(f(&mut session))
+    }
+}
+
+fn answer(result: Result<impl ToString, String>) -> CallToolResult {
+    match result {
+        Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
+        Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
     }
 }
 
 #[tool_router(server_handler)]
 impl Server {
+    #[tool(
+        name = "new",
+        description = "Create a small game that runs, in a new or empty folder"
+    )]
+    fn create(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::create(p.project.as_ref()))
+    }
+
+    #[tool(
+        description = "Run the cases in tests/*.toml, each from a new game and twice; says which condition failed"
+    )]
+    fn test(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::test(p.project.as_ref()))
+    }
+
+    #[tool(description = "Build for release and write dist/ with a folder and a .zip for players")]
+    fn pack(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::pack(p.project.as_ref()))
+    }
+
     #[tool(description = "Build a game and run it from the start, without a window")]
-    fn start(&self, Parameters(p): Parameters<Start>) -> CallToolResult {
+    fn start(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
         self.with(|s| s.start(p.project.as_ref()))
     }
 
@@ -116,6 +141,30 @@ impl Server {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        [] => None,
+        ["new", folder] => Some(cle::create(folder.as_ref())),
+        ["test"] => Some(cle::test(".".as_ref())),
+        ["test", folder] => Some(cle::test(folder.as_ref())),
+        ["pack"] => Some(cle::pack(".".as_ref())),
+        ["pack", folder] => Some(cle::pack(folder.as_ref())),
+        _ => Some(Err(
+            "usage: cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER]; without arguments, an MCP server".into(),
+        )),
+    };
+    match result {
+        None => {}
+        Some(Ok(text)) => {
+            println!("{text}");
+            return Ok(());
+        }
+        Some(Err(text)) => {
+            eprintln!("{text}");
+            std::process::exit(1);
+        }
+    }
     Server::default().serve(stdio()).await?.waiting().await?;
     Ok(())
 }
