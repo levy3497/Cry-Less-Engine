@@ -9,7 +9,9 @@
 //! sounds that do not repeat; and variables that a system closure captured.
 //! Music that repeats starts again from its beginning.
 
-use crate::{Camera, Component, Game, Id, Model, World, audio::Started, physics, random::Random};
+use crate::{
+    Camera, Component, Game, Id, Model, Sky, World, audio::Started, physics, random::Random,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
 use std::collections::BTreeMap;
@@ -18,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 16 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x01";
+const HEAD: [u8; 4] = *b"CLE\x02";
 
 type Values = Vec<(Id, Vec<u8>)>;
 
@@ -28,6 +30,7 @@ struct File {
     next: u64,
     tick: u64,
     camera: Camera,
+    sky: Sky,
     random: Random,
     /// The last voice number and the loops playing.
     audio: (u64, Vec<Started>),
@@ -279,6 +282,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         next: w.next,
         tick: w.tick,
         camera: w.camera,
+        sky: w.sky,
         random: std::mem::take(&mut w.random),
         audio: w.audio.saved(),
         objects: w.ids.keys().copied().collect(),
@@ -319,7 +323,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     }
     (w.ecs, w.ids) = (fresh.ecs, fresh.ids);
     (w.next, w.tick) = (file.next, file.tick);
-    (w.camera, w.random) = (file.camera, file.random);
+    (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
     w.audio.restore(file.audio);
     physics::rebuild(w);
     Ok(())
@@ -390,6 +394,17 @@ mod tests {
                     Text::new("olá", [0.5, 0.1]),
                     Color([0.1, 0.2, 0.3]),
                     Rotation([10.0, 20.0, 30.0]),
+                    Light {
+                        color: [1.0, 0.5, 0.0],
+                        range: 4.0,
+                    },
+                    Material {
+                        pattern: Some(Pattern::Checker {
+                            size: 0.5,
+                            color: [0.2; 3],
+                        }),
+                        ..Material::default()
+                    },
                 ));
             })
             .tick(|w| {
@@ -402,6 +417,8 @@ mod tests {
                     w.set(id, score);
                 }
                 w.camera.eye[0] += 0.5;
+                w.sky.sun[0] += 0.01;
+                w.sky.background[2] += 0.001;
                 if w.tick().is_multiple_of(25) {
                     w.spawn((Name("late".into()), Pos::default()));
                 }
@@ -429,6 +446,7 @@ mod tests {
     fn state(g: &mut Game) -> Value {
         let mut all = g.handle(&json!({"op": "query"}));
         all["camera"] = json!(g.world.camera);
+        all["sky"] = json!(g.world.sky);
         all["next"] = json!(g.world.next);
         all["random"] = json!(g.world.random);
         all["touching"] = json!(g.world.touching(Id(5)));

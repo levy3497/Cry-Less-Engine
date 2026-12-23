@@ -164,8 +164,7 @@ impl World {
             None => (volume, 0.0),
             Some(at) => {
                 let eye = Vec3::from(self.camera.eye);
-                let forward = Vec3::from(self.camera.target) - eye;
-                let right = forward.cross(Vec3::Y).normalize_or_zero();
+                let [right, ..] = self.camera.basis();
                 let to = Vec3::from(at) - eye;
                 let far = to.length() / HALF_VOLUME_AT;
                 let side = to.normalize_or_zero().dot(right).clamp(-1.0, 1.0);
@@ -414,6 +413,19 @@ mod tests {
         assert_eq!(heard(&w), [0.25, -1.0]);
         w.set_volume(voice, 9.0);
         assert_eq!(heard(&w)[0], 0.5, "volume stops at 1");
+    }
+
+    #[test]
+    fn a_camera_looking_straight_down_still_has_sides() {
+        let mut w = world();
+        let sound = Sound {
+            at: Some([3.0, 0.0, 0.0]),
+            ..w.load_sound(RISE)
+        };
+        w.camera.target = [0.0, -1.0, 0.0];
+        assert!(w.heard(&sound).1 < -0.9);
+        w.camera.target = [0.0, 1.0, 0.0];
+        assert!(w.heard(&sound).1 > 0.9);
     }
 
     #[test]
