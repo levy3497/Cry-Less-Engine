@@ -623,6 +623,40 @@ mod tests {
     }
 
     #[test]
+    fn a_loaded_game_follows_the_same_way_on_the_right_floor() {
+        let mut g = Game::new().saves("test").setup(|w| {
+            yard(w);
+            block(w, [8.0, 1.0, 0.0], [4.0, 2.0, 0.4]);
+            walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
+        });
+        let way = |g: &mut Game| g.world.path([0.0, 0.9, -5.0], [0.0, 0.9, 5.0], 0.4, 1.8);
+        step(&mut g, 10);
+        g.world.save("closed");
+        step(&mut g, 1);
+        let closed = seen(&mut g);
+        g.world.despawn(Id(3));
+        step(&mut g, 60);
+        g.world.save("open");
+        step(&mut g, 1);
+        let open = seen(&mut g);
+        assert!(!open["Follow"]["path"].as_array().unwrap().is_empty());
+        step(&mut g, 60);
+        let later = seen(&mut g);
+
+        g.world.load("closed");
+        step(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        assert_eq!(seen(&mut g), closed);
+        assert_eq!(way(&mut g), None, "the floor of the open gate stayed");
+        g.world.load("open");
+        step(&mut g, 1);
+        assert_eq!(seen(&mut g), open);
+        assert!(way(&mut g).is_some(), "the floor of the closed gate stayed");
+        step(&mut g, 60);
+        assert_eq!(seen(&mut g), later);
+    }
+
+    #[test]
     fn a_new_wall_in_the_middle_changes_the_way() {
         let mut g = Game::new()
             .setup(|w| {
