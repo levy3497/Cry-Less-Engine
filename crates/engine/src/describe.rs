@@ -2,7 +2,7 @@
 //! world with the renderer's camera. Occlusion is ignored.
 
 use crate::text::{glyph, place};
-use crate::{Color, Id, Model, Name, Pos, Rotation, Shape, Text, Walker, World};
+use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Text, Walker, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -10,13 +10,14 @@ use std::collections::BTreeMap;
 const DEFAULT_PAGE: u64 = 64;
 const MAX_PAGE: u64 = 128;
 const MAX_WARNINGS: usize = 32;
-/// Same near plane as the renderer.
-const NEAR: f32 = 0.1;
+pub(crate) const NEAR: f32 = 0.1;
+pub(crate) const FAR: f32 = 1000.0;
+const MAX_LIGHTS: usize = 32;
 
 /// Object entries of the previous description.
 pub(crate) type Seen = BTreeMap<Id, Value>;
 
-struct View {
+pub(crate) struct View {
     eye: Vec3,
     basis: [Vec3; 3],
     half: [f32; 2],
@@ -24,7 +25,7 @@ struct View {
 }
 
 impl View {
-    fn new(world: &World, (width, height): (u32, u32)) -> Self {
+    pub fn new(world: &World, (width, height): (u32, u32)) -> Self {
         let eye = Vec3::from(world.camera.eye);
         let forward = (Vec3::from(world.camera.target) - eye).normalize();
         let right = forward.cross(Vec3::Y).normalize();
@@ -42,6 +43,18 @@ impl View {
     fn local(&self, world: Vec3) -> Vec3 {
         let delta = world - self.eye;
         Vec3::from(self.basis.map(|axis| delta.dot(axis)))
+    }
+
+    /// Whether a ball may be in view. In doubt, such as with NaN, it is.
+    pub fn sees(&self, center: Vec3, radius: f32) -> bool {
+        let p = self.local(center);
+        let r = radius + 0.001;
+        let beside = |v: f32, half: f32| v.abs() > p.z * half + r * half.hypot(1.);
+        let outside = p.z + r < NEAR
+            || p.z - r > FAR
+            || beside(p.x, self.half[0])
+            || beside(p.y, self.half[1]);
+        !outside
     }
 
     fn screen(&self, p: Vec3) -> [f32; 2] {
@@ -159,6 +172,20 @@ fn texts(world: &World, (width, height): (u32, u32)) -> (Vec<Value>, Vec<Value>)
     (shown, warnings)
 }
 
+/// Lamps that shine, in creation order, with the place of each.
+pub(crate) fn lamps(world: &World) -> Vec<(Id, [f32; 3], Light)> {
+    world
+        .each::<Light>()
+        .into_iter()
+        .filter(|(_, light)| light.range > 0.0)
+        .filter_map(|(id, light)| Some((id, world.get::<Pos>(id)?.0, light)))
+        .collect()
+}
+
+fn short(values: [f32; 3]) -> [f64; 3] {
+    values.map(|v| (f64::from(v) * 100.0).round() / 100.0)
+}
+
 /// Answers `describe`. `seen` keeps what the next `changes` request compares.
 pub(crate) fn describe(
     world: &World,
@@ -237,6 +264,28 @@ pub(crate) fn describe(
         "texts": texts,
         "warnings": warnings,
     });
+    let scene = crate::render::Scene::new(world, frame);
+    data["drawn"] = json!(scene.drawn);
+    data["culled"] = json!(scene.culled);
+    let sky = world.sky;
+    data["sky"] = json!({
+        "sun": short(sky.sun),
+        "sun_color": short(sky.sun_color),
+        "ambient": short(sky.ambient),
+        "background": short(sky.background),
+    });
+    let lamps = lamps(world);
+    let lights: Vec<Value> = lamps
+        .iter()
+        .take(MAX_LIGHTS)
+        .map(|(id, at, light)| {
+            json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range})
+        })
+        .collect();
+    data["lights"] = json!(lights);
+    if lamps.len() > MAX_LIGHTS {
+        data["lights_total"] = json!(lamps.len());
+    }
     if next < total {
         data["next_offset"] = json!(next);
     }
@@ -320,6 +369,30 @@ mod tests {
         let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));
         assert_eq!(data["objects"][0]["view"], "partial");
         assert_eq!(codes(&data), [""; 0]);
+    }
+
+    #[test]
+    fn lights_and_culling_are_told() {
+        let mut w = scene([0.0; 3]);
+        w.spawn((Pos([90.0, 0.0, 0.0]), Shape::Sphere(1.0), Color([1.0; 3])));
+        let light = Light {
+            color: [1.0, 0.5, 0.0],
+            range: 4.0,
+        };
+        let lamp = w.spawn((Pos([0.0, 2.5, 0.0]), light));
+        w.sky.ambient = [0.1; 3];
+        let data = run(&w, &mut None, json!({}));
+        assert_eq!((&data["drawn"], &data["culled"]), (&json!(1), &json!(1)));
+        assert_eq!(data["sky"]["ambient"], json!([0.1, 0.1, 0.1]));
+        let told =
+            json!([{"id": lamp, "at": [0.0, 2.5, 0.0], "color": [1.0, 0.5, 0.0], "range": 4.0}]);
+        assert_eq!(data["lights"], told);
+        for _ in 0..MAX_LIGHTS {
+            w.spawn((Pos::default(), light));
+        }
+        let data = run(&w, &mut None, json!({}));
+        assert_eq!(data["lights"].as_array().unwrap().len(), MAX_LIGHTS);
+        assert_eq!(data["lights_total"], MAX_LIGHTS + 1);
     }
 
     #[test]

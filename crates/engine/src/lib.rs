@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
 mod describe;
+mod light;
 mod model;
 mod overlay;
 mod physics;
@@ -17,6 +18,7 @@ mod textures;
 mod window;
 
 pub use hecs::Component;
+pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
 pub use text::Text;
@@ -99,6 +101,7 @@ pub struct World {
     physics: physics::Physics,
     models: Vec<std::sync::Arc<model::Asset>>,
     pub camera: Camera,
+    pub sky: Sky,
 }
 
 impl World {
@@ -251,6 +254,8 @@ impl Game {
             .register::<Model>()
             .register::<Rotation>()
             .register::<Text>()
+            .register::<Light>()
+            .register::<Material>()
     }
 
     /// Makes a component visible to `query`, under its type name.

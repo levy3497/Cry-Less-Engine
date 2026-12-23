@@ -1,66 +1,34 @@
-//! Draws the world's shapes and models, with one sun and its shadows, into a
-//! window or into an image for the agent.
+//! Draws the world's shapes and models, with one sun and its shadows and any
+//! number of lamps, into a window or into an image for the agent.
 
+use crate::describe::{FAR, NEAR, View, lamps};
 use crate::model::Image;
 use crate::overlay::Overlay;
-use crate::{Color, Model, Pos, Rotation, Shape, Text, World};
+use crate::{Color, Material, Model, Pattern, Pos, Rotation, Shape, Text, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_at_mat4;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-/// Position, normal, texture coordinate and color per vertex; model matrix and
-/// color per instance.
+/// Position, normal, texture coordinate and color per vertex; model matrix, color,
+/// finish and sides per instance. `render.wgsl` says what each holds.
 const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
-const INSTANCE: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
+const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32];
 pub(crate) const VERTEX_FLOATS: usize = 12;
-const INSTANCE_FLOATS: usize = 20;
+const INSTANCE_FLOATS: usize = 33;
+/// Two matrices and four vectors.
+const FRAME_BYTES: u64 = 192;
+const LAMP_FLOATS: usize = 8;
 const SHADOW_SIZE: u32 = 2048;
 /// Half the width of the square around the camera target that casts shadows.
 // shortcut: one fixed area; cascades when a game needs a large open scene.
 const SHADOW_HALF: f32 = 20.0;
 
-const SHADER: &str = "
-struct Frame { view: mat4x4f, light: mat4x4f }
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var shadows: texture_depth_2d;
-@group(0) @binding(2) var compare: sampler_comparison;
-@group(1) @binding(0) var image: texture_2d<f32>;
-@group(1) @binding(1) var smooth_sampler: sampler;
-struct In {
-    @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) tint: vec4f,
-    @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) d: vec4f,
-    @location(8) color: vec4f,
-}
-struct Out {
-    @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f,
-    @location(2) normal: vec3f, @location(3) light: vec3f,
-}
-@vertex fn vs(v: In) -> Out {
-    let model = mat4x4f(v.a, v.b, v.c, v.d);
-    // Scale is per axis, so normals are divided by it before normalizing.
-    let size = vec3f(dot(v.a.xyz, v.a.xyz), dot(v.b.xyz, v.b.xyz), dot(v.c.xyz, v.c.xyz));
-    let world = model * vec4f(v.p, 1.0);
-    let normal = (model * vec4f(v.n / size, 0.0)).xyz;
-    let light = frame.light * vec4f(world.xyz + normalize(normal) * 0.03, 1.0);
-    return Out(frame.view * world, v.color * v.tint, v.uv, normal, light.xyz);
-}
-@vertex fn shadow(v: In) -> @builtin(position) vec4f {
-    return frame.light * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
-}
-@fragment fn fs(v: Out) -> @location(0) vec4f {
-    let base = textureSample(image, smooth_sampler, v.uv) * v.color;
-    let uv = v.light.xy * vec2f(0.5, -0.5) + 0.5;
-    var lit = textureSampleCompareLevel(shadows, compare, uv, v.light.z - 0.001);
-    if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) { lit = 1.0; }
-    if base.a < 0.5 { discard; }
-    let sun = max(dot(normalize(v.normal), normalize(vec3f(0.4, 1.0, -0.3))), 0.0);
-    return vec4f(base.rgb * (0.35 + 0.65 * sun * lit), 1.0);
-}
-";
+const SHADER: &str = include_str!("render.wgsl");
 
 /// A vertex of a plain shape: white, so the instance color shows.
 fn plain(out: &mut Vec<f32>, position: [f32; 3], normal: [f32; 3]) {
@@ -82,13 +50,15 @@ fn cube() -> Vec<f32> {
                 p[(axis + 2) % 3] = v;
                 p
             };
+            // Counterclockwise from outside, on both ends of the axis.
+            let (a, b) = (-side, side);
             let quad = [
-                corner(-0.5, -0.5),
-                corner(0.5, -0.5),
-                corner(0.5, 0.5),
-                corner(-0.5, -0.5),
-                corner(0.5, 0.5),
-                corner(-0.5, 0.5),
+                corner(a, -0.5),
+                corner(b, -0.5),
+                corner(b, 0.5),
+                corner(a, -0.5),
+                corner(b, 0.5),
+                corner(a, 0.5),
             ];
             for p in quad {
                 plain(&mut out, p, normal);
@@ -135,7 +105,7 @@ fn cylinder() -> Vec<f32> {
             Vec3::new(a.cos() * 0.5, y, a.sin() * 0.5)
         };
         let (a, b, c, d) = (at(i, -0.5), at(i + 1, -0.5), at(i + 1, 0.5), at(i, 0.5));
-        for p in [a, b, c, a, c, d] {
+        for p in [a, c, b, a, d, c] {
             plain(&mut out, p.to_array(), [p.x * 2.0, 0.0, p.z * 2.0]);
         }
     }
@@ -174,37 +144,138 @@ fn bytes(values: &[f32]) -> Vec<u8> {
 
 fn view(world: &World, aspect: f32) -> Mat4 {
     let camera = world.camera;
-    perspective(camera.fov_degrees.to_radians(), aspect, 0.1, 1000.0)
+    perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
         * look_at_mat4(camera.eye.into(), camera.target.into(), Vec3::Y)
 }
 
-fn light(world: &World) -> Mat4 {
+fn shade(world: &World) -> Mat4 {
     let center = Vec3::from(world.camera.target);
-    let sun = Vec3::new(0.4, 1.0, -0.3).normalize();
+    let sun = world.sky.toward_sun();
+    let up = if sun.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
     let h = SHADOW_HALF;
-    orthographic(-h, h, -h, h, 0.1, 4.0 * h) * look_at_mat4(center + sun * 2.0 * h, center, Vec3::Y)
+    orthographic(-h, h, -h, h, 0.1, 4.0 * h) * look_at_mat4(center + sun * 2.0 * h, center, up)
 }
 
-/// Instance data grouped by mesh, and how many of each.
-fn instances(world: &World) -> (Vec<f32>, [u32; 3]) {
-    let mut lists: [Vec<f32>; 3] = Default::default();
-    for (id, shape) in world.each::<Shape>() {
-        if world.get::<Model>(id).is_some() {
-            continue;
+/// The radius of the ball around a shape.
+fn reach(shape: Shape) -> f32 {
+    match shape {
+        Shape::Box(size) => Vec3::from(size).length() / 2.0,
+        Shape::Sphere(radius) => radius.abs(),
+        Shape::Capsule { radius, height } => radius.abs().max(height / 2.0),
+    }
+}
+
+fn instance(out: &mut Vec<f32>, place: Mat4, color: [f32; 4], finish: Material, both_sides: bool) {
+    let (kind, tint, measure) = match finish.pattern {
+        None => (0.0, [0.0; 3], [1.0, 1.0, 0.0, 0.0]),
+        Some(Pattern::Checker { size, color }) => (1.0, color, [size, size, 0.0, 0.0]),
+        Some(Pattern::Grid { size, width, color }) => {
+            (2.0, color, [size[0], size[1], width[0], width[1]])
         }
-        let Some(Pos(at)) = world.get(id) else {
-            continue;
-        };
-        let Color(rgb) = world.get(id).unwrap_or(Color([0.8; 3]));
-        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
-        let place = Mat4::from_rotation_translation(turn, at.into());
-        for (mesh, piece) in pieces(shape) {
-            lists[mesh].extend((place * piece).to_cols_array());
-            lists[mesh].extend([rgb[0], rgb[1], rgb[2], 1.0]);
+    };
+    out.extend(place.to_cols_array());
+    out.extend(color);
+    out.extend(finish.glow);
+    out.push(finish.roughness.clamp(0.0, 1.0));
+    out.extend(tint);
+    out.push(kind);
+    let [a, b, c, d] = measure;
+    out.extend([a.max(0.001), b.max(0.001), c, d]);
+    out.push(f32::from(u8::from(both_sides)));
+}
+
+/// One part of a model as it is posed now.
+struct Posed {
+    vertices: Vec<f32>,
+    instance: u32,
+    asset: usize,
+    texture: Option<usize>,
+    visible: bool,
+}
+
+/// What is sent to the GPU. The shadow pass takes everything; the camera pass
+/// leaves out the objects that it cannot see.
+pub(crate) struct Scene {
+    instances: Vec<f32>,
+    /// Instances of each mesh: how many are visible, which come first, and in all.
+    shapes: [[u32; 2]; 3],
+    posed: Vec<Posed>,
+    /// Objects in the camera pass, and left out of it.
+    pub drawn: usize,
+    pub culled: usize,
+}
+
+impl Scene {
+    pub fn new(world: &World, frame: (u32, u32)) -> Self {
+        let camera = View::new(world, frame);
+        let mut count = [0; 2];
+        let mut lists: [[Vec<f32>; 2]; 3] = Default::default();
+        for (id, shape) in world.each::<Shape>() {
+            if world.get::<Model>(id).is_some() {
+                continue;
+            }
+            let Some(Pos(at)) = world.get(id) else {
+                continue;
+            };
+            let Color([r, g, b]) = world.get(id).unwrap_or(Color([0.8; 3]));
+            let finish = world.get(id).unwrap_or_default();
+            let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+            let place = Mat4::from_rotation_translation(turn, at.into());
+            let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
+            count[hidden] += 1;
+            for (mesh, piece) in pieces(shape) {
+                let color = [r, g, b, piece.w_axis.y];
+                instance(&mut lists[mesh][hidden], place * piece, color, finish, true);
+            }
+        }
+        let shapes = [0, 1, 2].map(|i| {
+            let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
+            [seen, seen + hidden]
+        });
+        let mut instances = lists.concat().concat();
+        let mut posed = vec![];
+        for (id, model) in world.each::<Model>() {
+            let asset = &world.models[model.asset];
+            let place = world.place(id, &model);
+            let finish = world.get(id).unwrap_or_default();
+            let parts = asset.pose(&model);
+            // Measured on the current pose, so a clip never leaves its own ball.
+            let points = || parts.iter().flatten().map(|v| v.position);
+            let min = points().fold(Vec3::MAX, Vec3::min);
+            let max = points().fold(Vec3::MIN, Vec3::max);
+            let ball = (max - min).length() / 2.0 * model.scale.abs();
+            let visible = camera.sees(place.transform_point3((min + max) / 2.0), ball);
+            count[usize::from(!visible)] += 1;
+            for (part, vertices) in asset.parts.iter().zip(&parts) {
+                if vertices.is_empty() {
+                    continue;
+                }
+                let floats = vertices.iter().flat_map(|v| {
+                    let [x, y, z] = v.position.to_array();
+                    let [a, b, c] = v.normal.to_array();
+                    let [u, w] = v.uv;
+                    let [r, g, bl, al] = v.color;
+                    [x, y, z, a, b, c, u, w, r, g, bl, al]
+                });
+                posed.push(Posed {
+                    vertices: floats.collect(),
+                    instance: (instances.len() / INSTANCE_FLOATS) as u32,
+                    asset: model.asset,
+                    texture: part.texture,
+                    visible,
+                });
+                let white = [1.0, 1.0, 1.0, 0.0];
+                instance(&mut instances, place, white, finish, part.both_sides);
+            }
+        }
+        Self {
+            instances,
+            shapes,
+            posed,
+            drawn: count[0],
+            culled: count[1],
         }
     }
-    let counts = [0, 1, 2].map(|i| (lists[i].len() / INSTANCE_FLOATS) as u32);
-    (lists.concat(), counts)
 }
 
 pub(crate) struct Renderer {
@@ -217,10 +288,9 @@ pub(crate) struct Renderer {
     sizes: [u32; 3],
     overlay: Overlay,
     uniform: wgpu::Buffer,
-    frame: wgpu::BindGroup,
+    compare: wgpu::Sampler,
     caster_frame: wgpu::BindGroup,
     shadows: wgpu::TextureView,
-    sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
     /// Textures of each loaded model, uploaded on first use.
     images: Vec<Vec<wgpu::BindGroup>>,
@@ -289,7 +359,7 @@ impl Renderer {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 128,
+            size: FRAME_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -317,47 +387,18 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let group = |layout: &wgpu::BindGroupLayout, resources: &[wgpu::BindingResource]| {
-            let entries: Vec<_> = resources
-                .iter()
-                .enumerate()
-                .map(|(i, resource)| wgpu::BindGroupEntry {
-                    binding: i as u32,
-                    resource: resource.clone(),
-                })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout,
-                entries: &entries,
-            })
-        };
-        let frame = group(
-            &pipeline.get_bind_group_layout(0),
-            &[
-                uniform.as_entire_binding(),
-                wgpu::BindingResource::TextureView(&shadows),
-                wgpu::BindingResource::Sampler(&compare),
-            ],
-        );
         let caster_frame = group(
+            &device,
             &caster.get_bind_group_layout(0),
             &[uniform.as_entire_binding()],
         );
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
         let blank = Image {
             width: 1,
             height: 1,
             rgba: vec![255; 4],
         };
-        let white = upload(&device, &queue, &pipeline, &sampler, &blank);
+        let repeat = [wgpu::AddressMode::Repeat; 2];
+        let white = texture_group(&device, &pipeline, &upload(&device, &queue, &blank), repeat);
         let overlay = Overlay::new(&device, format);
         Ok(Self {
             device,
@@ -368,10 +409,9 @@ impl Renderer {
             sizes,
             overlay,
             uniform,
-            frame,
+            compare,
             caster_frame,
             shadows,
-            sampler,
             white,
             images: vec![],
         })
@@ -414,84 +454,98 @@ impl Renderer {
         (width, height): (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        let lamps = lamps(world);
         let mut frame = view(world, width as f32 / height as f32)
             .to_cols_array()
             .to_vec();
-        frame.extend(light(world).to_cols_array());
+        frame.extend(shade(world).to_cols_array());
+        let sky = world.sky;
+        for (rgb, w) in [
+            (world.camera.eye, lamps.len() as f32),
+            (sky.toward_sun().to_array(), 0.0),
+            (sky.sun_color, 0.0),
+            (sky.ambient, 0.0),
+        ] {
+            frame.extend(rgb);
+            frame.push(w);
+        }
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
         let texts: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
         self.overlay
             .update(&self.device, &self.queue, &texts, (width, height));
         for asset in world.models.iter().skip(self.images.len()) {
-            let uploaded = asset
+            let images: Vec<_> = asset
                 .images
                 .iter()
-                .map(|i| upload(&self.device, &self.queue, &self.pipeline, &self.sampler, i))
+                .map(|i| upload(&self.device, &self.queue, i))
                 .collect();
-            self.images.push(uploaded);
+            let groups = asset
+                .textures
+                .iter()
+                .map(|t| texture_group(&self.device, &self.pipeline, &images[t.image], t.wrap))
+                .collect();
+            self.images.push(groups);
         }
-        let vertex_buffer = |data: &[f32]| {
+        let buffer = |data: &[f32], usage| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: None,
                     contents: &bytes(data),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage,
                 })
         };
-        let (mut data, counts) = instances(world);
-        // Posed vertices, their count, their instance and their texture.
-        let mut posed = vec![];
-        for (id, model) in world.each::<Model>() {
-            let asset = &world.models[model.asset];
-            let instance = (data.len() / INSTANCE_FLOATS) as u32;
-            data.extend(world.place(id, &model).to_cols_array());
-            data.extend([1.0; 4]);
-            let parts = asset.pose(&model);
-            for (part, vertices) in asset.parts.iter().zip(parts) {
-                let floats: Vec<f32> = vertices
-                    .iter()
-                    .flat_map(|v| {
-                        let [x, y, z] = v.position.to_array();
-                        let [a, b, c] = v.normal.to_array();
-                        let [u, w] = v.uv;
-                        let [r, g, bl, al] = v.color;
-                        [x, y, z, a, b, c, u, w, r, g, bl, al]
-                    })
-                    .collect();
-                if floats.is_empty() {
-                    continue;
-                }
-                let image = part
-                    .image
-                    .and_then(|i| self.images[model.asset].get(i))
-                    .unwrap_or(&self.white);
-                posed.push((
-                    vertex_buffer(&floats),
-                    vertices.len() as u32,
-                    instance,
-                    image,
-                ));
-            }
-        }
-        let placed = (!data.is_empty()).then(|| vertex_buffer(&data));
-        let objects = |pass: &mut wgpu::RenderPass, textured: bool| {
+        let mut lights: Vec<f32> = lamps
+            .iter()
+            .flat_map(|(_, [x, y, z], l)| {
+                let [r, g, b] = l.color;
+                [*x, *y, *z, l.range, r, g, b, 0.0]
+            })
+            .collect();
+        // A binding cannot be empty.
+        lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
+        let lights = buffer(&lights, wgpu::BufferUsages::STORAGE);
+        let frame = group(
+            &self.device,
+            &self.pipeline.get_bind_group_layout(0),
+            &[
+                self.uniform.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&self.shadows),
+                wgpu::BindingResource::Sampler(&self.compare),
+                lights.as_entire_binding(),
+            ],
+        );
+        let scene = Scene::new(world, (width, height));
+        let placed = (!scene.instances.is_empty())
+            .then(|| buffer(&scene.instances, wgpu::BufferUsages::VERTEX));
+        let posed: Vec<_> = scene
+            .posed
+            .iter()
+            .map(|part| (part, buffer(&part.vertices, wgpu::BufferUsages::VERTEX)))
+            .collect();
+        let objects = |pass: &mut wgpu::RenderPass, camera: bool| {
             let Some(placed) = &placed else { return };
             pass.set_vertex_buffer(1, placed.slice(..));
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            if textured {
+            if camera {
                 pass.set_bind_group(1, &self.white, &[]);
             }
             let (mut vertex, mut instance) = (0, 0);
-            for (size, count) in self.sizes.into_iter().zip(counts) {
+            for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
+                let count = if camera { visible } else { all };
                 pass.draw(vertex..vertex + size, instance..instance + count);
-                (vertex, instance) = (vertex + size, instance + count);
+                (vertex, instance) = (vertex + size, instance + all);
             }
-            for (vertices, count, instance, image) in &posed {
-                if textured {
-                    pass.set_bind_group(1, *image, &[]);
+            for (part, vertices) in &posed {
+                if camera && !part.visible {
+                    continue;
+                }
+                if camera {
+                    let texture = part.texture.map(|t| &self.images[part.asset][t]);
+                    pass.set_bind_group(1, texture.unwrap_or(&self.white), &[]);
                 }
                 pass.set_vertex_buffer(0, vertices.slice(..));
-                pass.draw(0..*count, *instance..*instance + 1);
+                let count = (part.vertices.len() / VERTEX_FLOATS) as u32;
+                pass.draw(0..count, part.instance..part.instance + 1);
             }
         };
         let depth_to = |view| wgpu::RenderPassDepthStencilAttachment {
@@ -518,9 +572,9 @@ impl Renderer {
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.08,
-                        g: 0.1,
-                        b: 0.14,
+                        r: f64::from(sky.background[0]),
+                        g: f64::from(sky.background[1]),
+                        b: f64::from(sky.background[2]),
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -530,19 +584,54 @@ impl Renderer {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.frame, &[]);
+        pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, true);
         self.overlay.draw(&mut pass);
     }
 }
 
-fn upload(
+/// Binds resources in the order of their numbers in the shader.
+fn group(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    pipeline: &wgpu::RenderPipeline,
-    sampler: &wgpu::Sampler,
-    image: &Image,
+    layout: &wgpu::BindGroupLayout,
+    resources: &[wgpu::BindingResource],
 ) -> wgpu::BindGroup {
+    let entries: Vec<_> = (0..)
+        .zip(resources)
+        .map(|(binding, resource)| wgpu::BindGroupEntry {
+            binding,
+            resource: resource.clone(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+
+fn texture_group(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    image: &wgpu::TextureView,
+    [across, down]: [wgpu::AddressMode; 2],
+) -> wgpu::BindGroup {
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: across,
+        address_mode_v: down,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    });
+    let resources = [
+        wgpu::BindingResource::TextureView(image),
+        wgpu::BindingResource::Sampler(&sampler),
+    ];
+    group(device, &pipeline.get_bind_group_layout(1), &resources)
+}
+
+fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::TextureView {
     let (levels, texels) = crate::textures::mips(image);
     let texture = device.create_texture_with_data(
         queue,
@@ -564,21 +653,7 @@ fn upload(
         Default::default(),
         &texels,
     );
-    let view = texture.create_view(&Default::default());
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(1),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    })
+    texture.create_view(&Default::default())
 }
 
 /// Renders one frame without a window and returns it as PNG.
@@ -659,34 +734,358 @@ impl Camera2Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Game;
+    use crate::Light;
+    use gltf::texture::WrappingMode;
+
+    const EDGE: u32 = 101;
+    /// A camera on +Z that looks at the origin; one metre there is 21.7 pixels.
+    const FRONT: [f32; 3] = [0.0, 0.0, 5.0];
+
+    fn world(setup: impl FnOnce(&mut World)) -> World {
+        let mut world = World::default();
+        setup(&mut world);
+        world
+    }
+
+    /// Red, green and blue of some pixels of a square frame.
+    fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
+        let png = Camera2Image::new().unwrap().png(world, EDGE, EDGE).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        at.map(|[x, y]| {
+            let i = (y * EDGE as usize + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        })
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
+        a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= tolerance)
+    }
+
+    /// No sun and no ambient light.
+    fn dark(w: &mut World) {
+        w.sky.sun_color = [0.0; 3];
+        w.sky.ambient = [0.0; 3];
+    }
 
     /// Brightness of the floor under the middle of the view, seen from above.
-    fn floor_under(box_above: bool) -> u8 {
-        let game = Game::new().setup(move |w| {
+    fn floor_under(box_above: bool, sun: [f32; 3]) -> u8 {
+        let world = world(|w| {
             w.camera.eye = [0.0, 12.0, -0.1];
+            w.sky.sun = sun;
             w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
             if box_above {
                 // Beside the view ray, so only its shadow is in the middle.
                 w.spawn((Pos([1.2, 3.0, -0.9]), Shape::Box([1.0, 0.2, 1.0])));
             }
         });
-        let png = Camera2Image::new()
-            .unwrap()
-            .png(&game.world, 101, 101)
-            .unwrap();
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-            .read_info()
-            .unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        reader.next_frame(&mut pixels).unwrap();
-        pixels[(50 * 101 + 50) * 4]
+        look(&world, [[50, 50]])[0][0]
     }
 
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_box_above_shades_the_floor() {
-        let (open, shaded) = (floor_under(false), floor_under(true));
+        let sun = crate::Sky::default().sun;
+        let (open, shaded) = (floor_under(false, sun), floor_under(true, sun));
         assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+        // The other way around, the shadow falls on the other side.
+        let turned = floor_under(true, [-0.4, 1.0, 0.3]);
+        assert!(turned.abs_diff(open) <= 2, "open {open}, turned {turned}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_sun_straight_above_still_casts_shadows() {
+        let world = world(|w| {
+            w.camera.eye = [0.0, 4.0, 8.0];
+            w.sky.sun = [0.0, 1.0, 0.0];
+            w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            w.spawn((Pos([0.0, 3.0, 0.0]), Shape::Box([2.0, 0.2, 2.0])));
+        });
+        let [shaded, open] = look(&world, [[50, 50], [90, 50]]);
+        assert!(shaded[0] + 30 < open[0], "open {open:?}, shaded {shaded:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_world_sets_sun_ambient_and_background() {
+        let mut world = world(|w| {
+            w.camera.eye = FRONT;
+            w.sky.sun = [0.0, 0.0, 9.0];
+            w.sky.sun_color = [0.5, 0.0, 0.0];
+            w.sky.ambient = [0.0, 0.4, 0.0];
+            w.sky.background = [0.2, 0.6, 1.0];
+            w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3])));
+        });
+        let [face, behind] = look(&world, [[50, 50], [5, 5]]);
+        assert!(near(face, [128, 102, 0], 2), "{face:?}");
+        assert!(near(behind, [51, 153, 255], 2), "{behind:?}");
+        world.sky.sun = [0.0, 0.0, -1.0];
+        let [face] = look(&world, [[50, 50]]);
+        assert!(near(face, [0, 102, 0], 2), "{face:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn lamps_light_what_is_near_and_in_front_of_them() {
+        let face = |lamps: &[([f32; 3], f32)]| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3])));
+                for &(at, range) in lamps {
+                    let color = [1.0, 0.5, 0.0];
+                    w.spawn((Pos(at), Light { color, range }));
+                }
+            });
+            look(&world, [[50, 50]])[0]
+        };
+        // One metre from the face, half way through its range: a quarter.
+        let lamp = ([0.0, 0.0, 1.5], 2.0);
+        assert!(near(face(&[lamp]), [64, 32, 0], 2), "{:?}", face(&[lamp]));
+        assert!(near(face(&[lamp; 3]), [191, 96, 0], 2), "every lamp counts");
+        for unlit in [
+            ([0.0, 0.0, 1.5], 0.9),
+            ([0.0, 0.0, -1.5], 9.0),
+            ([0.0, 0.0, 1.5], -2.0),
+        ] {
+            assert_eq!(face(&[unlit]), [0; 3], "{unlit:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn materials_glow_shine_and_have_patterns() {
+        let cube = |lit: bool, material: Material, at: [[usize; 2]; 3]| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.sky.sun = [0.0, 0.0, 1.0];
+                w.sky.ambient = [f32::from(u8::from(lit)); 3];
+                // Its front face is 4 metres away, where a metre is 27 pixels.
+                w.spawn((
+                    Pos::default(),
+                    Shape::Box([2.0; 3]),
+                    Color([0.0, 0.0, 1.0]),
+                    material,
+                ));
+            });
+            look(&world, at)
+        };
+        let plain = Material::default();
+        let glow = [0.0, 1.0, 0.0];
+        assert_eq!(cube(false, plain, [[50, 50]; 3])[0], [0; 3]);
+        assert_eq!(
+            cube(false, Material { glow, ..plain }, [[50, 50]; 3])[0],
+            [0, 255, 0]
+        );
+
+        let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+        let color = [1.0, 0.0, 0.0];
+        let checker = Some(Pattern::Checker { size: 0.5, color });
+        let checker = Material {
+            pattern: checker,
+            ..plain
+        };
+        // Middles of three squares: two side by side, two at a corner.
+        assert_eq!(
+            cube(true, checker, [[57, 43], [70, 43], [70, 30]]),
+            [blue, red, blue]
+        );
+        let grid = |width| Material {
+            pattern: Some(Pattern::Grid {
+                size: [0.5; 2],
+                width,
+                color,
+            }),
+            ..plain
+        };
+        // On an upright line, on a level one, between both.
+        let at = [[64, 43], [57, 37], [57, 43]];
+        assert_eq!(cube(true, grid([0.1; 2]), at), [red, red, blue]);
+        assert_eq!(cube(true, grid([0.1, 0.0]), at), [red, blue, blue]);
+
+        // The highlight is where the sun, the ball and the eye line up.
+        let ball = |roughness| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.sky.sun = [0.0, 0.0, 1.0];
+                w.sky.sun_color = [1.0; 3];
+                let blue = Color([0.0, 0.0, 0.5]);
+                w.spawn((
+                    Pos::default(),
+                    Shape::Sphere(1.0),
+                    blue,
+                    Material { roughness, ..plain },
+                ));
+            });
+            look(&world, [[50, 50], [62, 50]]).map(|c| c[0])
+        };
+        assert_eq!(ball(1.0), [0, 0]);
+        let ([sharp, beside], [soft, around]) = (ball(0.2), ball(0.6));
+        assert!(sharp > 150 && beside < 10, "{sharp} {beside}");
+        assert!(soft > 60 && around > beside + 5, "{soft} {around}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_model_texture_repeats_as_its_file_says() {
+        let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+        for (mode, expected) in [
+            (WrappingMode::Repeat, [red, red, blue]),
+            (WrappingMode::ClampToEdge, [red, blue, blue]),
+            (WrappingMode::MirroredRepeat, [red, blue, red]),
+        ] {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.sky.ambient = [1.0; 3];
+                let model = w.load_model(&crate::model::sheet(mode, false, [1.0; 3]));
+                w.spawn((Pos::default(), model));
+            });
+            // A quarter into the first copy, then a quarter and three into the second.
+            let seen = look(&world, [[34, 50], [55, 50], [66, 50]]);
+            assert!(
+                seen.iter().zip(expected).all(|(a, b)| near(*a, b, 15)),
+                "{mode:?} {seen:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn only_a_two_sided_part_is_seen_and_lit_from_behind() {
+        let red = |both_sides, turn, mirror| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.sky.sun = [0.0, 0.0, 1.0];
+                w.sky.sun_color = [1.0; 3];
+                w.sky.background = [0.0; 3];
+                let glb =
+                    crate::model::sheet(WrappingMode::ClampToEdge, both_sides, [mirror, 1.0, 1.0]);
+                let model = w.load_model(&glb);
+                w.spawn((Pos::default(), Rotation([0.0, turn, 0.0]), model));
+            });
+            let [left, right] = look(&world, [[34, 50], [66, 50]]);
+            u32::from(left[0]) + u32::from(right[0])
+        };
+        for both_sides in [false, true] {
+            assert!(red(both_sides, 0.0, 1.0) > 240);
+            assert!(red(both_sides, 0.0, -1.0) > 240, "a mirrored part");
+        }
+        assert_eq!(red(false, 180.0, 1.0), 0);
+        assert!(red(true, 180.0, 1.0) > 240);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_box_out_of_view_is_culled_but_still_casts_its_shadow() {
+        let floor = |wall: bool| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 6.0, -0.1];
+                w.sky.sun = [1.0, 0.5, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                if wall {
+                    w.spawn((Pos([6.0, 2.0, 0.0]), Shape::Box([0.5, 4.0, 4.0])));
+                }
+            });
+            let scene = Scene::new(&world, (EDGE, EDGE));
+            assert_eq!((scene.drawn, scene.culled), (1, usize::from(wall)));
+            look(&world, [[50, 50]])[0][0]
+        };
+        let (open, shaded) = (floor(false), floor(true));
+        assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+    }
+
+    #[test]
+    fn every_shape_faces_outward() {
+        for (i, mesh) in meshes().iter().enumerate() {
+            for t in mesh.chunks(VERTEX_FLOATS * 3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_slice(&t[k * VERTEX_FLOATS..]));
+                let normal = Vec3::from_slice(&t[3..]);
+                // The triangles at the poles of the sphere have no area.
+                assert!((b - a).cross(c - a).dot(normal) > -1e-6, "mesh {i}");
+            }
+            let area = |t: &[f32]| {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_slice(&t[k * VERTEX_FLOATS..]));
+                (b - a).cross(c - a).length()
+            };
+            assert!(mesh.chunks(VERTEX_FLOATS * 3).any(|t| area(t) > 0.001));
+        }
+    }
+
+    #[test]
+    fn culling_keeps_every_caster_and_puts_the_visible_first() {
+        let mut w = world(|w| {
+            w.camera.eye = FRONT;
+            for x in [300.0, 0.0, -300.0] {
+                w.spawn((Pos([x, 0.0, 0.0]), Shape::Box([1.0; 3])));
+            }
+            let (radius, height) = (0.5, 2.0);
+            w.spawn((Pos::default(), Shape::Capsule { radius, height }));
+        });
+        let scene = Scene::new(&w, (EDGE, EDGE));
+        assert_eq!((scene.drawn, scene.culled), (2, 2));
+        assert_eq!(scene.shapes, [[1, 3], [2, 2], [1, 1]]);
+        assert_eq!(scene.instances.len(), 6 * INSTANCE_FLOATS);
+        assert_eq!(scene.instances[12], 0.0, "the box in view comes first");
+        w.camera.target = [0.0, 0.0, 10.0];
+        let scene = Scene::new(&w, (EDGE, EDGE));
+        assert_eq!((scene.drawn, scene.culled), (0, 4));
+        assert_eq!(scene.shapes, [[0, 3], [0, 2], [0, 1]]);
+    }
+
+    /// Slides objects across every edge of the frame, and a model through its
+    /// clip: one with a pixel to show is never culled.
+    #[test]
+    fn nothing_in_view_is_ever_culled() {
+        let mut w = World::default();
+        let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+        let (mut shown, mut culled) = (0, 0);
+        let mut check = |w: &World| {
+            let frame = (160, 90);
+            let data =
+                crate::describe::describe(w, &serde_json::json!({}), frame, &mut None).unwrap();
+            let view = data["objects"][0]["view"].as_str().unwrap();
+            let seen = matches!(view, "inside" | "partial");
+            assert_eq!(
+                data["drawn"].as_u64().unwrap() + data["culled"].as_u64().unwrap(),
+                1
+            );
+            assert!(!seen || data["drawn"] == 1, "{:?} {view}", w.each::<Pos>());
+            shown += u32::from(seen);
+            culled += u32::from(data["culled"] == 1);
+        };
+        w.camera.eye = FRONT;
+        for i in -20..=20 {
+            let v = i as f32 * 0.4;
+            for at in [[v, 0.0, 0.0], [0.0, v, 0.0], [v, v, 0.0], [0.0, 0.0, v]] {
+                let (radius, height) = (0.3, 1.5);
+                for shape in [
+                    Shape::Box([0.2, 3.0, 0.2]),
+                    Shape::Sphere(0.5),
+                    Shape::Capsule { radius, height },
+                ] {
+                    let id = w.spawn((Pos(at), shape, Rotation([0.0, 0.0, 45.0])));
+                    check(&w);
+                    w.despawn(id);
+                }
+                for time in [0.0, 0.25, 0.5, 0.75] {
+                    let model = Model {
+                        time,
+                        ..model.clone().play("reach")
+                    };
+                    let id = w.spawn((Pos(at), model));
+                    check(&w);
+                    w.despawn(id);
+                }
+            }
+        }
+        assert!(shown > 100 && culled > 100, "{shown} {culled}");
     }
 }

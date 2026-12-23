@@ -37,12 +37,14 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
-- Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
+- `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
+- O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
+- Os modelos usam só a cor e a textura base, com o modo de repetição e as faces de dois lados do arquivo. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
-- `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
+- `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível. Também diz as luzes e quantos objetos foram desenhados e cortados.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
