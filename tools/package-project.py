@@ -35,41 +35,65 @@ def build(host):
 
 
 def check(binary, project):
-    """Opens the project and starts its startup scene without a window."""
+    """Opens the project and starts, without a window, every scene it can reach."""
     with tempfile.TemporaryDirectory() as captures, subprocess.Popen(
             [binary, "session", "--project", project, "--captures", captures],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf8") as process:
-        def call(op, **args):
+        def call(op, scene=None, **args):
             request = dict(schema=1, request_id="package", op=op, **args)
             process.stdin.write(json.dumps(request) + "\n")
             process.stdin.flush()
             reply = json.loads(process.stdout.readline())
             if not reply["ok"]:
-                sys.exit(f"Invalid project: {json.dumps(reply['error'])}")
+                where = f"scene-{scene}.json: " if scene else ""
+                sys.exit(f"Invalid project: {where}{json.dumps(reply['error'])}")
             return reply["data"]
 
         opened = call("project.open")
         if not opened["scenes"]:
             sys.exit("Invalid project: cryless.json declares no startup scene")
-        run = call("run.start", project_id=opened["project_id"],
-                   scene_id=opened["scenes"][0], control="commanded", headless=True)
-        call("run.stop", run_id=run["run_id"])
+        project_id = opened["project_id"]
+
+        def play(scene_id, scene=None):
+            run = call("run.start", scene, project_id=project_id,
+                       scene_id=scene_id, control="commanded", headless=True)
+            call("run.stop", scene, run_id=run["run_id"])
+
+        play(opened["scenes"][0])
+        # A transition loads the next scene only during play; load each one now.
+        for name in reachable(project)[1:]:
+            current = call("scene.state", name, project_id=project_id)
+            call("scene.release", name, project_id=project_id,
+                 scene_id=current["state"]["id"],
+                 expected_revision=current["revision"])
+            call("scene.load", name, project_id=project_id, snapshot=name)
+            loaded = call("scene.state", name, project_id=project_id)
+            play(loaded["state"]["id"], name)
+
+
+def reachable(project):
+    """The startup scene and every scene an action leads to, in that order."""
+    manifest = json.loads((Path(project) / "cryless.json").read_bytes())
+    scenes = [manifest["startup"]["snapshot"]]
+    for name in scenes:
+        try:
+            text = (Path(project) / f"scene-{name}.json").read_bytes()
+            program = json.loads(text)["state"].get("program") or {}
+            targets = [a.get("scene") for a in program.get("actions", {}).values()]
+        except (ValueError, KeyError, AttributeError, TypeError):
+            continue  # The engine names what is wrong when check() loads it.
+        for target in targets:
+            # A link without a file is refused when its scene is loaded.
+            if (target and target not in scenes
+                    and (Path(project) / f"scene-{target}.json").is_file()):
+                scenes.append(target)
+    return scenes
 
 
 def declared(project):
     """Only what the manifest names, plus the project's own license files."""
     manifest = json.loads((project / "cryless.json").read_bytes())
-    files = ["cryless.json"]
-    # The startup scene and every scene an action leads to.
-    scenes = [manifest["startup"]["snapshot"]]
-    for name in scenes:
-        files.append(f"scene-{name}.json")
-        state = json.loads((project / files[-1]).read_bytes())["state"]
-        for action in (state.get("program") or {}).get("actions", {}).values():
-            target = action.get("scene")
-            # A project that fails to open is reported by check().
-            if target and target not in scenes and (project / f"scene-{target}.json").is_file():
-                scenes.append(target)
+    files = ["cryless.json", *(f"scene-{name}.json" for name in reachable(project))]
     files += [asset["path"] for asset in manifest.get("assets") or []]
     files += sorted(p.name for p in project.iterdir() if p.is_file() and
                     p.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")))

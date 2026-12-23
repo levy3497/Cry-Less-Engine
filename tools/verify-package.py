@@ -1,4 +1,4 @@
-"""Proof that two projects package the same way and fail early when broken."""
+"""Proof that projects package the same way and fail early when broken."""
 import json
 import shutil
 import subprocess
@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as temp:
         "systems": {"cryless.json", "scene-room.json", "assets/actor.glb",
                     "assets/click.wav", "assets/finish.wav"},
         "werewolf-walk": {"cryless.json", "scene-stage.json", "assets/triangles.glb"},
+        "keys": {"cryless.json", "scene-level1.json", "scene-level2.json"},
     }.items():
         out = base / name
         done = package(root / "examples/projects" / name, out)
@@ -57,6 +58,18 @@ with tempfile.TemporaryDirectory() as temp:
     assert done.returncode and "Invalid project" in done.stderr, done.stderr
     assert not (base / "broken").exists()
     assert not list(base.glob(".package-*"))
+
+    # A scene that only a transition reaches is checked too.
+    chain = temp / "chain"
+    shutil.copytree(root / "examples/projects/keys", chain)
+    level = chain / "scene-level2.json"
+    scene = json.loads(level.read_bytes())
+    scene["state"]["objects"][0].pop("model", None)
+    scene["state"]["objects"][0]["mesh"] = "missing"
+    level.write_text(json.dumps(scene), encoding="utf8")
+    done = package(chain, base / "chain")
+    assert done.returncode and "scene-level2.json" in done.stderr, done.stderr
+    assert not (base / "chain").exists()
 
     (base / "systems/project/assets/click.wav").unlink()
     code, reply = open_package(base / "systems", temp)
