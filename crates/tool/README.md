@@ -19,7 +19,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
 | `input` | define as teclas e os botões segurados e move o mouse |
 | `step` | avança passos fixos; 60 são um segundo |
-| `describe` | diz em texto o que a câmera vê e o que mudou |
+| `describe` | diz em texto o que a câmera vê, o que mudou e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `shot` | devolve a imagem atual |
 | `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |

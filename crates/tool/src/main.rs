@@ -115,7 +115,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what the camera sees as text: where each object is on screen, what is out of view and what changed. Prefer it to shot"
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, and which sounds play or just played. Prefer it to shot"
     )]
     fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "describe", "changes": p.changes, "offset": p.offset})))
