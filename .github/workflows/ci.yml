@@ -230,21 +230,16 @@ jobs:
           fi
       - name: Scope regression tests
         run: python -B -m unittest discover -s ci -p test_docs_only.py
-      # The new engine draws without a window, so one display is enough for it.
-      - name: Decide whether this display runs
-        if: steps.scope.outputs.docs_only != 'true' && (steps.scope.outputs.new_only != 'true' || matrix.display == 'wayland')
-        id: here
-        run: echo "run=true" >> "$GITHUB_OUTPUT"
-      - if: steps.here.outputs.run == 'true'
+      - if: steps.scope.outputs.docs_only != 'true'
         run: rustup toolchain install stable --profile minimal
       - name: Identify the compiler for the build cache
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true'
         id: rustc
         shell: bash
         run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -254,17 +249,17 @@ jobs:
           restore-keys: ${{ steps.scope.outputs.new_only == 'true' && 'cle' || 'vulkan' }}-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-
       # The package mirror is sometimes very slow; keep the downloaded packages.
       - name: Identify the runner image for the package cache
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true'
         id: image
         run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           path: ~/apt-archives
           key: apt-vulkan-ubuntu-24.04-${{ steps.image.outputs.version }}
           restore-keys: apt-vulkan-ubuntu-24.04-
       - name: Install Linux display servers and software Vulkan
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           mkdir -p "$HOME/apt-archives/partial"
           sudo apt-get update
@@ -281,8 +276,12 @@ jobs:
         run: npm ci --prefix tools/mcp --ignore-scripts
       - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: sh ci/display.sh ${{ matrix.display }}
+      - name: New engine opens a real window
+        if: steps.scope.outputs.docs_only != 'true'
+        run: sh ci/display.sh ${{ matrix.display }} window
+      # These draw without a window, so one display is enough for the new engine.
       - name: New engine renders without a window
-        if: steps.here.outputs.run == 'true'
+        if: steps.scope.outputs.docs_only != 'true' && (steps.scope.outputs.new_only != 'true' || matrix.display == 'wayland')
         run: cargo +stable test --locked ${{ env.NEW_ENGINE }} -- --ignored
       # The Rust job saves the cache of the new engine.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
