@@ -215,6 +215,14 @@ Uma ação aceita as condições `requires`, `at_least`, `equals` e `below`; tod
 
 `after: [ticks, ação]` agenda outra ação, de 1 a 216000 ticks. Há um temporizador por ação agendada: pedir de novo reinicia a espera, e uma ação que se agenda se repete. `cancel: "ação"` desarma o temporizador dela, se houver, antes do `after` da mesma ação. As condições são conferidas na hora de rodar. No mesmo tick a ordem é tecla, gatilhos (entradas e saídas na ordem da física), temporizadores (por nome) e `timeline`; assim uma saída cancela um temporizador que venceria no mesmo tick. O relatório mostra `timers` com os ticks que faltam, o histórico registra `timer_action` e reiniciar zera tudo. Veja o [ADR 0049](../decisoes/0049-game-logic.md) e o [ADR 0051](../decisoes/0051-exit-and-cancel.md).
 
+## O que é dado e o que é comando
+
+- **Dados da cena** descrevem o comportamento: gatilhos, ações, condições, contadores, temporizadores, presença, patrulhas e troca de cena. Não há script nem expressões.
+- **Comandos tipados** dirigem a execução (`game.step`, `game.action`, `game.reset`) e, com ela parada, a autoria (`scene.edit`, `scene.save`). Cada um é validado antes de mudar o estado.
+- **Eventos** e o estado são só leitura (`game.events`, `game.state`, `run.describe`). Um evento não executa nada no cliente.
+
+Uma regra que não caiba nisso é uma capacidade geral ausente: registre uma issue com o caso, em vez de colocar lógica de um jogo no runtime.
+
 ## Orçamento de cena
 
 O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.

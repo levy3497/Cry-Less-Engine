@@ -12,7 +12,7 @@ Um projeto abria só a cena de `startup`. Não havia segunda fase nem menu.
 ## Decisão
 
 - Ação `scene: "level2"` encerra a rodada e inicia `scene-level2.json` do mesmo projeto.
-- Ao carregar uma cena, cada destino precisa ter o arquivo. O resto é conferido na troca; um erro aparece nela.
+- Ao carregar uma cena, cada destino precisa ter o arquivo. O resto é conferido na troca; um erro aparece nela e a partida continua na cena atual, sem a troca pendente.
 - A nova cena começa do zero: contadores, objetos e posições. O progresso salvo passa adiante. `round_id` sobe e o histórico recomeça com `scene_change`.
 - Reiniciar recomeça a cena atual.
 - A cena autorada da sessão não muda: `scene.save` e `scene.edit` continuam nela.

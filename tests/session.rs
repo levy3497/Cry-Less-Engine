@@ -2492,3 +2492,116 @@ fn reading_and_editing_one_object_costs_the_same_in_a_larger_scene() {
     }
     assert_eq!(sizes[0], sizes[1]);
 }
+
+/// M20: the declarative pieces composed in one scene, driven only through typed commands.
+#[test]
+fn composed_rules_survive_saving_a_broken_exit_and_reset() {
+    let body =
+        |kind: &str| json!({"kind":kind,"shape":{"type":"box","half_extents_m":[0.5,0.5,0.5]}});
+    let mut sensor = body("sensor");
+    sensor["entity"] = json!("block-b");
+    let room = json!({"schema":2,"project_id":"demo","state":{
+        "id":"gate","camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+        "meshes":[{"id":"cube","box":[1,1,1]}],
+        "models":{"block":{"mesh":"cube","collider":body("static")}},
+        "objects":[{"id":"actor"},
+            {"id":"block-a","model":"block","transform":{"position":[0,0,-2]}},
+            {"id":"block-b","model":"block","transform":{"position":[2,0,0]}}],
+        "physics":{"actor":"actor","speed_m_s":3,
+            "colliders":[{"entity":"actor","kind":"kinematic","shape":{"type":"box","half_extents_m":[0.4,0.4,0.4]}},sensor],
+            "triggers":[{"sensor":"block-b","action":"arm","exit":"disarm"}]},
+        "program":{"counters":{"passed":0},"actions":{
+            "arm":{"after":[120,"boom"]},
+            "disarm":{"cancel":"boom","add":["passed",1]},
+            "boom":{"outcome":"failure"},
+            "finish":{"at_least":["passed",1],"outcome":"success"},
+            "leave":{"scene":"broken"}}}}});
+    let broken = json!({"schema":2,"project_id":"demo","state":{
+        "id":"broken","camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+        "objects":[{"id":"a","mesh":"missing"}]}});
+    let open = |c: &mut Client, snapshot: &str, scene: &[u8]| {
+        fs::write(c.root.join(format!("scene-{snapshot}.json")), scene).unwrap();
+        fs::write(c.root.join("scene-broken.json"), broken.to_string()).unwrap();
+        fs::write(
+            c.root.join("cryless.json"),
+            json!({"schema":2,"id":"demo","startup":{"snapshot":snapshot}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+    };
+
+    let play = |c: &mut Client| {
+        let start = c.call(
+            json!({"op":"run.start","project_id":"demo","scene_id":"gate",
+            "control":"commanded","headless":true}),
+        );
+        assert_eq!(start["ok"], true, "{start}");
+        let run = start["data"]["run_id"].clone();
+        let state =
+            |c: &mut Client| c.call(json!({"op":"game.state","run_id":run}))["data"].clone();
+        let send = |c: &mut Client, op: &str, extra: Value| {
+            let now = state(c);
+            let mut call = json!({"op":op,"run_id":run,"round_id":now["round_id"],
+                "expected_step":now["step"]});
+            call.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            c.call(call)
+        };
+        let walk = |c: &mut Client, direction: &str, steps: u32| {
+            let reply = send(c, "game.step", json!({"direction":direction,"steps":steps}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        };
+
+        // The condition is false before anything happens, and nothing moves.
+        let refused = send(c, "game.action", json!({"action":"finish","steps":1}));
+        assert_eq!(refused["error"]["code"], "action_blocked", "{refused}");
+        assert_eq!(state(c)["step"], 0);
+        // The instance that kept the model collider is still solid.
+        walk(c, "W", 60);
+        let z = state(c)["position_m"][2].as_f64().unwrap();
+        assert!((-1.2..-1.0).contains(&z), "{z}");
+        walk(c, "S", 22);
+        // The overridden one is crossed; leaving it cancels the timer.
+        walk(c, "D", 80);
+        walk(c, "neutral", 120);
+        let now = state(c);
+        assert!(now["position_m"][0].as_f64().unwrap() > 3.5, "{now}");
+        assert_eq!(now["counters"]["passed"], 1, "{now}");
+        assert!(now["outcome"].is_null() && now["timers"].is_null(), "{now}");
+        // A destination that fails to load leaves the match as it was.
+        let failed = send(c, "game.action", json!({"action":"leave","steps":1}));
+        assert_eq!(failed["ok"], false, "{failed}");
+        assert_eq!(state(c)["counters"]["passed"], 1);
+        assert_eq!(
+            send(c, "game.action", json!({"action":"finish","steps":1}))["data"]["outcome"],
+            "success"
+        );
+        // Negative control: staying on the sensor lets the timer fire.
+        assert_eq!(send(c, "game.reset", json!({}))["ok"], true);
+        walk(c, "D", 40);
+        walk(c, "neutral", 120);
+        assert_eq!(state(c)["outcome"], "failure");
+        assert_eq!(c.call(json!({"op":"run.stop","run_id":run}))["ok"], true);
+    };
+
+    let mut first = Client::new("composed");
+    open(&mut first, "gate", room.to_string().as_bytes());
+    play(&mut first);
+    let revision =
+        first.call(json!({"op":"scene.state","project_id":"demo"}))["data"]["revision"].clone();
+    let saved = first.call(
+        json!({"op":"scene.save","project_id":"demo","scene_id":"gate",
+        "expected_revision":revision}),
+    );
+    let file = first.root.join(saved["data"]["file"].as_str().unwrap());
+    let bytes = fs::read(file).unwrap();
+    let stored: Value = serde_json::from_slice(&bytes).unwrap();
+    let state = &stored["state"];
+    assert_eq!(state["objects"][1]["model"], "block", "{state}");
+    assert_eq!(state["physics"]["colliders"].as_array().unwrap().len(), 2);
+
+    let mut second = Client::new("composed-reopened");
+    open(&mut second, "kept", &bytes);
+    play(&mut second);
+}
