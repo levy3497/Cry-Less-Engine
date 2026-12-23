@@ -70,8 +70,9 @@ pub(crate) enum Kind {
     Solid,
 }
 
+/// What an object collides as.
 #[derive(Clone, Copy, PartialEq)]
-enum Form {
+pub(crate) enum Form {
     Shape(Shape),
     Terrain(Terrain),
 }
