@@ -3,9 +3,40 @@
 
 use cle::Session;
 use serde_json::json;
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Once;
+
+/// A new project. All of them share one build of the engine.
+fn new_game(name: &str) -> PathBuf {
+    static SHARED: Once = Once::new();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    SHARED.call_once(|| {
+        // SAFETY: the tests touch the environment only through `std`, which locks it.
+        unsafe { std::env::set_var("CARGO_TARGET_DIR", folder.join("games")) };
+    });
+    let project = folder.join(name);
+    let _ = std::fs::remove_dir_all(&project);
+    cle::create(&project).unwrap();
+    project
+}
+
+fn cle(args: &[&str], project: &Path) -> Result<String, String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cle"))
+        .args(args)
+        .current_dir(project)
+        // The package is only checked here, so it does not need to be fast.
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0")
+        .output()
+        .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    if output.status.success() {
+        Ok(text(output.stdout))
+    } else {
+        Err(text(output.stderr))
+    }
+}
 
 fn walk_to_the_plate(session: &mut Session) {
     session.call(json!({"op": "input", "held": ["w"]})).unwrap();
@@ -22,20 +53,7 @@ fn gate_is_open(session: &mut Session) -> bool {
 #[test]
 fn edit_rebuild_and_return_to_the_same_point() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let project = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cycle-game");
-    std::fs::create_dir_all(project.join("src")).unwrap();
-    let engine = workspace.join("crates/engine").canonicalize().unwrap();
-    let engine = engine.display().to_string().replace(r"\\?\", "");
-    let manifest = std::fs::read_to_string(workspace.join("crates/demo/Cargo.toml"))
-        .unwrap()
-        .replace("\"../engine\"", &format!("'{engine}'"));
-    std::fs::write(
-        project.join("Cargo.toml"),
-        manifest + "\n[workspace]\n[profile.dev]\ndebug = 0\n",
-    )
-    .unwrap();
-    std::fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
-    std::fs::create_dir_all(project.join("assets")).unwrap();
+    let project = new_game("cycle-game");
     for asset in ["bear.glb", "gate.wav"] {
         std::fs::copy(
             workspace.join("crates/demo/assets").join(asset),
@@ -121,6 +139,118 @@ fn edit_rebuild_and_return_to_the_same_point() {
 }
 
 #[test]
+fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
+    let project = new_game("new-game");
+    let error = cle(&["new", "."], &project).unwrap_err();
+    assert!(error.contains("not empty"), "{error}");
+    let report = cle(&["test"], &project).unwrap();
+    assert!(report.contains("1 passed, 0 failed"), "{report}");
+
+    let main = project.join("src/main.rs");
+    let good = std::fs::read_to_string(&main).unwrap();
+    let plant = |from: &str, to: &str| {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good);
+        std::fs::write(&main, bad).unwrap();
+    };
+
+    // Planted defect: the player walks backward.
+    plant("z * player.speed", "-z * player.speed");
+    let error = cle(&["test"], &project).unwrap_err();
+    let wanted = "player.Pos.2: expected above 2.5, found -";
+    assert!(error.contains(wanted), "{error}");
+    assert!(!error.contains("not repeatable"), "{error}");
+
+    // A case can use the mouse.
+    plant("z * player.speed", "w.mouse_moved()[0]");
+    let mouse = project.join("tests/mouse.toml");
+    let case = r#"
+        [[case]]
+        name = "the mouse reaches the game"
+        steps = [{ moved = [60.0, 0.0], n = 1 }]
+        expect = [{ object = "player", field = "Walker.velocity.2", is = 60 }]
+    "#;
+    std::fs::write(&mouse, case).unwrap();
+    let error = cle(&["test"], &project).unwrap_err();
+    assert!(error.contains("ok   mouse.toml"), "{error}");
+    assert!(error.contains("1 passed, 1 failed"), "{error}");
+    std::fs::remove_file(&mouse).unwrap();
+
+    // The process number changes on every run.
+    plant(
+        "speed: 3.0",
+        "speed: 3.0 + std::process::id() as f32 * 1e-6",
+    );
+    let error = cle(&["test"], &project).unwrap_err();
+    assert!(error.contains("not repeatable: "), "{error}");
+    assert!(error.contains("player.Player.speed was "), "{error}");
+
+    // A path of this computer inside the executable is refused.
+    plant(
+        "Game::new()",
+        "println!(\"{}\", env!(\"CARGO_MANIFEST_DIR\"));\n    Game::new()",
+    );
+    let error = cle(&["pack"], &project).unwrap_err();
+    assert!(error.contains("path of `"), "{error}");
+    assert!(!project.join("dist").exists());
+
+    std::fs::write(&main, &good).unwrap();
+    std::fs::write(project.join("LICENSE"), "mine").unwrap();
+    cle(&["pack"], &project).unwrap();
+    // A second package replaces the first.
+    cle(&["pack"], &project).unwrap();
+    let dist = project.join("dist");
+    let exe = format!("new-game{}", std::env::consts::EXE_SUFFIX);
+    let packed = |file: &str| std::fs::read(dist.join("new-game").join(file)).unwrap();
+    let file = std::fs::File::open(dist.join("new-game.zip")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut names: Vec<String> = zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    names.sort();
+    let mut expected = [&exe, "LICENSE", "THIRD-PARTY.txt"].map(|f| format!("new-game/{f}"));
+    expected.sort();
+    assert_eq!(names, expected);
+    for file in [&exe, "LICENSE", "THIRD-PARTY.txt"] {
+        let mut bytes = vec![];
+        let mut entry = zip.by_name(&format!("new-game/{file}")).unwrap();
+        entry.read_to_end(&mut bytes).unwrap();
+        assert!(bytes == packed(file), "{file}");
+    }
+
+    let notices = String::from_utf8(packed("THIRD-PARTY.txt")).unwrap();
+    for name in ["cryless-engine v", "rapier3d v", "wgpu v"] {
+        assert!(notices.contains(name), "{name}");
+    }
+    let home = std::env::home_dir().unwrap().display().to_string();
+    for private in [home.clone(), home.replace('\\', "/")] {
+        for file in [&exe, "THIRD-PARTY.txt"] {
+            let bytes = packed(file);
+            let mut parts = bytes.windows(private.len());
+            assert!(!parts.any(|p| p == private.as_bytes()), "{file}");
+        }
+    }
+
+    // The packaged game runs on its own.
+    let mut game = Command::new(dist.join("new-game").join(&exe))
+        .env("CLE_AGENT", "1")
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        game.stdin.take().unwrap(),
+        "{}",
+        json!({"op": "step", "n": 2})
+    )
+    .unwrap();
+    let output = game.wait_with_output().unwrap();
+    assert_eq!(output.stdout.trim_ascii(), b"@cle {\"tick\":2}");
+}
+
+#[test]
 fn mcp_lists_the_tools() {
     let mut server = Command::new(env!("CARGO_BIN_EXE_cle"))
         .stdin(Stdio::piped())
@@ -154,7 +284,7 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "describe", "input", "query", "reload", "shot", "start", "step"
+            "describe", "input", "new", "pack", "query", "reload", "shot", "start", "step", "test"
         ]
     );
 }
