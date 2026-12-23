@@ -4,14 +4,16 @@ use crate::Game;
 use crate::audio::Speakers;
 use crate::input::Input;
 use crate::render::Renderer;
-use std::sync::Arc;
-use std::time::Instant;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// At most this many steps are caught up in one frame.
@@ -28,12 +30,22 @@ struct Screen {
     depth: wgpu::TextureView,
     captured: bool,
     fullscreen: bool,
+    /// Why the GPU is gone, once it is.
+    lost: Arc<OnceLock<String>>,
 }
 
 impl Screen {
-    fn new(events: &ActiveEventLoop, title: &str) -> Result<Self, String> {
+    fn new(
+        events: &ActiveEventLoop,
+        title: &str,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
+        let mut attributes = Window::default_attributes().with_title(title);
+        if let Some((width, height)) = size {
+            attributes = attributes.with_inner_size(LogicalSize::new(width, height));
+        }
         let window = events
-            .create_window(Window::default_attributes().with_title(title))
+            .create_window(attributes)
             .map(Arc::new)
             .map_err(|e| format!("cannot open a window: {e}"))?;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
@@ -56,6 +68,13 @@ impl Screen {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         let renderer =
             Renderer::new(&adapter, config.format).map_err(|e| format!("no GPU device: {e}"))?;
+        let lost = Arc::new(OnceLock::new());
+        let report = lost.clone();
+        renderer
+            .device
+            .set_device_lost_callback(move |reason, message| {
+                let _ = report.set(format!("the GPU was lost ({reason:?}): {message}"));
+            });
         surface.configure(&renderer.device, &config);
         let depth = renderer.depth(config.width, config.height);
         Ok(Self {
@@ -66,6 +85,7 @@ impl Screen {
             depth,
             captured: false,
             fullscreen: false,
+            lost,
         })
     }
 
@@ -104,15 +124,27 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, game: &Game) {
+    /// False when there was nothing to draw on, such as a minimized window.
+    fn draw(&mut self, game: &Game) -> Result<bool, String> {
+        if let Some(why) = self.lost.get() {
+            return Err(why.clone());
+        }
+        let size = self.window.inner_size();
+        if self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+            return Ok(false);
+        }
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            // Outdated or lost: configure again and draw on the next frame.
-            _ => {
-                self.surface.configure(&self.renderer.device, &self.config);
-                return;
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(false);
             }
+            // Configure again and draw on the next frame.
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.renderer.device, &self.config);
+                return Ok(false);
+            }
+            status => return Err(format!("the window cannot be drawn anymore: {status:?}")),
         };
         let mut encoder = self
             .renderer
@@ -127,6 +159,7 @@ impl Screen {
         );
         self.renderer.queue.submit([encoder.finish()]);
         self.renderer.queue.present(frame);
+        Ok(true)
     }
 }
 
@@ -157,8 +190,26 @@ fn button_name(button: MouseButton) -> Option<&'static str> {
     }
 }
 
+/// The keys that are down, by where they are on the keyboard: with Shift, say,
+/// the release of "1" arrives as "!".
+#[derive(Default)]
+struct Keys(HashMap<PhysicalKey, String>);
+
+impl Keys {
+    fn down(&mut self, key: PhysicalKey, name: &str) {
+        self.0.insert(key, name.to_owned());
+    }
+
+    /// The name to release, unless another key still holds it.
+    fn up(&mut self, key: PhysicalKey) -> Option<String> {
+        let name = self.0.remove(&key)?;
+        (!self.0.values().any(|held| *held == name)).then_some(name)
+    }
+}
+
 struct App {
     game: Game,
+    keys: Keys,
     screen: Option<Screen>,
     speakers: Speakers,
     last: Instant,
@@ -171,7 +222,8 @@ impl ApplicationHandler for App {
         if self.screen.is_some() {
             return;
         }
-        match Screen::new(events, "Cry Less Engine") {
+        let title = self.game.title.as_deref().unwrap_or("Cry Less Engine");
+        match Screen::new(events, title, self.game.size) {
             Ok(screen) => {
                 self.game.world.input.frame = Some((screen.config.width, screen.config.height));
                 screen.window.request_redraw();
@@ -197,17 +249,29 @@ impl ApplicationHandler for App {
                 input.frame = Some((screen.config.width, screen.config.height));
             }
             // Keys released while unfocused would otherwise stay held.
-            WindowEvent::Focused(false) => input.lose_focus(),
+            WindowEvent::Focused(false) => {
+                self.keys.0.clear();
+                input.lose_focus();
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
                 ..
             } => {
+                if event.state == ElementState::Released {
+                    if let Some(name) = self.keys.up(event.physical_key) {
+                        input.release(&name);
+                    }
+                    return;
+                }
                 let Some(name) = key_name(&event.logical_key) else {
                     return;
                 };
+                if !event.repeat {
+                    self.keys.down(event.physical_key, &name);
+                }
                 match event.state {
-                    ElementState::Released => input.release(&name),
+                    ElementState::Released => {}
                     // Already down when the window got focus.
                     ElementState::Pressed if is_synthetic => input.hold(name),
                     ElementState::Pressed if event.repeat => {}
@@ -246,7 +310,15 @@ impl ApplicationHandler for App {
                 }
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);
-                screen.draw(&self.game);
+                match screen.draw(&self.game) {
+                    Ok(true) => {}
+                    // No display to pace the loop: wait, instead of spinning.
+                    Ok(false) => std::thread::sleep(Duration::from_secs_f64(STEP)),
+                    Err(error) => {
+                        self.error = Some(error);
+                        events.exit();
+                    }
+                }
                 screen.window.request_redraw();
             }
             _ => {}
@@ -266,6 +338,7 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
     let mut app = App {
         game,
         screen: None,
+        keys: Keys::default(),
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
@@ -273,4 +346,24 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    fn a_key_released_under_another_name_does_not_stay_down() {
+        let mut keys = Keys::default();
+        let [one, left, right] =
+            [KeyCode::Digit1, KeyCode::ShiftLeft, KeyCode::ShiftRight].map(PhysicalKey::Code);
+        keys.down(one, "1");
+        keys.down(left, "shift");
+        keys.down(right, "shift");
+        assert_eq!(keys.up(one).as_deref(), Some("1"));
+        assert_eq!(keys.up(left), None, "the other Shift is still down");
+        assert_eq!(keys.up(right).as_deref(), Some("shift"));
+        assert_eq!(keys.up(right), None);
+    }
 }

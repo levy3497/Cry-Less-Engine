@@ -252,11 +252,14 @@ pub(crate) fn describe(
         entries.retain(|(id, entry)| previous.get(id) != Some(entry));
         removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
     }
+    for id in world.physics.lost() {
+        warnings.insert(0, json!({"code": "left_world", "id": id}));
+    }
     let (texts, text_warnings) = texts(world, frame);
     // Text warnings go ahead of the objects that only lack a color.
     let at = warnings
         .iter()
-        .take_while(|w| w["code"] == "walker_off_camera")
+        .take_while(|w| w["code"] == "walker_off_camera" || w["code"] == "left_world")
         .count();
     warnings.splice(at..at, text_warnings);
     let total_warnings = warnings.len();

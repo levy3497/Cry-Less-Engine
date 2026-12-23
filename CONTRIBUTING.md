@@ -35,7 +35,7 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
 2. Trabalhe em uma branch própria, a partir da base correta indicada abaixo. Se você contribui de fora, use um fork.
 3. Preencha o modelo do pull request com o objetivo, os testes executados e os links para issues e ADRs relacionados. Mudanças em contratos entre módulos devem identificar consumidores e impacto de compatibilidade.
-4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11; na `next`, uma mudança restrita à engine nova roda só os testes dela. A branch precisa estar em dia com a base do PR antes do merge. Mudanças após a revisão devem ser reavaliadas.
+4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11; na `next`, uma mudança restrita à engine nova roda só os testes dela. Para a `main`, a branch precisa estar em dia com a base antes do merge; para a `next`, não. Mudanças após a revisão devem ser reavaliadas.
 
 ## Branches
 
@@ -43,7 +43,7 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 - `next` é a linha contínua de desenvolvimento e integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
 - Apenas a `next` deste repositório pode promover uma série para `main` por PR. Depois da promoção, sincronize `main` com `next` por PR antes de iniciar outra série.
 - Use `subsistema/tipo/assunto` em minúsculas, por exemplo `physics/feat/colisao`, `render/fix/sombras` ou `infra/ci/promocao-next`. Consulte os tipos em [manutenção](docs/projeto/manutencao.md).
-- Se a base avançar, atualize a branch antes do merge. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.
+- Na `next`, atualize a branch só quando houver conflito ou a mudança depender do que entrou; depois de mesclar em série, confira a CI do push. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.
 
 ## Manutenção na fase alfa
 
