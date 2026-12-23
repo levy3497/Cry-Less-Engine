@@ -4,7 +4,7 @@
 
 use crate::{Id, Pos, Rotation, Shape, Terrain, World};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
-use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
+use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, contact, intersection_test};
 use rapier3d::parry::shape::HeightFieldFlags;
 use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::PhysicsWorld;
@@ -15,6 +15,10 @@ use std::collections::BTreeMap;
 const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 const MAX_FALL: f32 = 100.0;
+/// Objects put side by side may be this deep in one another.
+const TOUCH: f32 = 0.01;
+/// So may objects that already met: a landing or a push goes this deep for a moment.
+const CRASH: f32 = 0.2;
 /// The highest step a `Walker` goes up without jumping.
 pub(crate) const STEP: f32 = 0.3;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
@@ -518,6 +522,44 @@ impl Physics {
                 distance,
                 point: array(ray.point_at(distance)),
             })
+    }
+
+    /// Pairs that are inside each other, and how deep. Two solids may cross. It reads
+    /// the components, so it also answers before the first step.
+    pub(crate) fn overlaps(w: &World) -> Vec<(Id, Id, f32)> {
+        let mut now = Self::default();
+        now.sync(w);
+        let blocks: Vec<_> = now
+            .made
+            .iter()
+            .filter(|(_, made)| made.kind != Kind::Sensor)
+            .map(|(id, made)| {
+                let stepped = w.physics.made.get(id).is_some_and(|m| m.pos == made.pos);
+                let collider = &now.rapier.colliders[made.collider];
+                (*id, made.kind, stepped, collider, collider.compute_aabb())
+            })
+            .collect();
+        let mut found = vec![];
+        for (i, (a, kind, stepped, one, near)) in blocks.iter().enumerate() {
+            for (b, other_kind, other_stepped, other, far) in &blocks[i + 1..] {
+                if (*kind, *other_kind) == (Kind::Solid, Kind::Solid) || !near.intersects(far) {
+                    continue;
+                }
+                let limit = if *stepped && *other_stepped {
+                    CRASH
+                } else {
+                    TOUCH
+                };
+                let (at, to) = (one.position(), other.position());
+                let hit = contact(at, one.shape(), to, other.shape(), 0.0);
+                if let Ok(Some(hit)) = hit
+                    && hit.dist < -limit
+                {
+                    found.push((*a, *b, -hit.dist));
+                }
+            }
+        }
+        found
     }
 }
 
