@@ -302,6 +302,20 @@
           "minItems": 2,
           "maxItems": 2
          },
+         "remove": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/__schema0"
+          }
+         },
+         "create": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/__schema0"
+          }
+         },
          "material": {
           "type": "array",
           "prefixItems": [
@@ -437,6 +451,13 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 1000000
+       }
+      },
+      "absent": {
+       "maxItems": 64,
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/__schema0"
        }
       },
       "title": {

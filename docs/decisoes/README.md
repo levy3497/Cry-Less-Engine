@@ -55,6 +55,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0042 — Valores padrão omitidos](0042-default-values.md)
 - [0043 — Ler e editar um pedaço](0043-read-and-edit-parts.md)
 - [0044 — Contadores e condições](0044-counters-and-conditions.md)
+- [0045 — Criar e remover objetos no jogo](0045-presence.md)
 
 ## Modelo
 

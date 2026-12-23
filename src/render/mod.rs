@@ -281,7 +281,7 @@ fn vector(v: [f32; 3], w: f32) -> [u8; 16] {
 fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) -> [u8; 48] {
     // Only a named material samples the built-in textures; a bare object is flat.
     let surface = f32::from(obj.material.is_some());
-    let t = &obj.transform;
+    let t = &shown(state, obj);
     let angles = t.rotation_degrees.map(f32::to_radians);
     // Project onto world Y using the shader's XYZ rotation. Buried
     // geometry must not cast a shadow on the upper side of the floor.
@@ -309,6 +309,15 @@ fn encode_object(state: &State, slot: Option<usize>, obj: &Object, finish: u32) 
     .as_flattened()
     .try_into()
     .unwrap()
+}
+
+/// An object taken out of the game keeps its slot and collapses to nothing.
+fn shown(state: &State, obj: &Object) -> Transform {
+    let mut transform = obj.transform.clone();
+    if state.hidden.contains(&obj.id) {
+        transform.scale = [0.; 3];
+    }
+    transform
 }
 
 // Object slots and mesh references belong to Geometry for the lifetime of
@@ -351,7 +360,7 @@ impl Uniforms {
                     ))
                 })
                 .collect(),
-            transforms: state.objects.iter().map(|o| o.transform.clone()).collect(),
+            transforms: state.objects.iter().map(|o| shown(state, o)).collect(),
         }
     }
 
@@ -384,7 +393,8 @@ impl Uniforms {
                     saved.clone_from(current);
                     true
                 });
-                if changed || self.transforms[i] != obj.transform {
+                let transform = shown(state, obj);
+                if changed || self.transforms[i] != transform {
                     write(
                         OBJECTS_OFFSET + i as u64 * 48,
                         &encode_object(
@@ -395,7 +405,7 @@ impl Uniforms {
                         ),
                     );
                     moved = true;
-                    self.transforms[i] = obj.transform.clone();
+                    self.transforms[i] = transform;
                 }
             }
             if moved && state.sun.as_ref().is_some_and(|s| s.shadows) {
@@ -437,7 +447,7 @@ impl Uniforms {
                 );
             }
             for (saved, obj) in self.transforms.iter_mut().zip(&state.objects) {
-                *saved = obj.transform.clone();
+                *saved = shown(state, obj);
             }
         }
 
@@ -1491,7 +1501,7 @@ impl Renderer {
                 .transforms
                 .iter()
                 .zip(&state.objects)
-                .any(|(t, o)| *t != o.transform);
+                .any(|(t, o)| *t != shown(state, o));
         if dirty {
             self.scene
                 .visibility

@@ -17,7 +17,7 @@ pub struct Systems {
 }
 impl Systems {
     pub fn new(state: &State, config: &physics::Config) -> Result<Self> {
-        Ok(Self {
+        let mut systems = Self {
             physics: physics::World::new(state, config)?,
             program: state
                 .program
@@ -26,7 +26,14 @@ impl Systems {
             triggers: config.triggers.clone(),
             contacts: vec![],
             dropped: 0,
-        })
+        };
+        systems.sync_presence();
+        Ok(systems)
+    }
+    fn sync_presence(&mut self) {
+        if let Some(program) = &self.program {
+            self.physics.set_absent(&program.absent);
+        }
     }
     pub fn finished(&self) -> bool {
         self.program.as_ref().is_some_and(|w| w.outcome.is_some())
@@ -73,6 +80,7 @@ impl Systems {
                     Event::InputAction { action: id.into() },
                 );
             }
+            self.sync_presence();
             self.physics.advance(direction, 1)?;
             let mut triggered = vec![];
             for contact in &self.physics.contacts {
@@ -113,6 +121,7 @@ impl Systems {
         if let Some(program) = &mut self.program {
             program.reset();
         }
+        self.sync_presence();
         self.contacts.clear();
         self.dropped = 0;
     }
@@ -224,6 +233,50 @@ mod tests {
             trigger.action = bad.0.map(Into::into);
             trigger.signal = bad.1.map(Into::into);
             assert!(Systems::new(&state, state.physics.as_ref().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_removed_wall_lets_the_actor_pass_and_returns_on_reset() {
+        for crate_kind in ["static", "dynamic"] {
+            let mut state = corridor();
+            let physics = state.physics.as_mut().unwrap();
+            physics.triggers = vec![
+                serde_json::from_value(serde_json::json!({"sensor":"k1","action":"take"})).unwrap(),
+            ];
+            physics.colliders[4] = serde_json::from_value(serde_json::json!({
+                "entity":"door","kind":"static","shape":{"type":"box","half_extents_m":[1,30,30]}}))
+            .unwrap();
+            // A far body makes the world run the solver.
+            physics.colliders[3] = serde_json::from_value(serde_json::json!({
+                "entity":"k3","kind":crate_kind,"shape":{"type":"box","half_extents_m":[1,1,1]},
+                "offset_m":[0,0,50]}))
+            .unwrap();
+            let program = state.program.as_mut().unwrap();
+            program.actions.get_mut("take").unwrap().remove = vec!["k1".into(), "door".into()];
+            let mut world = walk(&state);
+            assert!(
+                world.physics.position()[0] > 4.5,
+                "{crate_kind}: {:?}",
+                world.physics.position()
+            );
+            let entered =
+                |w: &Systems| w.program.as_ref().unwrap().report("x")["counters"]["keys"].clone();
+            assert_eq!(entered(&world), 1);
+            world.reset();
+            assert_eq!(world.report("x")["absent"], serde_json::Value::Null);
+            world.advance(Direction::D, 120, None).unwrap();
+            assert_eq!(entered(&world), 1, "{crate_kind}: the key is back");
+
+            // Without the removal the wall stops the actor.
+            let program = state.program.as_mut().unwrap();
+            program.actions.get_mut("take").unwrap().remove.clear();
+            assert!(walk(&state).physics.position()[0] < 4., "{crate_kind}");
+            // And a created wall stops it again.
+            let program = state.program.as_mut().unwrap();
+            program.absent = ["door".to_string()].into();
+            program.actions.get_mut("take").unwrap().create = vec!["door".into()];
+            assert!(walk(&state).physics.position()[0] < 4., "{crate_kind}");
         }
     }
 

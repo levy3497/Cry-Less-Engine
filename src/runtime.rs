@@ -107,6 +107,9 @@ pub struct State {
     /// Clips the running program mixes now. Never part of a saved scene.
     #[serde(skip)]
     pub layers: std::collections::BTreeMap<String, Vec<crate::animation::Layer>>,
+    /// Objects the running program took out. Never part of a saved scene.
+    #[serde(skip)]
+    pub hidden: std::collections::BTreeSet<String>,
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
@@ -760,6 +763,7 @@ impl Runtime {
                 source_asset: None,
                 shown: vec![],
                 layers: Default::default(),
+                hidden: Default::default(),
                 camera: Camera {
                     position: [0., 3.1, 5.4],
                     target: [0.; 3],
