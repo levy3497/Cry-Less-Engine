@@ -531,11 +531,11 @@ dependencies = [
 name = "cryless-engine"
 version = "0.1.0"
 dependencies = [
- "fastnoise-lite",
  "font8x8",
  "glam 0.34.3",
  "gltf",
  "hecs",
+ "noise-functions",
  "png",
  "pollster",
  "rapier3d",
@@ -726,15 +726,6 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fastnoise-lite"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e5f3c3cc9081e5d0e18bcd50e80cd33cba47fc22f88a9da9c33ecd1c87ea5c0"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -1577,6 +1568,12 @@ checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
 ]
+
+[[package]]
+name = "noise-functions"
+version = "0.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "261113528d5d9510c2f75dafdf1b837275419a845358e00501563842950e637c"
 
 [[package]]
 name = "num-bigint"

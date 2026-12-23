@@ -2,8 +2,8 @@
 //! physics heightfield and `World::ground` all take their heights from it.
 
 use crate::{Id, Pos, World};
-use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::Vec3;
+use noise_functions::{Noise, OpenSimplex2};
 use serde::{Deserialize, Serialize};
 
 /// At this limit the mesh takes about 19 MB of GPU memory.
@@ -54,7 +54,7 @@ pub(crate) struct Heights {
 
 impl Terrain {
     #[track_caller]
-    fn noise(&self) -> FastNoiseLite {
+    fn check(&self) {
         for (field, ok, range) in [
             ("size", (1.0..=2000.0).contains(&self.size), "1..=2000"),
             ("cells", (1..=MAX_CELLS).contains(&self.cells), "1..=256"),
@@ -65,13 +65,15 @@ impl Terrain {
         ] {
             assert!(ok, "Terrain: `{field}` must be {range}: {self:?}");
         }
-        let mut noise = FastNoiseLite::with_seed(self.seed);
-        noise.set_noise_type(Some(NoiseType::OpenSimplex2));
-        noise.set_fractal_type(Some(FractalType::FBm));
-        noise.set_fractal_octaves(Some(self.octaves as i32));
-        noise.set_fractal_gain(Some(self.roughness));
-        noise.set_frequency(Some(1.0 / self.hills));
-        noise
+    }
+
+    /// From -1 to 1. The only place that knows the noise library.
+    fn noise(&self, x: f32, z: f32) -> f32 {
+        OpenSimplex2
+            .fbm(self.octaves, self.roughness, 2.0)
+            .seed(self.seed)
+            .frequency(1.0 / self.hills)
+            .sample2([x, z])
     }
 
     /// Distance from the center to a line of corners.
@@ -80,17 +82,17 @@ impl Terrain {
     }
 
     /// Height of a corner above `Pos`.
-    fn corner(&self, noise: &FastNoiseLite, x: usize, z: usize) -> f32 {
-        let n = noise.get_noise_2d(self.line(x), self.line(z));
+    fn corner(&self, x: usize, z: usize) -> f32 {
+        let n = self.noise(self.line(x), self.line(z));
         (n * 0.5 + 0.5).clamp(0.0, 1.0) * self.height
     }
 
     #[track_caller]
     pub(crate) fn heights(&self) -> Heights {
-        let noise = self.noise();
+        self.check();
         let side = self.cells as usize + 1;
         let values = (0..side * side)
-            .map(|i| self.corner(&noise, i / side, i % side))
+            .map(|i| self.corner(i / side, i % side))
             .collect();
         Heights { side, values }
     }
@@ -98,7 +100,7 @@ impl Terrain {
     /// Height above `Pos` at a distance from the center; none outside.
     #[track_caller]
     fn height_at(&self, x: f32, z: f32) -> Option<f32> {
-        let noise = self.noise();
+        self.check();
         let last = self.cells as f32;
         let [x, z] = [x, z].map(|v| (v / self.size + 0.5) * last);
         if !(0.0..=last).contains(&x) || !(0.0..=last).contains(&z) {
@@ -106,7 +108,7 @@ impl Terrain {
         }
         let [i, j] = [x, z].map(|v| (v as usize).min(self.cells as usize - 1));
         let (u, v) = (x - i as f32, z - j as f32);
-        let at = |x, z| self.corner(&noise, i + x, j + z);
+        let at = |x, z| self.corner(i + x, j + z);
         let (along_x, along_z) = (at(1, 0), at(0, 1));
         // The two triangles of a cell, split as in `triangles`.
         Some(if u + v <= 1.0 {
@@ -284,6 +286,9 @@ mod tests {
     fn a_walker_climbs_and_descends_without_sinking_or_leaving_the_ground() {
         let start = [AT[0] - 18.0, AT[2] + 3.0];
         let mut g = game(|w| {
+            // Lower, so that no slope is too steep to climb.
+            let height = 4.0;
+            w.set(Id(1), Terrain { height, ..LAND });
             let y = w.ground(start[0], start[1]).unwrap() + 1.2;
             let shape = Shape::Capsule {
                 radius: 0.3,
@@ -353,7 +358,9 @@ mod tests {
                 (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
             })
         };
-        assert_eq!(hash(LAND), 17_267_052_613_445_631_400);
+        let known = [(0, 0), (3, 17), (16, 9), (25, 30)].map(|(x, z)| LAND.corner(x, z));
+        assert_eq!(known, [4.2887464, 5.461113, 1.994947, 4.8478346]);
+        assert_eq!(hash(LAND), 6_493_609_099_668_287_664);
         assert_ne!(hash(LAND), hash(Terrain { seed: 8, ..LAND }));
     }
 

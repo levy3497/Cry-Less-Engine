@@ -25,10 +25,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
-| `fastnoise-lite` | ruído do terreno gerado; a última versão é de 2024, mas o algoritmo é estável e o crate é pequeno | MIT | baixo: só em `terrain.rs` |
+| `noise-functions` | ruído do terreno gerado | MIT ou Apache-2.0 | baixo: só numa função de `terrain.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas rodam em Windows e Linux e, fora o `fastnoise-lite`, são mantidas. Só `hecs`, `gltf`, `font8x8` e `fastnoise-lite` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8` e `noise-functions` entram no executável do jogo.
 
 ## Alternativas consideradas
 
