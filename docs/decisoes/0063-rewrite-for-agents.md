@@ -26,10 +26,14 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
+| `postcard` | grava o estado salvo em bytes, a partir do `serde` | MIT ou Apache-2.0 | baixo: só em `save.rs`; trocar invalida os arquivos salvos |
+| `crc32fast` | acusa arquivo salvo danificado; já vinha com `png` | MIT ou Apache-2.0 | baixo: só em `save.rs` |
+| `rand_chacha` | gerador do sorteio, com estado que pode ser salvo | MIT ou Apache-2.0 | baixo: só em `random.rs`; trocar muda as sequências |
+| `rand` | faixas, chance e escolha sobre o gerador, sem os recursos padrão | MIT ou Apache-2.0 | junto com `rand_chacha` |
 | `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `rerecast` e `kira` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora do executável do jogo.
 
 ## Alternativas consideradas
 
@@ -51,7 +55,11 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `
 - `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens.
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
-- A repetição refaz a entrada desde o início; não há ponto de salvamento.
+- A repetição da ferramenta refaz a entrada desde o início; ela não parte de um jogo salvo.
+- O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
+- Ao carregar, as teclas e o cursor ficam como o jogador está. Os sons que tocavam param; as músicas em repetição do jogo salvo voltam do começo, com o mesmo `Voice`. Um som sem repetição não volta.
+- Um arquivo salvo danificado, grande demais, de outro jogo ou de outra versão é recusado com erro e nunca é sobrescrito. Não há migração: mudar um componente invalida os arquivos salvos, e a troca de dois campos do mesmo tipo não é percebida.
+- Com a ferramenta e nos testes, os jogos salvos ficam só em memória.
 - Janela e ferramenta `input` alimentam o mesmo código de teclas e mouse. Movimento, roda e `just_pressed` valem um passo. Prender o cursor e a tela cheia de verdade só existem com janela; sem ela, a consulta mostra só o que foi pedido.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
