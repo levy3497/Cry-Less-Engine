@@ -18,8 +18,14 @@ const DEFAULT_MASS_KG: f32 = 10.;
 pub const DT: f32 = 1. / 60.;
 const GROUND_PROBE_M: f32 = 0.003;
 const EPS: f32 = 0.002;
-fn yes() -> bool {
-    true
+fn centered(v: &[f32; 3]) -> bool {
+    v.iter().all(|x| x.to_bits() == 0)
+}
+fn is_one(v: &u32) -> bool {
+    *v == 1
+}
+fn is_all(v: &u32) -> bool {
+    *v == u32::MAX
 }
 fn one() -> u32 {
     1
@@ -58,13 +64,16 @@ pub struct Body {
     pub kind: Kind,
     #[serde(deserialize_with = "crate::runtime::named")]
     pub shape: Shape,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "centered")]
     pub offset_m: [f32; 3],
-    #[serde(default = "yes")]
+    #[serde(
+        default = "crate::runtime::yes",
+        skip_serializing_if = "crate::runtime::is_true"
+    )]
     pub enabled: bool,
-    #[serde(default = "one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub group: u32,
-    #[serde(default = "all")]
+    #[serde(default = "all", skip_serializing_if = "is_all")]
     pub mask: u32,
     /// Only for dynamic bodies.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -129,6 +129,19 @@ No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyr
 
 São até 64 modelos. Um objeto com `model` não aceita `mesh`. Nome inexistente retorna `invalid_model` com o campo em `field`; ao abrir um projeto, também `file`. Os colisores vindos de modelos contam nos limites de física. Salvar, `scene.state` e `scene.page` devolvem a forma curta.
 
+## Valores padrão
+
+Campos com o valor padrão podem ser omitidos e não são escritos de volta ([ADR 0042](../decisoes/0042-default-values.md)).
+
+| Campo | Padrão |
+| --- | --- |
+| `transform` e suas partes | `position` e `rotation_degrees` zero, `scale` um |
+| acabamento `cast`, `receive` | `true` |
+| acabamento `checker`, `unlit` | `false` |
+| colisor `offset_m`, `enabled`, `group`, `mask` | zero, `true`, 1, todos os bits |
+
+Na operação `transform`, só os campos informados mudam. Para voltar ao padrão, informe o valor.
+
 ## Continuar uma edição perto do limite
 
 O limite de 65.536 bytes vale para o **pedido inteiro**. Na CLI conte o JSON UTF-8, inclusive espaços e quebras de linha até EOF. Uma resposta pode ser maior. Conserve o último estado válido até receber sucesso. Para reenviar, use somente `{"schema":1,"state":...}` e, quando necessário, acrescente `ops`. Não inclua os metadados da resposta.

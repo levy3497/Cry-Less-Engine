@@ -264,3 +264,34 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    const SCENE: &str = r#"{"schema":1,"state":{"id":"room",
+        "camera":{"position":[0,5,8],"target":[0,0,0],"fov_y_degrees":45},
+        "environment":{"floor":true,"palette":{"red":{"rgb":[1,2,3]}}},
+        "objects":[{"id":"a"},{"id":"b","transform":{"scale":[2,2,2]}}]}}"#;
+
+    #[test]
+    fn omitted_values_stay_omitted_and_edits_keep_the_rest() {
+        let state = Runtime::read(SCENE.as_bytes()).map(|r| r.state);
+        let state = state.expect("short scene");
+        assert!(state.objects[0].transform == Transform::default());
+        let saved = serde_json::to_string(&state).unwrap();
+        assert!(
+            saved.contains(
+                r#""objects":[{"id":"a"},{"id":"b","transform":{"scale":[2.0,2.0,2.0]}}]"#
+            )
+        );
+        assert!(saved.contains(r#""red":{"rgb":[1,2,3]}"#));
+        let op = serde_json::from_value(
+            json!([{"op":"transform","id":"b","transform":{"position":[1,0,0]}}]),
+        )
+        .unwrap();
+        let moved = state.edited(op).unwrap();
+        assert_eq!(moved.objects[1].transform.position, [1., 0., 0.]);
+        assert_eq!(moved.objects[1].transform.scale, [2.; 3]);
+    }
+}

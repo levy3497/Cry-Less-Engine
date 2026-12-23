@@ -72,9 +72,10 @@ function tool(op, description, schema) {
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vec = z.array(z.number()).length(3);
 const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
-const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
+// Omitted: position and rotation 0, scale 1. In an edit, omitted keeps the current value.
+const transform = z.strictObject({ position: vec.optional(), rotation_degrees: vec.optional(), scale: vec.optional() });
 const object = z.strictObject({
-  id, mesh: id.optional(), model: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform,
+  id, mesh: id.optional(), model: id.optional(), material: z.enum(["panel","fur_shell","fur_cards"]).optional(), transform: transform.optional(),
 });
 const pair=z.array(z.number()).length(2);
 const colliderShape=z.discriminatedUnion("type",[
@@ -104,7 +105,7 @@ const state = z.strictObject({
   environment: z.strictObject({
     floor: z.boolean(),
     palette: z.record(id, z.strictObject({
-      layers:z.array(layer).max(4).optional(),unlit:z.boolean().optional(),checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
+      layers:z.array(layer).max(4).optional(),unlit:z.boolean().optional(),checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean().optional(), receive:z.boolean().optional()
     })).optional(),
     assignments: z.record(id, id).optional(),
   }).optional(),
@@ -156,7 +157,7 @@ tool("scene.release", "Unload a stopped scene if expected_revision matches scene
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
 tool("scene.create", "Load a scene. A mesh is box:[w,h,d], plane:[w,d] or sphere:radius (optional center, segments), or triangles: arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
-tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is lost, read scene_state before retrying.", {
+tool("scene.edit", "Apply an atomic batch to a stopped scene. transform changes only the fields given. If a response is lost, read scene_state before retrying.", {
   project_id: id, scene_id: id, expected_revision: id,
   ops: z.array(z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("add"), object }),
