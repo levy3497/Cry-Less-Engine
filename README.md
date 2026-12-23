@@ -71,11 +71,6 @@ cargo run --locked -- game play --project examples/projects/reach
 
 The [documentation index](docs/README.md) contains the complete reference.
 
-## Contributors
-
-Levy3497 maintains the project and its integration. OpenAI Codex contributed
-implementation, testing, documentation and repository workflow planning through
-reviewable pull requests. Repository maintainers approve and merge changes.
 
 ## License
 
