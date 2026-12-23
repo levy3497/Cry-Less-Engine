@@ -1,5 +1,8 @@
 struct Frame {
-    view: mat4x4f, shade: mat4x4f,
+    view: mat4x4f,
+    // One for each cascade of the sun's shadows. In reach: how far from the eye it
+    // goes, then the bias of the depth and the offset along the normal.
+    shade: array<mat4x4f, 3>, reach: array<vec4f, 3>,
     // The count of lamps is in w.
     eye: vec4f,
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
@@ -7,7 +10,9 @@ struct Frame {
 // The range is in place.w.
 struct Lamp { place: vec4f, color: vec4f }
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var shadows: texture_depth_2d;
+// The shadow pass has only this in its place.
+@group(0) @binding(0) var<uniform> cascade: mat4x4f;
+@group(0) @binding(1) var shadows: texture_depth_2d_array;
 @group(0) @binding(2) var compare: sampler_comparison;
 @group(0) @binding(3) var<storage, read> lamps: array<Lamp>;
 @group(1) @binding(0) var image: texture_2d<f32>;
@@ -28,10 +33,10 @@ struct In {
 }
 struct Out {
     @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f,
-    @location(2) normal: vec3f, @location(3) shade: vec3f, @location(4) world: vec3f,
-    @location(5) local: vec3f, @location(6) local_normal: vec3f,
-    @location(7) @interpolate(flat) glow: vec4f, @location(8) @interpolate(flat) pattern: vec4f,
-    @location(9) @interpolate(flat) measure: vec4f, @location(10) @interpolate(flat) sides: vec2f,
+    @location(2) normal: vec3f, @location(3) world: vec3f,
+    @location(4) local: vec3f, @location(5) local_normal: vec3f,
+    @location(6) @interpolate(flat) glow: vec4f, @location(7) @interpolate(flat) pattern: vec4f,
+    @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec2f,
 }
 @vertex fn vs(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
@@ -39,9 +44,8 @@ struct Out {
     let size = vec3f(dot(v.a.xyz, v.a.xyz), dot(v.b.xyz, v.b.xyz), dot(v.c.xyz, v.c.xyz));
     let world = model * vec4f(v.p, 1.0);
     let normal = (model * vec4f(v.n / size, 0.0)).xyz;
-    let shade = frame.shade * vec4f(world.xyz + normalize(normal) * 0.03, 1.0);
     let local = v.p * sqrt(size) + vec3f(0.0, v.color.w, 0.0);
-    return Out(frame.view * world, vec4f(v.color.rgb, 1.0) * v.tint, v.uv, normal, shade.xyz,
+    return Out(frame.view * world, vec4f(v.color.rgb, 1.0) * v.tint, v.uv, normal,
         world.xyz, local, v.n / sqrt(size), v.glow, v.pattern, v.measure, v.sides);
 }
 struct Cast {
@@ -49,7 +53,7 @@ struct Cast {
     @location(1) alpha: f32, @location(2) @interpolate(flat) cutoff: f32,
 }
 @vertex fn shadow(v: In) -> Cast {
-    let position = frame.shade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
+    let position = cascade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
     return Cast(position, v.uv, v.tint.a, v.sides.y);
 }
 // What is cut out of a surface is cut out of its shadow.
@@ -80,6 +84,25 @@ fn answer(base: vec3f, roughness: f32, normal: vec3f, to_eye: vec3f, to_light: v
     let middle = max(dot(normal, normalize(to_light + to_eye)), 0.0);
     return base * facing + (1.0 - roughness) * pow(middle, 2.0 / (spread * spread));
 }
+// How much of the sun one cascade lets through.
+fn open_in(i: i32, world: vec3f, normal: vec3f) -> f32 {
+    let p = (frame.shade[i] * vec4f(world + normal * frame.reach[i].z, 1.0)).xyz;
+    let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
+    return textureSampleCompareLevel(shadows, compare, uv, i, p.z - frame.reach[i].y);
+}
+// The nearest cascade that reaches this far. Its last tenth fades into the next
+// one, and that of the last one into no shadow.
+fn sunlit(world: vec3f, normal: vec3f) -> f32 {
+    let away = distance(world, frame.eye.xyz);
+    for (var i = 0; i < 3; i++) {
+        let fade = clamp((away / frame.reach[i].x - 0.9) * 10.0, 0.0, 1.0);
+        if fade == 1.0 { continue; }
+        var next = 1.0;
+        if fade > 0.0 && i < 2 { next = open_in(i + 1, world, normal); }
+        return mix(open_in(i, world, normal), next, fade);
+    }
+    return 1.0;
+}
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv) * v.color;
     if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
@@ -87,9 +110,7 @@ fn answer(base: vec3f, roughness: f32, normal: vec3f, to_eye: vec3f, to_light: v
     let normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let to_eye = normalize(frame.eye.xyz - v.world);
 
-    let uv = v.shade.xy * vec2f(0.5, -0.5) + 0.5;
-    var open = textureSampleCompareLevel(shadows, compare, uv, v.shade.z - 0.001);
-    if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) { open = 1.0; }
+    let open = sunlit(v.world, normalize(v.normal));
     var light = base * frame.ambient.rgb
         + answer(base, v.glow.w, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     // shortcut: every pixel visits every lamp; sort them by tile when a game has dozens.

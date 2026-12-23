@@ -303,6 +303,8 @@ pub(crate) fn describe(
     if let Some(blocks) = scene.terrain_blocks() {
         data["terrain_blocks"] = blocks;
     }
+    // In each cascade of the sun's shadows, the nearest first.
+    data["shadows"] = json!(scene.shadows);
     let sky = world.sky;
     data["sky"] = json!({
         "sun": short(sky.sun),
