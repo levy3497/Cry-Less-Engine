@@ -13,7 +13,7 @@ const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 const MAX_FALL: f32 = 100.0;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
-const EDGE: f32 = 1000.0;
+pub(crate) const EDGE: f32 = 1000.0;
 
 /// Others collide with it. The game may move it, and walkers on top go along.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]

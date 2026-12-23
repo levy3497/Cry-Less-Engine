@@ -26,14 +26,15 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
-| `polyanya` | acha o caminho mais curto nesse chão; sem os recursos padrão, para não trazer outro `rerecast` nem o Bevy | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `rerecast` e `polyanya` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8` e `rerecast` entram no executável do jogo.
 
 ## Alternativas consideradas
 
 - Construir sobre o Bevy: recusado pelo mantenedor.
+- `polyanya` para achar o caminho: recusado depois de testado em centenas de mapas aleatórios. Algumas rotas saíam da malha e ida e volta davam comprimentos diferentes; traz cerca de 20 pacotes e só aceita uma versão antiga do `rerecast`. A busca exata pelas quinas visíveis, escrita em `navigation.rs`, passou nos mesmos mapas.
+- A* entre polígonos com funil: recusado; o caminho nem sempre é o mais curto, e quem refaz a rota a cada passo às vezes ficava indo e voltando.
 - WASM ou script por jogo: mais uma fronteira e menos verificação do compilador.
 - Manter o JSON só como mapa: recusado; o agente escreve Rust.
 
@@ -44,6 +45,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - O chão andável é refeito inteiro quando um `Solid` muda: um sólido que se move sempre custa uma malha por passo. O perfil `dev` da raiz otimiza o `rerecast`; um jogo em workspace próprio precisa repetir essa linha, ou a malha demora muito mais. Num mundo com mais de cerca de 340 raios do agente de lado, as células crescem e passagens estreitas fecham.
+- O `rerecast` é novo e mantido quase só por uma pessoa. Ele entra em pânico num mundo menor que uma célula, caso barrado antes de chamá-lo; qualquer outro pânico ou erro vira "sem caminho", com aviso no terminal. Nenhum tipo dele aparece na API, então pode ser trocado sem mexer nos jogos.
 - `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens.
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
