@@ -85,6 +85,7 @@ jobs:
       - run: node tools/mcp/roles.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node tools/mcp/parity.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: node tools/mcp/schema.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo +stable run --quiet --locked -- info --log info
       - name: Isolated Parry query study
         if: steps.studies.outputs.run == 'true'
