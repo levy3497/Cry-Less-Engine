@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -34,6 +35,40 @@ class ScopeTests(unittest.TestCase):
             self.assertIsNone(docs_only.choose_base("pull_request", "", "expected"))
         with patch.object(docs_only, "git", side_effect=subprocess.CalledProcessError(1, "git")):
             self.assertIsNone(docs_only.detect())
+
+    def outputs(self, paths, event="pull_request", **env):
+        """Run the classifier on a change to these paths and return its outputs."""
+        def git(*args):
+            if args[0] == "rev-list":
+                return b"merge base head\n"
+            return b"".join(map(record, paths)) if "--raw" in args else b""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d, "out")
+            env = {"GITHUB_EVENT_NAME": event, "PR_BASE": "base", "BEFORE": "a" * 40,
+                   "GITHUB_OUTPUT": str(out), **env}
+            with patch.object(docs_only, "git", git), patch.dict(os.environ, env, clear=True):
+                docs_only.main()
+            return dict(line.split("=") for line in out.read_text().splitlines())
+
+    NEW = ("crates/engine/src/lib.rs", "crates/demo/assets/bear.glb", "Cargo.lock", "docs/decisoes/capture.png")
+
+    def test_next_skips_the_old_engine_only_when_untouched(self):
+        for env in ({"GITHUB_BASE_REF": "next"}, {"event": "push", "GITHUB_REF_NAME": "next"}):
+            self.assertEqual(self.outputs(self.NEW, **env), {"docs_only": "false", "new_only": "true"})
+            for path in ("src/game.rs", "importer/src/lib.rs", "tools/mcp/server.mjs", "tests/cli.rs", "build.rs",
+                         "Cargo.toml", "ci/display.sh", ".github/workflows/ci.yml", "examples/scenes/pair.json",
+                         "docs/guias/agentes.md", "docs/referencia/cena.schema.json", "cratesx/lib.rs"):
+                with self.subTest(path=path, env=env):
+                    self.assertEqual(self.outputs((*self.NEW, path), **env)["new_only"], "false")
+
+    def test_main_and_uncertain_targets_run_everything(self):
+        full = {"docs_only": "false", "new_only": "false"}
+        for env in ({"GITHUB_BASE_REF": "main", "GITHUB_HEAD_REF": "next"},
+                    {"event": "push", "GITHUB_REF_NAME": "main"},
+                    {"event": "workflow_dispatch", "GITHUB_REF_NAME": "next"},
+                    {"GITHUB_BASE_REF": "next", "PR_BASE": "other"}, {}):
+            with self.subTest(env=env):
+                self.assertEqual(self.outputs(self.NEW, **env), full)
 
     def test_real_git_diff(self):
         with tempfile.TemporaryDirectory() as d:
