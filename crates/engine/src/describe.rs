@@ -55,6 +55,11 @@ impl View {
         !outside
     }
 
+    /// How many pixels a ball measures. It is the same wherever the camera turns.
+    pub fn pixels(&self, center: Vec3, radius: f32) -> f32 {
+        radius * self.size[1] / (center.distance(self.eye) * self.half[1])
+    }
+
     fn screen(&self, p: Vec3) -> [f32; 2] {
         let ndc = [p.x / (p.z * self.half[0]), p.y / (p.z * self.half[1])];
         [
@@ -284,6 +289,7 @@ pub(crate) fn describe(
     let scene = crate::render::Scene::new(world, frame);
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
+    data["model_triangles"] = json!(scene.model_triangles);
     let sky = world.sky;
     data["sky"] = json!({
         "sun": short(sky.sun),

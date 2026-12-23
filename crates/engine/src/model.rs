@@ -1,5 +1,6 @@
 //! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
 
+use crate::lod;
 use crate::textures::encode;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -140,8 +141,10 @@ pub(crate) struct Texture {
 pub(crate) struct Part {
     node: usize,
     skin: Option<usize>,
-    vertices: Vec<Vertex>,
-    indices: Vec<u32>,
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    /// The levels after the whole one; see `lod`.
+    pub coarser: [Vec<u32>; lod::LEVELS - 1],
     /// Index into `Asset::textures`.
     pub texture: Option<usize>,
     pub both_sides: bool,
@@ -305,6 +308,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             parts.push(Part {
                 node: node.index(),
                 skin,
+                coarser: lod::coarser(&vertices, &indices),
                 vertices,
                 indices,
                 texture: material.base_color_texture().map(|t| t.texture().index()),
@@ -459,6 +463,11 @@ impl Asset {
 
     /// The triangles of every part as `model` is now, in model space.
     pub fn pose(&self, model: &Model) -> Vec<Vec<Vertex>> {
+        self.posed(model).triangles(0)
+    }
+
+    /// The vertices of every part as `model` is now, for any level.
+    pub fn posed(&self, model: &Model) -> Posed<'_> {
         let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
         if let Some(fade) = &model.fade {
             let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
@@ -475,7 +484,8 @@ impl Asset {
             let parent = parent.map_or(Mat4::IDENTITY, |p| global[p]);
             global[node] = parent * Mat4::from_scale_rotation_translation(s, r, t);
         }
-        self.parts
+        let vertices = self
+            .parts
             .iter()
             .map(|part| {
                 let joints: Option<Vec<Mat4>> = part.skin.map(|skin| {
@@ -512,11 +522,10 @@ impl Asset {
                         one(strongest.unwrap_or(0))
                     })
                 };
-                let mut posed: Vec<Vertex> = part
-                    .indices
+                let posed = part
+                    .vertices
                     .iter()
-                    .map(|&i| {
-                        let mut v = part.vertices[i as usize];
+                    .map(|&(mut v)| {
                         let matrix = matrix(&v);
                         v.normal = normal(&v);
                         v.position = matrix.transform_point3(v.position);
@@ -526,14 +535,41 @@ impl Asset {
                 // A mirrored part would show its back: turn its triangles around.
                 let first = part.indices.first().map(|&i| &part.vertices[i as usize]);
                 let mirrored = first.is_some_and(|v| matrix(v).determinant() < 0.0);
-                if mirrored != (model.scale < 0.0) {
-                    for triangle in posed.as_chunks_mut::<3>().0 {
-                        triangle.swap(1, 2);
-                    }
-                }
-                posed
+                (posed, mirrored != (model.scale < 0.0))
             })
-            .collect()
+            .collect();
+        Posed {
+            parts: &self.parts,
+            vertices,
+        }
+    }
+}
+
+/// A model in its pose, before its triangles are put together.
+pub(crate) struct Posed<'a> {
+    parts: &'a [Part],
+    /// Of each part, and whether its triangles are turned around.
+    vertices: Vec<(Vec<Vertex>, bool)>,
+}
+
+impl Posed<'_> {
+    /// Of every part at a level of `lod`; 0 is the whole model.
+    pub fn triangles(&self, level: usize) -> Vec<Vec<Vertex>> {
+        let parts = self.parts.iter().zip(&self.vertices);
+        let triangles = parts.map(|(part, (vertices, turned))| {
+            let indices = match level {
+                0 => &part.indices,
+                _ => &part.coarser[level - 1],
+            };
+            let mut out: Vec<Vertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
+            if *turned {
+                for triangle in out.as_chunks_mut::<3>().0 {
+                    triangle.swap(1, 2);
+                }
+            }
+            out
+        });
+        triangles.collect()
     }
 }
 

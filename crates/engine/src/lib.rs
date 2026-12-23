@@ -11,6 +11,7 @@ mod audio;
 mod describe;
 mod input;
 mod light;
+mod lod;
 mod model;
 mod navigation;
 mod overlay;
