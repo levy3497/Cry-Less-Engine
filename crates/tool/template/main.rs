@@ -1,4 +1,4 @@
-//! WASD walks the player over the floor.
+//! WASD walks the player over the floor. Esc leaves.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use cryless::{Color, Game, Name, Pos, Shape, Solid, Walker, World};
@@ -49,5 +49,10 @@ fn main() {
         .register::<Player>()
         .setup(setup)
         .tick(walk)
+        .tick(|w| {
+            if w.just_pressed("escape") {
+                w.quit();
+            }
+        })
         .run();
 }

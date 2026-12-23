@@ -14,6 +14,7 @@ mod light;
 mod model;
 mod navigation;
 mod overlay;
+mod pause;
 mod physics;
 mod random;
 mod render;
@@ -133,6 +134,8 @@ pub struct World {
     save_error: Option<String>,
     audio: audio::Audio,
     ui: ui::Ui,
+    paused: bool,
+    quit: bool,
     pub camera: Camera,
     pub sky: Sky,
 }
@@ -389,9 +392,17 @@ impl Game {
                     .collect();
                 let window = json!({
                     "captured": self.world.cursor_captured(),
-                    "fullscreen": self.world.input.fullscreen,
+                    "fullscreen": self.world.fullscreen(),
                 });
-                json!({"tick": self.world.tick, "objects": objects, "models": models, "window": window})
+                json!({
+                    "tick": self.world.tick,
+                    "objects": objects,
+                    "models": models,
+                    "window": window,
+                    "paused": self.world.paused,
+                    "quit": self.world.quit,
+                    "volume": self.world.master_volume(),
+                })
             }
             Some("describe") => describe::describe(&self.world, request, FRAME, &mut self.seen)
                 .unwrap_or_else(|error| json!({"error": error})),
@@ -411,10 +422,14 @@ impl Game {
             system(&mut self.world);
         }
         self.world.ui.end();
-        navigation::step(&mut self.world);
-        physics::step(&mut self.world);
-        self.world.animate();
-        self.world.audio.step(self.world.tick);
+        if self.world.paused {
+            self.world.audio.wait();
+        } else {
+            navigation::step(&mut self.world);
+            physics::step(&mut self.world);
+            self.world.animate();
+            self.world.audio.step(self.world.tick);
+        }
         self.world.input.end_step();
         save::serve(self);
     }
