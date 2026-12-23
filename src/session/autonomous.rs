@@ -128,6 +128,16 @@ pub fn run(args: &[OsString]) -> Result<String> {
         if steps > 0 {
             session.live.game.as_mut().unwrap().elapse(steps)?;
             session.live.present_game();
+            // A scene without a duration would never end an unattended run.
+            if session.follow_scene()?
+                && session
+                    .live
+                    .rendered_state()
+                    .and_then(|s| s.program.as_ref()?.duration)
+                    .is_none()
+            {
+                break;
+            }
         }
     }
     // Show the final state before closing. A hidden window cannot present it.

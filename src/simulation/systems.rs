@@ -36,7 +36,7 @@ impl Systems {
         }
     }
     pub fn finished(&self) -> bool {
-        self.program.as_ref().is_some_and(|w| w.outcome.is_some())
+        self.program.as_ref().is_some_and(|w| w.finished())
     }
     pub fn advance(
         &mut self,

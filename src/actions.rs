@@ -67,6 +67,9 @@ pub struct Action {
     /// Objects put back as the scene declares them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub create: Vec<String>,
+    /// Ends this scene and starts the project's `scene-<name>.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
     #[serde(default)]
     pub cue: Option<String>,
     #[serde(default)]
@@ -194,6 +197,7 @@ impl Program {
                 valid_id(key)
                     && a.cue.as_deref().is_none_or(valid_id)
                     && a.save.as_deref().is_none_or(valid_id)
+                    && a.scene.as_deref().is_none_or(valid_id)
                     && a.requires
                         .iter()
                         .chain(&a.signal)
@@ -270,6 +274,8 @@ pub struct World {
     layers: BTreeMap<String, Vec<Layer>>,
     signals: BTreeSet<String>,
     counters: BTreeMap<String, u32>,
+    /// The scene to start next. The host loads it and ends this one.
+    pub(crate) next: Option<String>,
     /// Objects out of the game now.
     pub(crate) absent: BTreeSet<String>,
     /// Progress: it outlives a reset.
@@ -319,6 +325,7 @@ impl World {
             })
             .collect();
         Self {
+            next: None,
             counters: program.counters.clone(),
             absent: program.absent.clone(),
             clips,
@@ -519,6 +526,9 @@ impl World {
             self.cue = Some((cue.clone(), self.tick));
             events.push(Event::PresentationCue { id: cue.clone() });
         }
+        if action.scene.is_some() {
+            self.next.clone_from(&action.scene);
+        }
         if let Some(name) = &action.save {
             self.saved.insert(name.clone());
         }
@@ -540,7 +550,7 @@ impl World {
                 self.history.push(self.tick, event);
             }
             applied += 1;
-            if self.outcome.is_some() {
+            if self.finished() {
                 break;
             }
         }
@@ -550,7 +560,7 @@ impl World {
     pub(crate) fn elapse(&mut self, steps: u32) -> u32 {
         self.begin_batch();
         let mut applied = 0;
-        while applied < steps && self.outcome.is_none() {
+        while applied < steps && !self.finished() {
             for event in self.finish_tick(None, &[]) {
                 self.history.push(self.tick, event);
             }
@@ -558,12 +568,17 @@ impl World {
         }
         applied
     }
+    /// Nothing else happens in this round.
+    pub(crate) fn finished(&self) -> bool {
+        self.outcome.is_some() || self.next.is_some()
+    }
     pub fn reset(&mut self) {
         self.history.reset();
         self.tick = 0;
         self.cue = None;
         self.round += 1;
         self.outcome = None;
+        self.next = None;
         self.signals.clear();
         self.counters.clone_from(&self.program.counters);
         self.absent.clone_from(&self.program.absent);

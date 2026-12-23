@@ -59,7 +59,17 @@ def check(binary, project):
 def declared(project):
     """Only what the manifest names, plus the project's own license files."""
     manifest = json.loads((project / "cryless.json").read_bytes())
-    files = ["cryless.json", f"scene-{manifest['startup']['snapshot']}.json"]
+    files = ["cryless.json"]
+    # The startup scene and every scene an action leads to.
+    scenes = [manifest["startup"]["snapshot"]]
+    for name in scenes:
+        files.append(f"scene-{name}.json")
+        state = json.loads((project / files[-1]).read_bytes())["state"]
+        for action in (state.get("program") or {}).get("actions", {}).values():
+            target = action.get("scene")
+            # A project that fails to open is reported by check().
+            if target and target not in scenes and (project / f"scene-{target}.json").is_file():
+                scenes.append(target)
     files += [asset["path"] for asset in manifest.get("assets") or []]
     files += sorted(p.name for p in project.iterdir() if p.is_file() and
                     p.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")))

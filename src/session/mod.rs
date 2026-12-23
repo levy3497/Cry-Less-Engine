@@ -481,6 +481,24 @@ impl Session {
         })
     }
 
+    /// Starts the scene the running game asked for, when it asked for one.
+    fn follow_scene(&mut self) -> Result<bool> {
+        let Some(game) = &self.live.game else {
+            return Ok(false);
+        };
+        let Some(scene) = game.next_scene().map(str::to_owned) else {
+            return Ok(false);
+        };
+        let (Some(source), Some(project)) = (&self.source, &self.project) else {
+            return Ok(false);
+        };
+        let state = source.load(project, &scene, self.catalog.as_ref())?;
+        let mut next = Game::new(&state, None)?;
+        next.follow(game, &scene);
+        self.live.enter(state, next)?;
+        Ok(true)
+    }
+
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
         let mode = self.live.control();
         let mut data = self.game(run_id)?.report(mode);
@@ -805,7 +823,8 @@ impl Session {
             }
             Op::Capabilities { project_id } => {
                 self.check(&project_id)?;
-                let state = self.live.state.as_ref();
+                // A run may have moved on to another scene of the project.
+                let state = self.live.rendered_state();
                 let actions = state
                     .and_then(|s| s.program.as_ref())
                     .map(|p| p.actions.keys().collect::<Vec<_>>())
@@ -855,6 +874,7 @@ impl Session {
                 }
                 let n = game.action(&action, steps)?;
                 self.live.present_game();
+                self.follow_scene()?;
                 let mut report = self.game_report(&run_id)?;
                 report["applied_steps"] = json!(n);
                 Ok(report)
@@ -929,6 +949,7 @@ impl Session {
                 }
                 let applied = game.advance(direction, steps)?;
                 self.live.present_game();
+                self.follow_scene()?;
                 let mut data = self.game_report(&run_id)?;
                 data["applied_steps"] = json!(applied);
                 Ok(data)
@@ -979,7 +1000,7 @@ impl Session {
                         self.live.next(self.events.as_mut().unwrap(), Some(path))?;
                         let (width, height) = self.live.renderer.as_ref().unwrap().dimensions();
                         Ok(
-                            json!({"run_id":run_id,"scene_id":self.live.state.as_ref().unwrap().id,"frame":self.live.frame,"format":"ppm","width":width,"height":height,"path":name}),
+                            json!({"run_id":run_id,"scene_id":self.live.rendered_state().unwrap().id,"frame":self.live.frame,"format":"ppm","width":width,"height":height,"path":name}),
                         )
                     }
                     Op::State { summary: true, .. } => {
@@ -1165,7 +1186,9 @@ pub fn run(args: &[OsString]) -> ExitCode {
     });
     loop {
         let request = if session.live.renderer.is_some() {
-            if let Err(e) = session.live.pump(session.events.as_mut().unwrap()) {
+            // A key in a hybrid window can also change the scene.
+            let pumped = session.live.pump(session.events.as_mut().unwrap());
+            if let Err(e) = pumped.and_then(|()| session.follow_scene().map(drop)) {
                 session.record(&Value::Null, &json!("run"), &e, Some(session.id()));
             }
             match rx.try_recv() {

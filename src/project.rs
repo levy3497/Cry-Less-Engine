@@ -316,6 +316,22 @@ impl Source {
         Ok(())
     }
 
+    /// Every scene an action leads to has its file.
+    fn validate_scenes(&self, state: &State) -> Result<()> {
+        let actions = state.program.iter().flat_map(|p| &p.actions);
+        for (id, action) in actions {
+            if let Some(scene) = &action.scene
+                && !self.root.is_file(format!("scene-{scene}.json"))
+            {
+                let mut failure = invalid("scene", "Invalid scene link");
+                failure["cause"] = json!(format!("scene-{scene}.json is missing"));
+                failure["field"] = json!(format!("state.program.actions.{id}.scene"));
+                return Err(failure);
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_walk(&self, walk: &crate::simulation::Config) -> Result<()> {
         match walk.step_cue() {
             Some(cue) if !self.audio.as_ref().is_some_and(|bank| bank.contains(cue)) => {
@@ -380,6 +396,7 @@ impl Source {
             .and_then(|()| state.expand())
             .and_then(|()| state.validate())
             .and_then(|()| self.validate_cues(&state))
+            .and_then(|()| self.validate_scenes(&state))
             .map_err(|mut failure| {
                 failure["file"] = json!(file);
                 failure
@@ -512,7 +529,9 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     };
     let entries = match (manifest.schema, manifest.assets) {
         (1, None) if manifest.audio_cues.is_none() => return Ok((manifest.id, None, source)),
-        (2, Some(entries)) if entries.len() <= 256 => entries,
+        (2, entries) if entries.as_ref().is_none_or(|e| e.len() <= 256) => {
+            entries.unwrap_or_default()
+        }
         _ => {
             return Err(invalid(
                 "cryless.json",

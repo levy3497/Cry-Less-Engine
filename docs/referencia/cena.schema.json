@@ -316,6 +316,9 @@
            "$ref": "#/$defs/__schema0"
           }
          },
+         "scene": {
+          "$ref": "#/$defs/__schema0"
+         },
          "material": {
           "type": "array",
           "prefixItems": [

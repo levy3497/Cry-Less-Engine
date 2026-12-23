@@ -87,6 +87,32 @@ impl Live {
         renderer.window.request_redraw();
     }
 
+    /// Replaces the running scene. The authored scene of the session stays.
+    pub fn enter(&mut self, state: State, game: Game) -> Result<()> {
+        game.present(self.presentation.insert(state));
+        self.game = Some(game);
+        let Some(window) = self.renderer.take().map(|r| r.window.clone()) else {
+            return Ok(());
+        };
+        // Meshes and object slots belong to a renderer for its whole life.
+        let shown = self.presentation.as_ref().unwrap();
+        let renderer = Renderer::new(
+            window,
+            self.backend,
+            shown,
+            self.resolution,
+            self.fullscreen,
+        )?;
+        renderer.pose(0, shown);
+        let title = self.game.as_ref().and_then(Game::title);
+        renderer
+            .window
+            .set_title(title.unwrap_or("Cry Less Engine"));
+        renderer.window.request_redraw();
+        self.renderer = Some(renderer);
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
         self.renderer = None;
         self.game = None;

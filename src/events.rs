@@ -28,6 +28,9 @@ pub enum Event {
     TriggerAction {
         action: String,
     },
+    SceneChange {
+        scene: String,
+    },
     Signal {
         signal: String,
     },
@@ -86,6 +89,13 @@ impl History {
             event,
         });
         self.next += 1;
+    }
+    /// An empty history whose cursors cannot be taken for those of `previous`.
+    pub fn following(previous: &Self) -> Self {
+        Self {
+            generation: previous.generation + 1,
+            ..Self::default()
+        }
     }
     pub fn reset(&mut self) {
         self.generation += 1;
