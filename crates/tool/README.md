@@ -103,7 +103,7 @@ fn menu(w: &mut World) {
 }
 ```
 
-- Por enquanto os menus não aparecem na janela nem no `shot`; o desenho ainda não foi feito.
+- Os menus aparecem na janela e no `shot`, por cima da cena e dos `Text`.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique. Um item rolado para fora da área visível pode aparecer com o retângulo de onde estaria.
 - Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
 - Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num caso, use `click`.
