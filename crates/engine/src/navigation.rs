@@ -1,22 +1,25 @@
 //! Ways around the solids. The walkable floor is derived from the terrains and the
-//! `Solid` objects and made again only when one of them changes. `rerecast` makes it
-//! and stays behind this module; the search over it is ours. No threads and no hash order here: the
+//! `Solid` objects in square tiles, and only the tiles around what changed are made
+//! again. `rerecast` makes each tile, without joining them, and stays behind this module; the search over it is ours. No threads and no hash order here: the
 //! same solids and points give the same path.
 
 use crate::physics::{EDGE, Form, Kind, STEP, kind};
-use crate::{Id, Pos, Rotation, Shape, Terrain, Walker, World};
-use glam::{Vec3, Vec3Swizzles};
+use crate::{Pos, Rotation, Shape, Terrain, Walker, World};
+use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::error::Error;
 
 /// Cells along the radius of who walks.
 const CELLS: f32 = 3.0;
+/// Cells along each side of a tile.
+const TILE: i32 = 64;
 /// Most cells along each side of the world.
-// shortcut: past this the cells grow and narrow passages close; build in tiles
-// when a game has a larger world.
+// shortcut: past this the cells grow and narrow passages close; make tiles only near
+// the walkers when a game has a larger world.
 const GRID: f32 = 1024.0;
 /// Walkers climb slopes up to 45 degrees; the margin absorbs the rounding to cells.
 const SLOPE: f32 = 40.0;
@@ -29,6 +32,8 @@ const STEPS_PER_SECOND: f32 = 60.0;
 const REFRESH: u64 = 30;
 /// Part of the distance to the goal that the goal may move without a new search.
 const DRIFT: f32 = 0.1;
+/// Changes of the solids until the floor for a size that nobody asks for is dropped.
+const FORGET: u32 = 600;
 
 /// Takes a `Walker` to a point, around the solids. The engine sets the horizontal
 /// velocity from `speed` and keeps the way until the goal, the floor or the walker
@@ -66,17 +71,57 @@ impl Follow {
     }
 }
 
-type Solids = Vec<(Id, Form, [f32; 3], Rotation)>;
+/// A solid as it stands in the world.
+type Wall = (Form, [f32; 3], Rotation);
+/// Column and row of a tile, counted from the origin of the world.
+type Place = [i32; 2];
 
 /// The floors made for the current solids, one for each size of who walks.
 #[derive(Default)]
 pub(crate) struct Navigation {
-    solids: Solids,
-    floors: Vec<([f32; 2], Option<Floor>)>,
+    solids: Vec<Wall>,
+    floors: Vec<([f32; 2], Option<Floor>, Tiles)>,
     #[cfg(test)]
     searches: u32,
 }
 
+/// The tiles of one floor. Each depends only on the solids around it, so a floor
+/// changed bit by bit is equal to one made at once.
+#[derive(Default)]
+struct Tiles {
+    cell: f32,
+    made: BTreeMap<Place, Tile>,
+    /// Changes of the solids since the floor was joined.
+    behind: u32,
+    #[cfg(test)]
+    built: u32,
+}
+
+#[derive(Default)]
+struct Tile {
+    solids: Vec<Wall>,
+    /// Hash of the surface: tells one floor from another without a history.
+    ground: u32,
+    /// Columns and rows from the origin of the world, and the height.
+    corners: Vec<([i32; 2], f32)>,
+    /// Around each polygon: a corner, and the polygon across the edge to the next one.
+    polygons: Vec<Vec<(usize, Option<usize>)>>,
+    surface: Vec<(usize, [Vec3; 3])>,
+}
+
+/// An edge of a polygon that lies on the border of its tile.
+struct Side {
+    polygon: usize,
+    /// Row or column and corner of both ends, the lower first.
+    ends: [(i32, usize); 2],
+    /// The one who leaves has the lower end at the left.
+    low_left: bool,
+    /// Row or column and height, sorted.
+    heights: Vec<(f32, f32)>,
+    linked: Vec<[(i32, usize); 2]>,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Floor {
     corners: Vec<Vec3>,
     /// The corners beside a wall: only there does a shortest way turn.
@@ -86,20 +131,22 @@ struct Floor {
     islands: Vec<usize>,
     /// Triangles that follow the real height, each with its polygon.
     surface: Vec<(usize, [Vec3; 3])>,
-    /// Hash of the surface: tells one floor from another without a history.
-    ground: u32,
+    /// Side of a tile.
+    side: f32,
+    grounds: BTreeMap<Place, u32>,
 }
 
 /// Convex; the edges with a polygon on the other side.
 type Polygon = Vec<Door>;
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Door {
     to: usize,
     /// Corners at the left and at the right of who leaves.
     sides: [usize; 2],
 }
 
-fn solids(w: &World) -> Solids {
+fn solids(w: &World) -> Vec<Wall> {
     w.each::<Shape>()
         .into_iter()
         .filter(|(id, _)| kind(w, *id) == Some(Kind::Solid) && w.get::<Terrain>(*id).is_none())
@@ -115,153 +162,477 @@ fn solids(w: &World) -> Solids {
             // again in every step.
             let known = [pos, size, turn.0];
             let known = known.as_flattened().iter().all(|v| v.is_finite());
-            known.then_some((id, Form::Shape(shape), pos, turn))
+            known.then_some((Form::Shape(shape), pos, turn))
         })
         .chain(w.each().into_iter().filter_map(|(id, terrain)| {
             let at = w.get::<Pos>(id)?.0;
             let known = at.iter().all(|v| v.is_finite());
-            known.then_some((id, Form::Terrain(terrain), at, Rotation::default()))
+            known.then_some((Form::Terrain(terrain), at, Rotation::default()))
         }))
         .collect()
 }
 
-fn triangles(solids: &Solids) -> TriMesh {
-    let mut all = TriMesh::default();
-    for (_, form, pos, turn) in solids {
-        let shape = match form {
-            Form::Shape(shape) => *shape,
-            Form::Terrain(terrain) => {
-                let corners = terrain.faces().flatten();
-                let vertices: Vec<_> = corners
-                    .map(|p| (p + Vec3::from(*pos)).to_array().into())
-                    .collect();
-                let count = vertices.len() as u32 / 3;
-                all.extend(TriMesh {
-                    vertices,
-                    area_types: vec![AreaType::NOT_WALKABLE; count as usize],
-                    indices: (0..count)
-                        .map(|i| [i * 3, i * 3 + 1, i * 3 + 2].into())
-                        .collect(),
-                });
-                continue;
-            }
-        };
-        let (points, faces) = match shape {
-            Shape::Box(size) => Cuboid::new(size.map(|v| v / 2.0).into()).to_trimesh(),
-            Shape::Sphere(radius) => Ball::new(radius).to_trimesh(20, 20),
-            Shape::Capsule { radius, height } => {
-                Capsule::new_y((height / 2.0 - radius).max(0.0), radius).to_trimesh(20, 20)
-            }
-        };
-        let place = |p: [f32; 3]| (turn.quat() * Vec3::from(p) + Vec3::from(*pos)).to_array();
-        all.extend(TriMesh {
-            vertices: points
-                .iter()
-                .map(|p| place([p.x, p.y, p.z]).into())
-                .collect(),
-            area_types: vec![AreaType::NOT_WALKABLE; faces.len()],
-            indices: faces.into_iter().map(Into::into).collect(),
-        });
-    }
-    all
+/// A box around a solid, inside the limits of the world.
+fn bounds((form, pos, turn): &Wall) -> [Vec3; 2] {
+    let pos = Vec3::from(*pos);
+    let (low, high) = match form {
+        Form::Shape(shape) => {
+            let half = match *shape {
+                Shape::Box(size) => Vec3::from(size).abs() / 2.0,
+                Shape::Sphere(radius) => Vec3::splat(radius.abs()),
+                Shape::Capsule { radius, height } => {
+                    let radius = radius.abs();
+                    Vec3::new(radius, radius.max(height / 2.0), radius)
+                }
+            };
+            let axes = Mat3::from_quat(turn.quat()).to_cols_array_2d();
+            let axes = axes.map(|axis| Vec3::from(axis).abs());
+            let half = axes[0] * half.x + axes[1] * half.y + axes[2] * half.z;
+            (pos - half, pos + half)
+        }
+        Form::Terrain(terrain) => {
+            let half = Vec3::new(terrain.size, 0.0, terrain.size) / 2.0;
+            (pos - half, pos + half.with_y(terrain.height))
+        }
+    };
+    [low.max(Vec3::splat(-EDGE)), high.min(Vec3::splat(EDGE))]
 }
 
-/// None when nobody of this size fits anywhere.
-fn build(
-    solids: &Solids,
-    radius: f32,
-    height: f32,
-) -> Result<Option<Floor>, Box<dyn std::error::Error>> {
-    let mut solid = triangles(solids);
+fn triangles((form, pos, turn): &Wall) -> Vec<[Vec3; 3]> {
+    let pos = Vec3::from(*pos);
+    let shape = match form {
+        Form::Shape(shape) => *shape,
+        Form::Terrain(terrain) => return terrain.faces().map(|t| t.map(|p| p + pos)).collect(),
+    };
+    let (points, faces) = match shape {
+        Shape::Box(size) => Cuboid::new(size.map(|v| v / 2.0).into()).to_trimesh(),
+        Shape::Sphere(radius) => Ball::new(radius).to_trimesh(20, 20),
+        Shape::Capsule { radius, height } => {
+            Capsule::new_y((height / 2.0 - radius).max(0.0), radius).to_trimesh(20, 20)
+        }
+    };
+    let turn = turn.quat();
+    let place = |i: u32| {
+        let p = points[i as usize];
+        turn * Vec3::new(p.x, p.y, p.z) + pos
+    };
+    faces.into_iter().map(|face| face.map(place)).collect()
+}
+
+/// What the library needs to know, in cells.
+struct Grid {
+    cell: f32,
+    rise: f32,
+    headroom: u16,
+    climb: u16,
+    erosion: u16,
+}
+
+impl Grid {
+    fn new(radius: f32, height: f32, cell: f32) -> Self {
+        let rise = cell / 2.0;
+        Self {
+            cell,
+            rise,
+            headroom: (height / rise).ceil() as u16,
+            // The steps a walker goes up, and at least two rises for each cell, so
+            // that the steepest slope passes.
+            climb: ((STEP / rise) as u16).max(2),
+            // One more cell pays for the simplified outline.
+            erosion: (radius / cell).ceil() as u16 + 1,
+        }
+    }
+
+    /// Cells around a tile that are made and thrown away, so that both sides of a
+    /// border see the same walls.
+    fn border(&self) -> u16 {
+        self.erosion + 3
+    }
+
+    /// The tiles that something between these points changes.
+    fn around(&self, low: Vec3, high: Vec3) -> impl Iterator<Item = Place> + use<> {
+        let (border, side) = (f32::from(self.border()), TILE as f32);
+        let first = ((low.xz() / self.cell - border) / side).floor().as_ivec2();
+        let last = ((high.xz() / self.cell + border) / side).floor().as_ivec2();
+        (first.x..=last.x).flat_map(move |x| (first.y..=last.y).map(move |z| [x, z]))
+    }
+
+    /// Heights closer than this at the same place are the same floor: two floors have
+    /// the headroom between them, and one cell differs from the next by a climb.
+    fn same(&self) -> f32 {
+        let climb = self.climb.saturating_add(2).min(self.headroom);
+        f32::from(climb.max(self.headroom / 2)) * self.rise
+    }
+}
+
+fn build_tile(at: Place, faces: &[[Vec3; 3]], grid: &Grid) -> Result<Tile, Box<dyn Error>> {
+    let mut tile = Tile::default();
+    let Grid { cell, rise, .. } = *grid;
+    let mut solid = TriMesh {
+        vertices: faces
+            .as_flattened()
+            .iter()
+            .map(|p| p.to_array().into())
+            .collect(),
+        area_types: vec![AreaType::NOT_WALKABLE; faces.len()],
+        indices: (0..faces.len() as u32)
+            .map(|i| [i * 3, i * 3 + 1, i * 3 + 2].into())
+            .collect(),
+    };
     solid.mark_walkable_triangles(SLOPE.to_radians());
     let Some(mut aabb) = solid.compute_aabb() else {
-        return Ok(None);
+        return Ok(tile);
     };
-    aabb.min = aabb.min.max([-EDGE; 3].into());
-    aabb.max = aabb.max.min([EDGE; 3].into());
-    let side = (aabb.max.x - aabb.min.x).max(aabb.max.z - aabb.min.z);
-    let cell = (radius / CELLS).max(side / GRID);
-    // The library panics on a world without a single cell.
-    if aabb.max.x - aabb.min.x < cell || aabb.max.z - aabb.min.z < cell {
-        return Ok(None);
-    }
-    let rise = cell / 2.0;
-    let headroom = (height / rise).ceil() as u16;
-    // The steps a walker goes up, and at least two rises for each cell, so that the
-    // steepest slope passes.
-    let climb = ((STEP / rise) as u16).max(2);
+    let border = i32::from(grid.border());
+    let first = at.map(|i| i * TILE - border);
+    let across = (TILE + border * 2) as f32 * cell;
+    aabb.min.x = first[0] as f32 * cell;
+    aabb.min.z = first[1] as f32 * cell;
+    aabb.max.x = aabb.min.x + across;
+    aabb.max.z = aabb.min.z + across;
+    // Counted from the origin, so that the next tile has the same heights.
+    aabb.min.y = (aabb.min.y.max(-EDGE) / rise).floor() * rise;
+    aabb.max.y = aabb.max.y.min(EDGE);
     let mut field = HeightfieldBuilder {
         aabb,
         cell_size: cell,
         cell_height: rise,
     }
     .build()?;
-    field.rasterize_triangles(&solid, climb)?;
-    field.filter_walkable_low_height_spans(headroom);
-    let mut open = field.into_compact(headroom, climb)?;
-    // One more cell pays for the simplified outline.
-    open.erode_walkable_area((radius / cell).ceil() as u16 + 1);
+    field.rasterize_triangles(&solid, grid.climb)?;
+    field.filter_walkable_low_height_spans(grid.headroom);
+    let mut open = field.into_compact(grid.headroom, grid.climb)?;
+    let past = |first: i32, i: u16| ((first + i32::from(i)) as f32 + 0.5).abs() * cell > EDGE;
+    for (x, z) in (0..open.width).flat_map(|x| (0..open.height).map(move |z| (x, z))) {
+        if past(first[0], x) || past(first[1], z) {
+            let column = open.cell_at(x, z).index_range();
+            open.areas[column].fill(AreaType::NOT_WALKABLE);
+        }
+    }
+    open.erode_walkable_area(grid.erosion);
     open.build_distance_field();
-    open.build_regions(0, 16, 400)?;
+    open.build_regions(grid.border(), 16, 400)?;
     let outline = open.build_contours(1.0, 0, BuildContoursFlags::default());
     let flat = outline.into_polygon_mesh(6)?;
     let detail = DetailNavmesh::new(&flat, &open, cell * 6.0, rise)?;
 
-    let origin = Vec3::from(flat.aabb.min.to_array());
+    let bottom = flat.aabb.min.y;
     let corners = flat.vertices.iter().map(|v| {
-        let [x, y, z] = v.to_array().map(f32::from);
-        origin + Vec3::new(x * cell, y * rise, z * cell)
+        let [x, y, z] = v.to_array();
+        let place = [at[0] * TILE + i32::from(x), at[1] * TILE + i32::from(z)];
+        (place, bottom + f32::from(y) * rise)
     });
+    tile.corners = corners.collect();
     let size = flat.max_vertices_per_polygon as usize;
-    let mut turns = vec![false; flat.vertices.len()];
     let polygons = flat.polygons().zip(flat.polygon_neighbors.chunks(size));
     let polygons = polygons.map(|(around, others)| {
-        let around: Vec<usize> = around.map(usize::from).collect();
-        let mut doors = vec![];
-        for (i, to) in (0..around.len()).zip(others) {
-            let sides = [around[(i + 1) % around.len()], around[i]];
-            let to = usize::from(*to);
-            if to < flat.polygon_count() {
-                doors.push(Door { to, sides });
-            } else {
-                for corner in sides {
-                    turns[corner] = true;
-                }
-            }
-        }
-        doors
+        let across = others.iter().map(|to| usize::from(*to));
+        let across = across.map(|to| (to < flat.polygon_count()).then_some(to));
+        around.map(usize::from).zip(across).collect()
     });
-    let polygons: Vec<Polygon> = polygons.collect();
-    let mut islands = vec![usize::MAX; polygons.len()];
-    for first in 0..polygons.len() {
-        let mut open = vec![first];
-        while let Some(i) = open.pop() {
-            if islands[i] == usize::MAX {
-                islands[i] = first;
-                open.extend(polygons[i].iter().map(|door| door.to));
-            }
-        }
-    }
-    let mut surface = vec![];
+    tile.polygons = polygons.collect();
+    let mut ground = crc32fast::Hasher::new();
     for (index, part) in detail.meshes.iter().enumerate() {
         let first = part.base_triangle_index as usize;
         for face in &detail.triangles[first..first + part.triangle_count as usize] {
             let corner = |v| detail.vertices[part.base_vertex_index as usize + usize::from(v)];
-            surface.push((index, face.map(|v| Vec3::from(corner(v).to_array()))));
+            let face = face.map(|v| Vec3::from(corner(v).to_array()));
+            // The nearest point on a triangle divides by its area.
+            if (face[1] - face[0]).xz().perp_dot((face[2] - face[0]).xz()) != 0.0 {
+                for value in face.iter().flat_map(Vec3::to_array) {
+                    ground.update(&value.to_le_bytes());
+                }
+                tile.surface.push((index, face));
+            }
         }
     }
-    let mut ground = crc32fast::Hasher::new();
-    for value in surface.iter().flat_map(|(_, t)| t).flat_map(Vec3::to_array) {
-        ground.update(&value.to_le_bytes());
+    tile.ground = ground.finalize();
+    Ok(tile)
+}
+
+impl Tiles {
+    /// The floor for these solids and what went wrong; None when nobody of this size
+    /// fits anywhere.
+    fn refresh(
+        &mut self,
+        solids: &[Wall],
+        radius: f32,
+        height: f32,
+    ) -> (Option<Floor>, Vec<String>) {
+        self.behind = 0;
+        let boxes: Vec<_> = solids.iter().map(bounds).collect();
+        let low = boxes.iter().fold(Vec3::MAX, |all, b| all.min(b[0]));
+        let high = boxes.iter().fold(Vec3::MIN, |all, b| all.max(b[1]));
+        let size = (high - low).xz();
+        let cell = (radius / CELLS).max(size.max_element() / GRID);
+        // Not even one cell.
+        if solids.is_empty() || size.min_element() < cell {
+            self.made.clear();
+            return (None, vec![]);
+        }
+        if self.cell != cell {
+            self.made.clear();
+            self.cell = cell;
+        }
+        let grid = Grid::new(radius, height, cell);
+
+        let mut near: BTreeMap<Place, Vec<usize>> = BTreeMap::new();
+        for (i, [low, high]) in boxes.iter().enumerate() {
+            if low.cmple(*high).all() {
+                for at in grid.around(*low, *high) {
+                    near.entry(at).or_default().push(i);
+                }
+            }
+        }
+        self.made.retain(|at, _| near.contains_key(at));
+        near.retain(|at, now| {
+            let now = now.iter().map(|i| &solids[*i]);
+            let made = self.made.get(at);
+            !made.is_some_and(|tile| tile.solids.iter().eq(now))
+        });
+        let mut faces: BTreeMap<Place, Vec<[Vec3; 3]>> = BTreeMap::new();
+        // shortcut: a tile with terrain makes all the triangles of that terrain again;
+        // keep them when solids move over large terrains.
+        for i in near.values().flatten().copied().collect::<BTreeSet<_>>() {
+            for face in triangles(&solids[i]) {
+                let edge = Vec3::splat(EDGE);
+                let low = face[0].min(face[1]).min(face[2]).max(-edge);
+                let high = face[0].max(face[1]).max(face[2]).min(edge);
+                for at in grid.around(low, high).filter(|at| near.contains_key(at)) {
+                    faces.entry(at).or_default().push(face);
+                }
+            }
+        }
+        let mut errors = vec![];
+        for (at, now) in near {
+            let faces = faces.get(&at).map_or(&[][..], Vec::as_slice);
+            // A young library: its panic must not end the game.
+            let tile = std::panic::catch_unwind(|| {
+                build_tile(at, faces, &grid).map_err(|e| e.to_string())
+            });
+            let mut tile = tile
+                .unwrap_or_else(|_| Err("panic".into()))
+                .unwrap_or_else(|e| {
+                    errors.push(e);
+                    Tile::default()
+                });
+            tile.solids = now.into_iter().map(|i| solids[i]).collect();
+            self.made.insert(at, tile);
+            #[cfg(test)]
+            {
+                self.built += 1;
+            }
+        }
+        (Some(self.join(&grid)), errors)
     }
-    Ok(Some(Floor {
-        corners: corners.collect(),
-        turns,
-        polygons,
-        islands,
-        surface,
-        ground: ground.finalize(),
-    }))
+
+    /// One floor from all the tiles. The library only cuts at the borders; the edges
+    /// that meet there are linked here, where they overlap at the same height.
+    fn join(&self, grid: &Grid) -> Floor {
+        let cell = grid.cell;
+        let mut floor = Floor {
+            corners: vec![],
+            turns: vec![],
+            polygons: vec![],
+            islands: vec![],
+            surface: vec![],
+            side: TILE as f32 * cell,
+            grounds: self.made.iter().map(|(at, t)| (*at, t.ground)).collect(),
+        };
+        // The corners on the borders, shared by the tiles.
+        let mut shared: BTreeMap<[i32; 2], Vec<usize>> = BTreeMap::new();
+        // By axis and tile: the edges at the lower border of that tile, seen from the
+        // tile before it and from itself.
+        let mut borders: BTreeMap<(usize, Place), [Vec<Side>; 2]> = BTreeMap::new();
+        // The corners on the borders that the triangles of a polygon must have.
+        let mut pins: Vec<Vec<usize>> = vec![];
+        for (at, tile) in &self.made {
+            let first = floor.polygons.len();
+            let mut ids = vec![];
+            for (place, y) in &tile.corners {
+                let new = floor.corners.len();
+                let mut id = new;
+                if place.iter().any(|v| v % TILE == 0) {
+                    let known = shared.entry(*place).or_default();
+                    let gap = |id: &usize| (floor.corners[*id].y - y).abs();
+                    let same = known.iter().copied().find(|id| gap(id) < grid.same());
+                    id = same.unwrap_or_else(|| {
+                        known.push(new);
+                        new
+                    });
+                }
+                if id == new {
+                    let [x, z] = place.map(|v| v as f32 * cell);
+                    floor.corners.push(Vec3::new(x, *y, z));
+                    floor.turns.push(false);
+                }
+                ids.push(id);
+            }
+            let mut surface = tile.surface.iter().peekable();
+            for (index, around) in tile.polygons.iter().enumerate() {
+                let mut own = vec![];
+                while let Some((_, face)) = surface.next_if(|(i, _)| *i == index) {
+                    own.push(*face);
+                }
+                let mut doors = vec![];
+                let mut pinned = vec![];
+                for (i, (from, across)) in around.iter().enumerate() {
+                    let to = around[(i + 1) % around.len()].0;
+                    let places = [*from, to].map(|corner| tile.corners[corner].0);
+                    if places[0].iter().any(|v| v % TILE == 0) {
+                        pinned.push(ids[*from]);
+                    }
+                    if let Some(across) = across {
+                        let sides = [ids[to], ids[*from]];
+                        doors.push(Door {
+                            to: first + across,
+                            sides,
+                        });
+                        continue;
+                    }
+                    let on = |axis: usize| {
+                        let line = places[0][axis];
+                        (line == places[1][axis] && line % TILE == 0).then_some((axis, line / TILE))
+                    };
+                    let Some((axis, line)) = on(0).or_else(|| on(1)) else {
+                        floor.turns[ids[*from]] = true;
+                        floor.turns[ids[to]] = true;
+                        continue;
+                    };
+                    let along = 1 - axis;
+                    let mut ends = [(places[0][along], ids[*from]), (places[1][along], ids[to])];
+                    let low_left = ends[0].0 > ends[1].0;
+                    ends.sort_unstable();
+                    let line_at = (line * TILE) as f32 * cell;
+                    let points = own
+                        .iter()
+                        .flatten()
+                        .map(|p| (p.xz()[axis], p.xz()[along], p.y));
+                    let points = points.filter(|(d, ..)| (d - line_at).abs() < cell / 4.0);
+                    let mut heights: Vec<_> = points.map(|(_, t, y)| (t / cell, y)).collect();
+                    heights.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut tile = *at;
+                    tile[axis] = line;
+                    let own_side = usize::from(line == at[axis]);
+                    borders.entry((axis, tile)).or_default()[own_side].push(Side {
+                        polygon: first + index,
+                        ends,
+                        low_left,
+                        heights,
+                        linked: vec![],
+                    });
+                }
+                floor.polygons.push(doors);
+                pins.push(pinned);
+                floor
+                    .surface
+                    .extend(own.into_iter().map(|face| (first + index, face)));
+            }
+        }
+
+        for [before, after] in borders.values_mut() {
+            for a in before.iter_mut() {
+                for b in after.iter_mut() {
+                    // Each end of the overlap is a corner of one of them.
+                    let low = a.ends[0].max(b.ends[0]);
+                    let high = if a.ends[1].0 <= b.ends[1].0 {
+                        a.ends[1]
+                    } else {
+                        b.ends[1]
+                    };
+                    let near = |at: i32| (a.height(at) - b.height(at)).abs() < grid.same();
+                    if low.0 >= high.0 || !near(low.0) || !near(high.0) {
+                        continue;
+                    }
+                    let across = [b.polygon, a.polygon];
+                    for (side, to) in [&mut *a, &mut *b].into_iter().zip(across) {
+                        side.linked.push([low, high]);
+                        let sides = if side.low_left {
+                            [low.1, high.1]
+                        } else {
+                            [high.1, low.1]
+                        };
+                        floor.polygons[side.polygon].push(Door { to, sides });
+                        pins[side.polygon].extend(sides);
+                    }
+                }
+            }
+            // What has nothing on the other side is a wall.
+            for side in before.iter_mut().chain(after) {
+                side.linked.sort_unstable();
+                let mut open = side.ends[0];
+                for [low, high] in side.linked.iter().copied().chain([[side.ends[1]; 2]]) {
+                    if low.0 > open.0 {
+                        floor.turns[open.1] = true;
+                        floor.turns[low.1] = true;
+                    }
+                    open = open.max(high);
+                }
+            }
+        }
+        let surface = std::mem::take(&mut floor.surface);
+        for (polygon, face) in surface {
+            let pins = pins[polygon].iter().map(|id| floor.corners[*id]);
+            let faces = pins.fold(vec![face], |faces, pin| {
+                let faces = faces.into_iter();
+                faces
+                    .flat_map(|face| with_corner(face, pin, cell / 4.0))
+                    .collect()
+            });
+            floor
+                .surface
+                .extend(faces.into_iter().map(|face| (polygon, face)));
+        }
+
+        floor.islands = vec![usize::MAX; floor.polygons.len()];
+        for first in 0..floor.polygons.len() {
+            let mut open = vec![first];
+            while let Some(i) = open.pop() {
+                if floor.islands[i] == usize::MAX {
+                    floor.islands[i] = first;
+                    open.extend(floor.polygons[i].iter().map(|door| door.to));
+                }
+            }
+        }
+        floor
+    }
+}
+
+impl Side {
+    fn height(&self, at: i32) -> f32 {
+        let at = at as f32;
+        let after = self.heights.partition_point(|(t, _)| *t < at);
+        let last = self.heights.len().saturating_sub(1);
+        let get = |i: usize| self.heights.get(i).copied().unwrap_or((at, f32::NAN));
+        let ((t, y), (u, z)) = (get(after.saturating_sub(1)), get(after.min(last)));
+        if u - t < 0.01 {
+            z
+        } else {
+            y + (z - y) * (at - t) / (u - t)
+        }
+    }
+}
+
+/// The triangle with `corner`, which is on the border of a tile, moved to exactly that
+/// place or cut there: then the triangles on both sides have the same corners.
+fn with_corner(face: [Vec3; 3], corner: Vec3, near: f32) -> Vec<[Vec3; 3]> {
+    if let Some(i) = face.iter().position(|p| flat_distance(*p, corner) < near) {
+        let mut face = face;
+        face[i] = corner;
+        return vec![face];
+    }
+    for i in 0..3 {
+        let [a, b, c] = [face[i], face[(i + 1) % 3], face[(i + 2) % 3]];
+        let on = |axis: usize| {
+            let from = |p: Vec3| p.xz()[axis] - corner.xz()[axis];
+            let along = |p: Vec3| p.xz()[1 - axis] - corner.xz()[1 - axis];
+            from(a).abs().max(from(b).abs()) < near && along(a) * along(b) < 0.0
+        };
+        if on(0) || on(1) {
+            return vec![[a, corner, c], [corner, b, c]];
+        }
+    }
+    vec![face]
 }
 
 /// The point of a triangle nearest to `at` as seen from above.
@@ -313,6 +684,41 @@ impl Floor {
             .filter_map(|(index, p)| Some((score(p)?, index, p)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, index, p)| (index, p))
+    }
+
+    /// Hash of the tiles under a way, or of all of them.
+    fn ground(&self, way: Option<&[Vec3]>) -> u32 {
+        let mut hash = crc32fast::Hasher::new();
+        let Some(way) = way else {
+            for ground in self.grounds.values() {
+                hash.update(&ground.to_le_bytes());
+            }
+            return hash.finalize();
+        };
+        let tile = |v: f32| (v / self.side).floor() as i32;
+        for (i, from) in way.iter().enumerate() {
+            let to = way.get(i + 1).unwrap_or(from);
+            let (low, high) = if from.x <= to.x {
+                (from, to)
+            } else {
+                (to, from)
+            };
+            let z = |x: f32| match high.x - low.x {
+                0.0 => low.z,
+                across => low.z + (high.z - low.z) * ((x - low.x) / across).clamp(0.0, 1.0),
+            };
+            for column in tile(low.x)..=tile(high.x) {
+                let [mut a, mut b] = [column, column + 1].map(|i| tile(z(i as f32 * self.side)));
+                if low.x == high.x {
+                    (a, b) = (tile(low.z), tile(high.z));
+                }
+                for row in a.min(b)..=a.max(b) {
+                    let ground = self.grounds.get(&[column, row]).copied();
+                    hash.update(&ground.unwrap_or_default().to_le_bytes());
+                }
+            }
+        }
+        hash.finalize()
     }
 
     fn path(&self, from: Vec3, to: Vec3, radius: f32, height: f32) -> Option<Vec<[f32; 3]>> {
@@ -453,9 +859,12 @@ impl World {
 }
 
 impl Navigation {
-    fn update(&mut self, now: Solids) {
+    fn update(&mut self, now: Vec<Wall>) {
         if self.solids != now {
-            self.floors.clear();
+            for (.., tiles) in &mut self.floors {
+                tiles.behind += 1;
+            }
+            self.floors.retain(|(.., tiles)| tiles.behind < FORGET);
             self.solids = now;
         }
     }
@@ -465,20 +874,24 @@ impl Navigation {
             return None;
         }
         let size = [radius, height];
-        let known = self.floors.iter().position(|(s, _)| *s == size);
+        let known = self.floors.iter().position(|(s, ..)| *s == size);
         let index = known.unwrap_or_else(|| {
-            let solids = &self.solids;
-            // A young library: its panic must not end the game.
-            let made = std::panic::catch_unwind(|| build(solids, radius, height));
-            let floor = made.unwrap_or_else(|_| Err("panic".into()));
-            let floor = floor.unwrap_or_else(|error| {
-                eprintln!("no walkable floor for radius {radius} and height {height}: {error}");
-                None
-            });
-            self.floors.push((size, floor));
+            let tiles = Tiles {
+                behind: 1,
+                ..Tiles::default()
+            };
+            self.floors.push((size, None, tiles));
             self.floors.len() - 1
         });
-        self.floors[index].1.as_ref()
+        let (_, floor, tiles) = &mut self.floors[index];
+        if tiles.behind > 0 {
+            let (made, errors) = tiles.refresh(&self.solids, radius, height);
+            for error in errors {
+                eprintln!("no floor in a tile for radius {radius} and height {height}: {error}");
+            }
+            *floor = made;
+        }
+        floor.as_ref()
     }
 
     fn path(&mut self, from: Vec3, to: Vec3, radius: f32, height: f32) -> Option<Vec<[f32; 3]>> {
@@ -489,9 +902,14 @@ impl Navigation {
         self.floor(radius, height)?.path(from, to, radius, height)
     }
 
-    /// Hash of the floor for this size; 0 without one.
-    fn ground(&mut self, radius: f32, height: f32) -> u32 {
-        self.floor(radius, height).map_or(0, |floor| floor.ground)
+    /// Hash of the floor under a way, or under everything without one, since then any
+    /// change may open it; 0 without a floor.
+    fn ground(&mut self, radius: f32, height: f32, follow: &Follow, start: [f32; 3]) -> u32 {
+        let way = [start].into_iter().chain(follow.path.iter().copied());
+        let way: Vec<_> = way.map(Vec3::from).collect();
+        let known = follow.arrived || !follow.path.is_empty();
+        let floor = self.floor(radius, height);
+        floor.map_or(0, |floor| floor.ground(known.then_some(&way)))
     }
 }
 
@@ -527,12 +945,11 @@ pub(crate) fn step(w: &mut World) {
             Shape::Capsule { radius, height } => (radius, height),
         };
         let here = Vec3::from(at);
-        let ground = w.navigation.ground(radius, height);
         let due = (w.tick + id.0).is_multiple_of(REFRESH);
-        let kept = follow
-            .route
-            .take()
-            .filter(|route| !due && route.ground == ground && follow.keeps(route, here));
+        let kept = follow.route.take().filter(|route| {
+            !due && follow.keeps(route, here)
+                && route.ground == w.navigation.ground(radius, height, &follow, route.start)
+        });
         let mut route = match kept {
             Some(route) => {
                 if follow.arrived {
@@ -547,7 +964,7 @@ pub(crate) fn step(w: &mut World) {
                 Route {
                     to,
                     start: at,
-                    ground,
+                    ground: 0,
                 }
             }
         };
@@ -563,6 +980,7 @@ pub(crate) fn step(w: &mut World) {
             route.start = follow.path[0];
             follow.path.clear();
         }
+        route.ground = w.navigation.ground(radius, height, &follow, route.start);
         follow.route = Some(route);
         let toward = follow.path.first().map_or(Vec3::ZERO, |next| {
             let way = (Vec3::from(*next) - here).with_y(0.0);
@@ -578,7 +996,7 @@ pub(crate) fn step(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Game, Name, Solid};
+    use crate::{Body, Game, Id, Name, Solid};
     use serde_json::{Value, json};
 
     const SIZE: Shape = Shape::Capsule {
@@ -822,6 +1240,12 @@ mod tests {
         assert!(!marked(&w));
     }
 
+    /// The whole floor at once.
+    fn build(solids: &[Wall], radius: f32, height: f32) -> Result<Option<Floor>, String> {
+        let (floor, errors) = Tiles::default().refresh(solids, radius, height);
+        errors.into_iter().next().map_or(Ok(floor), Err)
+    }
+
     /// Searches made while `n` steps run.
     fn searches(g: &mut Game, n: u32) -> u32 {
         let before = g.world.navigation.searches;
@@ -860,9 +1284,13 @@ mod tests {
         g.world.set(id, Pos([x - 0.5, y, z - 0.5]));
         assert_eq!(searches(&mut g, 5), 1, "a push");
 
-        let extra = block(&mut g.world, [-6.0, 0.5, -6.0], [1.0; 3]);
-        assert_eq!(searches(&mut g, 1), 1, "a new floor");
-        g.world.despawn(extra);
+        let far = block(&mut g.world, [-9.0, 0.5, -9.0], [1.0; 3]);
+        assert_eq!(searches(&mut g, 1), 0, "a new floor far from the way");
+        g.world.despawn(far);
+        let [x, _, z] = at(&g, id);
+        let near = block(&mut g.world, [x, 0.0, z], [0.5, 0.1, 0.5]);
+        assert_eq!(searches(&mut g, 1), 1, "a new floor under the way");
+        g.world.despawn(near);
         step(&mut g, 400);
         assert!(follow(&g).arrived);
         assert_eq!(searches(&mut g, 60), 2, "arrived, only the refresh");
@@ -1080,6 +1508,144 @@ mod tests {
             bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n")
         );
         assert!(found > worlds && closed > worlds / 8);
+    }
+
+    /// Some solids over a floor of this side, as the dice fall.
+    fn scatter(d: &mut Dice, side: f32, count: usize) -> Vec<Wall> {
+        let mut all = vec![(
+            Form::Shape(Shape::Box([side, 1.0, side])),
+            [0.0, -0.5, 0.0],
+            Rotation::default(),
+        )];
+        for _ in 0..count {
+            let mut size = || d.within(0.3, 6.0);
+            let shape = Shape::Box([size(), size() / 2.0, size()]);
+            let mut place = || d.within(-side, side) / 2.0;
+            let pos = [place(), 0.5, place()];
+            let turn = Rotation([0.0, d.within(-180.0, 180.0), 0.0]);
+            all.push((Form::Shape(shape), pos, turn));
+        }
+        all
+    }
+
+    #[test]
+    fn the_borders_of_the_tiles_do_not_change_the_ways() {
+        let mut d = Dice(5);
+        let (mut found, mut closed) = (0, 0);
+        for world in 0..12 {
+            let mut here = scatter(&mut d, 30.0, 40);
+            if world % 2 == 1 {
+                // Hills with slopes that are too steep here and there.
+                let land = Terrain {
+                    seed: world,
+                    size: 30.0,
+                    cells: 60,
+                    height: 3.5,
+                    hills: 6.0,
+                    ..Terrain::default()
+                };
+                here = vec![(Form::Terrain(land), [0.0; 3], Rotation::default())];
+            }
+            // Half a tile away the cells are the same and the borders are not.
+            let shift = Vec3::new(1.0, 0.0, 1.0) * (TILE / 2) as f32 * 0.4 / CELLS;
+            let there = here.iter().map(|(form, pos, turn)| {
+                let pos = Vec3::from(*pos) + shift;
+                (*form, pos.to_array(), *turn)
+            });
+            let there: Vec<_> = there.collect();
+            let a = build(&here, 0.4, 1.8).unwrap().unwrap();
+            let b = build(&there, 0.4, 1.8).unwrap().unwrap();
+            for _ in 0..100 {
+                let mut any = || Vec3::new(d.within(-14.0, 14.0), 1.8, d.within(-14.0, 14.0));
+                let (from, to) = (any(), any());
+                let on = |f: &Floor, p: Vec3| {
+                    f.place(p, 0.4, 1.8).is_some_and(|(_, at)| {
+                        flat_distance(p, at) < 0.001 && (at.y < 0.3 || world % 2 == 1)
+                    })
+                };
+                if !on(&a, from) || !on(&a, to) {
+                    continue;
+                }
+                let long = |floor: &Floor, from: Vec3, to: Vec3| {
+                    let mut at = from;
+                    let way = floor.path(from, to, 0.4, 1.8)?;
+                    Some(way.iter().fold(0.0, |sum, p| {
+                        let p = Vec3::from(*p);
+                        sum + flat_distance(std::mem::replace(&mut at, p), p)
+                    }))
+                };
+                let one: Option<f32> = long(&a, from, to);
+                let two = long(&b, from + shift, to + shift);
+                match (one, two) {
+                    (Some(one), Some(two)) => {
+                        found += 1;
+                        assert!((one - two).abs() < 0.3, "{world} {from} {to}: {one} {two}");
+                    }
+                    (one, two) => {
+                        closed += 1;
+                        assert_eq!(one, two, "{world} {from} {to}");
+                    }
+                }
+            }
+        }
+        assert!(found > 60 && closed > 5, "{found} {closed}");
+    }
+
+    #[test]
+    fn a_floor_changed_bit_by_bit_is_the_one_made_at_once() {
+        let mut d = Dice(3);
+        let mut all = scatter(&mut d, 30.0, 20);
+        let land = Terrain {
+            size: 12.0,
+            cells: 12,
+            height: 2.0,
+            ..Terrain::default()
+        };
+        all.push((Form::Terrain(land), [9.0, 0.0, 9.0], Rotation::default()));
+        let mut tiles = Tiles::default();
+        for change in 0..40 {
+            let i = 1 + (d.roll() * (all.len() - 1) as f32) as usize;
+            match change % 4 {
+                0 => drop(all.remove(i)),
+                1 => all.push(scatter(&mut d, 30.0, 1)[1]),
+                // Now and then the world grows or shrinks.
+                2 => all[0].1[0] = d.within(-3.0, 3.0),
+                _ => all[i].1[0] += d.within(-2.0, 2.0),
+            }
+            let (floor, errors) = tiles.refresh(&all, 0.4, 1.8);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert!(floor == build(&all, 0.4, 1.8).unwrap(), "change {change}");
+        }
+        // So far away that the cells grow.
+        let post = Form::Shape(Shape::Box([1.0; 3]));
+        all.push((post, [150.0, 0.0, 0.0], Rotation::default()));
+        let (floor, _) = tiles.refresh(&all, 0.4, 1.8);
+        assert!(floor == build(&all, 0.4, 1.8).unwrap(), "larger cells");
+    }
+
+    #[test]
+    fn a_moving_solid_costs_only_what_is_around_it() {
+        let mut g = Game::new()
+            .setup(|w| {
+                block(w, [0.0, -0.5, 0.0], [60.0, 1.0, 60.0]);
+                block(w, [-24.0, 0.5, -20.0], [1.0; 3]);
+                walker(w, [20.0, 0.9, 10.0], [20.0, 0.9, 25.0]);
+            })
+            .tick(|w| {
+                let Pos([x, y, z]) = w.get(Id(2)).unwrap();
+                w.set(Id(2), Pos([x + 0.15, y, z]));
+            });
+        let built = |g: &Game| g.world.navigation.floors[0].2.built;
+        step(&mut g, 1);
+        let all = built(&g);
+        assert!(all >= 49, "{all}");
+        assert_eq!(searches(&mut g, 20), 0, "the way is far from it");
+        let moved = built(&g) - all;
+        assert!((20..=80).contains(&moved), "{moved} tiles in 20 steps");
+        let to = [-25.0, 0.9, -20.0];
+        let follow = g.world.get::<Follow>(Id(3)).unwrap();
+        g.world.set(Id(3), Follow { to, ..follow });
+        assert_eq!(searches(&mut g, 5), 5, "it moves on the way");
     }
 
     #[test]
