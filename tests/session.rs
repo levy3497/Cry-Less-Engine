@@ -2252,3 +2252,59 @@ fn finishing_a_level_starts_the_next_and_replays() {
     let first = play(&mut c);
     assert_eq!(play(&mut c), first);
 }
+
+#[test]
+fn keys_is_won_and_lost_across_both_levels() {
+    let mut c = Client::new("keys");
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/projects/keys");
+    for name in ["cryless.json", "scene-level1.json", "scene-level2.json"] {
+        fs::copy(project.join(name), c.root.join(name)).unwrap();
+    }
+    assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+
+    // Walks until the steps run out, the level changes or the game ends.
+    fn walk(c: &mut Client, run: &Value, now: &mut Value, direction: &str, mut steps: u64) {
+        let level = now["game_id"].clone();
+        while steps > 0 && now["game_id"] == level && now["outcome"].is_null() {
+            let reply = c.call(json!({"op":"game.step","run_id":run,
+                "round_id":now["round_id"],"expected_step":now["step"],
+                "direction":direction,"steps":steps.min(120)}));
+            assert_eq!(reply["ok"], true, "{reply}");
+            *now = reply["data"].clone();
+            steps -= now["applied_steps"].as_u64().unwrap();
+        }
+    }
+
+    // Waiting at the start of the second level decides whether a guard is in the way.
+    for (wait, outcome) in [(0, "failure"), (150, "success")] {
+        let start = c.call(
+            json!({"op":"run.start","project_id":"keys","scene_id":"level1",
+            "control":"commanded","headless":true}),
+        );
+        let run = start["data"]["run_id"].clone();
+        let state = c.call(json!({"op":"game.state","run_id":run}));
+        let mut now = state["data"].clone();
+        now["game_id"] = json!("level1");
+
+        for (direction, steps) in [
+            ("W", 20),
+            ("A", 80),
+            ("D", 20),
+            ("W", 95),
+            ("S", 75),
+            ("D", 140),
+        ] {
+            walk(&mut c, &run, &mut now, direction, steps);
+        }
+        assert_eq!(now["counters"]["keys"], 3, "{now}");
+        for (direction, steps) in [("A", 100), ("W", 50), ("W", 110)] {
+            walk(&mut c, &run, &mut now, direction, steps);
+        }
+        assert_eq!(now["game_id"], "level2", "{now}");
+
+        walk(&mut c, &run, &mut now, "neutral", wait);
+        walk(&mut c, &run, &mut now, "W", 200);
+        assert_eq!(now["outcome"], outcome, "wait {wait}: {now}");
+        assert_eq!(c.call(json!({"op":"run.stop","run_id":run}))["ok"], true);
+    }
+}
