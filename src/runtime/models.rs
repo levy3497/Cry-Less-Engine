@@ -42,6 +42,10 @@ pub struct Collider {
     pub mask: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mass_kg: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restitution: Option<f32>,
 }
 
 pub(super) fn models<'de, D: serde::Deserializer<'de>>(
@@ -139,6 +143,8 @@ impl State {
                     group: c.group.unwrap_or(1),
                     mask: c.mask.unwrap_or(u32::MAX),
                     mass_kg: c.mass_kg,
+                    friction: c.friction,
+                    restitution: c.restitution,
                 });
             }
         }

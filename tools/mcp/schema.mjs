@@ -27,11 +27,11 @@ const layer=z.discriminatedUnion("type",[
 ]);
 const model = z.strictObject({
   mesh: id.optional(), finish: id.optional(),
-  collider: z.strictObject({kind:z.enum(["static","dynamic","sensor"]),shape:colliderShape,mass_kg:z.number().min(0.1).max(1000).optional(),offset_m:vec.optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()}).optional(),
+  collider: z.strictObject({kind:z.enum(["static","dynamic","sensor"]),shape:colliderShape,mass_kg:z.number().min(0.1).max(1000).optional(),friction:z.number().min(0).max(2).optional(),restitution:z.number().min(0).max(1).optional(),offset_m:vec.optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()}).optional(),
 });
 export const state = z.strictObject({
   models: z.record(id, model).optional(),
-  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,by:z.array(id).max(32).optional(),signal:id.optional(),action:id.optional(),exit:id.optional()})).max(32).optional(),patrols:z.array(z.strictObject({entity:id,to:z.array(vec).min(1).max(16),speed_m_s:z.number().min(0.001).max(600)})).max(16).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),gravity_m_s2:z.number().min(0.1).max(100).optional(),jump_m_s:z.number().min(0.1).max(100).optional(),diagonal:z.boolean().optional(),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
+  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,by:z.array(id).max(32).optional(),signal:id.optional(),action:id.optional(),exit:id.optional()})).max(32).optional(),patrols:z.array(z.strictObject({entity:id,to:z.array(vec).min(1).max(16),speed_m_s:z.number().min(0.001).max(600)})).max(16).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),gravity_m_s2:z.number().min(0.1).max(100).optional(),jump_m_s:z.number().min(0.1).max(100).optional(),diagonal:z.boolean().optional(),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),friction:z.number().min(0).max(2).optional(),restitution:z.number().min(0).max(1).optional(),
     shape:colliderShape,offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
   })).max(32).optional()}).optional(),
   environment: z.strictObject({
