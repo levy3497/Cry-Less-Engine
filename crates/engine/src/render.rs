@@ -3,10 +3,11 @@
 
 use crate::model::Image;
 use crate::overlay::Overlay;
-use crate::{Color, Model, Pos, Rotation, Shape, Text, World};
+use crate::{Color, Id, Model, Pos, Rotation, Shape, Terrain, Text, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_at_mat4;
 use glam::{Mat4, Vec3};
+use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -189,7 +190,7 @@ fn light(world: &World) -> Mat4 {
 fn instances(world: &World) -> (Vec<f32>, [u32; 3]) {
     let mut lists: [Vec<f32>; 3] = Default::default();
     for (id, shape) in world.each::<Shape>() {
-        if world.get::<Model>(id).is_some() {
+        if world.get::<Model>(id).is_some() || world.get::<Terrain>(id).is_some() {
             continue;
         }
         let Some(Pos(at)) = world.get(id) else {
@@ -224,6 +225,8 @@ pub(crate) struct Renderer {
     white: wgpu::BindGroup,
     /// Textures of each loaded model, uploaded on first use.
     images: Vec<Vec<wgpu::BindGroup>>,
+    /// The mesh of each terrain and what it was made from.
+    lands: BTreeMap<Id, (Terrain, wgpu::Buffer, u32)>,
 }
 
 impl Renderer {
@@ -374,6 +377,7 @@ impl Renderer {
             sampler,
             white,
             images: vec![],
+            lands: BTreeMap::new(),
         })
     }
 
@@ -472,6 +476,23 @@ impl Renderer {
                     image,
                 ));
             }
+        }
+        self.lands
+            .retain(|id, (made, ..)| world.get::<Terrain>(*id) == Some(*made));
+        for (id, terrain) in world.each::<Terrain>() {
+            let Some(Pos(at)) = world.get(id) else {
+                continue;
+            };
+            let (_, vertices, count) = self.lands.entry(id).or_insert_with(|| {
+                let mesh = terrain.mesh();
+                let count = (mesh.len() / VERTEX_FLOATS) as u32;
+                (terrain, vertex_buffer(&mesh), count)
+            });
+            let instance = (data.len() / INSTANCE_FLOATS) as u32;
+            let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+            data.extend(Mat4::from_translation(at.into()).to_cols_array());
+            data.extend([r, g, b, 1.0]);
+            posed.push((vertices.clone(), *count, instance, &self.white));
         }
         let placed = (!data.is_empty()).then(|| vertex_buffer(&data));
         let objects = |pass: &mut wgpu::RenderPass, textured: bool| {
@@ -688,5 +709,31 @@ mod tests {
     fn a_box_above_shades_the_floor() {
         let (open, shaded) = (floor_under(false), floor_under(true));
         assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_terrain_is_drawn_and_remade_only_when_it_changes() {
+        let mut game = Game::new().setup(|w| {
+            w.spawn((Pos::default(), Terrain::default()));
+        });
+        let mut camera = Camera2Image::new().unwrap();
+        let mut draw = |game: &Game| {
+            let png = camera.png(&game.world, 64, 64).unwrap();
+            let buffers = camera.0.lands.values().map(|l| l.1.clone());
+            (png, buffers.collect::<Vec<_>>())
+        };
+        let first = draw(&game);
+        assert_eq!(first, draw(&game));
+        let seed = Terrain {
+            seed: 2,
+            ..Terrain::default()
+        };
+        game.world.set(Id(1), seed);
+        let other = draw(&game);
+        assert!(first.0 != other.0 && first.1 != other.1);
+        game.world.despawn(Id(1));
+        let empty = draw(&game);
+        assert!(empty.0 != other.0 && empty.1.is_empty());
     }
 }

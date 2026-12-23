@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+fastnoise-lite = "1.1.1"
 font8x8 = "0.3.1"
 gltf = "1.4.1"
 hecs = "0.11.4"

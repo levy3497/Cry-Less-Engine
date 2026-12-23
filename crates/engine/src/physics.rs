@@ -1,9 +1,12 @@
 //! Physics is derived from the objects: `Shape` and `Pos` plus one of `Solid`,
-//! `Body`, `Walker` or `Sensor` make a collider. Run after the game's systems.
+//! `Body`, `Walker` or `Sensor` make a collider, and so does `Terrain`. Run after
+//! the game's systems.
 
-use crate::{Id, Pos, Rotation, Shape, World};
+use crate::{Id, Pos, Rotation, Shape, Terrain, World};
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
 use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
+use rapier3d::parry::shape::HeightFieldFlags;
+use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::PhysicsWorld;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -67,11 +70,17 @@ enum Kind {
     Solid,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Shape(Shape),
+    Terrain(Terrain),
+}
+
 struct Made {
     handle: RigidBodyHandle,
     collider: ColliderHandle,
     kind: Kind,
-    shape: Shape,
+    form: Form,
     /// Last seen; different ones mean that the game moved the object.
     pos: [f32; 3],
     turn: [f32; 3],
@@ -135,13 +144,19 @@ pub(crate) fn step(w: &mut World) {
 impl Physics {
     /// Makes the rapier world match the objects, in creation order.
     fn sync(&mut self, w: &World) -> Vec<Mover> {
-        let wanted: BTreeMap<Id, (Kind, Shape, [f32; 3], [f32; 3])> = w
+        let wanted: BTreeMap<Id, (Kind, Form, [f32; 3], [f32; 3])> = w
             .each::<Shape>()
             .into_iter()
             .filter_map(|(id, shape)| {
                 let turn = w.get::<Rotation>(id).unwrap_or_default().0;
-                Some((id, (kind(w, id)?, shape, w.get::<Pos>(id)?.0, turn)))
+                let form = Form::Shape(shape);
+                Some((id, (kind(w, id)?, form, w.get::<Pos>(id)?.0, turn)))
             })
+            // After the shapes, so that a terrain replaces its object's shape.
+            .chain(w.each().into_iter().filter_map(|(id, terrain)| {
+                let form = Form::Terrain(terrain);
+                Some((id, (Kind::Solid, form, w.get::<Pos>(id)?.0, [0.0; 3])))
+            }))
             .collect();
         let gone: Vec<Id> = self
             .made
@@ -149,7 +164,7 @@ impl Physics {
             .filter(|(id, made)| {
                 wanted
                     .get(id)
-                    .is_none_or(|(kind, shape, ..)| *kind != made.kind || *shape != made.shape)
+                    .is_none_or(|(kind, form, ..)| *kind != made.kind || *form != made.form)
             })
             .map(|(id, _)| *id)
             .collect();
@@ -160,7 +175,7 @@ impl Physics {
         }
         let mut movers = vec![];
         let mut fresh = vec![];
-        for (id, (kind, shape, pos, turn)) in wanted {
+        for (id, (kind, form, pos, turn)) in wanted {
             let to = pose(pos, turn);
             if let Some(made) = self.made.get_mut(&id) {
                 if made.pos != pos || made.turn != turn {
@@ -185,10 +200,21 @@ impl Physics {
                     .ccd_enabled(true),
                 Kind::Sensor | Kind::Solid => RigidBodyBuilder::fixed(),
             };
-            let mut collider = match shape {
-                Shape::Box([x, y, z]) => ColliderBuilder::cuboid(x / 2.0, y / 2.0, z / 2.0),
-                Shape::Sphere(r) => ColliderBuilder::ball(r),
-                Shape::Capsule { radius, height } => {
+            let mut collider = match form {
+                Form::Terrain(terrain) => {
+                    let heights = terrain.heights();
+                    ColliderBuilder::heightfield_with_flags(
+                        Array2::new(heights.side, heights.side, heights.values),
+                        Vector::new(terrain.size, 1.0, terrain.size),
+                        // A rolling body must not bump on the edges between triangles.
+                        HeightFieldFlags::FIX_INTERNAL_EDGES,
+                    )
+                }
+                Form::Shape(Shape::Box([x, y, z])) => {
+                    ColliderBuilder::cuboid(x / 2.0, y / 2.0, z / 2.0)
+                }
+                Form::Shape(Shape::Sphere(r)) => ColliderBuilder::ball(r),
+                Form::Shape(Shape::Capsule { radius, height }) => {
                     ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
                 }
             }
@@ -205,7 +231,7 @@ impl Physics {
                 handle,
                 collider,
                 kind,
-                shape,
+                form,
                 pos,
                 turn,
                 before: to,
@@ -288,7 +314,8 @@ impl Physics {
             let mut start = *self.rapier.bodies[made.handle].position();
             start.translation += self.carry(&controller, made, movers);
             let [x, fall, z] = &mut walker.velocity;
-            let rise = if walker.grounded && *fall <= 0.0 {
+            let resting = walker.grounded && *fall <= 0.0;
+            let rise = if resting {
                 // At rest a probe keeps contact with the ground.
                 *fall = 0.0;
                 -GROUND_PROBE
@@ -312,10 +339,15 @@ impl Physics {
             );
             // Sweeps can miss an almost tangent contact. Rapier resolves residual
             // penetration when called at the candidate pose with zero movement.
+            // A step that met no ground goes downhill: follow it, on any slope that
+            // can be climbed, instead of hopping.
+            let downhill = resting && moved.translation.y < -0.9 * GROUND_PROBE;
+            let follow = if downhill { x.hypot(*z) * dt } else { 0.0 };
+            let down = Vector::new(0.0, -follow, 0.0);
             let mut candidate = start;
             candidate.translation += moved.translation;
             moved.translation += controller
-                .move_shape(dt, &queries, &*shape, &candidate, Vector::ZERO, |_| {})
+                .move_shape(dt, &queries, &*shape, &candidate, down, |_| {})
                 .translation;
             let rising = *fall > 0.0;
             // A ceiling ends the rise, and the ground the fall.

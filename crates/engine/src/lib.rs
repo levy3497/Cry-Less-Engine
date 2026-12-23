@@ -12,6 +12,7 @@ mod model;
 mod overlay;
 mod physics;
 mod render;
+mod terrain;
 mod text;
 mod textures;
 mod window;
@@ -19,6 +20,7 @@ mod window;
 pub use hecs::Component;
 pub use model::{Fade, Model, Playback};
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
+pub use terrain::Terrain;
 pub use text::Text;
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
@@ -251,6 +253,7 @@ impl Game {
             .register::<Model>()
             .register::<Rotation>()
             .register::<Text>()
+            .register::<Terrain>()
     }
 
     /// Makes a component visible to `query`, under its type name.
@@ -308,7 +311,8 @@ impl Game {
                                 object[key] = value;
                             }
                         }
-                        if let Some(bounds) = self.world.bounds(id) {
+                        let bounds = self.world.bounds(id);
+                        if let Some(bounds) = bounds.or_else(|| self.world.terrain_bounds(id)) {
                             object["bounds"] = json!(bounds);
                         }
                         Some(object)

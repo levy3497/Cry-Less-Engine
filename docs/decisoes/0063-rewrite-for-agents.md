@@ -25,9 +25,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
+| `fastnoise-lite` | ruído do terreno gerado; a última versão é de 2024, mas o algoritmo é estável e o crate é pequeno | MIT | baixo: só em `terrain.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` entram no executável do jogo.
+Todas rodam em Windows e Linux e, fora o `fastnoise-lite`, são mantidas. Só `hecs`, `gltf`, `font8x8` e `fastnoise-lite` entram no executável do jogo.
 
 ## Alternativas consideradas
 
@@ -39,7 +40,8 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 
 - O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
 - Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
-- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
+- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; `Terrain` já é sólido.
+- O terreno é um quadrado de até 256 células por lado, sem rotação, cavernas nem níveis de detalhe. Dois terrenos vizinhos não se encaixam.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
