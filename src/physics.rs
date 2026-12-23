@@ -1539,6 +1539,75 @@ mod tests {
             assert!((a - b).abs() < 1.0e-3, "{a} {b}");
         }
     }
+    /// The fixture floor with one more static box, and an actor that falls.
+    fn obstacle(position: [f32; 3], tilt: f32, half: [f32; 3]) -> State {
+        let mut state = ledge(serde_json::json!({"gravity_m_s2":9.8}));
+        let mut object = state.objects[0].clone();
+        object.id = "block".into();
+        object.transform.position = position;
+        object.transform.rotation_degrees = [0., 0., tilt];
+        state.objects.push(object);
+        let physics = state.physics.as_mut().unwrap();
+        physics.colliders[1].shape = Shape::Box {
+            half_extents_m: [10., 0.1, 10.],
+        };
+        physics.colliders.push(
+            serde_json::from_value(serde_json::json!({"entity":"block","kind":"static",
+                "shape":{"type":"box","half_extents_m":half}}))
+            .unwrap(),
+        );
+        state
+    }
+    #[test]
+    fn a_gentle_ramp_is_climbed_and_a_tall_step_blocks() {
+        use crate::game::Direction;
+        let highest = |state: &State| {
+            let mut world = open(state);
+            let mut top = 0f32;
+            for _ in 0..60 {
+                world.advance(Direction::D, 1).unwrap();
+                top = top.max(world.position()[1]);
+            }
+            (top, world.position())
+        };
+        // A 15 degree ramp whose low end meets the floor near x = 1.
+        let (top, _) = highest(&obstacle([2.9, 0.42, 0.], 15., [2., 0.1, 2.]));
+        assert!(top > 0.5, "the ramp was not climbed: {top}");
+        // Negative: a one metre wall in the same place stops the actor.
+        let (top, end) = highest(&obstacle([2., 0.5, 0.], 0., [0.2, 0.5, 2.]));
+        assert!(top < 0.05, "{top}");
+        assert!(end[0] < 1.8, "{end:?}");
+    }
+    #[test]
+    fn a_dropped_box_stacks_the_same_way_in_any_order_and_batch() {
+        use crate::game::Direction;
+        let mut state = crates();
+        let mut upper = state.objects.last().unwrap().clone();
+        upper.id = "upper".into();
+        upper.transform.position = [-1.5, 2., 0.];
+        state.objects.push(upper);
+        let physics = state.physics.as_mut().unwrap();
+        let mut body = physics.colliders.last().unwrap().clone();
+        body.entity = "upper".into();
+        physics.colliders.push(body);
+
+        let settle = |state: &State, batch: u32| {
+            let mut world = open(state);
+            for _ in 0..120 / batch {
+                world.advance(Direction::Neutral, batch).unwrap();
+            }
+            world.report("x")["bodies"].clone()
+        };
+        let expected = settle(&state, 1);
+        for (index, height) in [(0, 0.4), (1, 1.2)] {
+            let y = expected[index]["position_m"][1].as_f64().unwrap();
+            assert!((y - height).abs() < 0.05, "{expected}");
+        }
+        assert_eq!(settle(&state, 60), expected);
+        let mut reversed = state.clone();
+        reversed.physics.as_mut().unwrap().colliders.reverse();
+        assert_eq!(settle(&reversed, 2), expected);
+    }
     #[test]
     fn invalid_dynamic_bodies_are_rejected() {
         let state = crates();
