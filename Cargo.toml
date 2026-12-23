@@ -44,6 +44,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmi_ir]
 opt-level = 3
+[profile.dev.package.rerecast]
+opt-level = 3
 
 # build.rs compiles the importer offline, so a plain `cargo build` on a clean
 # machine must already have downloaded the importer's dependencies.

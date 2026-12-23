@@ -9,6 +9,7 @@ use std::io::{BufRead, Write};
 
 mod describe;
 mod model;
+mod navigation;
 mod overlay;
 mod physics;
 mod render;
@@ -18,6 +19,7 @@ mod window;
 
 pub use hecs::Component;
 pub use model::{Fade, Model, Playback};
+pub use navigation::Follow;
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
 pub use text::Text;
 
@@ -97,6 +99,7 @@ pub struct World {
     tick: u64,
     held: BTreeSet<String>,
     physics: physics::Physics,
+    navigation: navigation::Navigation,
     models: Vec<std::sync::Arc<model::Asset>>,
     pub camera: Camera,
 }
@@ -247,6 +250,7 @@ impl Game {
             .register::<Solid>()
             .register::<Body>()
             .register::<Walker>()
+            .register::<Follow>()
             .register::<Sensor>()
             .register::<Model>()
             .register::<Rotation>()
@@ -344,6 +348,7 @@ impl Game {
         for system in &mut self.ticks {
             system(&mut self.world);
         }
+        navigation::step(&mut self.world);
         physics::step(&mut self.world);
         self.world.animate();
     }

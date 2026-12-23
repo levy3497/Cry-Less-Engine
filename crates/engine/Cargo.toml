@@ -17,3 +17,5 @@ pollster = "0.4"
 rapier3d = { git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+rerecast = { version = "1.0.0", default-features = false, features = ["std"] }
+polyanya = { version = "0.18.0", default-features = false }

@@ -25,9 +25,11 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
+| `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
+| `polyanya` | acha o caminho mais curto nesse chão; sem os recursos padrão, para não trazer outro `rerecast` nem o Bevy | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `rerecast` e `polyanya` entram no executável do jogo.
 
 ## Alternativas consideradas
 
@@ -41,6 +43,8 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 - Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
+- O chão andável é refeito inteiro quando um `Solid` muda: um sólido que se move sempre custa uma malha por passo. O perfil `dev` da raiz otimiza o `rerecast`; um jogo em workspace próprio precisa repetir essa linha, ou a malha demora muito mais. Num mundo com mais de cerca de 340 raios do agente de lado, as células crescem e passagens estreitas fecham.
+- `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens.
 - Só componentes registrados aparecem na consulta.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
