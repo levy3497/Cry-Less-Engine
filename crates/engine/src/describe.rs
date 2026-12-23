@@ -1,4 +1,4 @@
-//! What the camera sees, as text, so an agent needs no image. It projects the
+//! What the camera sees and hears, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
 use crate::text::{glyph, place};
@@ -229,6 +229,7 @@ pub(crate) fn describe(
         .map(|(_, entry)| entry)
         .collect();
     let next = offset + page.len();
+    let (sounds, total_sounds) = world.sounds();
     let mut data = json!({
         "tick": world.tick,
         "frame": [frame.0, frame.1],
@@ -237,6 +238,10 @@ pub(crate) fn describe(
         "texts": texts,
         "warnings": warnings,
     });
+    if total_sounds > sounds.len() {
+        data["sounds_total"] = json!(total_sounds);
+    }
+    data["sounds"] = json!(sounds);
     if next < total {
         data["next_offset"] = json!(next);
     }

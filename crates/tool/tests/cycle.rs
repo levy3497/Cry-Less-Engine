@@ -36,11 +36,13 @@ fn edit_rebuild_and_return_to_the_same_point() {
     .unwrap();
     std::fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
     std::fs::create_dir_all(project.join("assets")).unwrap();
-    std::fs::copy(
-        workspace.join("crates/demo/assets/bear.glb"),
-        project.join("assets/bear.glb"),
-    )
-    .unwrap();
+    for asset in ["bear.glb", "gate.wav"] {
+        std::fs::copy(
+            workspace.join("crates/demo/assets").join(asset),
+            project.join("assets").join(asset),
+        )
+        .unwrap();
+    }
     let main = project.join("src/main.rs");
     let good = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
     std::fs::write(&main, &good).unwrap();
@@ -63,13 +65,20 @@ fn edit_rebuild_and_return_to_the_same_point() {
         (&after["removed"], &after["texts"]),
         (&json!([gate["id"]]), &json!([]))
     );
+    assert_eq!(before["sounds"], json!([]));
+    assert_eq!(after["sounds"].as_array().unwrap().len(), 1);
 
     // Planted defect: the plate no longer removes the gate.
-    let broken = good.replace("w.despawn(plate.opens);", "let _ = plate.opens;");
+    let broken = good.replace(
+        "w.despawn(plate.opens)",
+        "w.get::<Pos>(plate.opens).is_none()",
+    );
     assert_ne!(broken, good);
     std::fs::write(&main, broken).unwrap();
     assert_eq!(session.reload().unwrap()["tick"], 45);
     assert!(!gate_is_open(&mut session));
+    let silent = session.call(json!({"op": "describe"})).unwrap();
+    assert_eq!(silent["sounds"], json!([]));
 
     // A compile error names the line and leaves the running game alone.
     std::fs::write(&main, good.replace("fn walk(", "fn walk(&")).unwrap();

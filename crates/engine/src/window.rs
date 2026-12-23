@@ -1,6 +1,7 @@
 //! Playing with a window and a keyboard, at the same fixed 60 Hz.
 
 use crate::Game;
+use crate::audio::Speakers;
 use crate::render::Renderer;
 use std::sync::Arc;
 use std::time::Instant;
@@ -114,6 +115,7 @@ fn key_name(key: &Key) -> Option<String> {
 struct App {
     game: Game,
     screen: Option<Screen>,
+    speakers: Speakers,
     last: Instant,
     owed: f64,
     error: Option<String>,
@@ -165,6 +167,7 @@ impl ApplicationHandler for App {
                     self.game.step();
                     self.owed -= STEP;
                 }
+                self.speakers.follow(&self.game.world);
                 screen.draw(&self.game);
                 screen.window.request_redraw();
             }
@@ -178,6 +181,7 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
     let mut app = App {
         game,
         screen: None,
+        speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
         error: None,
