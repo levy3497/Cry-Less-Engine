@@ -68,7 +68,9 @@ Contar: `"counters":{"keys":0}`, ação `"add":["keys",1]` e condição `"at_lea
  "texts":[{"text":"Chaves {keys}/3","position":[0.5,0.08]}]}
 ```
 
-Cada `sensor` é um objeto com colisor `"kind":"sensor"`. O gatilho repete a cada entrada. `run.describe` e o relatório mostram `counters`.
+Cada `sensor` é um objeto com colisor `"kind":"sensor"`. Para pegar uma vez, a ação tira o objeto do jogo: `"take":{"add":["keys",1],"remove":["key1"]}`. O gatilho repete a cada entrada. `run.describe` e o relatório mostram `counters`.
+
+`remove` tira objetos do jogo: somem, não colidem, não sentem. `create` os devolve no lugar declarado. `program.absent` lista os que começam fora. Só valem objetos já declarados em `objects`, e nunca o ator.
 
 Trocar de câmera e voltar são duas ações e duas teclas: `"actions":{"perto":{"camera":{"position":[0,4,5],"target":[0,0,0],"fov_y_degrees":45}},"longe":{"camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45}}}` e `"bindings":{"KeyE":"perto","KeyQ":"longe"}`. `duration` é opcional.
 

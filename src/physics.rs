@@ -196,7 +196,11 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         actor |= body.entity == config.actor && body.kind == Kind::Kinematic;
     }
     let dynamic = config.colliders.iter().filter(|b| b.kind == Kind::Dynamic);
-    if !actor || dynamic.count() > MAX_DYNAMIC {
+    let takes_actor = state.program.as_ref().is_some_and(|p| {
+        p.absent.contains(&config.actor)
+            || p.actions.values().any(|a| a.remove.contains(&config.actor))
+    });
+    if !actor || takes_actor || dynamic.count() > MAX_DYNAMIC {
         return Err(bad());
     }
     if state.program.as_ref().is_some_and(|p| {
@@ -250,6 +254,7 @@ pub struct World {
     /// Scene colliders in insertion order, kept to rebuild the world on reset.
     source: Vec<(Body, Transform)>,
     dynamic: BTreeMap<String, Dynamic>,
+    absent: BTreeSet<String>,
 }
 struct Dynamic {
     handle: RigidBodyHandle,
@@ -387,7 +392,18 @@ impl World {
         if source.iter().any(|(b, _)| b.kind == Kind::Dynamic) {
             source.sort_by(|a, b| a.0.entity.cmp(&b.0.entity));
         }
-        if overlapping(&source, &config.actor)? {
+        let absent = |id: &str| {
+            state
+                .program
+                .as_ref()
+                .is_some_and(|p| p.absent.contains(id))
+        };
+        let present: Vec<_> = source
+            .iter()
+            .filter(|(b, _)| !absent(&b.entity))
+            .cloned()
+            .collect();
+        if overlapping(&present, &config.actor)? {
             return Err(bad());
         }
         let Built {
@@ -426,6 +442,7 @@ impl World {
             dropped: 0,
             source,
             dynamic,
+            absent: BTreeSet::new(),
         })
     }
     pub fn tick(&self) -> u64 {
@@ -442,6 +459,7 @@ impl World {
         self.sensors.clear();
         self.contacts.clear();
         self.dropped = 0;
+        self.absent.clear();
         // A new world carries no solver caches into the next round. The source was
         // accepted when the world was first built.
         let built = build(&self.source).expect("validated colliders");
@@ -450,6 +468,36 @@ impl World {
         self.handles = built.handles;
         self.dynamic = built.dynamic;
         self.actor_handle = self.handles[&self.actor];
+    }
+    /// Switches off the bodies of absent objects and restores the others.
+    pub fn set_absent(&mut self, absent: &BTreeSet<String>) {
+        if self.absent == *absent {
+            return;
+        }
+        for (body, _) in &self.source {
+            let id = &body.entity;
+            let gone = absent.contains(id);
+            if gone == self.absent.contains(id) {
+                continue;
+            }
+            if let Some(dynamic) = self.dynamic.get_mut(id) {
+                let rigid = &mut self.world.bodies[dynamic.handle];
+                if !gone {
+                    // It comes back where the scene declares it, at rest.
+                    rigid.set_position(dynamic.start, true);
+                    rigid.set_linvel(Vector::ZERO, true);
+                    rigid.set_angvel(Vector::ZERO, true);
+                }
+                rigid.set_enabled(!gone);
+                dynamic.active = !gone;
+            } else {
+                self.world.colliders[self.handles[id]].set_enabled(!gone && body.enabled);
+            }
+        }
+        self.absent.clone_from(absent);
+        if self.dynamic.is_empty() {
+            self.world.detect_collisions(&(), &());
+        }
     }
     pub fn advance(&mut self, direction: crate::game::Direction, n: u32) -> Result<()> {
         if !(1..=crate::game::MAX_BATCH).contains(&n) {

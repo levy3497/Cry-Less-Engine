@@ -45,12 +45,12 @@ export const state = z.strictObject({
   playback:z.record(id,z.strictObject({clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),phase_ticks:z.int().min(0).max(4294967295),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
-      cue:id.optional(), requires: id.optional(), signal: id.optional(), at_least: z.tuple([id,z.int().min(0).max(1000000)]).optional(), add: z.tuple([id,z.int().min(-1000000).max(1000000)]).optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
+      cue:id.optional(), requires: id.optional(), signal: id.optional(), at_least: z.tuple([id,z.int().min(0).max(1000000)]).optional(), add: z.tuple([id,z.int().min(-1000000).max(1000000)]).optional(), remove: z.array(id).max(64).optional(), create: z.array(id).max(64).optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
       camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), play: z.strictObject({entity:id,clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),rate:z.number().min(0).max(16).optional(),blend:z.int().min(1).max(600).optional()}).optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     timeline: z.array(z.strictObject({tick:z.int().positive(),action:id})).max(256).optional(),
     texts: z.array(z.strictObject({text:z.string().min(1).max(64),position:z.array(z.number().min(0).max(1)).length(2),size:z.int().min(1).max(8).optional(),color:z.array(z.int().min(0).max(255)).length(3).optional(),from:z.int().nonnegative().optional(),until:z.int().positive().optional(),signal:id.optional(),saved:id.optional(),outcome:z.enum(["success","failure","duration"]).optional()})).max(32).optional(),
-    bindings: z.record(id,id).optional(), sensors:z.array(id).optional(), counters:z.record(id,z.int().min(0).max(1000000)).optional(),
+    bindings: z.record(id,id).optional(), sensors:z.array(id).optional(), counters:z.record(id,z.int().min(0).max(1000000)).optional(), absent:z.array(id).max(64).optional(),
     title:z.string().max(128).optional(), duration:z.int().positive().optional(),
   }).optional(),
   id,

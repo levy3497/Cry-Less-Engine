@@ -210,6 +210,9 @@ pub(super) fn describe(request: Request<'_>, run_id: &str, seen: &mut Option<See
     let mut now = BTreeMap::new();
     let mut entries = vec![];
     for object in &state.objects {
+        if state.hidden.contains(&object.id) {
+            continue;
+        }
         let (shape, approximate) = triangles(state, object);
         let (placed, rect) = camera.place(camera.bounds(shape));
         let mut entry = Map::new();

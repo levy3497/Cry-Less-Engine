@@ -19,6 +19,9 @@ pub struct Program {
     /// Whole numbers that actions count, with the value each round starts from.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub counters: BTreeMap<String, u32>,
+    /// Objects a round starts without, until an action creates them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub absent: BTreeSet<String>,
     /// Actions the clock fires by itself, in increasing tick order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<Mark>,
@@ -35,6 +38,8 @@ pub const MAX_MARKS: usize = 256;
 pub const MAX_CAMERA_BLEND: u32 = 3600;
 pub const MAX_COUNTERS: usize = 16;
 pub const MAX_COUNT: u32 = 1_000_000;
+/// Objects one `remove` or `create` list, or `absent`, may name.
+pub const MAX_PRESENCE: usize = 64;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +61,12 @@ pub struct Action {
     /// Adds to a counter, which stays between 0 and `MAX_COUNT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<(String, i32)>,
+    /// Objects taken out of the game: not drawn, not solid, not sensing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+    /// Objects put back as the scene declares them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub create: Vec<String>,
     #[serde(default)]
     pub cue: Option<String>,
     #[serde(default)]
@@ -157,6 +168,8 @@ impl Program {
                 .is_none_or(|s| s.len() <= 128 && !s.contains(char::is_control))
             && self.duration != Some(0)
             && self.counters.len() <= MAX_COUNTERS
+            && self.absent.len() <= MAX_PRESENCE
+            && self.absent.iter().all(|id| ids.contains(id.as_str()))
             && self
                 .counters
                 .iter()
@@ -191,6 +204,11 @@ impl Program {
                     && a.add.as_ref().is_none_or(|(id, value)| {
                         self.counters.contains_key(id) && value.unsigned_abs() <= MAX_COUNT
                     })
+                    && [&a.remove, &a.create].iter().all(|list| {
+                        list.len() <= MAX_PRESENCE
+                            && list.iter().all(|id| ids.contains(id.as_str()))
+                    })
+                    && a.create.iter().all(|id| !a.remove.contains(id))
                     && a.material.as_ref().is_none_or(|(id, key)| {
                         state.environment.as_ref().is_some_and(|e| {
                             e.assignments.contains_key(id) && e.palette.contains_key(key)
@@ -252,6 +270,8 @@ pub struct World {
     layers: BTreeMap<String, Vec<Layer>>,
     signals: BTreeSet<String>,
     counters: BTreeMap<String, u32>,
+    /// Objects out of the game now.
+    pub(crate) absent: BTreeSet<String>,
     /// Progress: it outlives a reset.
     pub saved: BTreeSet<String>,
     events: Vec<Value>,
@@ -300,6 +320,7 @@ impl World {
             .collect();
         Self {
             counters: program.counters.clone(),
+            absent: program.absent.clone(),
             clips,
             layers: BTreeMap::new(),
             history: crate::events::History::default(),
@@ -483,6 +504,12 @@ impl World {
                 signal: signal.clone(),
             });
         }
+        for id in &action.remove {
+            self.absent.insert(id.clone());
+        }
+        for id in &action.create {
+            self.absent.remove(id);
+        }
         if let Some((counter, value)) = &action.add
             && let Some(count) = self.counters.get_mut(counter)
         {
@@ -539,6 +566,7 @@ impl World {
         self.outcome = None;
         self.signals.clear();
         self.counters.clone_from(&self.program.counters);
+        self.absent.clone_from(&self.program.absent);
         self.events.clear();
         self.positions.clear();
         self.materials.clear();
@@ -572,6 +600,7 @@ impl World {
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
         state.layers.clone_from(&self.layers);
+        state.hidden.clone_from(&self.absent);
         state.shown = self
             .program
             .texts
@@ -601,6 +630,9 @@ impl World {
         // Only projects that count gain the key.
         if !self.counters.is_empty() {
             report["counters"] = json!(self.counters);
+        }
+        if !self.absent.is_empty() {
+            report["absent"] = json!(self.absent);
         }
         // Only projects that change clips gain the key.
         if !self.clips.is_empty() {
@@ -835,6 +867,35 @@ mod tests {
         let mut bad = program;
         bad.actions.get_mut("take").unwrap().add = Some(("coins".into(), 1));
         assert!(!bad.valid(&state));
+    }
+
+    #[test]
+    fn removed_objects_are_hidden_until_created_or_reset() {
+        let state = state();
+        let (a, b) = (state.objects[0].id.clone(), state.objects[1].id.clone());
+        let program: Program = serde_json::from_value(json!({
+            "absent": [b],
+            "actions": {"swap": {"remove": [a], "create": [b]}},
+        }))
+        .unwrap();
+        assert!(program.valid(&state));
+        let mut world = World::new(program.clone(), &state);
+        let hidden = |world: &World| {
+            let mut shown = state.clone();
+            world.present(&mut shown);
+            shown.hidden.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(hidden(&world), std::slice::from_ref(&b));
+        world.advance("swap", 1).unwrap();
+        assert_eq!(hidden(&world), std::slice::from_ref(&a));
+        world.reset();
+        assert_eq!(hidden(&world), std::slice::from_ref(&b));
+        for (remove, create) in [(vec!["none".into()], vec![]), (vec![a.clone()], vec![a])] {
+            let mut bad = program.clone();
+            let swap = bad.actions.get_mut("swap").unwrap();
+            (swap.remove, swap.create) = (remove, create);
+            assert!(!bad.valid(&state));
+        }
     }
 
     fn clips_state() -> State {
