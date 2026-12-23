@@ -42,6 +42,9 @@ pub(crate) struct Started {
     tick: u64,
     ended: Option<u64>,
     stopped: bool,
+    /// Steps that passed while the game was paused. A loop never needs it.
+    #[serde(skip)]
+    waited: u64,
 }
 
 #[derive(Default)]
@@ -53,6 +56,8 @@ pub(crate) struct Audio {
     last: u64,
     /// How many times a saved game replaced what plays.
     loads: u64,
+    /// None until the game sets it: the full volume.
+    master: Option<f32>,
 }
 
 impl Audio {
@@ -74,11 +79,18 @@ impl Audio {
         self.loads += 1;
     }
 
+    /// Takes the place of `step` while the game is paused.
+    pub(crate) fn wait(&mut self) {
+        for s in &mut self.started {
+            s.waited += 1;
+        }
+    }
+
     /// Ends sounds by their length in steps, so no device is needed to know it.
     pub(crate) fn step(&mut self, tick: u64) {
         for s in &mut self.started {
             let steps = (self.sounds[s.sound.asset].duration().as_secs_f64() * 60.0).ceil() as u64;
-            if s.ended.is_none() && !s.sound.looped && tick - s.tick >= steps {
+            if s.ended.is_none() && !s.sound.looped && tick - s.tick - s.waited >= steps {
                 s.ended = Some(tick);
             }
         }
@@ -133,6 +145,7 @@ impl World {
             tick: self.tick,
             ended: None,
             stopped: false,
+            waited: 0,
         });
         voice
     }
@@ -151,6 +164,15 @@ impl World {
         found.map(|s| s.sound.volume = volume).is_some()
     }
 
+    /// The volume of the whole game, from 0 to 1, over the one of each sound.
+    pub fn set_master_volume(&mut self, volume: f32) {
+        self.audio.master = Some(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn master_volume(&self) -> f32 {
+        self.audio.master.unwrap_or(1.0)
+    }
+
     /// Moves where a sound comes from, to follow an object.
     pub fn move_sound(&mut self, voice: Voice, at: [f32; 3]) -> bool {
         let found = self.audio.playing(voice);
@@ -159,7 +181,7 @@ impl World {
 
     /// Volume at the camera, and side from -1 (left) to 1 (right).
     fn heard(&self, sound: &Sound) -> (f32, f32) {
-        let volume = sound.volume.clamp(0.0, 1.0);
+        let volume = sound.volume.clamp(0.0, 1.0) * self.master_volume();
         let (gain, side) = match sound.at {
             None => (volume, 0.0),
             Some(at) => {
@@ -210,6 +232,7 @@ pub(crate) struct Speakers<B: Backend = DefaultBackend> {
     voices: BTreeMap<Voice, StaticSoundHandle>,
     last: Voice,
     loads: u64,
+    paused: bool,
 }
 
 impl<B: Backend<Settings: Default>> Speakers<B> {
@@ -223,6 +246,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             voices: BTreeMap::new(),
             last: Voice(0),
             loads: 0,
+            paused: false,
         }
     }
 
@@ -240,6 +264,17 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             self.voices.clear();
             (self.last, self.loads) = (Voice(0), world.audio.loads);
         }
+        // Only when it changes: asking again would restart the fade.
+        if self.paused != world.paused {
+            self.paused = world.paused;
+            for handle in self.voices.values_mut() {
+                if self.paused {
+                    handle.pause(Tween::default());
+                } else {
+                    handle.resume(Tween::default());
+                }
+            }
+        }
         self.voices.retain(|voice, handle| {
             let now = started.iter().find(|s| s.voice == *voice);
             if now.is_none_or(|s| s.stopped) {
@@ -254,7 +289,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             if let Some(handle) = self.voices.get_mut(&s.voice) {
                 handle.set_volume(level, Tween::default());
                 handle.set_panning(side, Tween::default());
-            } else if s.voice > self.last && !s.stopped {
+            } else if s.voice > self.last && !s.stopped && !self.paused {
                 let mut data = world.audio.sounds[s.sound.asset]
                     .volume(level)
                     .panning(side);
@@ -267,7 +302,10 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 }
             }
         }
-        self.last = Voice(world.audio.last);
+        // What starts during a pause is still to be played.
+        if !self.paused {
+            self.last = Voice(world.audio.last);
+        }
     }
 }
 
@@ -478,6 +516,65 @@ mod tests {
             listen(&mut speakers, &w);
         }
         assert_eq!(listen(&mut speakers, &w), [0.0; 2]);
+    }
+
+    #[test]
+    fn the_master_volume_is_over_every_sound() {
+        let mut w = world();
+        let rise = w.load_sound(RISE);
+        let mut speakers = Speakers::<Memory>::open();
+        w.play(Sound {
+            looped: true,
+            volume: 0.5,
+            ..rise
+        });
+        let full = listen(&mut speakers, &w)[0];
+        w.set_master_volume(0.5);
+        assert_eq!(w.sounds().0[0]["volume"], 0.25);
+        let half = listen(&mut speakers, &w)[0];
+        assert!(half > full * 0.3 && half < full * 0.7, "{half} {full}");
+        w.set_master_volume(-1.0);
+        assert_eq!(listen(&mut speakers, &w), [0.0; 2]);
+        w.set_master_volume(7.0);
+        assert_eq!(w.master_volume(), 1.0);
+    }
+
+    #[test]
+    fn a_pause_holds_sounds_and_the_ones_started_in_it() {
+        let mut g = Game::new();
+        let w = &mut g.world;
+        let rise = w.load_sound(RISE);
+        w.play(rise);
+        let music = w.play(Sound {
+            looped: true,
+            ..rise
+        });
+        let mut speakers = Speakers::<Memory>::open();
+        assert!(listen(&mut speakers, w)[0] > 0.01);
+        w.pause(true);
+        w.play(rise);
+        listen(&mut speakers, w);
+        // Many times longer than the file.
+        for _ in 0..60 {
+            g.step();
+            assert_eq!(listen(&mut speakers, &g.world), [0.0; 2]);
+        }
+        let ended = |g: &Game| {
+            let (list, _) = g.world.sounds();
+            list.iter().filter(|s| s.get("ended").is_some()).count()
+        };
+        assert_eq!(ended(&g), 0);
+
+        g.world.stop(music);
+        g.world.pause(false);
+        assert!(listen(&mut speakers, &g.world)[0] > 0.01);
+        assert_eq!(speakers.voices.len(), 2);
+        for _ in 0..8 {
+            g.step();
+        }
+        assert_eq!(ended(&g), 1, "only the music, by hand");
+        g.step();
+        assert_eq!(ended(&g), 3);
     }
 
     #[test]

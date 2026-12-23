@@ -286,8 +286,6 @@ impl ApplicationHandler for App {
                     // Already down when the window got focus.
                     ElementState::Pressed if is_synthetic => input.hold(name),
                     ElementState::Pressed if event.repeat => {}
-                    // The first Esc frees a captured cursor, the next one leaves.
-                    ElementState::Pressed if name == "escape" && !input.captured() => events.exit(),
                     ElementState::Pressed => input.press(name),
                 }
             }
@@ -315,9 +313,12 @@ impl ApplicationHandler for App {
                 self.owed += now.duration_since(self.last).as_secs_f64();
                 self.owed = self.owed.min(f64::from(MAX_CATCH_UP) * STEP);
                 self.last = now;
-                while self.owed >= STEP {
+                while self.owed >= STEP && !self.game.world.quit {
                     self.game.step();
                     self.owed -= STEP;
+                }
+                if self.game.world.quit {
+                    return events.exit();
                 }
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);

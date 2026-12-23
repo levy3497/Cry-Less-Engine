@@ -4,7 +4,8 @@
 //! Physics is not saved, only made again from the components. That loses the
 //! speed and spin of each `Body`, impulses not applied yet and contacts: a body
 //! saved in the air starts to fall again from rest. A `Walker` keeps its velocity.
-//! Not saved either: keys and the cursor, which stay as the player has them;
+//! Not saved either: keys, the cursor, the pause, the master volume and full
+//! screen, which stay as the player has them, so a menu that loads also unpauses;
 //! models and sound files (kept by load order, so load the same ones in `setup`);
 //! sounds that do not repeat; and variables that a system closure captured.
 //! Music that repeats starts again from its beginning.
