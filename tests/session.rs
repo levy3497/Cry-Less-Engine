@@ -1186,13 +1186,45 @@ fn stopped_edit_is_atomic_and_revision_checked() {
     assert_eq!(c.call(inspect.clone())["data"], before);
     edit["ops"].as_array_mut().unwrap().pop();
     let after = c.call(edit.clone())["data"].clone();
+    assert_eq!(after["changed"].as_array().unwrap().len(), 1);
+    assert_eq!(after["changed"][0]["id"], "left");
     assert_eq!(
-        after["state"]["objects"][0]["transform"]["position"],
-        json!([1., 0., 0.])
+        after["changed"][0]["transform"],
+        json!({"position":[1.0,0.0,0.0]})
     );
+    assert_eq!(after["removed"], json!([]));
+    assert_eq!(after.get("state"), None);
     assert_ne!(after["revision"], before["revision"]);
     assert_eq!(c.call(edit)["error"]["code"], "revision_conflict");
-    assert_eq!(c.call(inspect)["data"], after);
+    let read =
+        c.call(json!({"op":"scene.page","project_id":"demo","ids":["left"]}))["data"].clone();
+    assert_eq!(read["objects"], after["changed"]);
+    assert_eq!(read["revision"], after["revision"]);
+    for (bad, code) in [
+        (json!({"ids":["left","missing"]}), "not_found"),
+        (json!({"ids":[]}), "invalid_request"),
+        (json!({"ids":["left"],"offset":0}), "invalid_request"),
+        (json!({"offset":0}), "invalid_request"),
+    ] {
+        let mut request = json!({"op":"scene.page","project_id":"demo"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let reply = c.call(request);
+        assert_eq!(reply["ok"], false, "{reply}");
+        if code == "not_found" {
+            assert_eq!(reply["error"]["code"], code);
+        }
+    }
+    let removed = c.call(
+        json!({"op":"scene.edit","project_id":"demo","scene_id":after["scene_id"],
+        "expected_revision":after["revision"],"ops":[{"op":"remove","id":"left"}]}),
+    )["data"]
+        .clone();
+    assert_eq!(removed["changed"], json!([]));
+    assert_eq!(removed["removed"], json!(["left"]));
+    assert_eq!(c.call(inspect)["data"]["revision"], removed["revision"]);
 }
 
 #[test]

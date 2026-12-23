@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::{Mesh, Object, budget};
+use crate::runtime::{Mesh, Object, Operation, budget};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +17,55 @@ pub(super) struct Batch {
     keep_meshes: Option<usize>,
 }
 
+// Writes f32 values as they were given; json!() alone would widen 0.1 to
+// 0.10000000149011612. Parts a model supplies are left out.
+fn stored(object: &Object) -> Value {
+    let mut object = object.clone();
+    if object.from_model {
+        object.mesh = None;
+    }
+    let text = serde_json::to_string(&object).expect("validated object");
+    serde_json::from_str(&text).expect("serialized object")
+}
+
 impl Session {
+    /// Applies an edit and answers only with what it touched.
+    pub(super) fn edit(&mut self, ops: Vec<Operation>) -> Result<Value> {
+        let before = self.live.state.as_ref().unwrap();
+        let mut ids: Vec<String> = Vec::new();
+        let mut camera = false;
+        for op in &ops {
+            let id = match op {
+                Operation::Add { object } => &object.id,
+                Operation::Remove { id } | Operation::Transform { id, .. } => id,
+                Operation::Camera { .. } => {
+                    camera = true;
+                    continue;
+                }
+            };
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        let next = before.edited(ops)?;
+        let (mut changed, mut removed) = (Vec::new(), Vec::new());
+        for id in ids {
+            match next.objects.iter().find(|o| o.id == id) {
+                Some(object) => changed.push(stored(object)),
+                None if before.objects.iter().any(|o| o.id == id) => removed.push(id),
+                None => {}
+            }
+        }
+        let mut data = json!({"project_id":self.project,"scene_id":next.id,
+            "changed":changed,"removed":removed});
+        if camera {
+            data["camera"] = json!(next.camera);
+        }
+        self.install(next);
+        data["revision"] = json!(self.revision);
+        Ok(data)
+    }
+
     pub(super) fn batch(&mut self, b: Batch) -> Result<Value> {
         self.check_stopped(&b.project_id, &b.scene_id)?;
         self.check_revision(&b.scene_id, &b.expected_revision)?;
@@ -122,6 +170,7 @@ impl Session {
             limit,
             mesh,
             catalog,
+            ids,
             run_id,
         } = page;
         self.check(&project_id)?;
@@ -135,6 +184,42 @@ impl Session {
         if let Some(r) = revision {
             self.check_revision(&state.id, &r)?;
         }
+        if let Some(ids) = ids {
+            if offset.is_some() || limit.is_some() || mesh.is_some() || catalog {
+                return Err(invalid());
+            }
+            if !(1..=128).contains(&ids.len()) {
+                return Err(invalid());
+            }
+            let objects = ids
+                .iter()
+                .map(|id| {
+                    state
+                        .objects
+                        .iter()
+                        .find(|o| &o.id == id)
+                        .map(stored)
+                        .ok_or_else(|| {
+                            let mut e = error(
+                                "not_found",
+                                "Object ID does not exist",
+                                "Page the objects to find IDs",
+                            );
+                            e["object_id"] = json!(id);
+                            e
+                        })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut data = json!({"revision":self.revision,"scene_id":state.id,"objects":objects});
+            if let Some(id) = run_id {
+                data["run_id"] = json!(id);
+                data["frame"] = json!(self.live.frame);
+            }
+            return Ok(data);
+        }
+        let (Some(offset), Some(limit)) = (offset, limit) else {
+            return Err(invalid());
+        };
         if !(1..=128).contains(&limit) || catalog && mesh.is_some() {
             return Err(invalid());
         }
@@ -166,13 +251,7 @@ impl Session {
                     .iter()
                     .skip(offset)
                     .take(limit)
-                    .map(|object| {
-                        let mut object = object.clone();
-                        if object.from_model {
-                            object.mesh = None;
-                        }
-                        object
-                    })
+                    .map(stored)
                     .collect::<Vec<_>>()
             );
             state.objects.len()
@@ -192,8 +271,9 @@ pub(super) struct Page {
     project_id: String,
     run_id: Option<String>,
     expected_revision: Option<String>,
-    offset: usize,
-    limit: usize,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    ids: Option<Vec<String>>,
     mesh: Option<String>,
     #[serde(default)]
     catalog: bool,

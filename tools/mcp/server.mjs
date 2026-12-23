@@ -141,8 +141,9 @@ tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", 
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
 const offset = z.int().nonnegative();
-tool("scene.page", "Read a revision-pinned page of scene objects, mesh metadata (catalog=true), or triangles (mesh ID).", {
-  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset, limit: z.int().min(1).max(128),
+tool("scene.page", "Read scene objects by ids (cheapest), or a page (offset and limit) of objects, mesh metadata (catalog=true) or triangles (mesh ID). Returns revision and scene_id.", {
+  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset: offset.optional(), limit: z.int().min(1).max(128).optional(),
+  ids: z.array(id).min(1).max(128).optional(),
   mesh: id.optional(), catalog: z.boolean().optional(),
 });
 tool("scene.batch", "Atomically retain optional prefixes then append objects or meshes. extend=true appends triangles to existing meshes.", {
@@ -157,7 +158,7 @@ tool("scene.release", "Unload a stopped scene if expected_revision matches scene
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
 tool("scene.create", "Load a scene. A mesh is box:[w,h,d], plane:[w,d] or sphere:radius (optional center, segments), or triangles: arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
-tool("scene.edit", "Apply an atomic batch to a stopped scene. transform changes only the fields given. If a response is lost, read scene_state before retrying.", {
+tool("scene.edit", "Apply an atomic batch to a stopped scene. transform changes only the fields given. Returns the new revision, changed objects and removed IDs, not the scene. If a response is lost, read scene_page before retrying.", {
   project_id: id, scene_id: id, expected_revision: id,
   ops: z.array(z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("add"), object }),
