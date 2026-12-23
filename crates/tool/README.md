@@ -14,6 +14,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 
 | Ferramenta | O que faz |
 | --- | --- |
+| `guide` | devolve este guia e a API da engine, com exemplos |
 | `new` | cria um jogo mínimo numa pasta nova ou vazia |
 | `start` | compila e roda o jogo desde o primeiro passo |
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
@@ -25,7 +26,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
-Pela linha de comando: `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
+Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
 
 ## Avisos do `describe`
 
@@ -66,8 +67,25 @@ expect = [
 - `held` são as teclas e os botões do mouse (`mouse1`, `mouse2`, `mouse3`) e vale só naquele item. `n` é o número de passos fixos.
 - `moved`, `cursor` e `wheel` mexem o mouse, como em `input`. `moved` e `wheel` valem só no primeiro passo do item.
 - `text` digita no campo de menu que tem o foco. Enter, Tab e Backspace são teclas e vão em `held`.
+- `click` aperta e solta o item de menu com esse rótulo, no lugar onde ele está; gasta 2 passos, contados em `n`. Avance uns 3 passos antes, para o menu novo se medir. Reprova se não houver exatamente um item, se ele estiver desligado ou fora da tela.
 - `object` é o `Name`. `field` é o componente e o que há dentro dele, como em `query`. Vale para todos os objetos com esse nome.
-- Compare com `is`, `above` ou `below`, ou conte os objetos com `count`.
+- Compare com `is`, `above` ou `below`, ou conte com `count`.
+- Só com `field`, a condição é sobre o jogo: `paused`, `quit`, `volume`, `tick`, `window.fullscreen` e o resto do que `query` devolve.
+- `menu` é o rótulo de um item de `ui`, ou o texto de um `Label`; `role` é o tipo dele. Use um dos dois ou ambos, com `count` ou com `field`: `value`, `label`, `role`, `disabled`.
+- `sound` é o número do som, pela ordem em que o jogo os carregou, a partir de 0. Vale para cada vez que ele toca ou acabou de tocar, como em `sounds` de `describe`; `volume` só existe enquanto toca.
+
+```toml
+[[case]]
+name = "o botão continua o jogo"
+steps = [{ held = ["escape"], n = 3 }, { click = "Continuar", n = 2 }]
+expect = [
+    { field = "paused", is = false },
+    { menu = "Continuar", count = 0 },
+    { role = "ProgressIndicator", field = "value", above = 50 },
+    { sound = 0, field = "volume", above = 0 },
+]
+```
+
 - Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`, que repete os mesmos números.
 
 ## Menus
@@ -75,7 +93,7 @@ expect = [
 O jogo usa os widgets do [`egui`](https://docs.rs/egui/0.38.1), que a engine reexporta. Eles são refeitos em todo passo, dentro de um `tick`:
 
 ```rust
-use cryless::egui;
+use cryless::{World, egui};
 
 fn menu(w: &mut World) {
     let ui = w.ui();
@@ -88,7 +106,7 @@ fn menu(w: &mut World) {
 - Por enquanto os menus não aparecem na janela nem no `shot`; o desenho ainda não foi feito.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique. Um item rolado para fora da área visível pode aparecer com o retângulo de onde estaria.
 - Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
-- Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num caso: `steps = [{ cursor = [0.2, 0.3], held = ["mouse1"], n = 1 }, { n = 1 }]`.
+- Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num caso, use `click`.
 - A tela tem sempre 540 pontos de altura, em qualquer janela.
 - O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
 - Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.

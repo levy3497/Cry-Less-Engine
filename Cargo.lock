@@ -375,6 +375,7 @@ name = "cle"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cryless-engine",
  "flate2",
  "rmcp",
  "serde",

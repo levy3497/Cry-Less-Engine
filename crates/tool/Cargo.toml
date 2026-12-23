@@ -14,3 +14,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "io-std"] }
 toml = "1.2.3"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+
+# Only the examples of the guide use the engine.
+[dev-dependencies]
+cryless = { package = "cryless-engine", path = "../engine" }
