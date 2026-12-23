@@ -123,7 +123,17 @@ impl View {
 fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     if let Some(terrain) = world.get::<Terrain>(id) {
         let at = Vec3::from(world.get::<Pos>(id)?.0);
-        return Some(terrain.faces().map(|t| t.map(|v| at + v)).collect());
+        // The edges of the boxes around its blocks, which are all that `bounds` reads.
+        let blocks = terrain.blocks();
+        let edges = blocks.iter().flat_map(|sides| {
+            let corner = |i: usize| at + Vec3::from([0, 1, 2].map(|k| sides[i >> k & 1][k]));
+            (0..24)
+                .map(|i| (i / 3, 1 << (i % 3)))
+                .filter(|(from, axis)| from & axis == 0)
+                .map(|(from, axis)| [corner(from), corner(from | axis), corner(from)])
+                .collect::<Vec<_>>()
+        });
+        return Some(edges.collect());
     }
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
@@ -290,6 +300,9 @@ pub(crate) fn describe(
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
     data["model_triangles"] = json!(scene.model_triangles);
+    if let Some(blocks) = scene.terrain_blocks() {
+        data["terrain_blocks"] = blocks;
+    }
     let sky = world.sky;
     data["sky"] = json!({
         "sun": short(sky.sun),
