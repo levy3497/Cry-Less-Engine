@@ -5,9 +5,25 @@ use crate::{Id, Pos, World};
 use glam::Vec3;
 use noise_functions::{Noise, OpenSimplex2};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-/// At this limit the mesh takes about 19 MB of GPU memory.
+/// At this limit the mesh takes about 3 MB of GPU memory.
 const MAX_CELLS: u32 = 256;
+/// Cells along each side of a block, the piece that is drawn or left out whole.
+const BLOCK: usize = 32;
+/// Vertices of each block in `Terrain::mesh`.
+pub(crate) const BLOCK_VERTICES: usize = (BLOCK + 1) * (BLOCK + 1);
+// shortcut: the oldest recipe leaves first; raise it if a game shows more terrains.
+const REMEMBERED: usize = 64;
+
+/// The boxes around the blocks of a terrain, from its center.
+type Blocks = Rc<[[Vec3; 2]]>;
+
+thread_local! {
+    /// Blocks of the last recipes, so that `describe` and `query` make no heights.
+    static BLOCKS: RefCell<Vec<(Terrain, Blocks)>> = const { RefCell::new(vec![]) };
+}
 
 /// Solid ground centered on `Pos`, which is at its lowest level. `Shape` and
 /// `Rotation` on the same object are ignored; `Color` tints it. Values out of
@@ -144,7 +160,49 @@ impl Terrain {
             .map(move |t| t.map(|i| self.point(&heights, i)))
     }
 
-    /// Vertices as the renderer reads them.
+    /// First corner of every block, all along +Z first, then along +X.
+    fn block_starts(&self) -> impl Iterator<Item = [usize; 2]> {
+        let starts = || (0..self.cells as usize).step_by(BLOCK);
+        starts().flat_map(move |x| starts().map(move |z| [x, z]))
+    }
+
+    /// The box around each block, in the order of `mesh`.
+    #[track_caller]
+    pub(crate) fn blocks(&self) -> Blocks {
+        let known = BLOCKS.with_borrow(|all| {
+            let found = all.iter().find(|(terrain, _)| terrain == self);
+            found.map(|(_, blocks)| blocks.clone())
+        });
+        if let Some(blocks) = known {
+            return blocks;
+        }
+        let heights = self.heights();
+        let last = self.cells as usize;
+        let blocks: Blocks = self
+            .block_starts()
+            .map(|[x, z]| {
+                let (end_x, end_z) = ((x + BLOCK).min(last), (z + BLOCK).min(last));
+                let (low, high) = (x..=end_x)
+                    .flat_map(|x| &heights.values[x * heights.side..][z..=end_z])
+                    .fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+                [
+                    Vec3::new(self.line(x), low, self.line(z)),
+                    Vec3::new(self.line(end_x), high, self.line(end_z)),
+                ]
+            })
+            .collect();
+        BLOCKS.with_borrow_mut(|all| {
+            if all.len() == REMEMBERED {
+                all.remove(0);
+            }
+            all.push((*self, blocks.clone()));
+        });
+        blocks
+    }
+
+    /// Vertices as the renderer reads them, `BLOCK_VERTICES` for each block.
+    /// Blocks repeat the corners that they share. One cut short by the end of the
+    /// terrain repeats its last corners, so that `block_indices` serves them all.
     pub(crate) fn mesh(&self) -> Vec<f32> {
         let heights = self.heights();
         let last = heights.side - 1;
@@ -160,11 +218,23 @@ impl Terrain {
                 [p.x, p.y, p.z, n.x, n.y, n.z, 0.0, 0.0, r, g, b, 1.0]
             })
             .collect();
-        self.triangles()
-            .flatten()
-            .flat_map(|i| corners[i])
+        self.block_starts()
+            .flat_map(|[x, z]| {
+                (0..BLOCK_VERTICES)
+                    .map(move |i| [x + i / (BLOCK + 1), z + i % (BLOCK + 1)].map(|v| v.min(last)))
+            })
+            .flat_map(|[x, z]| corners[x * heights.side + z])
             .collect()
     }
+}
+
+/// The triangles of a block, split as in `Terrain::triangles`.
+pub(crate) fn block_indices() -> Vec<u16> {
+    let whole = Terrain {
+        cells: BLOCK as u32,
+        ..Terrain::default()
+    };
+    whole.triangles().flatten().map(|i| i as u16).collect()
 }
 
 /// Grass low, dry grass higher, snow on top, and rock where it is steep.
@@ -198,10 +268,11 @@ impl World {
         let Pos([x, y, z]) = self.get(id)?;
         let half = terrain.size / 2.0;
         let (low, high) = terrain
-            .heights()
-            .values
+            .blocks()
             .iter()
-            .fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            .fold((f32::MAX, f32::MIN), |(l, h), [low, high]| {
+                (l.min(low.y), h.max(high.y))
+            });
         Some([
             [x - half, y + low, z - half],
             [x + half, y + high, z + half],
@@ -238,13 +309,21 @@ mod tests {
         g.handle(&json!({"op": "step", "n": steps}));
     }
 
+    const FLOATS: usize = crate::render::VERTEX_FLOATS;
+
     /// Height of the drawn triangle over a place, from the vertices sent to the GPU.
     fn drawn(mesh: &[f32], x: f32, z: f32) -> f32 {
-        let floats = crate::render::VERTEX_FLOATS;
-        mesh.chunks(floats * 3)
-            .find_map(|t| {
-                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_slice(&t[i * floats..]));
+        let indices = block_indices();
+        mesh.chunks(BLOCK_VERTICES * FLOATS)
+            .flat_map(|block| indices.chunks(3).map(move |t| (block, t)))
+            .find_map(|(block, t)| {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| Vec3::from_slice(&block[usize::from(t[i]) * FLOATS..]));
                 let n = (b - a).cross(c - a);
+                // Past the end of the terrain, in a block cut short.
+                if n == Vec3::ZERO {
+                    return None;
+                }
                 assert!(n.y > 0.0, "every triangle faces up");
                 let p = Vec3::new(x, 0.0, z);
                 let inside = [(a, b), (b, c), (c, a)]
@@ -280,6 +359,53 @@ mod tests {
         assert!(high - low > 3.0, "not a plain: {low} {high}");
         assert_eq!(g.world.ground(AT[0] + 20.1, AT[2]), None);
         assert_eq!(g.world.ground(f32::NAN, AT[2]), None);
+    }
+
+    /// 70 cells: two whole blocks along each side, and one cut short.
+    const LARGE: Terrain = Terrain { cells: 70, ..LAND };
+
+    #[test]
+    fn blocks_join_without_a_gap_or_a_crease() {
+        let mesh = LARGE.mesh();
+        let heights = LARGE.heights();
+        assert_eq!(mesh.len(), 9 * BLOCK_VERTICES * FLOATS);
+        let mut shared = std::collections::BTreeMap::new();
+        for (i, vertex) in mesh.chunks(FLOATS).enumerate() {
+            let [x, z] =
+                [vertex[0], vertex[2]].map(|v| ((v / LARGE.size + 0.5) * 70.0).round() as usize);
+            assert_eq!(vertex[1], heights.values[x * heights.side + z]);
+            // The same place, normal and color in every block that has the corner.
+            let (block, first) = *shared.entry((x, z)).or_insert((i / BLOCK_VERTICES, vertex));
+            assert_eq!(
+                first,
+                vertex,
+                "{x} {z} in {block} and {}",
+                i / BLOCK_VERTICES
+            );
+        }
+        assert_eq!(shared.len(), 71 * 71);
+        for i in 0..200 {
+            let x = (i as f32 * 0.618_034).fract() * 39.8 - 19.9;
+            let z = (i as f32 * 0.754_878).fract() * 39.8 - 19.9;
+            let ground = LARGE.height_at(x, z).unwrap();
+            assert!((drawn(&mesh, x, z) - ground).abs() < 2e-3, "{x} {z}");
+        }
+    }
+
+    #[test]
+    fn blocks_have_tight_boxes_that_are_made_once() {
+        let blocks = LARGE.blocks();
+        let mesh = LARGE.mesh();
+        assert_eq!(blocks.len(), 9);
+        for (block, vertices) in blocks.iter().zip(mesh.chunks(BLOCK_VERTICES * FLOATS)) {
+            let points = || vertices.chunks(FLOATS).map(Vec3::from_slice);
+            let low = points().fold(Vec3::MAX, Vec3::min);
+            assert_eq!(*block, [low, points().fold(Vec3::MIN, Vec3::max)]);
+        }
+        assert!(Rc::ptr_eq(&blocks, &LARGE.blocks()));
+        let other = Terrain { seed: 8, ..LARGE };
+        assert_ne!(blocks, other.blocks());
+        assert!(Rc::ptr_eq(&blocks, &LARGE.blocks()));
     }
 
     #[test]

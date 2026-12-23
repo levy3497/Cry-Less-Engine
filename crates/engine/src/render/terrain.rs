@@ -3,16 +3,20 @@
 use super::scene::instance;
 use super::{INSTANCE_FLOATS, buffer};
 use crate::describe::View;
+use crate::terrain::{BLOCK_VERTICES, block_indices};
 use crate::{Color, Id, Pos, Terrain, World};
 use glam::{Mat4, Vec3};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use wgpu::util::DeviceExt;
 
 /// A terrain; the renderer keeps its mesh.
 pub(super) struct Land {
     id: Id,
     terrain: Terrain,
     instance: u32,
-    visible: bool,
+    /// Which of its blocks the camera may see.
+    visible: Vec<bool>,
 }
 
 /// Adds an instance for each terrain, and counts the visible and the hidden.
@@ -27,10 +31,12 @@ pub(super) fn gather(
         let Some(Pos(at)) = world.get(id) else {
             continue;
         };
-        let size = Vec3::new(terrain.size, terrain.height, terrain.size);
-        let middle = Vec3::from(at) + Vec3::Y * terrain.height / 2.0;
-        let visible = camera.sees(middle, size.length() / 2.0);
-        count[usize::from(!visible)] += 1;
+        let sees = |[low, high]: &[Vec3; 2]| {
+            let middle = Vec3::from(at) + (*low + *high) / 2.0;
+            camera.sees(middle, (*high - *low).length() / 2.0)
+        };
+        let visible: Vec<bool> = terrain.blocks().iter().map(sees).collect();
+        count[usize::from(!visible.contains(&true))] += 1;
         lands.push(Land {
             id,
             terrain,
@@ -45,23 +51,45 @@ pub(super) fn gather(
     lands
 }
 
-/// The mesh of each terrain and what it was made from.
+/// What `describe` tells of the blocks, if there is any terrain.
+pub(super) fn count(lands: &[Land]) -> Option<Value> {
+    let blocks = || lands.iter().flat_map(|l| &l.visible);
+    let drawn = blocks().filter(|v| **v).count();
+    (!lands.is_empty()).then(|| json!({"drawn": drawn, "culled": blocks().count() - drawn}))
+}
+
 #[derive(Default)]
-pub(super) struct Lands(BTreeMap<Id, (Terrain, wgpu::Buffer)>);
+pub(super) struct Lands {
+    /// The mesh of each terrain and what it was made from.
+    made: BTreeMap<Id, (Terrain, wgpu::Buffer)>,
+    /// The triangles of any block, and how many indices they have.
+    indices: Option<(wgpu::Buffer, u32)>,
+}
 
 impl Lands {
     /// Remakes only the meshes of terrains that changed.
     pub fn update(&mut self, device: &wgpu::Device, world: &World, lands: &[Land]) {
-        self.0
+        self.made
             .retain(|id, (made, _)| world.get::<Terrain>(*id) == Some(*made));
         for land in lands {
-            self.0.entry(land.id).or_insert_with(|| {
+            self.indices.get_or_insert_with(|| {
+                let indices = block_indices();
+                let bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: &bytes,
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                (buffer, indices.len() as u32)
+            });
+            self.made.entry(land.id).or_insert_with(|| {
                 let mesh = buffer(device, &land.terrain.mesh(), wgpu::BufferUsages::VERTEX);
                 (land.terrain, mesh)
             });
         }
     }
 
+    /// The camera pass leaves out the blocks that it cannot see; they still cast.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass,
@@ -69,11 +97,19 @@ impl Lands {
         camera: bool,
         skin: &wgpu::BindGroup,
     ) {
-        for land in lands.iter().filter(|l| l.visible || !camera) {
-            pass.set_bind_group(1, skin, &[]);
-            pass.set_vertex_buffer(0, self.0[&land.id].1.slice(..));
-            let count = land.terrain.cells * land.terrain.cells * 6;
-            pass.draw(0..count, land.instance..land.instance + 1);
+        let Some((indices, count)) = &self.indices else {
+            return;
+        };
+        pass.set_bind_group(1, skin, &[]);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+        for land in lands {
+            pass.set_vertex_buffer(0, self.made[&land.id].1.slice(..));
+            for (i, visible) in land.visible.iter().enumerate() {
+                if *visible || !camera {
+                    let first = (i * BLOCK_VERTICES) as i32;
+                    pass.draw_indexed(0..*count, first, land.instance..land.instance + 1);
+                }
+            }
         }
     }
 }
@@ -95,7 +131,7 @@ mod tests {
         let mut camera = Camera2Image::new().unwrap();
         let mut draw = |w: &World| {
             let png = camera.png(w, 64, 64).unwrap();
-            let buffers = camera.0.lands.0.values().map(|l| l.1.clone());
+            let buffers = camera.0.lands.made.values().map(|l| l.1.clone());
             (png, buffers.collect::<Vec<_>>())
         };
         let first = draw(&w);
@@ -110,6 +146,43 @@ mod tests {
         w.despawn(Id(1));
         let empty = draw(&w);
         assert!(empty.0 != other.0 && empty.1.is_empty());
+    }
+
+    /// Every pixel of a frame that a terrain fills, over a sky that shows any hole.
+    fn pixels(world: &World) -> [[u8; 3]; (EDGE * EDGE) as usize] {
+        let edge = EDGE as usize;
+        look(world, std::array::from_fn(|i| [i % edge, i / edge]))
+    }
+
+    const SKY: [u8; 3] = [255, 0, 255];
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn only_blocks_out_of_view_are_left_out() {
+        let world = world(|w| {
+            // Low over a corner, looking down and in: the ground fills the frame.
+            w.camera.eye = [-60.0, 30.0, -60.0];
+            w.camera.target = [-40.0, 0.0, -40.0];
+            w.sky.background = [1.0, 0.0, 1.0];
+            let (size, cells) = (256.0, 256);
+            w.spawn((
+                Pos::default(),
+                Terrain {
+                    size,
+                    cells,
+                    ..Terrain::default()
+                },
+            ));
+        });
+        let frame = (EDGE, EDGE);
+        let request = json!({});
+        let told = crate::describe::describe(&world, &request, frame, &mut None).unwrap();
+        let [drawn, culled] =
+            ["drawn", "culled"].map(|k| told["terrain_blocks"][k].as_u64().unwrap());
+        assert_eq!(drawn + culled, 64);
+        assert!((2..=24).contains(&drawn), "{drawn}");
+        assert_eq!(told["drawn"], 1);
+        assert!(!pixels(&world).contains(&SKY), "a hole in the ground");
     }
 
     #[test]

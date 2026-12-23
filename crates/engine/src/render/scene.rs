@@ -246,6 +246,11 @@ impl Scene {
             culled: count[1],
         }
     }
+
+    /// Blocks of terrain in the camera pass and left out of it, if there is any.
+    pub fn terrain_blocks(&self) -> Option<serde_json::Value> {
+        terrain::count(&self.lands)
+    }
 }
 
 #[cfg(test)]
