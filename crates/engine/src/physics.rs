@@ -141,6 +141,15 @@ pub(crate) fn step(w: &mut World) {
     w.physics = p;
 }
 
+/// Starts over from the components, for a world that was loaded. Rays and
+/// `touching` answer at once.
+pub(crate) fn rebuild(w: &mut World) {
+    let mut p = Physics::default();
+    p.sync(w);
+    p.sense();
+    w.physics = p;
+}
+
 impl Physics {
     /// Makes the rapier world match the objects, in creation order.
     fn sync(&mut self, w: &World) -> Vec<Mover> {

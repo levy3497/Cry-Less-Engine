@@ -381,6 +381,27 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_terrain_comes_back() {
+        let state = |g: &mut Game| {
+            let ray = g.world.ray([8.0, 50.0, 6.0], [8.0, -50.0, 6.0], None);
+            let ground = g.world.ground(8.0, 6.0).unwrap();
+            assert!((ray.unwrap().point[1] - ground).abs() < 2e-3);
+            (ground, g.handle(&json!({"op": "query"})))
+        };
+        let mut g = game(|_| {}).saves("test");
+        g.world.save("a");
+        run(&mut g, 1);
+        let saved = state(&mut g);
+        g.world.set(Id(1), Terrain { seed: 8, ..LAND });
+        run(&mut g, 1);
+        assert_ne!(state(&mut g).0, saved.0);
+        g.world.load("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        assert_eq!(state(&mut g), saved);
+    }
+
+    #[test]
     fn a_changed_terrain_changes_the_collider() {
         let mut g = game(|_| {});
         run(&mut g, 1);
