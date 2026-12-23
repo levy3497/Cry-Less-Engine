@@ -16,7 +16,7 @@ const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 const MAX_FALL: f32 = 100.0;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
-const EDGE: f32 = 1000.0;
+pub(crate) const EDGE: f32 = 1000.0;
 
 /// Others collide with it. The game may move it, and walkers on top go along.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ pub struct Hit {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Walker,
     Body,
     Sensor,
@@ -102,7 +102,7 @@ pub(crate) struct Physics {
     pub(crate) touching: BTreeMap<Id, Vec<Id>>,
 }
 
-fn kind(w: &World, id: Id) -> Option<Kind> {
+pub(crate) fn kind(w: &World, id: Id) -> Option<Kind> {
     if w.get::<Walker>(id).is_some() {
         Some(Kind::Walker)
     } else if w.get::<Body>(id).is_some() {

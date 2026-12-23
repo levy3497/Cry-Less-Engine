@@ -1,14 +1,17 @@
 //! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate
-//! with a sound.
+//! with a sound, and the enemy behind it comes for the bear.
 
 use cryless::{
-    Body, Color, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text, Walker,
-    World,
+    Body, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text,
+    Walker, World,
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Player;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Enemy;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Plate {
@@ -74,6 +77,19 @@ fn setup(w: &mut World) {
         },
         Rotation::default(),
     ));
+    let start = [2.0, 0.8, 6.5];
+    w.spawn((
+        Name("enemy".into()),
+        Enemy,
+        Pos(start),
+        Shape::Capsule {
+            radius: 0.4,
+            height: 1.6,
+        },
+        Color([0.6, 0.2, 0.7]),
+        Walker::default(),
+        Follow::new(start, 2.0),
+    ));
 }
 
 fn walk(w: &mut World) {
@@ -113,12 +129,27 @@ fn plates(w: &mut World) {
     }
 }
 
+fn chase(w: &mut World) {
+    let Some(&(player, _)) = w.each::<Player>().first() else {
+        return;
+    };
+    let Some(Pos(to)) = w.get(player) else { return };
+    for (id, _) in w.each::<Enemy>() {
+        if let Some(mut follow) = w.get::<Follow>(id) {
+            follow.to = to;
+            w.set(id, follow);
+        }
+    }
+}
+
 fn main() {
     Game::new()
         .register::<Player>()
         .register::<Plate>()
+        .register::<Enemy>()
         .setup(setup)
         .tick(walk)
         .tick(plates)
+        .tick(chase)
         .run();
 }
