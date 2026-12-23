@@ -35,7 +35,7 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
 2. Trabalhe em uma branch própria, a partir da base correta indicada abaixo. Se você contribui de fora, use um fork.
 3. Preencha o modelo do pull request com o objetivo, os testes executados e os links para issues e ADRs relacionados. Mudanças em contratos entre módulos devem identificar consumidores e impacto de compatibilidade.
-4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11. A branch precisa estar em dia com a base do PR antes do merge. Mudanças após a revisão devem ser reavaliadas.
+4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11; na `next`, uma mudança restrita à engine nova roda só os testes dela. A branch precisa estar em dia com a base do PR antes do merge. Mudanças após a revisão devem ser reavaliadas.
 
 ## Branches
 

@@ -1,7 +1,11 @@
-"""Select the light path only for changes to inert Markdown files."""
+"""Select a lighter CI path: inert Markdown only or, on next, the new engine only."""
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
+
+
+# The MCP schema test of the old engine reads these.
+OLD_ENGINE_DOCS = {"docs/guias/agentes.md", "docs/referencia/cena.schema.json"}
 
 
 def git(*args):
@@ -25,8 +29,14 @@ def is_doc(path):
     )
 
 
-def markdown_paths(raw):
-    """Reject unknown records, symlinks, executable files and non-doc paths."""
+def is_new_engine(path):
+    if path.casefold() in OLD_ENGINE_DOCS:
+        return False
+    return is_doc(path) or path == "Cargo.lock" or path.startswith(("crates/", "docs/"))
+
+
+def markdown_paths(raw, accept=is_doc):
+    """Reject unknown records, symlinks, executable files and paths not accepted."""
     if not raw or not raw.endswith(b"\0"):
         return None
     records = raw[:-1].split(b"\0")
@@ -43,7 +53,7 @@ def markdown_paths(raw):
                 or status not in (b"A", b"M", b"D")):
             return None
         path = name.decode("utf-8")
-        if not is_doc(path):
+        if not accept(path):
             return None
         changed.append((path, status))
     return changed
@@ -66,12 +76,12 @@ def choose_base(event, before, pr_base):
     return None
 
 
-def detect():
+def detect(accept=is_doc):
     try:
         base = choose_base(os.getenv("GITHUB_EVENT_NAME", ""),
                            os.getenv("BEFORE", ""), os.getenv("PR_BASE", ""))
         if base:
-            changes = markdown_paths(git("diff", "--raw", "--no-renames", "-z", base, "HEAD"))
+            changes = markdown_paths(git("diff", "--raw", "--no-renames", "-z", base, "HEAD"), accept)
             if changes:
                 return base, changes
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -79,8 +89,16 @@ def detect():
     return None
 
 
+def new_engine_only():
+    """Only next may skip the old engine; main always runs everything."""
+    # GITHUB_BASE_REF is the target of a pull request and empty on a push.
+    target = os.getenv("GITHUB_BASE_REF") or os.getenv("GITHUB_REF_NAME")
+    return target == "next" and detect(is_new_engine) is not None
+
+
 def main():
     candidate = detect()
+    new_only = not candidate and new_engine_only()
     if candidate:
         base, changes = candidate
         # A cheap, actual validation, not an unconditional success. An error
@@ -92,10 +110,13 @@ def main():
                 if "\0" in content:
                     raise ValueError(f"NUL byte in Markdown: {path}")
         print(f"Validated {len(changes)} Markdown change(s); runtime checks not applicable.")
+    elif new_only:
+        print("Only the new engine changed; the old engine is not built or tested.")
     else:
         print("Full CI required (non-documentation change or uncertain comparison).")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"docs_only={'true' if candidate else 'false'}\n")
+        out.write(f"new_only={'true' if new_only else 'false'}\n")
 
 
 if __name__ == "__main__":
