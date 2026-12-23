@@ -1,0 +1,320 @@
+# API da engine
+
+O jogo usa só o crate `cryless`. Os exemplos abaixo compilam; copie e adapte. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
+
+Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e velocidades são `[f32; 3]`; cores vão de 0 a 1. Um passo é 1/60 de segundo, sempre.
+
+## Jogo e mundo
+
+```rust,no_run
+use cryless::{Color, Game, Id, Name, Pos, Rotation, Shape, Solid, World};
+use serde::{Deserialize, Serialize};
+
+/// Um componente do jogo: qualquer tipo com estes quatro `derive`.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Coin {
+    value: u32,
+}
+
+fn setup(w: &mut World) {
+    w.camera.eye = [0.0, 8.0, -10.0];
+    w.camera.target = [0.0, 0.0, 0.0];
+    let floor = Shape::Box([20.0, 1.0, 20.0]); // medidas inteiras, em volta de `Pos`
+    w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Color([0.4; 3]), Solid));
+    let shape = Shape::Sphere(0.3);
+    w.spawn((Name("coin".into()), Coin { value: 5 }, Pos([2.0, 0.3, 0.0]), shape, Color([1.0, 0.8, 0.1])));
+}
+
+fn spin(w: &mut World) {
+    // `each` devolve cópias, na ordem de criação; `set` grava de volta.
+    for (id, _) in w.each::<Coin>() {
+        let Rotation([x, y, z]) = w.get(id).unwrap_or_default();
+        w.set(id, Rotation([x, y + 3.0, z]));
+    }
+}
+
+fn collect(w: &mut World, coin: Id) -> u32 {
+    let Some(Coin { value }) = w.get(coin) else { return 0 };
+    w.despawn(coin); // dali em diante `get` devolve None e `set`, false
+    value
+}
+
+fn main() {
+    Game::new()
+        .title("Moedas")
+        .window_size(1280, 720)
+        .register::<Coin>() // para aparecer em `query` e ser salvo
+        .setup(setup)
+        .tick(spin) // uma vez por passo, na ordem em que foram postos
+        .run();
+}
+```
+
+- Em cada passo rodam as funções de `tick`, depois as rotas, a física e a animação. O que o jogo lê da física é do passo anterior.
+- Guarde o estado do jogo em componentes, mesmo o que é único, como a pontuação. Variável capturada por um `tick` não é salva nem aparece em `query`.
+- `w.tick()` conta os passos: é o relógio do jogo.
+- Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(7)`. Repete os mesmos números a cada execução.
+
+## Entrada e câmera
+
+```rust
+use cryless::{Id, Pos, Walker, World};
+
+fn control(w: &mut World, player: Id) {
+    let axis = |plus, minus| f32::from(w.pressed(plus)) - f32::from(w.pressed(minus));
+    // A câmera olha para +Z, então a direita da tela é -X.
+    let (x, z) = (axis("a", "d"), axis("w", "s"));
+    let Some(mut walker) = w.get::<Walker>(player) else { return };
+    walker.velocity = [x * 4.0, walker.velocity[1], z * 4.0];
+    if w.just_pressed("space") && walker.grounded {
+        walker.velocity[1] = 5.0;
+    }
+    w.set(player, walker);
+    if let Some(Pos([x, y, z])) = w.get(player) {
+        w.camera.eye = [x, y + 6.0, z - 8.0];
+        w.camera.target = [x, y, z];
+    }
+}
+
+/// O que está sob o cursor quando o jogador clica.
+fn clicked(w: &World) -> Option<Id> {
+    let (from, to) = w.camera_ray(w.cursor());
+    w.just_pressed("mouse1").then(|| w.ray(from, to, None))?.map(|hit| hit.id)
+}
+```
+
+- Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `f11`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio). Outra tecla não chega ao jogo.
+- Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
+
+## Física
+
+A forma vem de `Shape`; um destes componentes diz como ela colide:
+
+| Componente | O que é |
+| --- | --- |
+| `Solid` | parado ou movido pelo jogo; leva junto quem está em cima |
+| `Body` | cai, gira e é empurrado |
+| `Walker` | personagem: o jogo dá `velocity`; a engine cuida da gravidade, das paredes e de degraus de até 0,3 m |
+| `Sensor` | não bloqueia; `touching` diz quem está dentro |
+
+```rust
+use cryless::{Body, Groups, Id, Pos, Sensor, Shape, Walker, World};
+use serde::{Deserialize, Serialize};
+
+const HERO: u32 = 1 << 1;
+const SHOT: u32 = 1 << 2;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Life(f32);
+
+fn setup(w: &mut World) {
+    let shape = Shape::Capsule { radius: 0.4, height: 1.8 }; // `Pos` é o centro, não os pés
+    let hero = Groups { group: HERO, ..Groups::default() };
+    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::default(), hero, Life(100.0)));
+    w.spawn((Pos([0.0, 1.0, 9.0]), Shape::Box([2.0; 3]), Sensor));
+}
+
+/// O tiro passa pelo herói. O impulso só vale depois do primeiro passo do corpo.
+fn shoot(w: &mut World, at: [f32; 3]) -> Id {
+    let body = Body { mass: 0.5, restitution: 0.3, ..Body::default() };
+    let groups = Groups { group: SHOT, mask: !HERO };
+    w.spawn((Pos(at), Shape::Sphere(0.1), body, groups))
+}
+
+fn push(w: &mut World, shot: Id) {
+    w.impulse(shot, [0.0, 0.0, 10.0]); // quilos vezes metros por segundo
+}
+
+fn hurt(w: &mut World) {
+    for (id, Life(life)) in w.each::<Life>() {
+        // Só o que começou a encostar no último passo; `c.id` é o outro objeto.
+        let blow: f32 = w.contacts(id).iter().map(|c| c.impulse).sum();
+        if blow > 400.0 {
+            w.set(id, Life(life - blow * 0.05));
+        }
+    }
+}
+
+fn sees(w: &World, from: Id, to: Id) -> bool {
+    let (Some(Pos(a)), Some(Pos(b))) = (w.get(from), w.get(to)) else { return false };
+    w.ray(a, b, Some(from)).is_some_and(|hit| hit.id == to) // também `distance` e `point`
+}
+
+fn inside(w: &World, area: Id) -> bool {
+    w.touching(area).into_iter().any(|id| w.get::<Life>(id).is_some())
+}
+```
+
+- Dois objetos se veem só se o `mask` de cada um tem um bit do `group` do outro. Sem `Groups`, é o grupo 1 e colide com todos.
+- `sweep` é um raio com espessura. `Sensor` não para raios.
+- Corpos e personagens param a 1000 m da origem, em cada eixo.
+
+## Caminhos
+
+```rust
+use cryless::{Follow, Id, Pos, Shape, Walker, World};
+
+fn enemy(w: &mut World) -> Id {
+    let shape = Shape::Capsule { radius: 0.4, height: 1.6 };
+    let at = [6.0, 0.8, 6.0];
+    w.spawn((Pos(at), shape, Walker::default(), Follow::new(at, 2.0)))
+}
+
+fn chase(w: &mut World, enemy: Id, player: Id) {
+    if let (Some(mut follow), Some(Pos(to))) = (w.get::<Follow>(enemy), w.get(player)) {
+        follow.to = to; // pode mudar em todo passo, e `speed` também; 0 espera
+        w.set(enemy, follow);
+    }
+}
+
+/// O caminho sem andar: raio e altura de quem passaria.
+fn reachable(w: &mut World, from: [f32; 3], to: [f32; 3]) -> bool {
+    w.path(from, to, 0.4, 1.6).is_some()
+}
+```
+
+`Follow` contorna só `Solid` e `Terrain`, não corpos nem personagens. `path` vazio e `arrived` falso: não há caminho.
+
+## Terreno
+
+```rust
+use cryless::{Pos, Shape, Solid, Terrain, World};
+
+fn land(w: &mut World) {
+    let hills = Terrain { seed: 7, size: 200.0, cells: 128, height: 12.0, ..Terrain::default() };
+    w.spawn((Pos::default(), hills)); // já é sólido
+    let y = w.ground(10.0, 5.0).unwrap_or_default(); // altura do chão ali
+    w.spawn((Pos([10.0, y + 1.0, 5.0]), Shape::Box([2.0; 3]), Solid));
+}
+```
+
+## Modelos
+
+```rust
+use cryless::{Id, Model, Playback, Pos, Shape, Walker, World};
+
+/// `glb` é `include_bytes!("../assets/hero.glb")`, em `src/main.rs`.
+fn hero(w: &mut World, glb: &[u8]) -> Id {
+    let model = w.load_model(glb); // uma vez, no `setup`; clone para usar em vários objetos
+    let model = Model { offset: [0.0, -0.9, 0.0], scale: 1.0, ..model.play("idle") };
+    // A forma continua valendo para a colisão; o modelo é o que aparece.
+    let shape = Shape::Capsule { radius: 0.4, height: 1.8 };
+    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::default(), model))
+}
+
+fn animate(w: &mut World, hero: Id) {
+    let (Some(walker), Some(model)) = (w.get::<Walker>(hero), w.get::<Model>(hero)) else { return };
+    let moving = walker.velocity[0] != 0.0 || walker.velocity[2] != 0.0;
+    // Pode ser chamado em todo passo: só troca quando o clipe muda.
+    w.set(hero, model.fade_to(if moving { "walk" } else { "idle" }, 0.2));
+}
+
+fn once(model: Model) -> Model {
+    Model { playback: Playback::Once, speed: 1.5, ..model.play("jump") }
+}
+```
+
+`query` lista os clipes de cada modelo em `models`; pedir um que não existe encerra o jogo com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
+
+## Luz, materiais e texto
+
+```rust
+use cryless::{Color, Light, Material, Pattern, Pos, Shape, Text, World};
+
+fn scene(w: &mut World) {
+    w.sky.sun = [0.4, 1.0, -0.3]; // do chão para o sol
+    w.sky.sun_color = [0.6, 0.55, 0.5]; // preto apaga
+    w.sky.ambient = [0.2; 3];
+    w.sky.background = [0.5, 0.7, 0.9];
+    w.spawn((Pos([0.0, 3.0, 0.0]), Light { color: [1.0, 0.6, 0.2], range: 8.0 }));
+    let tiles = Pattern::Checker { size: 1.0, color: [0.2; 3] };
+    let floor = Material { roughness: 0.4, pattern: Some(tiles), ..Material::default() };
+    w.spawn((Pos::default(), Shape::Box([9.0, 0.1, 9.0]), Color([0.8; 3]), floor));
+    let lamp = Material { glow: [1.0, 0.6, 0.2], ..Material::default() }; // brilha, mas não ilumina
+    w.spawn((Pos([0.0, 3.0, 0.0]), Shape::Sphere(0.2), lamp));
+    // Uma linha na tela; o centro dela, em frações a partir do canto de cima à esquerda.
+    let score = Text { size: 3, color: [1.0, 1.0, 0.0], ..Text::new("Pontos: 0", [0.5, 0.06]) };
+    w.spawn((score,)); // um componente só ainda precisa da vírgula
+}
+```
+
+## Som
+
+```rust
+use cryless::{Sound, Voice, World};
+
+/// `file` é `include_bytes!("../assets/music.ogg")`, em WAV ou OGG.
+fn music(w: &mut World, file: &'static [u8]) -> Voice {
+    let sound = w.load_sound(file); // uma vez, no `setup`; guarde o `Sound` num componente
+    w.play(Sound { looped: true, volume: 0.4, ..sound })
+}
+
+fn door(w: &mut World, sound: Sound, at: [f32; 3]) {
+    w.play(Sound { at: Some(at), ..sound }); // mais longe da câmera, mais baixo
+}
+
+fn quieter(w: &mut World, voice: Voice) {
+    w.set_volume(voice, 0.1); // também `move_sound` e `stop`; false se já acabou
+}
+```
+
+## Salvar
+
+```rust
+use cryless::{Game, World};
+
+fn keys(w: &mut World) {
+    if w.just_pressed("k") {
+        w.save("slot-1"); // no fim deste passo
+    }
+    if w.just_pressed("l") {
+        w.load("slot-1");
+    }
+    if let Some(error) = w.save_error() {
+        eprintln!("{error}"); // do último pedido; o jogo continua como estava
+    }
+}
+
+fn game() -> Game {
+    Game::new().saves("meu-jogo").tick(keys) // o nome da pasta: nunca mude
+}
+```
+
+Salva os componentes registrados, a câmera, o céu, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
+
+## Pausa e menus
+
+```rust
+use cryless::{World, egui};
+
+fn pause_menu(w: &mut World) {
+    if w.just_pressed("escape") {
+        w.pause(!w.paused());
+    }
+    if !w.paused() {
+        return;
+    }
+    egui::Window::new("Pausa").show(&w.ui(), |ui| {
+        if ui.button("Continuar").clicked() {
+            w.pause(false);
+        }
+        let mut volume = w.master_volume();
+        let slider = egui::Slider::new(&mut volume, 0.0..=1.0).text("Volume");
+        if ui.add(slider).changed() {
+            w.set_master_volume(volume);
+        }
+        let mut full = w.fullscreen();
+        if ui.checkbox(&mut full, "Tela cheia").changed() {
+            w.set_fullscreen(full);
+        }
+        if ui.button("Sair").clicked() {
+            w.quit();
+        }
+    });
+}
+```
+
+- A pausa para a física, as rotas, a animação e o som. Os `tick` do jogo e `w.tick()` continuam, para o menu funcionar: os outros, que movem, contam tempo ou leem a entrada, começam com `if w.paused() { return; }`.
+- `quit` fecha a janela no fim do passo. Sem janela, só aparece em `query`, e os passos continuam.
+- `egui::Window` aceita `.collapsible(false)`, `.resizable(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`, para um menu fixo no centro.
+- Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.
