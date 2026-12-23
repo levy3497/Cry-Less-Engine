@@ -425,7 +425,6 @@ impl Renderer {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default());
         let compare = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -491,7 +490,6 @@ impl Renderer {
             format,
             usage,
             view_formats: &[],
-            texture_binding_view_dimension: None,
         })
     }
 
@@ -711,7 +709,6 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::Te
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
-            texture_binding_view_dimension: None,
         },
         Default::default(),
         &texels,
