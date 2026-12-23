@@ -1631,59 +1631,56 @@ mod tests {
         assert_eq!(settle(&reversed, 2), expected);
     }
     #[test]
-    fn friction_and_restitution_affect_bounce_and_sliding() {
+    fn friction_and_restitution_change_only_what_declares_them() {
         use crate::game::Direction;
-        let surface = |state: &mut State, friction, restitution| {
-            for body in &mut state.physics.as_mut().unwrap().colliders {
-                if matches!(body.kind, Kind::Static | Kind::Dynamic) {
+        // Two boxes in the same world; only "crate" declares a surface value.
+        let pair = |mut state: State, at: [f32; 3], tilt: f32, friction, restitution| {
+            let physics = state.physics.as_mut().unwrap();
+            physics.colliders.retain(|b| b.entity != "crate");
+            state.objects.retain(|o| o.id != "crate");
+            for (id, z) in [("crate", -1.), ("other", 1.)] {
+                let mut object = state.objects[0].clone();
+                object.id = id.into();
+                object.transform.position = [at[0], at[1], z];
+                object.transform.rotation_degrees = [0., 0., tilt];
+                state.objects.push(object);
+                let mut body: Body = serde_json::from_value(serde_json::json!({"entity":id,
+                    "kind":"dynamic","shape":{"type":"box","half_extents_m":[0.3,0.3,0.3]}}))
+                .unwrap();
+                if id == "crate" {
                     (body.friction, body.restitution) = (friction, restitution);
                 }
+                state.physics.as_mut().unwrap().colliders.push(body);
             }
+            open(&state)
         };
-        // Highest the dropped box gets after it first reaches the floor.
-        let bounce = |restitution| {
-            let mut state = crates();
-            state.objects.last_mut().unwrap().transform.position[1] = 2.;
-            surface(&mut state, None, restitution);
-            let mut world = open(&state);
-            let (mut landed, mut top) = (false, 0f64);
-            for _ in 0..180 {
-                world.advance(Direction::Neutral, 1).unwrap();
-                let y = world.report("x")["bodies"][0]["position_m"][1]
-                    .as_f64()
-                    .unwrap();
-                landed |= y < 0.45;
-                if landed {
-                    top = top.max(y);
-                }
-            }
-            top
-        };
-        assert!(bounce(None) < 0.5, "{}", bounce(None));
-        assert!(bounce(Some(0.9)) > 0.8, "{}", bounce(Some(0.9)));
-
-        // A box on a 20 degree slope stays by default and slides without friction.
-        let slide = |friction| {
-            let mut state = obstacle([5., 1.5, 0.], 20., [3., 0.1, 2.]);
-            let mut object = state.objects[0].clone();
-            object.id = "crate".into();
-            object.transform.position = [5., 2.1, 0.];
-            object.transform.rotation_degrees = [0., 0., 20.];
-            state.objects.push(object);
-            state.physics.as_mut().unwrap().colliders.push(
-                serde_json::from_value(serde_json::json!({"entity":"crate","kind":"dynamic",
-                    "shape":{"type":"box","half_extents_m":[0.3,0.3,0.3]}}))
-                .unwrap(),
-            );
-            surface(&mut state, friction, None);
-            let mut world = open(&state);
-            world.advance(Direction::Neutral, 60).unwrap();
-            world.report("x")["bodies"][0]["position_m"][0]
+        let coordinate = |world: &World, body: usize, axis: usize| {
+            world.report("x")["bodies"][body]["position_m"][axis]
                 .as_f64()
                 .unwrap()
         };
-        assert!(slide(None) > 4.8, "{}", slide(None));
-        assert!(slide(Some(0.)) < 4.2, "{}", slide(Some(0.)));
+
+        // Highest each dropped box gets after it first reaches the floor.
+        let mut world = pair(crates(), [-1.5, 2., 0.], 0., None, Some(0.9));
+        let (mut landed, mut top) = ([false; 2], [0f64; 2]);
+        for _ in 0..180 {
+            world.advance(Direction::Neutral, 1).unwrap();
+            for body in 0..2 {
+                let y = coordinate(&world, body, 1);
+                landed[body] |= y < 0.35;
+                if landed[body] {
+                    top[body] = top[body].max(y);
+                }
+            }
+        }
+        assert!(top[0] > 0.6 && top[1] < 0.4, "{top:?}");
+
+        // On a 20 degree slope only the box without friction slides.
+        let slope = obstacle([5., 1.5, 0.], 20., [3., 0.1, 2.]);
+        let mut world = pair(slope, [5., 2.1, 0.], 20., Some(0.), None);
+        world.advance(Direction::Neutral, 60).unwrap();
+        let x = [0, 1].map(|body| coordinate(&world, body, 0));
+        assert!(x[0] < 4.5 && x[1] > 4.8, "{x:?}");
     }
     #[test]
     fn invalid_dynamic_bodies_are_rejected() {
