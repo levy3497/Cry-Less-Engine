@@ -72,6 +72,9 @@ pub struct Action {
     /// Runs the named action this many ticks after this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<(u32, String)>,
+    /// Drops the pending timer of the named action, before `after` is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<String>,
     /// Adds to a counter, which stays between 0 and `MAX_COUNT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<(String, i32)>,
@@ -236,6 +239,9 @@ impl Program {
                     && a.after.as_ref().is_none_or(|(ticks, id)| {
                         (1..=MAX_AFTER).contains(ticks) && self.actions.contains_key(id)
                     })
+                    && a.cancel
+                        .as_ref()
+                        .is_none_or(|id| self.actions.contains_key(id))
                     && a.add.as_ref().is_none_or(|(id, value)| {
                         self.counters.contains_key(id) && value.unsigned_abs() <= MAX_COUNT
                     })
@@ -574,6 +580,9 @@ impl World {
         use crate::events::Event;
         self.events
             .push(json!({"action":id,"tick":self.tick,"signal":action.signal}));
+        if let Some(id) = &action.cancel {
+            self.timers.remove(id);
+        }
         // Asking again restarts the wait.
         if let Some((ticks, next)) = &action.after {
             self.timers

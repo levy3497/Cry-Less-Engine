@@ -79,7 +79,7 @@ Para a câmera seguir o ator: `"physics":{"camera_follow":true,...}`. Enquadre o
 
 Inimigo que anda sozinho: `"physics":{"patrols":[{"entity":"wolf","to":[[3,0.4,2]],"speed_m_s":1.5}]}`. Ele sai do lugar declarado, passa pelos pontos de `to` e volta, sem parar. Para perder ao tocar, dê a ele um colisor `"kind":"sensor"` e um gatilho: `{"sensor":"wolf","action":"caught"}` com `"caught":{"outcome":"failure"}`.
 
-**Gatilhos:** `physics.triggers` roda uma `action` (ou levanta um `signal`) quando algo entra num objeto com colisor `sensor`. Sem `by`, só o ator dispara. Com `"by":["caixa","guarda"]`, só os objetos listados (ponha `actor` na lista se ele também vale). Cada um precisa de um colisor. Uma patrulha precisa de um colisor `sensor`. Dois gatilhos no mesmo sensor não repetem objeto.
+**Gatilhos:** `physics.triggers` roda uma `action` (ou levanta um `signal`) quando algo entra num objeto com colisor `sensor`. Com `"exit":"acao"`, ela roda quando o objeto sai (placa que solta); `"cancel":"acao"` numa ação desarma o temporizador dela. Sem `by`, só o ator dispara. Com `"by":["caixa","guarda"]`, só os objetos listados (ponha `actor` na lista se ele também vale). Cada um precisa de um colisor. Uma patrulha precisa de um colisor `sensor`. Dois gatilhos no mesmo sensor não repetem objeto.
 
 **Condições:** `at_least` (>=), `equals` (=) e `below` (<) recebem `["contador",valor]`; `requires` pede um sinal. Todas precisam valer. `otherwise` nomeia a ação que roda no lugar quando falham.
 
