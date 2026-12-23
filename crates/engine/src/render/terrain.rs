@@ -1,6 +1,7 @@
 //! Terrains in the scene, and their meshes on the GPU.
 
 use super::scene::instance;
+use super::shadow::{CASCADES, Cascade};
 use super::{INSTANCE_FLOATS, buffer};
 use crate::describe::View;
 use crate::terrain::{BLOCK, BLOCK_VERTICES, STEPS, block_indices};
@@ -19,10 +20,21 @@ pub(super) struct Land {
     blocks: Vec<Block>,
 }
 
-struct Block {
+impl Land {
+    /// The blocks that one pass draws, with their places in the mesh: that of the
+    /// camera, or that of the shadows of one cascade.
+    pub fn blocks_in(&self, cascade: Option<usize>) -> impl Iterator<Item = (usize, &Block)> {
+        let blocks = self.blocks.iter().enumerate();
+        blocks.filter(move |(_, b)| cascade.map_or(b.visible, |c| b.casts[c]))
+    }
+}
+
+pub(super) struct Block {
     /// Whether the camera may see it.
     visible: bool,
-    /// Which of `STEPS` it is drawn with, in both passes: else it shades itself.
+    /// Which cascades of the sun's shadows it may shade.
+    casts: [bool; CASCADES],
+    /// Which of `STEPS` it is drawn with, in every pass: else it shades itself.
     level: usize,
 }
 
@@ -38,6 +50,7 @@ fn level(distance: f32, side: f32) -> usize {
 pub(super) fn gather(
     world: &World,
     camera: &View,
+    cascades: &[Cascade; CASCADES],
     count: &mut [usize; 2],
     instances: &mut Vec<f32>,
 ) -> Vec<Land> {
@@ -50,8 +63,10 @@ pub(super) fn gather(
         let eye = Vec3::from(world.camera.eye) - Vec3::from(at);
         let block = |[low, high]: &[Vec3; 2]| {
             let middle = Vec3::from(at) + (*low + *high) / 2.0;
+            let ball = (*high - *low).length() / 2.0;
             Block {
-                visible: camera.sees(middle, (*high - *low).length() / 2.0),
+                visible: camera.sees(middle, ball),
+                casts: cascades.each_ref().map(|c| c.catches(middle, ball)),
                 level: level(eye.distance(eye.max(*low).min(*high)), side),
             }
         };
@@ -123,12 +138,12 @@ impl Lands {
         }
     }
 
-    /// The camera pass leaves out the blocks that it cannot see; they still cast.
+    /// Draws what the pass of the camera, or of one cascade, needs.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass,
         lands: &[Land],
-        camera: bool,
+        cascade: Option<usize>,
         skin: &wgpu::BindGroup,
     ) {
         let Some((indices, levels)) = &self.indices else {
@@ -138,12 +153,10 @@ impl Lands {
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
         for land in lands {
             pass.set_vertex_buffer(0, self.made[&land.id].1.slice(..));
-            for (i, block) in land.blocks.iter().enumerate() {
-                if block.visible || !camera {
-                    let first = (i * BLOCK_VERTICES) as i32;
-                    let level = levels[block.level].clone();
-                    pass.draw_indexed(level, first, land.instance..land.instance + 1);
-                }
+            for (i, block) in land.blocks_in(cascade) {
+                let first = (i * BLOCK_VERTICES) as i32;
+                let level = levels[block.level].clone();
+                pass.draw_indexed(level, first, land.instance..land.instance + 1);
             }
         }
     }
@@ -257,6 +270,35 @@ mod tests {
             assert_eq!(holes, 0, "from {eye:?}");
         }
         assert!(steps.len() >= 3, "{steps:?}");
+    }
+
+    #[test]
+    fn a_cascade_leaves_out_the_blocks_that_shade_nothing_in_it() {
+        let mut w = world(|w| {
+            w.camera.eye = [-100.0, 10.0, -100.0];
+            w.camera.target = [-90.0, 0.0, -90.0];
+            let (size, cells) = (512.0, 256);
+            let land = Terrain {
+                size,
+                cells,
+                ..Terrain::default()
+            };
+            w.spawn((Pos::default(), land));
+        });
+        let count = |w: &World| {
+            let scene = Scene::new(w, (EDGE, EDGE));
+            let blocks = [0, 1, 2].map(|c| scene.lands[0].blocks_in(Some(c)).count());
+            (blocks, scene.shadows)
+        };
+        let ([near, middle, far], shadows) = count(&w);
+        assert!(
+            0 < near && near < middle && middle < far && far < 64,
+            "{near} {middle} {far}"
+        );
+        assert_eq!(shadows, [1; 3]);
+        // Another country.
+        w.set(Id(1), Pos([5000.0, 0.0, 0.0]));
+        assert_eq!(count(&w), ([0; 3], [0; 3]));
     }
 
     #[test]
