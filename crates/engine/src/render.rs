@@ -1,13 +1,15 @@
 //! Draws the world's shapes and models, with one sun and its shadows, into a
 //! window or into an image for the agent.
 
-use crate::{Color, Model, Pos, Shape, World};
+use crate::model::Image;
+use crate::overlay::Overlay;
+use crate::{Color, Model, Pos, Rotation, Shape, Text, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_at_mat4;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 /// Position, normal, texture coordinate and color per vertex; model matrix and
 /// color per instance.
 const VERTEX: [wgpu::VertexAttribute; 4] =
@@ -67,7 +69,7 @@ fn plain(out: &mut Vec<f32>, position: [f32; 3], normal: [f32; 3]) {
     out.extend([0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
 }
 
-pub(crate) fn cube() -> Vec<f32> {
+fn cube() -> Vec<f32> {
     let mut out = vec![];
     for axis in 0..3 {
         for side in [-0.5f32, 0.5] {
@@ -97,7 +99,7 @@ pub(crate) fn cube() -> Vec<f32> {
 }
 
 /// A sphere of diameter 1.
-pub(crate) fn sphere() -> Vec<f32> {
+fn sphere() -> Vec<f32> {
     const AROUND: usize = 24;
     const DOWN: usize = 16;
     let at = |i: usize, j: usize| {
@@ -123,6 +125,49 @@ pub(crate) fn sphere() -> Vec<f32> {
     out
 }
 
+/// The side of an upright cylinder of diameter and height 1.
+fn cylinder() -> Vec<f32> {
+    const AROUND: usize = 24;
+    let mut out = vec![];
+    for i in 0..AROUND {
+        let at = |i: usize, y: f32| {
+            let a = i as f32 / AROUND as f32 * std::f32::consts::TAU;
+            Vec3::new(a.cos() * 0.5, y, a.sin() * 0.5)
+        };
+        let (a, b, c, d) = (at(i, -0.5), at(i + 1, -0.5), at(i + 1, 0.5), at(i, 0.5));
+        for p in [a, b, c, a, c, d] {
+            plain(&mut out, p.to_array(), [p.x * 2.0, 0.0, p.z * 2.0]);
+        }
+    }
+    out
+}
+
+/// The box, sphere and cylinder meshes that every shape is made of.
+pub(crate) fn meshes() -> [Vec<f32>; 3] {
+    [cube(), sphere(), cylinder()]
+}
+
+/// Which mesh, where in the object and how large.
+pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
+    let piece = |mesh, y, size: [f32; 3]| {
+        let at = Mat4::from_translation(Vec3::new(0.0, y, 0.0));
+        (mesh, at * Mat4::from_scale(size.into()))
+    };
+    match shape {
+        Shape::Box(size) => vec![piece(0, 0.0, size)],
+        Shape::Sphere(radius) => vec![piece(1, 0.0, [radius * 2.0; 3])],
+        Shape::Capsule { radius, height } => {
+            let straight = (height - radius * 2.0).max(0.0);
+            let wide = radius * 2.0;
+            vec![
+                piece(1, straight / 2.0, [wide; 3]),
+                piece(1, -straight / 2.0, [wide; 3]),
+                piece(2, 0.0, [wide, straight.max(f32::EPSILON), wide]),
+            ]
+        }
+    }
+}
+
 fn bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -140,9 +185,9 @@ fn light(world: &World) -> Mat4 {
     orthographic(-h, h, -h, h, 0.1, 4.0 * h) * look_at_mat4(center + sun * 2.0 * h, center, Vec3::Y)
 }
 
-/// Instance data of the boxes, then of the spheres, and how many of each.
-fn instances(world: &World) -> (Vec<f32>, u32, u32) {
-    let mut lists: [Vec<f32>; 2] = Default::default();
+/// Instance data grouped by mesh, and how many of each.
+fn instances(world: &World) -> (Vec<f32>, [u32; 3]) {
+    let mut lists: [Vec<f32>; 3] = Default::default();
     for (id, shape) in world.each::<Shape>() {
         if world.get::<Model>(id).is_some() {
             continue;
@@ -151,21 +196,15 @@ fn instances(world: &World) -> (Vec<f32>, u32, u32) {
             continue;
         };
         let Color(rgb) = world.get(id).unwrap_or(Color([0.8; 3]));
-        let (list, size) = match shape {
-            Shape::Box(size) => (0, Vec3::from(size)),
-            Shape::Sphere(radius) => (1, Vec3::splat(radius * 2.0)),
-        };
-        let model = Mat4::from_translation(at.into()) * Mat4::from_scale(size);
-        lists[list].extend(model.to_cols_array());
-        lists[list].extend([rgb[0], rgb[1], rgb[2], 1.0]);
+        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+        let place = Mat4::from_rotation_translation(turn, at.into());
+        for (mesh, piece) in pieces(shape) {
+            lists[mesh].extend((place * piece).to_cols_array());
+            lists[mesh].extend([rgb[0], rgb[1], rgb[2], 1.0]);
+        }
     }
-    let [mut boxes, spheres] = lists;
-    let counts = (
-        (boxes.len() / INSTANCE_FLOATS) as u32,
-        (spheres.len() / INSTANCE_FLOATS) as u32,
-    );
-    boxes.extend(spheres);
-    (boxes, counts.0, counts.1)
+    let counts = [0, 1, 2].map(|i| (lists[i].len() / INSTANCE_FLOATS) as u32);
+    (lists.concat(), counts)
 }
 
 pub(crate) struct Renderer {
@@ -174,8 +213,9 @@ pub(crate) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     caster: wgpu::RenderPipeline,
     mesh: wgpu::Buffer,
-    cube: u32,
-    sphere: u32,
+    /// Vertices of each mesh in `mesh`.
+    sizes: [u32; 3],
+    overlay: Overlay,
     uniform: wgpu::Buffer,
     frame: wgpu::BindGroup,
     caster_frame: wgpu::BindGroup,
@@ -240,13 +280,11 @@ impl Renderer {
         };
         let caster = pipeline("shadow", wgpu::TextureFormat::Depth32Float, None);
         let pipeline = pipeline("vs", DEPTH, Some(format));
-        let mut vertices = cube();
-        let cube = (vertices.len() / VERTEX_FLOATS) as u32;
-        vertices.extend(sphere());
-        let sphere = (vertices.len() / VERTEX_FLOATS) as u32 - cube;
+        let meshes = meshes();
+        let sizes = [0, 1, 2].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: &bytes(&vertices),
+            contents: &bytes(&meshes.concat()),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -311,17 +349,24 @@ impl Renderer {
             address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let white = upload(&device, &queue, &pipeline, &sampler, (1, 1), &[255; 4]);
+        let blank = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let white = upload(&device, &queue, &pipeline, &sampler, &blank);
+        let overlay = Overlay::new(&device, format);
         Ok(Self {
             device,
             queue,
             pipeline,
             caster,
             mesh,
-            cube,
-            sphere,
+            sizes,
+            overlay,
             uniform,
             frame,
             caster_frame,
@@ -366,26 +411,22 @@ impl Renderer {
         world: &World,
         target: &wgpu::TextureView,
         depth: &wgpu::TextureView,
-        aspect: f32,
+        (width, height): (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let mut frame = view(world, aspect).to_cols_array().to_vec();
+        let mut frame = view(world, width as f32 / height as f32)
+            .to_cols_array()
+            .to_vec();
         frame.extend(light(world).to_cols_array());
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
+        let texts: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
+        self.overlay
+            .update(&self.device, &self.queue, &texts, (width, height));
         for asset in world.models.iter().skip(self.images.len()) {
             let uploaded = asset
                 .images
                 .iter()
-                .map(|i| {
-                    upload(
-                        &self.device,
-                        &self.queue,
-                        &self.pipeline,
-                        &self.sampler,
-                        (i.width, i.height),
-                        &i.rgba,
-                    )
-                })
+                .map(|i| upload(&self.device, &self.queue, &self.pipeline, &self.sampler, i))
                 .collect();
             self.images.push(uploaded);
         }
@@ -397,7 +438,7 @@ impl Renderer {
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         };
-        let (mut data, boxes, spheres) = instances(world);
+        let (mut data, counts) = instances(world);
         // Posed vertices, their count, their instance and their texture.
         let mut posed = vec![];
         for (id, model) in world.each::<Model>() {
@@ -405,7 +446,7 @@ impl Renderer {
             let instance = (data.len() / INSTANCE_FLOATS) as u32;
             data.extend(world.place(id, &model).to_cols_array());
             data.extend([1.0; 4]);
-            let parts = asset.pose(model.clip.as_deref(), model.time);
+            let parts = asset.pose(&model);
             for (part, vertices) in asset.parts.iter().zip(parts) {
                 let floats: Vec<f32> = vertices
                     .iter()
@@ -440,8 +481,11 @@ impl Renderer {
             if textured {
                 pass.set_bind_group(1, &self.white, &[]);
             }
-            pass.draw(0..self.cube, 0..boxes);
-            pass.draw(self.cube..self.cube + self.sphere, boxes..boxes + spheres);
+            let (mut vertex, mut instance) = (0, 0);
+            for (size, count) in self.sizes.into_iter().zip(counts) {
+                pass.draw(vertex..vertex + size, instance..instance + count);
+                (vertex, instance) = (vertex + size, instance + count);
+            }
             for (vertices, count, instance, image) in &posed {
                 if textured {
                     pass.set_bind_group(1, *image, &[]);
@@ -488,6 +532,7 @@ impl Renderer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.frame, &[]);
         objects(&mut pass, true);
+        self.overlay.draw(&mut pass);
     }
 }
 
@@ -496,19 +541,19 @@ fn upload(
     queue: &wgpu::Queue,
     pipeline: &wgpu::RenderPipeline,
     sampler: &wgpu::Sampler,
-    (width, height): (u32, u32),
-    rgba: &[u8],
+    image: &Image,
 ) -> wgpu::BindGroup {
+    let (levels, texels) = crate::textures::mips(image);
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
-                width,
-                height,
+                width: image.width,
+                height: image.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -517,7 +562,7 @@ fn upload(
             texture_binding_view_dimension: None,
         },
         Default::default(),
-        rgba,
+        &texels,
     );
     let view = texture.create_view(&Default::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -571,7 +616,7 @@ impl Camera2Image {
             world,
             &color.create_view(&Default::default()),
             &depth,
-            width as f32 / height as f32,
+            (width, height),
             &mut encoder,
         );
         encoder.copy_texture_to_buffer(

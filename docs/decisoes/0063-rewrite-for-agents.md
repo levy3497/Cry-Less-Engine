@@ -13,6 +13,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 - O jogo é um programa Rust que usa a engine como biblioteca. Não há JSON de cena, script nem editor.
 - A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
 - O julgamento de um teste fica fora do jogo.
+- O código Rust da engine antiga é portado quando serve, sem os módulos de cena em JSON.
 - Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
 - O código novo nasce ao lado do antigo, em `crates/`. O antigo sai quando uma fatia o substituir. `cle` passa a se chamar `cryless` quando o binário antigo sair.
 
@@ -23,9 +24,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `hecs` | entidades e componentes, sem agenda nem framework | MIT ou Apache-2.0 | baixo: fica atrás de `World` |
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
+| `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs` e `gltf` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` entram no executável do jogo.
 
 ## Alternativas consideradas
 
@@ -35,11 +37,12 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs` e `gltf` entram no ex
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Ainda não há áudio nem interface na engine nova.
-- Os modelos usam só a cor e a textura base. A pose é calculada na CPU; não há mistura entre clipes nem morph targets, e `Yaw` gira o desenho, não o colisor.
-- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; corpos dinâmicos não giram enquanto não houver orientação.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
+- Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
+- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
+- `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 

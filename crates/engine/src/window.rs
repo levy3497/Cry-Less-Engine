@@ -87,7 +87,7 @@ impl Screen {
             &game.world,
             &frame.texture.create_view(&Default::default()),
             &self.depth,
-            self.config.width as f32 / self.config.height as f32,
+            (self.config.width, self.config.height),
             &mut encoder,
         );
         self.renderer.queue.submit([encoder.finish()]);

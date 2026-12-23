@@ -1,24 +1,46 @@
 //! Physics is derived from the objects: `Shape` and `Pos` plus one of `Solid`,
 //! `Body`, `Walker` or `Sensor` make a collider. Run after the game's systems.
 
-use crate::{Id, Pos, Shape, World};
-use rapier3d::control::KinematicCharacterController;
+use crate::{Id, Pos, Rotation, Shape, World};
+use rapier3d::control::{CharacterLength, KinematicCharacterController};
+use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
 use rapier3d::pipeline::PhysicsWorld;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
-/// Never moves; others collide with it. Floors and walls.
+const WALKER_MASS: f32 = 80.0;
+const GROUND_PROBE: f32 = 0.003;
+const MAX_FALL: f32 = 100.0;
+/// Bodies and walkers stop at this distance from the origin, on each axis.
+const EDGE: f32 = 1000.0;
+
+/// Others collide with it. The game may move it, and walkers on top go along.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Solid;
 
-/// Falls and is pushed around.
-// shortcut: rotation is locked while objects have no orientation to draw.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-pub struct Body;
+/// Falls, turns and is pushed around. Mass in kilograms.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Body {
+    pub mass: f32,
+    pub friction: f32,
+    /// How much it bounces, from 0 to 1.
+    pub restitution: f32,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Self {
+            mass: 10.0,
+            friction: 0.5,
+            restitution: 0.0,
+        }
+    }
+}
 
 /// A character: the game sets `velocity` in units per second; the engine adds
-/// gravity, stops it at walls and reports `grounded`.
+/// gravity, stops it at walls, pushes bodies and reports `grounded`. To jump,
+/// set a positive `velocity[1]` while grounded.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Walker {
     pub velocity: [f32; 3],
@@ -28,6 +50,14 @@ pub struct Walker {
 /// Blocks nothing; `World::touching` says who is inside it.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Sensor;
+
+/// What `World::ray` found.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Hit {
+    pub id: Id,
+    pub distance: f32,
+    pub point: [f32; 3],
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -42,8 +72,18 @@ struct Made {
     collider: ColliderHandle,
     kind: Kind,
     shape: Shape,
-    /// The `Pos` last seen; a different one means the game moved the object.
+    /// Last seen; different ones mean that the game moved the object.
     pos: [f32; 3],
+    turn: [f32; 3],
+    /// Where the last step started.
+    before: Pose,
+}
+
+/// A solid that the game moved in this step.
+struct Mover {
+    collider: ColliderHandle,
+    from: Pose,
+    to: Pose,
 }
 
 #[derive(Default)]
@@ -69,10 +109,23 @@ fn vector([x, y, z]: [f32; 3]) -> Vector {
     Vector::new(x, y, z)
 }
 
+fn array(v: Vector) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+// Explicit arrays keep the engine's math crate independent of Rapier's.
+fn pose(pos: [f32; 3], turn: [f32; 3]) -> Pose {
+    let [x, y, z, w] = Rotation(turn).quat().to_array();
+    Pose::from_parts(vector(pos), rapier3d::math::Rotation::from_xyzw(x, y, z, w))
+}
+
 pub(crate) fn step(w: &mut World) {
     let mut p = std::mem::take(&mut w.physics);
-    p.sync(w);
-    p.walk(w);
+    let movers = p.sync(w);
+    for made in p.made.values_mut() {
+        made.before = *p.rapier.bodies[made.handle].position();
+    }
+    p.walk(w, &movers);
     p.rapier.step();
     p.write_back(w);
     p.sense();
@@ -81,11 +134,14 @@ pub(crate) fn step(w: &mut World) {
 
 impl Physics {
     /// Makes the rapier world match the objects, in creation order.
-    fn sync(&mut self, w: &World) {
-        let wanted: BTreeMap<Id, (Kind, Shape, [f32; 3])> = w
+    fn sync(&mut self, w: &World) -> Vec<Mover> {
+        let wanted: BTreeMap<Id, (Kind, Shape, [f32; 3], [f32; 3])> = w
             .each::<Shape>()
             .into_iter()
-            .filter_map(|(id, shape)| Some((id, (kind(w, id)?, shape, w.get::<Pos>(id)?.0))))
+            .filter_map(|(id, shape)| {
+                let turn = w.get::<Rotation>(id).unwrap_or_default().0;
+                Some((id, (kind(w, id)?, shape, w.get::<Pos>(id)?.0, turn)))
+            })
             .collect();
         let gone: Vec<Id> = self
             .made
@@ -93,7 +149,7 @@ impl Physics {
             .filter(|(id, made)| {
                 wanted
                     .get(id)
-                    .is_none_or(|(kind, shape, _)| *kind != made.kind || *shape != made.shape)
+                    .is_none_or(|(kind, shape, ..)| *kind != made.kind || *shape != made.shape)
             })
             .map(|(id, _)| *id)
             .collect();
@@ -102,101 +158,418 @@ impl Physics {
                 self.rapier.remove_body(made.handle);
             }
         }
-        for (id, (kind, shape, pos)) in wanted {
+        let mut movers = vec![];
+        let mut fresh = vec![];
+        for (id, (kind, shape, pos, turn)) in wanted {
+            let to = pose(pos, turn);
             if let Some(made) = self.made.get_mut(&id) {
-                if made.pos != pos {
-                    made.pos = pos;
-                    self.rapier.bodies[made.handle].set_translation(vector(pos), true);
+                if made.pos != pos || made.turn != turn {
+                    let body = &mut self.rapier.bodies[made.handle];
+                    if kind == Kind::Solid {
+                        movers.push(Mover {
+                            collider: made.collider,
+                            from: *body.position(),
+                            to,
+                        });
+                    }
+                    body.set_position(to, true);
+                    (made.pos, made.turn) = (pos, turn);
+                    fresh.push(made.collider);
                 }
                 continue;
             }
-            let body = match kind {
+            let rigid = match kind {
                 Kind::Walker => RigidBodyBuilder::kinematic_position_based(),
-                Kind::Body => RigidBodyBuilder::dynamic().lock_rotations(),
+                Kind::Body => RigidBodyBuilder::dynamic()
+                    .can_sleep(false)
+                    .ccd_enabled(true),
                 Kind::Sensor | Kind::Solid => RigidBodyBuilder::fixed(),
             };
-            let collider = match shape {
+            let mut collider = match shape {
                 Shape::Box([x, y, z]) => ColliderBuilder::cuboid(x / 2.0, y / 2.0, z / 2.0),
                 Shape::Sphere(r) => ColliderBuilder::ball(r),
-            };
-            let (handle, collider) = self.rapier.insert(
-                body.translation(vector(pos)),
-                collider.sensor(kind == Kind::Sensor),
-            );
+                Shape::Capsule { radius, height } => {
+                    ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
+                }
+            }
+            .sensor(kind == Kind::Sensor);
+            if let Some(body) = w.get::<Body>(id) {
+                collider = collider
+                    .mass(body.mass)
+                    .friction(body.friction)
+                    .restitution(body.restitution);
+            }
+            let (handle, collider) = self.rapier.insert(rigid.pose(to), collider);
+            fresh.push(collider);
             let made = Made {
                 handle,
                 collider,
                 kind,
                 shape,
                 pos,
+                turn,
+                before: to,
             };
             self.made.insert(id, made);
         }
+        // Walkers move before the solver step and must see these where they are now.
+        let r = &mut self.rapier;
+        r.bodies
+            .propagate_modified_body_positions_to_colliders(&mut r.colliders);
+        for collider in fresh {
+            let aabb = r.colliders[collider].compute_aabb();
+            r.broad_phase
+                .set_aabb(&r.integration_parameters, collider, aabb);
+        }
+        movers
     }
 
-    fn walk(&mut self, w: &mut World) {
+    /// How far solids that moved take a walker: along when it stands on one, out
+    /// of the way when it is now inside one, as far as the others allow.
+    // shortcut: a walker squeezed against a wall overlaps; add a crush rule when
+    // a game needs it.
+    fn carry(
+        &self,
+        controller: &KinematicCharacterController,
+        made: &Made,
+        movers: &[Mover],
+    ) -> Vector {
         let dt = self.rapier.integration_parameters.dt;
-        let controller = KinematicCharacterController::default();
+        let shape = self.rapier.colliders[made.collider].shape();
+        let start = self.rapier.bodies[made.handle].position();
+        let mut current = *start;
+        for mover in movers {
+            let solid = self.rapier.colliders[mover.collider].shape();
+            let rides = cast_shapes(
+                &current,
+                Vector::new(0.0, -2.0 * GROUND_PROBE, 0.0),
+                shape,
+                &mover.from,
+                Vector::ZERO,
+                solid,
+                ShapeCastOptions::with_max_time_of_impact(1.0),
+            )
+            .is_ok_and(|hit| hit.is_some_and(|h| h.normal2.y > 0.5));
+            let pushes = intersection_test(&current, shape, &mover.to, solid)
+                .is_ok_and(|hit| hit.intersecting);
+            if !(rides || pushes) {
+                continue;
+            }
+            let others = |handle: ColliderHandle, _: &Collider| handle != mover.collider;
+            let filter = QueryFilter::default()
+                .exclude_rigid_body(made.handle)
+                .exclude_sensors()
+                .predicate(&others);
+            let moved = controller.move_shape(
+                dt,
+                &self.rapier.query_pipeline_with_filter(filter),
+                shape,
+                &current,
+                mover.to.translation - mover.from.translation,
+                |_| {},
+            );
+            current.translation += moved.translation;
+        }
+        current.translation - start.translation
+    }
+
+    fn walk(&mut self, w: &mut World, movers: &[Mover]) {
+        let dt = self.rapier.integration_parameters.dt;
+        let gravity = self.rapier.gravity.y;
+        let controller = KinematicCharacterController {
+            offset: CharacterLength::Absolute(0.001),
+            snap_to_ground: None,
+            ..Default::default()
+        };
         for (id, made) in &self.made {
             let Some(mut walker) = w.get::<Walker>(*id) else {
                 continue;
             };
-            walker.velocity[1] += self.rapier.gravity.y * dt;
+            let mut start = *self.rapier.bodies[made.handle].position();
+            start.translation += self.carry(&controller, made, movers);
+            let [x, fall, z] = &mut walker.velocity;
+            let rise = if walker.grounded && *fall <= 0.0 {
+                // At rest a probe keeps contact with the ground.
+                *fall = 0.0;
+                -GROUND_PROBE
+            } else {
+                *fall = (*fall + gravity * dt).max(-MAX_FALL);
+                *fall * dt
+            };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(made.handle)
                 .exclude_sensors();
-            let body = &self.rapier.bodies[made.handle];
-            let moved = controller.move_shape(
+            let shape = self.rapier.colliders[made.collider].shared_shape().clone();
+            let mut hits = vec![];
+            let queries = self.rapier.query_pipeline_with_filter(filter);
+            let mut moved = controller.move_shape(
                 dt,
-                &self.rapier.query_pipeline_with_filter(filter),
-                self.rapier.colliders[made.collider].shape(),
-                body.position(),
-                vector(walker.velocity) * dt,
-                |_| {},
+                &queries,
+                &*shape,
+                &start,
+                Vector::new(*x * dt, rise, *z * dt),
+                |hit| hits.push(hit),
             );
-            walker.grounded = moved.grounded;
-            if moved.grounded {
-                walker.velocity[1] = walker.velocity[1].max(0.0);
+            // Sweeps can miss an almost tangent contact. Rapier resolves residual
+            // penetration when called at the candidate pose with zero movement.
+            let mut candidate = start;
+            candidate.translation += moved.translation;
+            moved.translation += controller
+                .move_shape(dt, &queries, &*shape, &candidate, Vector::ZERO, |_| {})
+                .translation;
+            let rising = *fall > 0.0;
+            // A ceiling ends the rise, and the ground the fall.
+            if moved.translation.y.abs() < rise.abs() * 0.5 {
+                *fall = 0.0;
             }
-            let next = body.translation() + moved.translation;
-            self.rapier.bodies[made.handle].set_next_kinematic_translation(next);
+            walker.grounded = !rising && moved.grounded;
+            let next = start.translation + moved.translation;
+            if next.abs().max_element() <= EDGE {
+                self.rapier.bodies[made.handle].set_next_kinematic_translation(next);
+            }
+            let r = &mut self.rapier;
+            let mut queries = r.broad_phase.as_query_pipeline_mut(
+                r.narrow_phase.query_dispatcher(),
+                &mut r.bodies,
+                &mut r.colliders,
+                filter,
+            );
+            controller.solve_character_collision_impulses(
+                dt,
+                &mut queries,
+                &*shape,
+                WALKER_MASS,
+                &hits,
+            );
             w.set(*id, walker);
         }
     }
 
     fn write_back(&mut self, w: &mut World) {
         for (id, made) in &mut self.made {
-            if matches!(made.kind, Kind::Walker | Kind::Body) {
-                let at = self.rapier.bodies[made.handle].translation();
-                made.pos = [at.x, at.y, at.z];
-                w.set(*id, Pos(made.pos));
+            if !matches!(made.kind, Kind::Walker | Kind::Body) {
+                continue;
+            }
+            let body = &mut self.rapier.bodies[made.handle];
+            let at = body.position();
+            // A body leaving the world stays where it was, switched off.
+            if !at.translation.is_finite() || at.translation.abs().max_element() > EDGE {
+                body.set_position(made.before, false);
+                body.set_enabled(false);
+                continue;
+            }
+            made.pos = array(at.translation);
+            w.set(*id, Pos(made.pos));
+            if made.kind == Kind::Body && at.rotation != made.before.rotation {
+                let q = at.rotation;
+                let turn = Rotation::from_quat(glam::Quat::from_xyzw(q.x, q.y, q.z, q.w));
+                made.turn = turn.0;
+                w.set(*id, turn);
             }
         }
     }
 
     fn sense(&mut self) {
-        let ids: HashMap<ColliderHandle, Id> = self
-            .made
-            .iter()
-            .filter(|(_, m)| matches!(m.kind, Kind::Walker | Kind::Body))
-            .map(|(id, m)| (m.collider, *id))
-            .collect();
         self.touching.clear();
-        for (id, made) in &self.made {
-            if made.kind != Kind::Sensor {
+        for (id, sensor) in &self.made {
+            if sensor.kind != Kind::Sensor {
                 continue;
             }
-            let collider = &self.rapier.colliders[made.collider];
-            let inside: BTreeSet<Id> = self
-                .rapier
-                .intersect_shape(
-                    *collider.position(),
-                    collider.shape(),
-                    QueryFilter::default(),
-                )
-                .filter_map(|(other, _)| ids.get(&other).copied())
+            let area = &self.rapier.colliders[sensor.collider];
+            let inside = self
+                .made
+                .iter()
+                .filter(|(_, m)| matches!(m.kind, Kind::Walker | Kind::Body))
+                .filter(|(_, m)| {
+                    let mover = &self.rapier.colliders[m.collider];
+                    let now = self.rapier.bodies[m.handle].position();
+                    // Fast objects must not jump over a thin sensor.
+                    intersection_test(now, mover.shape(), area.position(), area.shape())
+                        .is_ok_and(|hit| hit.intersecting)
+                        || cast_shapes(
+                            &m.before,
+                            now.translation - m.before.translation,
+                            mover.shape(),
+                            area.position(),
+                            Vector::ZERO,
+                            area.shape(),
+                            ShapeCastOptions::with_max_time_of_impact(1.0),
+                        )
+                        .is_ok_and(|hit| hit.is_some_and(|h| h.time_of_impact > 0.0))
+                })
+                .map(|(id, _)| *id)
                 .collect();
-            self.touching.insert(*id, inside.into_iter().collect());
+            self.touching.insert(*id, inside);
         }
+    }
+
+    pub(crate) fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
+        match self.made.get(&id) {
+            Some(made) if made.kind == Kind::Body => {
+                self.rapier.bodies[made.handle].apply_impulse(vector(push), true);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn ray(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+        ignore: Option<Id>,
+    ) -> Option<Hit> {
+        let origin = vector(from);
+        let delta = vector(to) - origin;
+        let length = delta.length();
+        if length <= 0.0 || !length.is_finite() {
+            return None;
+        }
+        let ray = Ray::new(origin, delta / length);
+        let ball = (radius > 0.0).then(|| SharedShape::ball(radius));
+        self.made
+            .iter()
+            .filter(|(id, made)| ignore != Some(**id) && made.kind != Kind::Sensor)
+            .filter_map(|(id, made)| {
+                let shape = self.rapier.colliders[made.collider].shape();
+                let at = self.rapier.bodies[made.handle].position();
+                let distance = match &ball {
+                    None => shape.cast_ray(at, &ray, length, true)?,
+                    Some(ball) => {
+                        let start = Pose::from_translation(origin);
+                        let options = ShapeCastOptions::with_max_time_of_impact(1.0);
+                        cast_shapes(&start, delta, &**ball, at, Vector::ZERO, shape, options)
+                            .ok()??
+                            .time_of_impact
+                            * length
+                    }
+                };
+                Some((*id, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, distance)| Hit {
+                id,
+                distance,
+                point: array(ray.point_at(distance)),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Game, Name};
+    use serde_json::json;
+
+    fn run(game: &mut Game, steps: u32) {
+        game.handle(&json!({"op": "step", "n": steps}));
+    }
+
+    fn floor(w: &mut World) {
+        w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([40.0, 1.0, 40.0]), Solid));
+    }
+
+    fn person(w: &mut World, at: [f32; 3], velocity: [f32; 3]) -> Id {
+        let shape = Shape::Capsule {
+            radius: 0.3,
+            height: 1.8,
+        };
+        let walker = Walker {
+            velocity,
+            grounded: false,
+        };
+        w.spawn((Name("person".into()), Pos(at), shape, walker))
+    }
+
+    #[test]
+    fn a_walker_pushes_a_body_and_a_blow_turns_it() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 2.0]);
+            w.spawn((Pos([0.0, 0.5, 2.0]), Shape::Box([1.0; 3]), Body::default()));
+        });
+        let id = Id(3);
+        run(&mut g, 90);
+        let pushed = g.world.get::<Pos>(id).unwrap().0;
+        assert!(pushed[2] > 2.5, "{pushed:?}");
+        assert!(g.world.impulse(id, [20.0, 60.0, 0.0]));
+        assert!(!g.world.impulse(Id(1), [1.0; 3]), "a solid ignores it");
+        run(&mut g, 20);
+        let thrown = g.world.get::<Pos>(id).unwrap().0;
+        assert!(thrown[1] > 0.8 && thrown[0] > 0.3, "{thrown:?}");
+    }
+
+    #[test]
+    fn a_jump_leaves_the_ground_ends_at_a_ceiling_and_lands() {
+        let top = |ceiling: bool| {
+            let mut g = Game::new().setup(move |w| {
+                floor(w);
+                person(w, [0.0, 0.9, 0.0], [0.0; 3]);
+                if ceiling {
+                    w.spawn((Pos([0.0, 2.5, 0.0]), Shape::Box([4.0, 1.0, 4.0]), Solid));
+                }
+            });
+            run(&mut g, 5);
+            let mut walker = g.world.get::<Walker>(Id(2)).unwrap();
+            assert!(walker.grounded);
+            walker.velocity[1] = 5.0;
+            g.world.set(Id(2), walker);
+            let (mut top, mut airborne) = (0.0f32, 0);
+            for _ in 0..90 {
+                run(&mut g, 1);
+                top = top.max(g.world.get::<Pos>(Id(2)).unwrap().0[1]);
+                airborne += u32::from(!g.world.get::<Walker>(Id(2)).unwrap().grounded);
+            }
+            assert!(g.world.get::<Walker>(Id(2)).unwrap().grounded);
+            (top, airborne)
+        };
+        let (open, under) = (top(false), top(true));
+        assert!(open.0 > 2.0 && open.1 > 50, "{open:?}");
+        // The rise ends at the ceiling instead of holding the walker against it.
+        assert!(under.0 < 1.11 && under.1 < 20, "{under:?}");
+    }
+
+    #[test]
+    fn a_moving_solid_carries_who_stands_on_it() {
+        let mut g = Game::new()
+            .setup(|w| {
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([2.0, 1.0, 2.0]), Solid));
+                person(w, [0.0, 0.9, 0.0], [0.0; 3]);
+            })
+            .tick(|w| {
+                if w.tick() > 10 {
+                    let Pos([x, y, z]) = w.get(Id(1)).unwrap();
+                    // First flat, then also up.
+                    let up = if w.tick() > 60 { 0.01 } else { 0.0 };
+                    w.set(Id(1), Pos([x + 0.05, y + up, z]));
+                }
+            });
+        run(&mut g, 110);
+        let [x, y, _] = g.world.get::<Pos>(Id(2)).unwrap().0;
+        assert!((x - 5.0).abs() < 0.1 && (y - 1.4).abs() < 0.05, "{x} {y}");
+    }
+
+    #[test]
+    fn a_fast_body_does_not_skip_a_thin_sensor_and_rays_find_the_nearest() {
+        let mut g = Game::new().setup(|w| {
+            let bullet = (Pos([0.0, 5.0, 0.0]), Shape::Sphere(0.1), Body::default());
+            w.spawn(bullet);
+            w.spawn((Pos([0.0, 5.0, 3.0]), Shape::Box([2.0, 2.0, 0.01]), Sensor));
+            w.spawn((Pos([0.0, 5.0, 50.0]), Shape::Box([4.0, 4.0, 1.0]), Solid));
+        });
+        run(&mut g, 1);
+        let see = |g: &Game, ignore| g.world.ray([0.0, 5.0, -5.0], [0.0, 5.0, 60.0], ignore);
+        assert_eq!(see(&g, None).unwrap().id, Id(1));
+        let wall = see(&g, Some(Id(1))).unwrap();
+        assert_eq!(wall.id, Id(3), "a sensor does not block");
+        assert!((wall.distance - 54.5).abs() < 0.01);
+        g.world.impulse(Id(1), [0.0, 0.0, 1200.0]);
+        let mut noticed = false;
+        for _ in 0..5 {
+            run(&mut g, 1);
+            noticed |= g.world.touching(Id(2)) == [Id(1)];
+        }
+        assert!(noticed);
     }
 }

@@ -1,7 +1,8 @@
 //! What the camera sees, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
-use crate::{Color, Id, Model, Name, Pos, Shape, Walker, World};
+use crate::text::{glyph, place};
+use crate::{Color, Id, Model, Name, Pos, Rotation, Shape, Text, Walker, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -99,22 +100,63 @@ fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
         world.models[model.asset]
-            .pose(model.clip.as_deref(), model.time)
+            .pose(&model)
             .iter()
             .flatten()
             .map(|v| place.transform_point3(v.position))
             .collect()
     } else {
         let at = Vec3::from(world.get::<Pos>(id)?.0);
-        let (mesh, size) = match world.get::<Shape>(id)? {
-            Shape::Box(size) => (crate::render::cube(), Vec3::from(size)),
-            Shape::Sphere(radius) => (crate::render::sphere(), Vec3::splat(radius * 2.0)),
-        };
-        mesh.chunks(crate::render::VERTEX_FLOATS)
-            .map(|v| at + Vec3::from_slice(v) * size)
+        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+        let meshes = crate::render::meshes();
+        crate::render::pieces(world.get::<Shape>(id)?)
+            .into_iter()
+            .flat_map(|(mesh, piece)| {
+                meshes[mesh]
+                    .chunks(crate::render::VERTEX_FLOATS)
+                    .map(move |v| at + turn * piece.transform_point3(Vec3::from_slice(v)))
+            })
             .collect()
     };
     Some(corners.as_chunks::<3>().0.to_vec())
+}
+
+/// The lines on screen with their rectangles, and what is wrong with them.
+fn texts(world: &World, (width, height): (u32, u32)) -> (Vec<Value>, Vec<Value>) {
+    let lines: Vec<(Text, [i32; 4], bool)> = world
+        .each::<Text>()
+        .into_iter()
+        .map(|(_, text)| {
+            let at = place(&text, width, height);
+            let rect = [at.origin[0], at.origin[1], at.extent[0], at.extent[1]];
+            (text, rect, at.shrunk)
+        })
+        .collect();
+    let mut warnings = vec![];
+    for (i, (a, [ax, ay, aw, ah], shrunk)) in lines.iter().enumerate() {
+        if *shrunk {
+            warnings.push(json!({"code": "text_shrunk", "text": a.text}));
+        }
+        if let Some(c) = a.text.chars().find(|c| glyph(*c).is_none()) {
+            warnings.push(json!({"code": "text_not_drawable", "text": a.text, "character": c}));
+        }
+        for (b, [bx, by, bw, bh], _) in &lines[i + 1..] {
+            if *aw > 0
+                && *bw > 0
+                && *ax < bx + bw
+                && *bx < ax + aw
+                && *ay < by + bh
+                && *by < ay + ah
+            {
+                warnings.push(json!({"code": "text_overlap", "texts": [a.text, b.text]}));
+            }
+        }
+    }
+    let shown = lines
+        .iter()
+        .map(|(text, rect, _)| json!({"text": text.text, "rect": rect}))
+        .collect();
+    (shown, warnings)
 }
 
 /// Answers `describe`. `seen` keeps what the next `changes` request compares.
@@ -170,6 +212,13 @@ pub(crate) fn describe(
         entries.retain(|(id, entry)| previous.get(id) != Some(entry));
         removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
     }
+    let (texts, text_warnings) = texts(world, frame);
+    // Text warnings go ahead of the objects that only lack a color.
+    let at = warnings
+        .iter()
+        .take_while(|w| w["code"] == "walker_off_camera")
+        .count();
+    warnings.splice(at..at, text_warnings);
     let total_warnings = warnings.len();
     warnings.truncate(MAX_WARNINGS);
     let total = entries.len();
@@ -185,6 +234,7 @@ pub(crate) fn describe(
         "frame": [frame.0, frame.1],
         "total": total,
         "objects": page,
+        "texts": texts,
         "warnings": warnings,
     });
     if next < total {
@@ -252,6 +302,19 @@ mod tests {
             let data = run(&scene(at), &mut None, json!({}));
             assert_eq!(data["objects"][0]["view"], view);
             assert_eq!(codes(&data), [code]);
+        }
+        for (lines, code) in [
+            (["first", "second"], "text_overlap"),
+            (["", &"W".repeat(99)], "text_shrunk"),
+            (["", "\u{4e2d}"], "text_not_drawable"),
+        ] {
+            let mut w = scene([0.0; 3]);
+            for line in lines {
+                w.spawn((Text::new(line, [0.5, 0.5]),));
+            }
+            let data = run(&w, &mut None, json!({}));
+            assert_eq!(codes(&data), [code]);
+            assert_eq!(data["texts"][1]["text"], lines[1]);
         }
         // Half in frame is still on camera.
         let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));

@@ -57,7 +57,12 @@ fn edit_rebuild_and_return_to_the_same_point() {
     );
     walk_to_the_plate(&mut session);
     assert!(gate_is_open(&mut session));
-    assert_eq!(session.call(see).unwrap()["removed"], json!([gate["id"]]));
+    assert_eq!(before["texts"].as_array().unwrap().len(), 1);
+    let after = session.call(see).unwrap();
+    assert_eq!(
+        (&after["removed"], &after["texts"]),
+        (&json!([gate["id"]]), &json!([]))
+    );
 
     // Planted defect: the plate no longer removes the gate.
     let broken = good.replace("w.despawn(plate.opens);", "let _ = plate.opens;");

@@ -9,13 +9,17 @@ use std::io::{BufRead, Write};
 
 mod describe;
 mod model;
+mod overlay;
 mod physics;
 mod render;
+mod text;
+mod textures;
 mod window;
 
 pub use hecs::Component;
-pub use model::{Model, Yaw};
-pub use physics::{Body, Sensor, Solid, Walker};
+pub use model::{Fade, Model, Playback};
+pub use physics::{Body, Hit, Sensor, Solid, Walker};
+pub use text::Text;
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
@@ -36,11 +40,31 @@ pub struct Name(pub String);
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Pos(pub [f32; 3]);
 
-/// What an object looks like: full sizes of a box, or the radius of a sphere.
+/// Degrees around X, then Y, then Z. `Rotation([0.0, 90.0, 0.0])` turns +Z to +X.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct Rotation(pub [f32; 3]);
+
+impl Rotation {
+    pub(crate) fn quat(self) -> glam::Quat {
+        let [x, y, z] = self.0.map(f32::to_radians);
+        glam::Quat::from_rotation_z(z)
+            * glam::Quat::from_rotation_y(y)
+            * glam::Quat::from_rotation_x(x)
+    }
+
+    pub(crate) fn from_quat(q: glam::Quat) -> Self {
+        let (z, y, x) = q.to_euler(glam::EulerRot::ZYX);
+        Self([x, y, z].map(f32::to_degrees))
+    }
+}
+
+/// What an object looks like and collides as: full sizes of a box, the radius of
+/// a sphere, or an upright capsule with its full height.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub enum Shape {
     Box([f32; 3]),
     Sphere(f32),
+    Capsule { radius: f32, height: f32 },
 }
 
 /// Red, green and blue from 0 to 1.
@@ -127,18 +151,11 @@ impl World {
         for (id, mut model) in self.each::<Model>() {
             let Some(name) = &model.clip else { continue };
             let asset = &self.models[model.asset];
-            let Some(clip) = asset.clip(name) else {
+            if asset.clip(name).is_none() {
                 let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
                 panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
-            };
-            let time = model.time + model.speed / 60.0;
-            model.time = if clip.duration <= 0.0 {
-                0.0
-            } else if model.looping {
-                time.rem_euclid(clip.duration)
-            } else {
-                time.clamp(0.0, clip.duration)
-            };
+            }
+            model.advance();
             self.set(id, model);
         }
     }
@@ -146,11 +163,11 @@ impl World {
     /// Where an object's model is drawn.
     fn place(&self, id: Id, model: &Model) -> glam::Mat4 {
         let Pos(at) = self.get(id).unwrap_or_default();
-        let Yaw(yaw) = self.get(id).unwrap_or_default();
+        let turn = self.get::<Rotation>(id).unwrap_or_default().quat();
         glam::Mat4::from_scale_rotation_translation(
             glam::Vec3::splat(model.scale),
-            glam::Quat::from_rotation_y(yaw.to_radians()),
-            glam::Vec3::from(at) + glam::Vec3::from(model.offset),
+            turn,
+            glam::Vec3::from(at) + turn * glam::Vec3::from(model.offset),
         )
     }
 
@@ -160,7 +177,7 @@ impl World {
         let place = self.place(id, &model);
         let mut min = glam::Vec3::MAX;
         let mut max = glam::Vec3::MIN;
-        let posed = self.models[model.asset].pose(model.clip.as_deref(), model.time);
+        let posed = self.models[model.asset].pose(&model);
         for v in posed.iter().flatten() {
             let p = place.transform_point3(v.position);
             (min, max) = (min.min(p), max.max(p));
@@ -175,6 +192,28 @@ impl World {
             .get(&sensor)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Pushes a `Body` through its center, in kilogram metres per second. False
+    /// for anything else, and before the body's first step.
+    pub fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
+        self.physics.impulse(id, push)
+    }
+
+    /// The first object on the way, as of the last step. Sensors do not block.
+    pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<Id>) -> Option<Hit> {
+        self.physics.ray(from, to, 0.0, ignore)
+    }
+
+    /// Like `ray` with a ball; the hit is where its center stops.
+    pub fn sweep(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+        ignore: Option<Id>,
+    ) -> Option<Hit> {
+        self.physics.ray(from, to, radius, ignore)
     }
 
     pub fn pressed(&self, key: &str) -> bool {
@@ -210,7 +249,8 @@ impl Game {
             .register::<Walker>()
             .register::<Sensor>()
             .register::<Model>()
-            .register::<Yaw>()
+            .register::<Rotation>()
+            .register::<Text>()
     }
 
     /// Makes a component visible to `query`, under its type name.
@@ -403,7 +443,12 @@ mod tests {
                 walker,
             ));
             let size = Shape::Box([1.0; 3]);
-            w.spawn((Name("crate".into()), Pos([5.0, 3.0, 0.0]), size, Body));
+            w.spawn((
+                Name("crate".into()),
+                Pos([5.0, 3.0, 0.0]),
+                size,
+                Body::default(),
+            ));
             w.spawn((Pos([5.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Sensor));
         })
     }
