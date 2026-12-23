@@ -157,6 +157,16 @@ impl World {
         self.input.captured()
     }
 
+    /// Fills the screen or goes back to a window. F11 does the same, so call it
+    /// when the player chooses and not in every step.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.input.fullscreen = on;
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.input.fullscreen
+    }
+
     /// The ends of a line from the camera through a point of the screen, for
     /// `ray`: `let (from, to) = w.camera_ray(w.cursor());`.
     pub fn camera_ray(&self, at: [f32; 2]) -> ([f32; 3], [f32; 3]) {

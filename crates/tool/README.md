@@ -27,6 +27,14 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 
 Pela linha de comando: `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
 
+## Pausa, saída e opções
+
+- `World::pause(true)` para a física, as rotas, a animação e os sons. As funções do jogo continuam, para o menu funcionar; as que movem coisas devem perguntar `paused()` antes.
+- Esc é uma tecla comum, que também solta o cursor preso. Quem fecha o jogo é `World::quit()` ou o botão da janela: dê sempre ao jogador um jeito de sair.
+- `set_master_volume` e `set_fullscreen` servem à tela de opções; `master_volume` e `fullscreen` leem.
+- `query` mostra `paused`, `quit`, `volume` e `window.fullscreen`. Sem janela, `quit` só aparece ali e os passos continuam.
+- Um jogo salvo não guarda nada disso. Ao carregar pelo menu de pausa, chame também `pause(false)`.
+
 ## Casos
 
 ```toml

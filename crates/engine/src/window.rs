@@ -23,6 +23,7 @@ const STEP: f64 = 1.0 / 60.0;
 const NOTCH: f64 = 40.0;
 
 struct Screen {
+    instance: wgpu::Instance,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -78,6 +79,7 @@ impl Screen {
         surface.configure(&renderer.device, &config);
         let depth = renderer.depth(config.width, config.height);
         Ok(Self {
+            instance,
             window,
             surface,
             config,
@@ -141,6 +143,15 @@ impl Screen {
             }
             // Configure again and draw on the next frame.
             wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.renderer.device, &self.config);
+                return Ok(false);
+            }
+            // The window lost its surface but not the GPU: make another one.
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface = self
+                    .instance
+                    .create_surface(self.window.clone())
+                    .map_err(|e| format!("cannot draw in the window: {e}"))?;
                 self.surface.configure(&self.renderer.device, &self.config);
                 return Ok(false);
             }
@@ -275,8 +286,6 @@ impl ApplicationHandler for App {
                     // Already down when the window got focus.
                     ElementState::Pressed if is_synthetic => input.hold(name),
                     ElementState::Pressed if event.repeat => {}
-                    // The first Esc frees a captured cursor, the next one leaves.
-                    ElementState::Pressed if name == "escape" && !input.captured() => events.exit(),
                     ElementState::Pressed => input.press(name),
                 }
             }
@@ -304,9 +313,12 @@ impl ApplicationHandler for App {
                 self.owed += now.duration_since(self.last).as_secs_f64();
                 self.owed = self.owed.min(f64::from(MAX_CATCH_UP) * STEP);
                 self.last = now;
-                while self.owed >= STEP {
+                while self.owed >= STEP && !self.game.world.quit {
                     self.game.step();
                     self.owed -= STEP;
+                }
+                if self.game.world.quit {
+                    return events.exit();
                 }
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);
