@@ -1,0 +1,615 @@
+//! Saved games: the whole `World` in one file, written and read at the end of a
+//! step.
+//!
+//! Physics is not saved, only made again from the components. That loses the
+//! speed and spin of each `Body`, impulses not applied yet and contacts: a body
+//! saved in the air starts to fall again from rest. A `Walker` keeps its velocity.
+//! Not saved either: held keys, models (`Model` keeps the load order, so load the
+//! same ones in `setup`) and variables that a system closure captured.
+
+use crate::{Camera, Component, Game, Id, Model, World, physics, random::Random};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::any::TypeId;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+const MAX_BYTES: usize = 16 << 20;
+/// Start of every file; the last byte is the version of `File`.
+const HEAD: [u8; 4] = *b"CLE\x01";
+
+type Values = Vec<(Id, Vec<u8>)>;
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    game: String,
+    next: u64,
+    tick: u64,
+    camera: Camera,
+    random: Random,
+    objects: Vec<Id>,
+    /// By type name; each value is encoded on its own.
+    components: Vec<(String, Values)>,
+}
+
+pub(crate) enum Request {
+    Save(String),
+    Load(String),
+}
+
+impl World {
+    /// Saves the game under a name at the end of this step. Needs `Game::saves`.
+    pub fn save(&mut self, name: &str) {
+        self.requests.push(Request::Save(name.into()));
+    }
+
+    /// Goes back to a saved game at the end of this step. When that fails the
+    /// game goes on as it was; see `save_error`.
+    pub fn load(&mut self, name: &str) {
+        self.requests.push(Request::Load(name.into()));
+    }
+
+    /// Why the last `save` or `load` failed. None when it worked.
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_error.as_deref()
+    }
+}
+
+impl Game {
+    /// Allows `World::save` and `World::load`. `id` names the folder of this game
+    /// in the user's data folder: never change it, or players lose their saves.
+    #[track_caller]
+    pub fn saves(mut self, id: &str) -> Self {
+        assert!(valid(id), "invalid game id `{id}`: {NAMES}");
+        self.store.game = Some(id.into());
+        self
+    }
+}
+
+/// Reads and writes one component type.
+pub(crate) struct Codec {
+    pub id: TypeId,
+    write: fn(&World, Id) -> Option<postcard::Result<Vec<u8>>>,
+    read: fn(&mut World, Id, &[u8]) -> bool,
+}
+
+impl Codec {
+    pub fn of<T: Component + Clone + Serialize + DeserializeOwned>() -> Self {
+        Self {
+            id: TypeId::of::<T>(),
+            write: |w, id| {
+                let bytes = postcard::to_stdvec(&w.get::<T>(id)?);
+                // Some serde attributes write what cannot be read back: refuse now.
+                Some(bytes.and_then(|b| postcard::from_bytes::<T>(&b).map(|_| b)))
+            },
+            // shortcut: a changed type that still fits the old bytes, such as two
+            // swapped numbers, is not noticed; save field names if it happens.
+            read: |w, id, bytes| {
+                postcard::take_from_bytes::<T>(bytes)
+                    .is_ok_and(|(value, rest)| rest.is_empty() && w.set(id, value))
+            },
+        }
+    }
+}
+
+/// Where the files are. In memory until a window opens, so that tests and the
+/// tool never touch the player's files and always repeat.
+#[derive(Default)]
+pub(crate) struct Store {
+    game: Option<String>,
+    place: Place,
+}
+
+enum Place {
+    Memory(BTreeMap<String, Vec<u8>>),
+    /// None when the system tells no data folder.
+    Folder(Option<PathBuf>),
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self::Memory(BTreeMap::new())
+    }
+}
+
+const NAMES: &str = "use 1 to 64 lowercase letters, digits, `_` or `-`";
+
+/// Lowercase only: Windows does not tell "Slot" from "slot".
+fn valid(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+}
+
+fn data_root() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    if let Some(root) = var("CRYLESS_DATA_DIR") {
+        return Some(root.into());
+    }
+    if cfg!(windows) {
+        return var("LOCALAPPDATA").map(|root| Path::new(&root).join("CryLessEngine"));
+    }
+    var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("HOME").map(|home| Path::new(&home).join(".local/share")))
+        .map(|root| root.join("cryless"))
+}
+
+fn path(root: &Option<PathBuf>, game: &str, name: &str) -> Result<PathBuf, String> {
+    let root = root.as_ref().ok_or("there is no data folder")?;
+    // The prefix keeps names that Windows reserves, such as "con", usable.
+    Ok(root.join(game).join(format!("save-{name}.bin")))
+}
+
+impl Store {
+    pub fn use_data_folder(&mut self) {
+        self.place = Place::Folder(data_root());
+    }
+
+    fn game(&self, name: &str) -> Result<&str, String> {
+        if !valid(name) {
+            return Err(format!("invalid name: {NAMES}"));
+        }
+        let game = self.game.as_deref();
+        game.ok_or_else(|| "call `Game::saves` first".into())
+    }
+
+    fn read(&self, name: &str) -> Result<Option<File>, String> {
+        let game = self.game(name)?;
+        let bytes = match &self.place {
+            Place::Memory(files) => match files.get(name) {
+                Some(bytes) => bytes.clone(),
+                None => return Ok(None),
+            },
+            Place::Folder(root) => {
+                let failed = |e| format!("the file cannot be read: {e}");
+                let file = match std::fs::File::open(path(root, game, name)?) {
+                    Ok(file) => file,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(failed(e)),
+                };
+                let mut bytes = vec![];
+                file.take(MAX_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(failed)?;
+                bytes
+            }
+        };
+        unpack(&bytes, game).map(Some).map_err(Into::into)
+    }
+
+    fn write(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        // A file that is not a good save of this game is never overwritten.
+        self.read(name)
+            .map_err(|e| format!("{e}; that file was kept, use another name"))?;
+        let game = self.game(name)?.to_owned();
+        match &mut self.place {
+            Place::Memory(files) => {
+                files.insert(name.into(), bytes);
+                Ok(())
+            }
+            Place::Folder(root) => {
+                let path = path(root, &game, name)?;
+                let partial = path.with_extension("part");
+                (|| {
+                    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+                    let mut file = std::fs::File::create(&partial)?;
+                    file.write_all(&bytes)?;
+                    file.sync_all()?;
+                    drop(file);
+                    std::fs::rename(&partial, &path)
+                })()
+                .map_err(|e| format!("the file cannot be written: {e}"))
+            }
+        }
+    }
+}
+
+fn pack(file: &File) -> Result<Vec<u8>, String> {
+    let body = postcard::to_stdvec(file).map_err(|e| e.to_string())?;
+    let sum = crc32fast::hash(&body).to_le_bytes();
+    let bytes = [&HEAD[..], &sum, &body].concat();
+    if bytes.len() > MAX_BYTES {
+        return Err("the game is too large to save".into());
+    }
+    Ok(bytes)
+}
+
+fn unpack(bytes: &[u8], game: &str) -> Result<File, &'static str> {
+    const DAMAGED: &str = "the file is damaged";
+    if bytes.len() > MAX_BYTES {
+        return Err("the file is too large");
+    }
+    let (head, rest) = bytes
+        .split_first_chunk::<4>()
+        .ok_or("it is not a saved game")?;
+    if head[..3] != HEAD[..3] {
+        return Err("it is not a saved game");
+    }
+    if head[3] != HEAD[3] {
+        return Err("the file is from another version of the engine");
+    }
+    let (sum, body) = rest.split_first_chunk::<4>().ok_or(DAMAGED)?;
+    if crc32fast::hash(body).to_le_bytes() != *sum {
+        return Err(DAMAGED);
+    }
+    let file: File = postcard::from_bytes(body).map_err(|_| DAMAGED)?;
+    if file.game != game {
+        return Err("the file belongs to another game");
+    }
+    let ordered = file.objects.is_sorted_by(|a, b| a < b);
+    if !ordered || file.objects.last().is_some_and(|id| id.0 > file.next) {
+        return Err(DAMAGED);
+    }
+    Ok(file)
+}
+
+fn save(game: &mut Game, name: &str) -> Result<(), String> {
+    let id = game.store.game(name)?.to_owned();
+    let w = &mut game.world;
+    for (id, entity) in &w.ids {
+        let object = w.ecs.entity(*entity).map_err(|e| e.to_string())?;
+        let known = |t: TypeId| game.types.iter().any(|(.., codec)| codec.id == t);
+        if !object.component_types().all(known) {
+            return Err(format!(
+                "object {} has a component that was not registered; call `Game::register`",
+                id.0
+            ));
+        }
+    }
+    let mut components = vec![];
+    for (kind, _, codec) in &game.types {
+        let mut values = vec![];
+        for id in w.ids.keys() {
+            if let Some(bytes) = (codec.write)(w, *id) {
+                values.push((*id, bytes.map_err(|e| format!("`{kind}`: {e}"))?));
+            }
+        }
+        if !values.is_empty() {
+            components.push((kind.clone(), values));
+        }
+    }
+    let file = File {
+        game: id,
+        next: w.next,
+        tick: w.tick,
+        camera: w.camera,
+        random: std::mem::take(&mut w.random),
+        objects: w.ids.keys().copied().collect(),
+        components,
+    };
+    let bytes = pack(&file);
+    w.random = file.random;
+    game.store.write(name, bytes?)
+}
+
+/// Changes the world only after everything was read.
+fn load(game: &mut Game, name: &str) -> Result<(), String> {
+    let file = game.store.read(name)?.ok_or("there is no such save")?;
+    let mut fresh = World::default();
+    for id in file.objects {
+        let entity = fresh.ecs.spawn(());
+        fresh.ids.insert(id, entity);
+    }
+    for (kind, values) in file.components {
+        let codec = game.types.iter().find(|(known, ..)| *known == kind);
+        let (.., codec) =
+            codec.ok_or_else(|| format!("this version of the game has no component `{kind}`"))?;
+        for (id, bytes) in values {
+            if !(codec.read)(&mut fresh, id, &bytes) {
+                return Err(format!("`{kind}` changed since this game was saved"));
+            }
+        }
+    }
+    let w = &mut game.world;
+    for (_, model) in fresh.each::<Model>() {
+        let asset = w.models.get(model.asset);
+        if asset.is_none_or(|a| model.clip.is_some_and(|c| a.clip(&c).is_none())) {
+            return Err("it uses a model or clip that this version of the game has not".into());
+        }
+    }
+    (w.ecs, w.ids) = (fresh.ecs, fresh.ids);
+    (w.next, w.tick) = (file.next, file.tick);
+    (w.camera, w.random) = (file.camera, file.random);
+    physics::rebuild(w);
+    Ok(())
+}
+
+/// Answers what the systems asked for in this step, in order.
+pub(crate) fn serve(game: &mut Game) {
+    let requests = std::mem::take(&mut game.world.requests);
+    if !requests.is_empty() {
+        game.world.save_error = None;
+    }
+    for request in requests {
+        let (verb, name, done) = match &request {
+            Request::Save(name) => ("save", name, save(game, name)),
+            Request::Load(name) => ("load", name, load(game, name)),
+        };
+        if let Err(error) = done {
+            let error = format!("cannot {verb} `{name}`: {error}");
+            eprintln!("{error}");
+            game.world.save_error = Some(error);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::*;
+    use std::fs;
+
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Score {
+        points: u32,
+        best: Option<String>,
+        lifts: Vec<Id>,
+    }
+
+    /// Every kind of state at once. "s" saves and "l" loads.
+    fn game() -> Game {
+        Game::new()
+            .saves("test")
+            .register::<Score>()
+            .setup(|w| {
+                let still = |at, size| (Pos(at), Shape::Box(size), Solid);
+                w.spawn(still([0.0, -0.5, 0.0], [40.0, 1.0, 40.0]));
+                let lift = w.spawn(still([0.0, 0.1, 0.0], [2.0, 0.2, 2.0]));
+                let gone = w.spawn((Pos::default(),));
+                w.despawn(gone);
+                let shape = Shape::Capsule {
+                    radius: 0.3,
+                    height: 1.8,
+                };
+                let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+                w.spawn((
+                    Name("rider".into()),
+                    Pos([0.0, 1.1, 0.0]),
+                    shape,
+                    Walker::default(),
+                    model.play("reach"),
+                ));
+                let score = Score {
+                    points: 0,
+                    best: Some("ana".into()),
+                    lifts: vec![lift],
+                };
+                w.spawn((score, Pos([0.0, 1.0, 0.0]), Shape::Box([1.0; 3]), Sensor));
+                w.spawn((
+                    Text::new("olá", [0.5, 0.1]),
+                    Color([0.1, 0.2, 0.3]),
+                    Rotation([10.0, 20.0, 30.0]),
+                ));
+            })
+            .tick(|w| {
+                for (id, mut score) in w.each::<Score>() {
+                    score.points += w.random(1..=6) + w.touching(id).len() as u32 * 100;
+                    for lift in &score.lifts {
+                        let Pos([x, y, z]) = w.get(*lift).unwrap();
+                        w.set(*lift, Pos([x + 0.02, y + 0.01, z]));
+                    }
+                    w.set(id, score);
+                }
+                w.camera.eye[0] += 0.5;
+                if w.tick().is_multiple_of(25) {
+                    w.spawn((Name("late".into()), Pos::default()));
+                }
+                if w.pressed("s") {
+                    w.save("slot");
+                }
+                if w.pressed("l") {
+                    w.load("slot");
+                }
+            })
+    }
+
+    fn press(g: &mut Game, key: &str) -> Value {
+        g.handle(&json!({"op": "input", "held": [key]}));
+        let reply = g.handle(&json!({"op": "step", "n": 1}));
+        g.handle(&json!({"op": "input", "held": []}));
+        reply
+    }
+
+    fn run(g: &mut Game, n: u32) {
+        g.handle(&json!({"op": "step", "n": n}));
+    }
+
+    /// All that a game can see.
+    fn state(g: &mut Game) -> Value {
+        let mut all = g.handle(&json!({"op": "query"}));
+        all["camera"] = json!(g.world.camera);
+        all["next"] = json!(g.world.next);
+        all["random"] = json!(g.world.random);
+        all["touching"] = json!(g.world.touching(Id(5)));
+        all["ray"] = json!(g.world.ray([0.0, 9.0, 0.0], [0.0, -9.0, 0.0], None));
+        all
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("cle-save-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    fn game_in(root: &Path) -> Game {
+        let mut g = game();
+        g.store.place = Place::Folder(Some(root.into()));
+        g
+    }
+
+    #[test]
+    fn a_loaded_world_is_equal_and_continues_equal() {
+        let root = folder("equal");
+        let mut g = game_in(&root);
+        run(&mut g, 30);
+        assert_eq!(press(&mut g, "s"), json!({"tick": 31}));
+        let saved = state(&mut g);
+        assert_eq!(saved["touching"], json!([4]));
+        run(&mut g, 60);
+        let later = state(&mut g);
+        assert_ne!(saved, later);
+
+        assert_eq!(press(&mut g, "l"), json!({"tick": 31}));
+        assert_eq!(state(&mut g), saved);
+        run(&mut g, 60);
+        assert_eq!(state(&mut g), later);
+
+        // Another run of the game, as after closing it.
+        let mut other = game_in(&root);
+        run(&mut other, 7);
+        press(&mut other, "l");
+        assert_eq!(state(&mut other), saved);
+        run(&mut other, 60);
+        assert_eq!(state(&mut other), later);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_body_comes_back_in_place_and_at_rest() {
+        let mut g = Game::new().saves("test").setup(|w| {
+            let body = Body {
+                mass: 3.0,
+                ..Body::default()
+            };
+            w.spawn((Pos([0.0, 50.0, 0.0]), Shape::Sphere(0.5), body));
+        });
+        run(&mut g, 30);
+        g.world.save("a");
+        run(&mut g, 1);
+        let height = |g: &Game| g.world.get::<Pos>(Id(1)).unwrap().0[1];
+        let saved = height(&g);
+        run(&mut g, 1);
+        let falling = saved - height(&g);
+        g.world.load("a");
+        run(&mut g, 1);
+        assert_eq!(height(&g), saved);
+        assert_eq!(g.world.get::<Body>(Id(1)).unwrap().mass, 3.0);
+        run(&mut g, 1);
+        assert!(saved - height(&g) < falling / 10.0);
+    }
+
+    #[test]
+    fn bad_files_are_refused_and_kept() {
+        let root = folder("bad");
+        let mut g = game_in(&root);
+        assert!(
+            press(&mut g, "l")["save_error"]
+                .as_str()
+                .unwrap()
+                .contains("no such")
+        );
+        press(&mut g, "s");
+        let path = root.join("test/save-slot.bin");
+        let good = fs::read(&path).unwrap();
+        assert!(!path.with_extension("part").exists());
+
+        let mut newer = good.clone();
+        newer[3] += 1;
+        let mut file = unpack(&good, "test").unwrap();
+        file.game = "other".into();
+        for (bytes, why) in [
+            (b"{}".to_vec(), "not a saved game"),
+            (b"plain text".to_vec(), "not a saved game"),
+            (newer, "another version"),
+            (pack(&file).unwrap(), "another game"),
+            (vec![0; MAX_BYTES + 1], "too large"),
+            (good[..good.len() - 1].to_vec(), "damaged"),
+        ] {
+            fs::write(&path, &bytes).unwrap();
+            for key in ["l", "s"] {
+                let mut twin = game_in(&root);
+                let reply = press(&mut twin, key);
+                let error = reply["save_error"].as_str().unwrap();
+                assert!(error.contains(why), "{error}");
+                assert_eq!(reply["tick"], 1, "the game goes on");
+                assert!(fs::read(&path).unwrap() == bytes, "the file is kept");
+            }
+        }
+        fs::write(&path, &good).unwrap();
+        assert!(press(&mut g, "l")["save_error"].is_null());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn any_damaged_byte_is_noticed() {
+        let mut g = game();
+        press(&mut g, "s");
+        let Place::Memory(files) = &g.store.place else {
+            panic!("a game starts without touching the disk");
+        };
+        let good = files["slot"].clone();
+        assert!(unpack(&good, "test").is_ok());
+        for at in 0..good.len() {
+            let mut bad = good.clone();
+            bad[at] ^= 0x10;
+            assert!(unpack(&bad, "test").is_err(), "byte {at}");
+            assert!(unpack(&good[..at], "test").is_err(), "cut at {at}");
+        }
+    }
+
+    #[test]
+    fn names_cannot_leave_the_folder() {
+        for name in ["", "../a", "a/b", "a\\b", "a.b", "C:", "Slot", "é"] {
+            let mut g = Game::new().saves("test");
+            g.world.save(name);
+            run(&mut g, 1);
+            let error = g.world.save_error().unwrap();
+            assert!(error.contains("invalid name"), "{error}");
+        }
+        assert!(!valid(&"a".repeat(65)) && valid("slot-1_a"));
+        let mut g = Game::new();
+        g.world.save("a");
+        run(&mut g, 1);
+        assert!(g.world.save_error().unwrap().contains("Game::saves"));
+    }
+
+    #[test]
+    fn what_cannot_come_back_is_an_error() {
+        mod old {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life(pub u32);
+        }
+        mod new {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life(pub u32, pub u32);
+        }
+        let mut g = Game::new().saves("test").register::<old::Life>();
+        g.world.spawn((old::Life(3),));
+        g.world.save("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        let store = std::mem::take(&mut g.store);
+
+        let mut changed = Game::new().register::<new::Life>();
+        changed.store = store;
+        changed.world.load("a");
+        run(&mut changed, 1);
+        let error = changed.world.save_error().unwrap();
+        assert!(error.contains("`Life` changed"), "{error}");
+        assert!(changed.world.ids.is_empty(), "nothing was half loaded");
+
+        let mut without = Game::new();
+        without.store = changed.store;
+        without.world.load("a");
+        run(&mut without, 1);
+        let error = without.world.save_error().unwrap();
+        assert!(error.contains("no component `Life`"), "{error}");
+
+        without.world.spawn((old::Life(3),));
+        without.world.save("b");
+        run(&mut without, 1);
+        let error = without.world.save_error().unwrap();
+        assert!(error.contains("not registered"), "{error}");
+
+        // The model of the save is not loaded in this game.
+        let mut g = game();
+        press(&mut g, "s");
+        let mut bare = Game::new().register::<Score>();
+        bare.store = g.store;
+        bare.world.load("slot");
+        run(&mut bare, 1);
+        assert!(bare.world.save_error().unwrap().contains("model"));
+    }
+}
