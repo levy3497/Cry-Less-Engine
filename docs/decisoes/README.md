@@ -54,6 +54,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0041 — Modelos reusáveis](0041-reusable-models.md)
 - [0042 — Valores padrão omitidos](0042-default-values.md)
 - [0043 — Ler e editar um pedaço](0043-read-and-edit-parts.md)
+- [0044 — Contadores e condições](0044-counters-and-conditions.md)
 
 ## Modelo
 

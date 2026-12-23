@@ -16,6 +16,9 @@ pub struct Program {
     pub title: Option<String>,
     #[serde(default)]
     pub sensors: BTreeSet<String>,
+    /// Whole numbers that actions count, with the value each round starts from.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: BTreeMap<String, u32>,
     /// Actions the clock fires by itself, in increasing tick order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<Mark>,
@@ -30,6 +33,8 @@ pub struct Program {
 
 pub const MAX_MARKS: usize = 256;
 pub const MAX_CAMERA_BLEND: u32 = 3600;
+pub const MAX_COUNTERS: usize = 16;
+pub const MAX_COUNT: u32 = 1_000_000;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +50,12 @@ pub struct Action {
     pub requires: Option<String>,
     #[serde(default)]
     pub signal: Option<String>,
+    /// Runs only while the counter holds at least this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<(String, u32)>,
+    /// Adds to a counter, which stays between 0 and `MAX_COUNT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<(String, i32)>,
     #[serde(default)]
     pub cue: Option<String>,
     #[serde(default)]
@@ -145,6 +156,11 @@ impl Program {
                 .as_ref()
                 .is_none_or(|s| s.len() <= 128 && !s.contains(char::is_control))
             && self.duration != Some(0)
+            && self.counters.len() <= MAX_COUNTERS
+            && self
+                .counters
+                .iter()
+                .all(|(id, value)| valid_id(id) && *value <= MAX_COUNT)
             && self.timeline.len() <= MAX_MARKS
             // Increasing ticks also means one mark, and one camera, per tick.
             && self.timeline.first().is_none_or(|m| m.tick > 0)
@@ -169,6 +185,12 @@ impl Program {
                         .iter()
                         .chain(&a.signal)
                         .all(|id| self.sensors.contains(id))
+                    && a.at_least.as_ref().is_none_or(|(id, value)| {
+                        self.counters.contains_key(id) && *value <= MAX_COUNT
+                    })
+                    && a.add.as_ref().is_none_or(|(id, value)| {
+                        self.counters.contains_key(id) && value.unsigned_abs() <= MAX_COUNT
+                    })
                     && a.material.as_ref().is_none_or(|(id, key)| {
                         state.environment.as_ref().is_some_and(|e| {
                             e.assignments.contains_key(id) && e.palette.contains_key(key)
@@ -229,6 +251,7 @@ pub struct World {
     /// Entities that changed clip in this round, oldest layer first.
     layers: BTreeMap<String, Vec<Layer>>,
     signals: BTreeSet<String>,
+    counters: BTreeMap<String, u32>,
     /// Progress: it outlives a reset.
     pub saved: BTreeSet<String>,
     events: Vec<Value>,
@@ -276,6 +299,7 @@ impl World {
             })
             .collect();
         Self {
+            counters: program.counters.clone(),
             clips,
             layers: BTreeMap::new(),
             history: crate::events::History::default(),
@@ -307,6 +331,10 @@ impl World {
             .requires
             .as_ref()
             .is_some_and(|signal| !self.signals.contains(signal))
+            || action
+                .at_least
+                .as_ref()
+                .is_some_and(|(id, value)| self.counters.get(id).is_none_or(|c| c < value))
         {
             return Err(EngineError::Condition);
         }
@@ -386,6 +414,7 @@ impl World {
     pub(crate) fn finish_tick(
         &mut self,
         action: Option<(&str, &Action)>,
+        triggered: &[String],
     ) -> Vec<crate::events::Event> {
         use crate::events::Event;
         self.tick += 1;
@@ -393,6 +422,14 @@ impl World {
         if let Some((id, action)) = action {
             events.push(Event::InputAction { action: id.into() });
             self.publish(id, action, &mut events);
+        }
+        // What the actor touched, in the order physics reported it.
+        for id in triggered {
+            if let Ok(action) = self.intention(id) {
+                self.apply(&action, self.tick);
+                events.push(Event::TriggerAction { action: id.clone() });
+                self.publish(id, &action, &mut events);
+            }
         }
         // Marks follow the input of the same tick, so the script has the last word.
         if let Ok(index) = self
@@ -446,6 +483,11 @@ impl World {
                 signal: signal.clone(),
             });
         }
+        if let Some((counter, value)) = &action.add
+            && let Some(count) = self.counters.get_mut(counter)
+        {
+            *count = count.saturating_add_signed(*value).min(MAX_COUNT);
+        }
         if let Some(cue) = &action.cue {
             self.cue = Some((cue.clone(), self.tick));
             events.push(Event::PresentationCue { id: cue.clone() });
@@ -466,7 +508,7 @@ impl World {
         self.apply_intention(&intention);
         let mut applied = 0;
         for tick in 0..steps {
-            let events = self.finish_tick((tick == 0).then_some((id, &intention)));
+            let events = self.finish_tick((tick == 0).then_some((id, &intention)), &[]);
             for event in events {
                 self.history.push(self.tick, event);
             }
@@ -482,7 +524,7 @@ impl World {
         self.begin_batch();
         let mut applied = 0;
         while applied < steps && self.outcome.is_none() {
-            for event in self.finish_tick(None) {
+            for event in self.finish_tick(None, &[]) {
                 self.history.push(self.tick, event);
             }
             applied += 1;
@@ -496,6 +538,7 @@ impl World {
         self.round += 1;
         self.outcome = None;
         self.signals.clear();
+        self.counters.clone_from(&self.program.counters);
         self.events.clear();
         self.positions.clear();
         self.materials.clear();
@@ -513,6 +556,19 @@ impl World {
                 .as_ref()
                 .is_none_or(|s| self.signals.contains(s))
     }
+    /// `{name}` in a line shows the value of that counter.
+    fn filled(&self, line: &crate::text::Text) -> crate::text::Text {
+        let mut line = line.clone();
+        if line.text.contains('{') {
+            for (name, value) in &self.counters {
+                line.text = line
+                    .text
+                    .replace(&format!("{{{name}}}"), &value.to_string());
+            }
+            line.text = line.text.chars().take(crate::text::MAX_CHARS).collect();
+        }
+        line
+    }
     pub fn present(&self, state: &mut State) {
         state.camera = self.camera;
         state.layers.clone_from(&self.layers);
@@ -521,7 +577,7 @@ impl World {
             .texts
             .iter()
             .filter(|line| self.shows(line))
-            .cloned()
+            .map(|line| self.filled(line))
             .collect();
         if let Some(env) = &mut state.environment {
             for (id, key) in &self.defaults {
@@ -542,6 +598,10 @@ impl World {
     }
     pub fn report(&self, control: &str) -> Value {
         let mut report = json!({"control":control,"step":self.tick,"round_id":self.round,"outcome":self.outcome,"signals":self.signals,"saved":self.saved,"events":self.events,"materials":self.materials,"positions":self.positions,"camera":self.camera,"audio":self.cue.iter().map(|(id,tick)|json!({"id":id,"tick":tick})).collect::<Vec<_>>()});
+        // Only projects that count gain the key.
+        if !self.counters.is_empty() {
+            report["counters"] = json!(self.counters);
+        }
         // Only projects that change clips gain the key.
         if !self.clips.is_empty() {
             report["clips"] = self
@@ -735,6 +795,46 @@ mod tests {
             entry.camera_blend = Some(blend);
             assert!(!program.valid(&state), "{action} {blend}");
         }
+    }
+
+    #[test]
+    fn a_condition_needs_the_count_and_reset_clears_it() {
+        let state = state();
+        let program: Program = serde_json::from_value(json!({
+            "counters": {"keys": 0},
+            "actions": {
+                "take": {"add": ["keys", 1]},
+                "drop": {"add": ["keys", -5]},
+                "door": {"at_least": ["keys", 3], "outcome": "success"},
+            },
+            "texts": [{"text": "Keys {keys}/3 {none}", "position": [0.5, 0.5]}],
+        }))
+        .unwrap();
+        assert!(program.valid(&state));
+        let mut world = World::new(program.clone(), &state);
+        world.advance("take", 1).unwrap();
+        world.advance("take", 1).unwrap();
+        assert!(matches!(
+            world.advance("door", 1),
+            Err(crate::diagnostic::EngineError::Condition)
+        ));
+        world.advance("drop", 1).unwrap();
+        assert_eq!(world.report("x")["counters"]["keys"], 0, "never below zero");
+        for _ in 0..3 {
+            world.advance("take", 1).unwrap();
+        }
+        let mut shown = state.clone();
+        world.present(&mut shown);
+        assert_eq!(shown.shown[0].text, "Keys 3/3 {none}");
+        world.advance("door", 1).unwrap();
+        assert_eq!(world.outcome, Some(Outcome::Success));
+        world.reset();
+        assert_eq!(world.report("x")["counters"]["keys"], 0);
+        assert!(world.advance("door", 1).is_err());
+
+        let mut bad = program;
+        bad.actions.get_mut("take").unwrap().add = Some(("coins".into(), 1));
+        assert!(!bad.valid(&state));
     }
 
     fn clips_state() -> State {

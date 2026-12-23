@@ -74,16 +74,18 @@ impl Systems {
                 );
             }
             self.physics.advance(direction, 1)?;
+            let mut triggered = vec![];
             for contact in &self.physics.contacts {
                 if let physics::Record::SensorEnter { other, .. } = contact {
                     for trigger in self.triggers.iter().filter(|t| t.sensor == *other) {
-                        if let Some(event) = self
-                            .program
-                            .as_mut()
-                            .and_then(|p| p.signal(&trigger.signal))
+                        if let Some(event) = trigger
+                            .signal
+                            .as_ref()
+                            .and_then(|s| self.program.as_mut()?.signal(s))
                         {
                             self.physics.history.push(self.physics.tick(), event);
                         }
+                        triggered.extend(trigger.action.clone());
                     }
                 }
                 if self.contacts.len() < 128 {
@@ -93,7 +95,7 @@ impl Systems {
                 }
             }
             if let Some(program) = &mut self.program {
-                for event in program.finish_tick(edge) {
+                for event in program.finish_tick(edge, &triggered) {
                     if !matches!(event, Event::InputAction { .. }) {
                         self.physics.history.push(self.physics.tick(), event);
                     }
@@ -169,9 +171,62 @@ mod tests {
             .get_mut("interact")
             .unwrap()
             .move_to = None;
-        state.physics.as_mut().unwrap().triggers[0].signal = "undefined".into();
+        state.physics.as_mut().unwrap().triggers[0].signal = Some("undefined".into());
         assert!(Systems::new(&state, state.physics.as_ref().unwrap()).is_err());
     }
+    /// A corridor along +X: three keys, then the door.
+    fn corridor() -> State {
+        let block = |id: &str, x: f32| serde_json::json!({"id":id,"transform":{"position":[x,0,0],"scale":[0.1,0.1,0.1]}});
+        let body = |id: &str, kind: &str, half: f32| serde_json::json!({"entity":id,"kind":kind,"shape":{"type":"box","half_extents_m":[half,half*30.,half]}});
+        serde_json::from_value(serde_json::json!({
+            "id":"main",
+            "camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+            "objects":[block("actor",0.),block("k1",1.),block("k2",2.),block("k3",3.),block("door",4.)],
+            "physics":{"actor":"actor","speed_m_s":3,
+                "colliders":[body("actor","kinematic",1.),body("k1","sensor",1.),body("k2","sensor",1.),body("k3","sensor",1.),body("door","sensor",1.)],
+                "triggers":[{"sensor":"k1","action":"take"},{"sensor":"k2","action":"take"},{"sensor":"k3","action":"take"},{"sensor":"door","action":"open"}]},
+            "program":{"counters":{"keys":0},"actions":{
+                "take":{"add":["keys",1]},
+                "open":{"at_least":["keys",3],"outcome":"success"}}}
+        }))
+        .unwrap()
+    }
+    fn walk(state: &State) -> Systems {
+        let mut world = Systems::new(state, state.physics.as_ref().unwrap()).unwrap();
+        world.advance(Direction::D, 120, None).unwrap();
+        world
+    }
+
+    #[test]
+    fn the_door_opens_only_with_three_keys_and_replays() {
+        let mut state = corridor();
+        let mut world = walk(&state);
+        assert_eq!(world.report("x")["outcome"], "success");
+        assert_eq!(world.report("x")["counters"]["keys"], 3);
+        assert_eq!(walk(&state).physics.history, world.physics.history);
+        world.reset();
+        assert_eq!(world.report("x")["counters"]["keys"], 0);
+        world.advance(Direction::D, 120, None).unwrap();
+        assert_eq!(world.report("x")["outcome"], "success");
+
+        state.physics.as_mut().unwrap().triggers.remove(2);
+        let world = walk(&state);
+        assert_eq!(world.report("x")["counters"]["keys"], 2);
+        assert!(world.report("x")["outcome"].is_null());
+
+        for bad in [
+            (None, None),
+            (Some("take"), Some("s")),
+            (Some("missing"), None),
+        ] {
+            let mut state = corridor();
+            let trigger = &mut state.physics.as_mut().unwrap().triggers[0];
+            trigger.action = bad.0.map(Into::into);
+            trigger.signal = bad.1.map(Into::into);
+            assert!(Systems::new(&state, state.physics.as_ref().unwrap()).is_err());
+        }
+    }
+
     #[test]
     fn invalid_action_steps_do_not_apply_visual_intention() {
         let state = state();
