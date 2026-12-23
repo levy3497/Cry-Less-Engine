@@ -527,6 +527,13 @@ impl Session {
         let mut data = describe::describe(request, run_id, &mut self.seen);
         if let Some(game) = game {
             data["step"] = json!(game.tick());
+            // The state of play, so a description needs no second request.
+            let report = game.report(self.live.control());
+            for key in ["counters", "outcome"] {
+                if !report[key].is_null() {
+                    data[key] = report[key].clone();
+                }
+            }
         }
         Ok(data)
     }

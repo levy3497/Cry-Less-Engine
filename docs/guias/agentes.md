@@ -59,6 +59,17 @@ Um projeto é uma pasta com `cryless.json`, `scene-<nome>.json` e, se precisar, 
 
 `program` declara `actions` (`move_to`, `camera`, `material`, `signal`, `requires`, `outcome`, `save`, `play`, `cue`), `bindings` de tecla para ação (`"KeyE":"abrir"`), `sensors`, `timeline`, `texts` e `duration`, em passos de 1/60 s. WASD e setas movem o ator. R reinicia. Veja [cenas](../referencia/cenas.md) e os [exemplos](../../examples/projects).
 
+Contar: `"counters":{"keys":0}`, ação `"add":["keys",1]` e condição `"at_least":["keys",3]`. Um gatilho executa uma ação quando o ator entra no sensor:
+
+```json
+"physics":{"triggers":[{"sensor":"key1","action":"take"},{"sensor":"door","action":"open"}]},
+"program":{"counters":{"keys":0},
+ "actions":{"take":{"add":["keys",1]},"open":{"at_least":["keys",3],"outcome":"success"}},
+ "texts":[{"text":"Chaves {keys}/3","position":[0.5,0.08]}]}
+```
+
+Cada `sensor` é um objeto com colisor `"kind":"sensor"`. O gatilho repete a cada entrada. `run.describe` e o relatório mostram `counters`.
+
 Trocar de câmera e voltar são duas ações e duas teclas: `"actions":{"perto":{"camera":{"position":[0,4,5],"target":[0,0,0],"fov_y_degrees":45}},"longe":{"camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45}}}` e `"bindings":{"KeyE":"perto","KeyQ":"longe"}`. `duration` é opcional.
 
 Texto: `"texts":[{"text":"Olá","position":[0.5,0.08]}]`. `position` é o **centro** da linha, de 0 a 1, a partir do canto superior esquerdo. `size` é 2 (1 a 8), `color` é branco, `from` é 0 e sem `until` não some.

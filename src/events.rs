@@ -25,6 +25,9 @@ pub enum Event {
     TimelineAction {
         action: String,
     },
+    TriggerAction {
+        action: String,
+    },
     Signal {
         signal: String,
     },

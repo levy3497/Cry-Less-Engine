@@ -53,7 +53,12 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Trigger {
     pub sensor: String,
-    pub signal: String,
+    /// Raised when the actor enters. A trigger names a signal or an action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// Run when the actor enters, if its conditions hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,10 +215,13 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                     .colliders
                     .iter()
                     .any(|b| b.entity == t.sensor && b.kind == Kind::Sensor)
-                || state
-                    .program
-                    .as_ref()
-                    .is_none_or(|p| !p.sensors.contains(&t.signal))
+                || state.program.as_ref().is_none_or(|p| {
+                    t.signal.is_some() == t.action.is_some()
+                        || t.signal.as_ref().is_some_and(|s| !p.sensors.contains(s))
+                        || t.action
+                            .as_ref()
+                            .is_some_and(|a| !p.actions.contains_key(a))
+                })
         })
     {
         return Err(bad());
