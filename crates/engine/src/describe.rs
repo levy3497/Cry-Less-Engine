@@ -549,7 +549,7 @@ mod tests {
             run(&w, &mut None, json!({}))["warnings"].clone()
         };
         let body = Body::default();
-        let quiet: [&dyn Fn(&mut World); 5] = [
+        let quiet: [&dyn Fn(&mut World); 6] = [
             // At rest, side by side and stacked.
             &|w| {
                 for at in [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.0, 1.5, 0.0]] {
@@ -570,6 +570,12 @@ mod tests {
             &|w| {
                 w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
                 w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, Sensor));
+            },
+            // So may what does not collide.
+            &|w| {
+                let mate = crate::Groups { group: 2, mask: !2 };
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
             },
         ];
         for (i, other) in quiet.into_iter().enumerate() {
