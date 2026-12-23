@@ -585,6 +585,13 @@
     "camera": {
      "$ref": "#/$defs/__schema16"
     },
+    "color_space": {
+     "type": "string",
+     "enum": [
+      "srgb",
+      "linear"
+     ]
+    },
     "sun": {
      "type": "object",
      "properties": {

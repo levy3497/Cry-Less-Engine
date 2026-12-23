@@ -8,7 +8,7 @@ use std::sync::Arc;
 const BUDGET: usize = 32 << 20;
 
 #[derive(Default)]
-pub(super) struct Textures(Vec<Arc<Texture>>);
+pub(super) struct Textures(Vec<Arc<Texture>>, bool);
 
 impl Textures {
     pub fn collect(state: &State) -> Result<Self> {
@@ -31,7 +31,7 @@ impl Textures {
                 "Use fewer or smaller textures",
             ));
         }
-        Ok(Self(list))
+        Ok(Self(list, state.linear()))
     }
 
     /// Value for the W of a vertex tint: 1 is plain, 2 and up select a slot.
@@ -48,7 +48,7 @@ impl Textures {
         let mut words = Vec::new();
         let mut texels = Vec::new();
         for t in &self.0 {
-            let (levels, chain) = mips(t);
+            let (levels, chain) = mips(t, self.1);
             let [s, t_axis] = t.wrap.map(u32::from);
             words.extend([offset, t.width, t.height, levels | s << 8 | t_axis << 16]);
             offset += chain.len() as u32 / 4;
@@ -89,7 +89,24 @@ impl Textures {
 /// The image followed by each half-size level down to 1x1, a third more bytes.
 // shortcut: a 2x2 box filter drops the last row or column of an odd level; use a
 // weighted filter if art with odd sizes shows it.
-fn mips(texture: &Texture) -> (u32, Vec<u8>) {
+/// sRGB transfer functions on 0..1.
+fn decode(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn encode(v: f32) -> f32 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1. / 2.4) - 0.055
+    }
+}
+
+/// With `linear`, color channels are averaged as light; alpha never is.
+fn mips(texture: &Texture, linear: bool) -> (u32, Vec<u8>) {
     let (mut width, mut height) = (texture.width as usize, texture.height as usize);
     let mut chain = texture.rgba.clone();
     let (mut start, mut levels) = (0, 1);
@@ -99,14 +116,17 @@ fn mips(texture: &Texture) -> (u32, Vec<u8>) {
         for y in 0..h {
             for x in 0..w {
                 for channel in 0..4 {
-                    let sum: u32 = (0..4)
-                        .map(|i| {
-                            let sx = (2 * x + (i & 1)).min(width - 1);
-                            let sy = (2 * y + (i >> 1)).min(height - 1);
-                            u32::from(chain[start + (sy * width + sx) * 4 + channel])
-                        })
-                        .sum();
-                    chain.push(((sum + 2) / 4) as u8);
+                    let four: [u8; 4] = std::array::from_fn(|i| {
+                        let sx = (2 * x + (i & 1)).min(width - 1);
+                        let sy = (2 * y + (i >> 1)).min(height - 1);
+                        chain[start + (sy * width + sx) * 4 + channel]
+                    });
+                    chain.push(if linear && channel < 3 {
+                        let light: f32 = four.iter().map(|&v| decode(f32::from(v) / 255.)).sum();
+                        (encode(light / 4.) * 255. + 0.5) as u8
+                    } else {
+                        ((four.iter().map(|&v| u32::from(v)).sum::<u32>() + 2) / 4) as u8
+                    });
                 }
             }
         }
@@ -128,7 +148,10 @@ mod tests {
             wrap: [0; 2],
             rgba: [[0u8; 4], [200; 4]].repeat(4).concat(),
         };
-        let (levels, chain) = mips(&texture);
+        let (_, linear) = mips(&texture, true);
+        // Half the light of 0 and 200 is 146, not 100; alpha stays an average.
+        assert_eq!(linear[32..], [146, 146, 146, 100].repeat(3));
+        let (levels, chain) = mips(&texture, false);
         assert_eq!(levels, 3);
         assert_eq!(chain.len(), (8 + 2 + 1) * 4);
         assert_eq!(chain[32..], [100; 12]);
