@@ -119,7 +119,17 @@ impl View {
 fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     if let Some(terrain) = world.get::<Terrain>(id) {
         let at = Vec3::from(world.get::<Pos>(id)?.0);
-        return Some(terrain.faces().map(|t| t.map(|v| at + v)).collect());
+        // The edges of the boxes around its blocks, which are all that `bounds` reads.
+        let blocks = terrain.blocks();
+        let edges = blocks.iter().flat_map(|sides| {
+            let corner = |i: usize| at + Vec3::from([0, 1, 2].map(|k| sides[i >> k & 1][k]));
+            (0..24)
+                .map(|i| (i / 3, 1 << (i % 3)))
+                .filter(|(from, axis)| from & axis == 0)
+                .map(|(from, axis)| [corner(from), corner(from | axis), corner(from)])
+                .collect::<Vec<_>>()
+        });
+        return Some(edges.collect());
     }
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
@@ -295,6 +305,9 @@ pub(crate) fn describe(
     let scene = crate::render::Scene::new(world, frame);
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
+    if let Some(blocks) = scene.terrain_blocks() {
+        data["terrain_blocks"] = blocks;
+    }
     let sky = world.sky;
     data["sky"] = json!({
         "sun": short(sky.sun),
@@ -318,6 +331,7 @@ pub(crate) fn describe(
         data["sounds_total"] = json!(total_sounds);
     }
     data["sounds"] = json!(sounds);
+    data["ui"] = json!(world.ui.describe(frame.1));
     if next < total {
         data["next_offset"] = json!(next);
     }
@@ -536,7 +550,7 @@ mod tests {
             run(&w, &mut None, json!({}))["warnings"].clone()
         };
         let body = Body::default();
-        let quiet: [&dyn Fn(&mut World); 5] = [
+        let quiet: [&dyn Fn(&mut World); 6] = [
             // At rest, side by side and stacked.
             &|w| {
                 for at in [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.0, 1.5, 0.0]] {
@@ -557,6 +571,12 @@ mod tests {
             &|w| {
                 w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
                 w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, Sensor));
+            },
+            // So may what does not collide.
+            &|w| {
+                let mate = crate::Groups { group: 2, mask: !2 };
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
             },
         ];
         for (i, other) in quiet.into_iter().enumerate() {

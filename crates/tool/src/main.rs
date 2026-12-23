@@ -33,6 +33,9 @@ struct Input {
     cursor: Option<[f32; 2]>,
     /// Wheel notches for the next step only, positive away from the player.
     wheel: Option<f32>,
+    /// Text typed into the menu field that has the keyboard. Keys such as "enter",
+    /// "tab" and "backspace" go in `held`.
+    text: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -105,17 +108,18 @@ impl Server {
         self.with(|s| s.call(json!({"op": "step", "n": p.n})))
     }
 
-    #[tool(description = "Set the keys and mouse buttons held down, and move the mouse")]
+    #[tool(description = "Set the keys and mouse buttons held down, move the mouse and type text")]
     fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
         self.with(|s| {
             s.call(json!({
                 "op": "input", "held": p.held, "moved": p.moved, "cursor": p.cursor, "wheel": p.wheel,
+                "text": p.text,
             }))
         })
     }
 
     #[tool(
-        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, and which sounds play or just played. Prefer it to shot"
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, and which sounds play or just played. Prefer it to shot"
     )]
     fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "describe", "changes": p.changes, "offset": p.offset})))
