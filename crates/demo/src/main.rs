@@ -1,9 +1,10 @@
 //! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate
-//! with a sound, and the enemy behind it comes for the bear. Esc leaves.
+//! with a sound, and the enemy behind it comes for the bear. Esc pauses
+//! and opens a menu.
 
 use cryless::{
     Body, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text,
-    Walker, World,
+    Walker, World, egui,
 };
 use serde::{Deserialize, Serialize};
 
@@ -142,6 +143,35 @@ fn chase(w: &mut World) {
     }
 }
 
+/// Made with egui's own widgets, again in every step while it is open.
+fn menu(w: &mut World) {
+    if w.just_pressed("escape") {
+        w.pause(!w.paused());
+    }
+    if !w.paused() {
+        return;
+    }
+    egui::Window::new("Pausa")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(&w.ui(), |ui| {
+            if ui.button("Continuar").clicked() {
+                w.pause(false);
+            }
+            let mut volume = w.master_volume();
+            if ui
+                .add(egui::Slider::new(&mut volume, 0.0..=1.0).text("Volume"))
+                .changed()
+            {
+                w.set_master_volume(volume);
+            }
+            if ui.button("Sair").clicked() {
+                w.quit();
+            }
+        });
+}
+
 fn main() {
     Game::new()
         .title("Cry Less: demo")
@@ -153,10 +183,6 @@ fn main() {
         .tick(walk)
         .tick(plates)
         .tick(chase)
-        .tick(|w| {
-            if w.just_pressed("escape") {
-                w.quit();
-            }
-        })
+        .tick(menu)
         .run();
 }
