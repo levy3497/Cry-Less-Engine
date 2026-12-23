@@ -20,18 +20,19 @@ Todo teste novo deve pegar um defeito plantado: quebre o código de propósito, 
 
 ## Integração contínua
 
-O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. Os quatro jobs são obrigatórios nas duas linhas, além do gate de integração da branch.
+O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. Os jobs Rust e Vulkan são obrigatórios nas duas linhas, além do gate de integração da branch; o `Game / windows-2025` não trava o merge, então confira o resultado dele.
 
 | Job | O que verifica |
 | --- | --- |
-| Rust / ubuntu-24.04 | formatação, Clippy e testes |
-| Rust / windows-2025 | formatação e testes; o Clippy só roda aqui quando o alvo é a `main` |
+| Rust / ubuntu-24.04 | formatação, Clippy, testes de unidade e exemplos do guia |
+| Rust / windows-2025 | formatação e testes de unidade; o Clippy só roda aqui quando o alvo é a `main` |
 | Vulkan / wayland | janela real no Weston e testes de imagem |
-| Vulkan / x11 | janela real no Xvfb |
+| Vulkan / x11 | janela real no Xvfb e o teste que cria, confere e empacota um jogo |
+| Game / windows-2025 | esse mesmo teste no Windows; num pull request para `next`, só quando mudam a ferramenta, a demo, as dependências ou o workflow |
 
 O cache de compilação usa `actions/cache`, fixada por SHA; a chave inclui o sistema, a versão do compilador e o `Cargo.lock`. Só os pushes em `next` e `main` o salvam. Um push novo no mesmo pull request cancela a execução anterior, e uma falha não cancela os outros jobs.
 
-Quando a mudança só toca Markdown de documentação inerte, os mesmos quatro jobs validam o diff e o UTF-8, sem compilar. Qualquer outro arquivo, uma alteração no classificador ou uma comparação incerta segue a CI completa. A regra está em [`ci/docs_only.py`](../../ci/docs_only.py), com testes ao lado.
+Quando a mudança só toca Markdown de documentação inerte, os mesmos jobs validam o diff e o UTF-8, sem compilar. Qualquer outro arquivo, uma alteração no classificador ou uma comparação incerta segue a CI completa. A regra está em [`ci/docs_only.py`](../../ci/docs_only.py), com testes ao lado.
 
 ### Janela real no Linux
 
