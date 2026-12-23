@@ -6,7 +6,7 @@ Na raiz do repositório, com Rust, o alvo `wasm32-unknown-unknown` e Python:
 python -B tools/package-project.py examples/projects/systems ../systems-pacote
 ```
 
-A saída não pode ter conteúdo. O comando compila um executável release próprio, valida o projeto sem janela e copia:
+A saída não pode ter conteúdo. O comando compila um executável release próprio, abre sem janela a cena de startup e cada cena alcançável por troca, e copia:
 
 - o executável;
 - `project/` com `cryless.json`, a cena de startup e as cenas alcançáveis por ações de troca, os assets declarados e as licenças da raiz do projeto;
@@ -14,7 +14,7 @@ A saída não pode ter conteúdo. O comando compila um executável release próp
 
 Para jogar, copie a pasta inteira e abra o executável. Ele usa a pasta `project/` ao lado dele, com os controles de `game play`: WASD, setas, teclas do projeto, R reinicia e Esc sai. Um projeto sem cena de startup ou inválido não gera pacote. Um arquivo removido depois impede a abertura antes da janela; o console mostra o arquivo e espera Enter.
 
-`python -B tools/verify-package.py` confere o processo com dois projetos de exemplo, inclusive a recusa de arquivo ausente e de diretório não vazio. A decisão está no [ADR 0024](../decisoes/0024-project-package.md).
+`python -B tools/verify-package.py` confere o processo com três projetos de exemplo, inclusive a recusa de arquivo ausente, de cena alcançável inválida e de diretório não vazio. A decisão está no [ADR 0024](../decisoes/0024-project-package.md).
 
 ## Começar um projeto
 
