@@ -23,6 +23,7 @@ const STEP: f64 = 1.0 / 60.0;
 const NOTCH: f64 = 40.0;
 
 struct Screen {
+    instance: wgpu::Instance,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -78,6 +79,7 @@ impl Screen {
         surface.configure(&renderer.device, &config);
         let depth = renderer.depth(config.width, config.height);
         Ok(Self {
+            instance,
             window,
             surface,
             config,
@@ -141,6 +143,15 @@ impl Screen {
             }
             // Configure again and draw on the next frame.
             wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.renderer.device, &self.config);
+                return Ok(false);
+            }
+            // The window lost its surface but not the GPU: make another one.
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface = self
+                    .instance
+                    .create_surface(self.window.clone())
+                    .map_err(|e| format!("cannot draw in the window: {e}"))?;
                 self.surface.configure(&self.renderer.device, &self.config);
                 return Ok(false);
             }

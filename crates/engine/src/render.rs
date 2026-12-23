@@ -1059,8 +1059,8 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
-    fn alpha_cuts_the_surface_and_its_shadow_only_as_the_file_says() {
-        // A wall seen from above, under a sheet whose right half has alpha 64.
+    fn alpha_cuts_the_surface_only_as_the_file_says() {
+        // Seen from above, in the middle of a stripe that is cut and of one that is not.
         let floor = |cutout| {
             let world = world(|w| {
                 w.camera.eye = [0.0, 8.0, -0.1];
@@ -1070,7 +1070,7 @@ mod tests {
                 let model = w.load_model(&glb);
                 w.spawn((Pos([0.0, 2.0, 0.0]), Rotation([90.0, 0.0, 0.0]), model));
             });
-            look(&world, [[50 - 6, 50], [50 + 6, 50]]).map(|c| c[1])
+            look(&world, [[46, 50], [54, 50]]).map(|c| c[1])
         };
         let open = {
             let world = world(|w| {
@@ -1081,10 +1081,37 @@ mod tests {
             look(&world, [[50, 50]])[0][1]
         };
         let (solid, cut) = (floor(None), floor(Some(0.5)));
-        // Both halves cover the floor when opaque; green there is only the sheet's.
+        // The stripes have no green, the floor does.
         assert!(solid.iter().all(|&g| g + 30 < open), "{solid:?} {open}");
         let holes = cut.iter().filter(|&&g| g.abs_diff(open) <= 2).count();
         assert_eq!(holes, 1, "{cut:?} {open}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_cut_surface_casts_a_shadow_with_the_same_holes() {
+        // The sun is tilted, so the shadow falls beside the sheet, where the
+        // camera looks. The sheet has four stripes: red, blue, red, blue.
+        let stripes = |cutout| {
+            let world = world(|w| {
+                w.camera.eye = [-2.0, 8.0, -0.1];
+                w.camera.target = [-2.0, 0.0, 0.0];
+                w.sky.sun = [1.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                let glb = crate::model::sheet(WrappingMode::Repeat, true, [1.0; 3], cutout);
+                let model = w.load_model(&glb);
+                w.spawn((Pos([0.0, 2.0, 0.0]), Rotation([90.0, 0.0, 0.0]), model));
+            });
+            let [open, stripes @ ..] =
+                look(&world, [[50, 90], [40, 50], [47, 50], [53, 50], [60, 50]]);
+            stripes.map(|c| c[0] + 30 < open[0])
+        };
+        assert_eq!(stripes(None), [true; 4]);
+        let cut = stripes(Some(0.5));
+        assert!(
+            cut == [true, false, true, false] || cut == [false, true, false, true],
+            "{cut:?}"
+        );
     }
 
     #[test]
