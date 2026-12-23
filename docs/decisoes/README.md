@@ -66,6 +66,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0052 — Atrito e restituição](0052-surface-values.md)
 - [0053 — Ajuste por instância de modelo](0053-instance-overrides.md)
 - [0054 — Várias texturas de cor base por GLB](0054-several-textures.md)
+- [0055 — Mipmaps nas texturas de cor base](0055-mipmaps.md)
 
 ## Modelo
 

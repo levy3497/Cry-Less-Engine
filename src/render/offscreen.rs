@@ -556,4 +556,22 @@ pub(super) fn check_texture(gpu: &Offscreen) {
         quadrants(&gpu.render(&scene, size)),
         [green, red, white, blue],
     );
+    // One-texel checkers seen from afar average to grey instead of sparkling.
+    scene.camera.position = [0., 0., -70.];
+    let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
+    primitive.texture = Some(std::sync::Arc::new(crate::model::Texture {
+        width: 64,
+        height: 64,
+        rgba: (0..64 * 64)
+            .flat_map(|i| {
+                let v = if (i + i / 64) % 2 == 0 { 0 } else { 254 };
+                [v, v, v, 255]
+            })
+            .collect(),
+    }));
+    let frame = gpu.render(&scene, size);
+    for (x, y) in (380..388).flat_map(|x| (252..260).map(move |y| (x, y))) {
+        let seen = frame[header + (y * 768 + x) * 3];
+        assert!(seen.abs_diff(127) <= 2, "{seen} at {x},{y}");
+    }
 }

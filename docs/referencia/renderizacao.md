@@ -8,7 +8,7 @@ A cena pode usar cubos procedurais, triângulos locais, formas prontas e malhas 
 
 Os materiais vêm dos dados: `environment.palette`, suas atribuições por objeto e as propriedades dos assets. Há padrões locais, coordenadas de mundo explícitas, cor base, flags de sombra e acabamento sem iluminação. Sem acabamento ou cor de asset, o objeto tem aparência neutra. `panel`, `fur_shell` e `fur_cards` são materiais genéricos, não nomes de um jogo. O contrato está em [cenas](cenas.md) e [ADR 0019](../decisoes/0019-local-materials.md).
 
-O GLB aceita um PNG de cor base embutido, até 1024 × 1024, dentro do subconjunto [ADR 0025](../decisoes/0025-base-color-texture.md); não oferece PBR completo, mipmaps, alpha ou múltiplos mapas. A [animação](animacao.md) deforma vértices na CPU e compartilha a pose entre os passes de cor e profundidade.
+O GLB aceita um PNG de cor base embutido, até 1024 × 1024, dentro do subconjunto [ADR 0025](../decisoes/0025-base-color-texture.md); usa mipmaps gerados na carga com filtragem trilinear, e não oferece PBR completo, alpha ou outros mapas. A [animação](animacao.md) deforma vértices na CPU e compartilha a pose entre os passes de cor e profundidade.
 
 ## Iluminação e sombra
 
