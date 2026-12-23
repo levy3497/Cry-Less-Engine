@@ -39,6 +39,9 @@ fn all() -> u32 {
 pub struct Config {
     pub actor: String,
     pub speed_m_s: f32,
+    /// The camera moves with the actor, keeping the framing it was given.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub camera_follow: bool,
     /// Bodies that models do not already give.
     #[serde(default, deserialize_with = "crate::runtime::records")]
     pub colliders: Vec<Body>,

@@ -57,6 +57,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0044 — Contadores e condições](0044-counters-and-conditions.md)
 - [0045 — Criar e remover objetos no jogo](0045-presence.md)
 - [0046 — Trocar de cena](0046-scene-change.md)
+- [0047 — Câmera que segue o ator](0047-camera-follow.md)
 
 ## Modelo
 

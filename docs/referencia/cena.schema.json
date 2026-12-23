@@ -82,6 +82,9 @@
       "actor": {
        "$ref": "#/$defs/__schema0"
       },
+      "camera_follow": {
+       "type": "boolean"
+      },
       "speed_m_s": {
        "type": "number",
        "minimum": 0.001,
