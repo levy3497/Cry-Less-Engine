@@ -38,6 +38,8 @@ pub const MAX_MARKS: usize = 256;
 pub const MAX_CAMERA_BLEND: u32 = 3600;
 pub const MAX_COUNTERS: usize = 16;
 pub const MAX_COUNT: u32 = 1_000_000;
+/// One hour of play.
+pub const MAX_AFTER: u32 = 216_000;
 /// Objects one `remove` or `create` list, or `absent`, may name.
 pub const MAX_PRESENCE: usize = 64;
 
@@ -58,6 +60,18 @@ pub struct Action {
     /// Runs only while the counter holds at least this value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_least: Option<(String, u32)>,
+    /// Runs only while the counter holds exactly this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<(String, u32)>,
+    /// Runs only while the counter holds less than this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<(String, u32)>,
+    /// The action that runs instead when a condition of this one fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub otherwise: Option<String>,
+    /// Runs the named action this many ticks after this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<(u32, String)>,
     /// Adds to a counter, which stays between 0 and `MAX_COUNT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<(String, i32)>,
@@ -155,6 +169,18 @@ impl Program {
             .filter_map(|a| a.save.as_deref())
             .collect()
     }
+    /// The `otherwise` chain exists and does not loop.
+    fn ends(&self, action: &Action) -> bool {
+        let mut next = action.otherwise.as_ref();
+        for _ in 0..self.actions.len() {
+            let Some(id) = next else { return true };
+            let Some(action) = self.actions.get(id) else {
+                return false;
+            };
+            next = action.otherwise.as_ref();
+        }
+        false
+    }
     pub fn valid(&self, state: &State) -> bool {
         let ids = state
             .objects
@@ -202,8 +228,13 @@ impl Program {
                         .iter()
                         .chain(&a.signal)
                         .all(|id| self.sensors.contains(id))
-                    && a.at_least.as_ref().is_none_or(|(id, value)| {
-                        self.counters.contains_key(id) && *value <= MAX_COUNT
+                    && [&a.at_least, &a.equals, &a.below]
+                        .into_iter()
+                        .flatten()
+                        .all(|(id, value)| self.counters.contains_key(id) && *value <= MAX_COUNT)
+                    && self.ends(a)
+                    && a.after.as_ref().is_none_or(|(ticks, id)| {
+                        (1..=MAX_AFTER).contains(ticks) && self.actions.contains_key(id)
                     })
                     && a.add.as_ref().is_none_or(|(id, value)| {
                         self.counters.contains_key(id) && value.unsigned_abs() <= MAX_COUNT
@@ -274,6 +305,8 @@ pub struct World {
     layers: BTreeMap<String, Vec<Layer>>,
     signals: BTreeSet<String>,
     counters: BTreeMap<String, u32>,
+    /// Actions waiting to run, with the tick each one is due.
+    timers: BTreeMap<String, u64>,
     /// The scene to start next. The host loads it and ends this one.
     pub(crate) next: Option<String>,
     /// Objects out of the game now.
@@ -328,6 +361,7 @@ impl World {
             next: None,
             counters: program.counters.clone(),
             absent: program.absent.clone(),
+            timers: BTreeMap::new(),
             clips,
             layers: BTreeMap::new(),
             history: crate::events::History::default(),
@@ -348,24 +382,39 @@ impl World {
             cue: None,
         }
     }
-    pub(crate) fn intention(&self, id: &str) -> Result<Action, crate::diagnostic::EngineError> {
-        use crate::diagnostic::EngineError;
-        let action = self
-            .program
-            .actions
-            .get(id)
-            .ok_or(EngineError::UnknownAction)?;
-        if action
+    /// Every condition the action declares holds now.
+    fn holds(&self, action: &Action) -> bool {
+        let counter = |c: &Option<(String, u32)>, test: fn(u32, u32) -> bool| {
+            c.as_ref()
+                .is_none_or(|(id, value)| self.counters.get(id).is_some_and(|c| test(*c, *value)))
+        };
+        action
             .requires
             .as_ref()
-            .is_some_and(|signal| !self.signals.contains(signal))
-            || action
-                .at_least
-                .as_ref()
-                .is_some_and(|(id, value)| self.counters.get(id).is_none_or(|c| c < value))
-        {
-            return Err(EngineError::Condition);
-        }
+            .is_none_or(|signal| self.signals.contains(signal))
+            && counter(&action.at_least, |c, v| c >= v)
+            && counter(&action.equals, |c, v| c == v)
+            && counter(&action.below, |c, v| c < v)
+    }
+    /// The action that runs when `id` is asked for, with its name: itself, or
+    /// the first of its `otherwise` chain whose conditions hold.
+    pub(crate) fn intention(
+        &self,
+        id: &str,
+    ) -> Result<(String, Action), crate::diagnostic::EngineError> {
+        use crate::diagnostic::EngineError;
+        let mut name = id;
+        let action = loop {
+            let action = self
+                .program
+                .actions
+                .get(name)
+                .ok_or(EngineError::UnknownAction)?;
+            if self.holds(action) {
+                break action;
+            }
+            name = action.otherwise.as_deref().ok_or(EngineError::Condition)?;
+        };
         if let Some(play) = &action.play
             && self.layers.get(&play.entity).is_some_and(|stack| {
                 stack.len() >= MAX_LAYERS
@@ -376,7 +425,7 @@ impl World {
         {
             return Err(EngineError::Transition);
         }
-        Ok(action.clone())
+        Ok((name.into(), action.clone()))
     }
     pub(crate) fn begin_batch(&mut self) {
         self.events.clear();
@@ -441,22 +490,42 @@ impl World {
     // the caller, keeping one authoritative history in a composed simulation.
     pub(crate) fn finish_tick(
         &mut self,
-        action: Option<(&str, &Action)>,
+        action: Option<(&str, &(String, Action))>,
         triggered: &[String],
     ) -> Vec<crate::events::Event> {
         use crate::events::Event;
         self.tick += 1;
         let mut events = vec![];
-        if let Some((id, action)) = action {
-            events.push(Event::InputAction { action: id.into() });
+        if let Some((pressed, (id, action))) = action {
+            events.push(Event::InputAction {
+                action: pressed.into(),
+            });
             self.publish(id, action, &mut events);
         }
-        // What the actor touched, in the order physics reported it.
+        // What touched a sensor, in the order physics reported it.
         for id in triggered {
-            if let Ok(action) = self.intention(id) {
+            if let Ok((id, action)) = self.intention(id) {
                 self.apply(&action, self.tick);
                 events.push(Event::TriggerAction { action: id.clone() });
-                self.publish(id, &action, &mut events);
+                self.publish(&id, &action, &mut events);
+            }
+        }
+        // Timers due now, in name order. One restarted by an earlier one waits.
+        let due: Vec<_> = self
+            .timers
+            .iter()
+            .filter(|(_, at)| **at == self.tick)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            if self.timers.get(&id) != Some(&self.tick) {
+                continue;
+            }
+            self.timers.remove(&id);
+            if let Ok((id, action)) = self.intention(&id) {
+                self.apply(&action, self.tick);
+                events.push(Event::TimerAction { action: id.clone() });
+                self.publish(&id, &action, &mut events);
             }
         }
         // Marks follow the input of the same tick, so the script has the last word.
@@ -467,7 +536,7 @@ impl World {
         {
             let id = self.program.timeline[index].action.clone();
             // An unmet condition skips the mark, as it blocks a key press.
-            if let Ok(action) = self.intention(&id) {
+            if let Ok((id, action)) = self.intention(&id) {
                 self.apply(&action, self.tick);
                 events.push(Event::TimelineAction { action: id.clone() });
                 self.publish(&id, &action, &mut events);
@@ -505,6 +574,11 @@ impl World {
         use crate::events::Event;
         self.events
             .push(json!({"action":id,"tick":self.tick,"signal":action.signal}));
+        // Asking again restarts the wait.
+        if let Some((ticks, next)) = &action.after {
+            self.timers
+                .insert(next.clone(), self.tick + u64::from(*ticks));
+        }
         if let Some(signal) = &action.signal {
             self.signals.insert(signal.clone());
             events.push(Event::Signal {
@@ -542,7 +616,7 @@ impl World {
         }
         let intention = self.intention(id)?;
         self.begin_batch();
-        self.apply_intention(&intention);
+        self.apply_intention(&intention.1);
         let mut applied = 0;
         for tick in 0..steps {
             let events = self.finish_tick((tick == 0).then_some((id, &intention)), &[]);
@@ -580,6 +654,7 @@ impl World {
         self.outcome = None;
         self.next = None;
         self.signals.clear();
+        self.timers.clear();
         self.counters.clone_from(&self.program.counters);
         self.absent.clone_from(&self.program.absent);
         self.events.clear();
@@ -645,6 +720,14 @@ impl World {
         // Only projects that count gain the key.
         if !self.counters.is_empty() {
             report["counters"] = json!(self.counters);
+        }
+        if !self.timers.is_empty() {
+            report["timers"] = self
+                .timers
+                .iter()
+                .map(|(id, at)| (id.clone(), json!(at.saturating_sub(self.tick))))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
         }
         if !self.absent.is_empty() {
             report["absent"] = json!(self.absent);

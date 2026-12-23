@@ -84,12 +84,24 @@ pub struct Patrol {
 #[serde(deny_unknown_fields)]
 pub struct Trigger {
     pub sensor: String,
-    /// Raised when the actor enters. A trigger names a signal or an action.
+    /// Objects whose entry fires it. Without any, the actor's does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<String>,
+    /// Raised on entry. A trigger names a signal or an action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
-    /// Run when the actor enters, if its conditions hold.
+    /// Run on entry, if its conditions hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+}
+impl Trigger {
+    pub(crate) fn fired_by(&self, entity: &str, actor: &str) -> bool {
+        if self.by.is_empty() {
+            entity == actor
+        } else {
+            self.by.iter().any(|id| id == entity)
+        }
+    }
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -272,10 +284,19 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
     {
         return Err(bad());
     }
-    let mut sensors = BTreeSet::new();
+    // One trigger per sensor and object that enters it.
+    let mut pairs = BTreeSet::new();
     if config.triggers.len() > MAX_COLLIDERS
         || config.triggers.iter().any(|t| {
-            !sensors.insert(&t.sensor)
+            let firers: Vec<&String> = if t.by.is_empty() {
+                vec![&config.actor]
+            } else {
+                t.by.iter().collect()
+            };
+            firers.len() > MAX_COLLIDERS
+                || firers.into_iter().any(|id| {
+                    !pairs.insert((&t.sensor, id)) || *id == t.sensor || !ids.contains(id)
+                })
                 || !config
                     .colliders
                     .iter()
@@ -344,6 +365,12 @@ pub struct World {
     tick: u64,
     pub round: u64,
     sensors: BTreeSet<String>,
+    /// Sensor and object pairs, besides the actor's, that triggers ask about.
+    watched: BTreeSet<(String, String)>,
+    /// Watched pairs overlapping on the last tick.
+    inside: BTreeSet<(String, String)>,
+    /// Where each watched object was on the last tick it took part.
+    previous: BTreeMap<String, Pose>,
     pub contacts: Vec<Record>,
     dropped: usize,
     /// Scene colliders in insertion order, kept to rebuild the world on reset.
@@ -545,8 +572,22 @@ impl World {
             .ok_or_else(bad)?;
         let actor_groups = groups(actor_body);
         let offset = start.rotation * vector(actor_body.offset_m) * actor_transform.scale[0];
+        let watched: BTreeSet<(String, String)> = config
+            .triggers
+            .iter()
+            .flat_map(|t| t.by.iter().map(|id| (t.sensor.clone(), id.clone())))
+            .filter(|(_, id)| *id != config.actor)
+            .collect();
+        let previous = watched
+            .iter()
+            .filter(|(_, id)| !absent(id))
+            .map(|(_, id)| (id.clone(), *world.colliders[handles[id]].position()))
+            .collect();
         Ok(Self {
             history: crate::events::History::default(),
+            watched,
+            inside: BTreeSet::new(),
+            previous,
             world,
             ids,
             handles,
@@ -597,6 +638,17 @@ impl World {
         self.handles = built.handles;
         self.dynamic = built.dynamic;
         self.actor_handle = self.handles[&self.actor];
+        self.inside.clear();
+        self.previous = self
+            .watched
+            .iter()
+            .map(|(_, id)| {
+                (
+                    id.clone(),
+                    *self.world.colliders[self.handles[id]].position(),
+                )
+            })
+            .collect();
     }
     pub fn can_jump(&self) -> bool {
         self.jump.is_some()
@@ -840,6 +892,7 @@ impl World {
                 }
             }
             self.sensors = present;
+            self.watch(&mut tick_events);
             if self.current.translation != before.translation {
                 self.history.push(
                     self.tick,
@@ -884,6 +937,69 @@ impl World {
                 |_| {},
             )
             .grounded
+    }
+    /// Entries and exits of the other objects that triggers ask about.
+    fn watch(&mut self, events: &mut Vec<Record>) {
+        use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
+        let mut inside = BTreeSet::new();
+        for pair in &self.watched {
+            let (sensor, mover) = (
+                &self.world.colliders[self.handles[&pair.0]],
+                &self.world.colliders[self.handles[&pair.1]],
+            );
+            if !sensor.is_enabled()
+                || !mover.is_enabled()
+                || !mover.collision_groups().test(sensor.collision_groups())
+            {
+                continue;
+            }
+            let now = mover.position();
+            let end = intersection_test(now, mover.shape(), sensor.position(), sensor.shape())
+                .is_ok_and(|hit| hit.intersecting);
+            // Fast objects must not jump over a thin sensor.
+            let crossed = self.previous.get(&pair.1).is_some_and(|from| {
+                cast_shapes(
+                    from,
+                    now.translation - from.translation,
+                    mover.shape(),
+                    sensor.position(),
+                    Vector::ZERO,
+                    sensor.shape(),
+                    ShapeCastOptions::with_max_time_of_impact(1.),
+                )
+                .is_ok_and(|hit| hit.is_some())
+            });
+            let was = self.inside.contains(pair);
+            let (entity, other, tick) = (pair.1.clone(), pair.0.clone(), self.tick);
+            if !was && (end || crossed) {
+                events.push(Record::SensorEnter {
+                    entity: entity.clone(),
+                    other: other.clone(),
+                    tick,
+                });
+            }
+            if was && !end || !was && crossed && !end {
+                events.push(Record::SensorExit {
+                    entity,
+                    other,
+                    tick,
+                });
+            }
+            if end {
+                inside.insert(pair.clone());
+            }
+        }
+        self.inside = inside;
+        self.previous = self
+            .watched
+            .iter()
+            .filter_map(|(_, id)| {
+                let collider = &self.world.colliders[self.handles[id]];
+                collider
+                    .is_enabled()
+                    .then(|| (id.clone(), *collider.position()))
+            })
+            .collect();
     }
     /// One solver step. A body leaving the world stays where it was, switched off.
     fn step_bodies(&mut self, events: &mut Vec<Record>) {
