@@ -34,7 +34,9 @@ pub struct Sound {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Voice(pub u64);
 
-struct Started {
+/// Saved as it is.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Started {
     voice: Voice,
     sound: Sound,
     tick: u64,
@@ -49,9 +51,29 @@ pub(crate) struct Audio {
     /// Everything playing, and the last few that ended.
     started: Vec<Started>,
     last: u64,
+    /// How many times a saved game replaced what plays.
+    loads: u64,
 }
 
 impl Audio {
+    /// What a save keeps: the last voice number and the loops playing.
+    pub(crate) fn saved(&self) -> (u64, Vec<Started>) {
+        let loops = self.started.iter();
+        let loops = loops.filter(|s| s.sound.looped && s.ended.is_none());
+        (self.last, loops.cloned().collect())
+    }
+
+    pub(crate) fn has(&self, music: &[Started]) -> bool {
+        music.iter().all(|s| s.sound.asset < self.sounds.len())
+    }
+
+    /// Plays only these, from their beginning. Voices keep their numbers, so one
+    /// kept in a component is still the same music.
+    pub(crate) fn restore(&mut self, (last, music): (u64, Vec<Started>)) {
+        (self.last, self.started) = (last, music);
+        self.loads += 1;
+    }
+
     /// Ends sounds by their length in steps, so no device is needed to know it.
     pub(crate) fn step(&mut self, tick: u64) {
         for s in &mut self.started {
@@ -187,6 +209,7 @@ pub(crate) struct Speakers<B: Backend = DefaultBackend> {
     manager: Option<AudioManager<B>>,
     voices: BTreeMap<Voice, StaticSoundHandle>,
     last: Voice,
+    loads: u64,
 }
 
 impl<B: Backend<Settings: Default>> Speakers<B> {
@@ -199,6 +222,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             manager,
             voices: BTreeMap::new(),
             last: Voice(0),
+            loads: 0,
         }
     }
 
@@ -208,6 +232,14 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             return;
         };
         let started = &world.audio.started;
+        if self.loads != world.audio.loads {
+            // The numbers may now belong to other sounds.
+            for handle in self.voices.values_mut() {
+                handle.stop(Tween::default());
+            }
+            self.voices.clear();
+            (self.last, self.loads) = (Voice(0), world.audio.loads);
+        }
         self.voices.retain(|voice, handle| {
             let now = started.iter().find(|s| s.voice == *voice);
             if now.is_none_or(|s| s.stopped) {
@@ -465,6 +497,41 @@ mod tests {
         }
         advance(&mut w, 1);
         assert_eq!(w.sounds().1, RECENT);
+        assert_eq!(listen(&mut speakers, &w), [0.0; 2]);
+    }
+
+    #[test]
+    fn a_load_stops_what_played_and_starts_the_saved_loops() {
+        let mut w = world();
+        let rise = w.load_sound(RISE);
+        let mut speakers = Speakers::<Memory>::open();
+        let looped = Sound {
+            looped: true,
+            ..rise
+        };
+        let left = w.play(Sound {
+            at: Some([-3.0, 0.0, 0.0]),
+            ..looped
+        });
+        w.play(rise);
+        let saved = w.audio.saved();
+        assert_eq!(saved.1.len(), 1, "a sound that ends by itself is not kept");
+        listen(&mut speakers, &w);
+        w.stop(left);
+        w.play(Sound {
+            at: Some([3.0, 0.0, 0.0]),
+            ..looped
+        });
+        assert!(listen(&mut speakers, &w)[1] > 0.01);
+
+        // Twice: the second finds a voice with the same number still playing.
+        for _ in 0..2 {
+            w.audio.restore(saved.clone());
+            let [l, r] = listen(&mut speakers, &w);
+            assert!(l > 0.01 && r < 0.001, "{l} {r}");
+            assert_eq!(speakers.voices.len(), 1);
+        }
+        assert!(w.stop(left));
         assert_eq!(listen(&mut speakers, &w), [0.0; 2]);
     }
 
