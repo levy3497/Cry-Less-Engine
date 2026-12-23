@@ -722,8 +722,7 @@ impl Session {
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 self.check_revision(&scene_id, &expected_revision)?;
-                let candidate = self.live.state.as_ref().unwrap().edited(ops)?;
-                Ok(self.install(candidate))
+                Ok(self.edit(ops)?)
             }
             Op::Start {
                 project_id,
@@ -1035,7 +1034,7 @@ impl Session {
         let Incoming { id, op, command } = incoming;
         let result = command.and_then(|command| {
             let snapshot = match command {
-                Op::Create { .. } | Op::Edit { .. } | Op::Inspect { .. } => Snapshot::Scene,
+                Op::Create { .. } | Op::Inspect { .. } => Snapshot::Scene,
                 Op::Start { .. } | Op::State { summary: false, .. } => Snapshot::Rendered,
                 _ => Snapshot::Omit,
             };

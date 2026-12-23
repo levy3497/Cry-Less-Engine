@@ -8,7 +8,9 @@ O campo opcional `state.physics` associa formas primitivas a IDs de entidades, i
 
 ## Editar a cena em sessão
 
-Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expected_revision` e a mesma lista `ops` da CLI. Obtenha a revisão em `scene.state`. A engine valida a sequência numa cópia e só instala o resultado ao final. Uma falha de operação informa `operation_index` (base zero). Uma falha ou conflito preserva estado, revisão e referências.
+Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expected_revision` e a mesma lista `ops` da CLI. Obtenha a revisão em `scene.page` ou `scene.state`. A engine valida a sequência numa cópia e só instala o resultado ao final. Uma falha de operação informa `operation_index` (base zero). Uma falha ou conflito preserva estado, revisão e referências.
+
+A resposta traz só a nova `revision`, os objetos em `changed`, os IDs em `removed` e `camera` se mudou ([ADR 0043](../decisoes/0043-read-and-edit-parts.md)). Para mudar um objeto, leia-o com `scene.page` e `ids`, e use a `revision` e o `scene_id` da resposta. Não é preciso `scene.state`.
 
 A edição mantém as definições das malhas ao remover a última referência. Ao iniciar novamente, o renderer prepara as malhas usadas. Para liberar todas as definições da cena parada, use `scene.release`. O [guia MCP](mcp.md) descreve como consultar uma edição após perder a resposta.
 

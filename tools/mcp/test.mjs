@@ -237,7 +237,8 @@ try {
   const unreferenced = await editScene({ ...editArgs, expected_revision: editedScene.revision },
     [{ op: "remove", id: "east" }]);
   assert.equal(unreferenced.structuredContent.ok, true);
-  assert.deepEqual(unreferenced.structuredContent.data.state.meshes, twins.meshes);
+  assert.deepEqual(unreferenced.structuredContent.data.removed, ["east"]);
+  assert.deepEqual((await readScene()).state.meshes, twins.meshes);
   assert.deepEqual(await assets(), [{ ...loaded, references: 0 }]);
   assert.equal((await release(twins.id)).structuredContent.ok, true);
   assert.deepEqual(await assets(), []);
