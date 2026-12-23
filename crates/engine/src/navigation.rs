@@ -54,6 +54,8 @@ struct Route {
     /// Where the walker was, or the last turn it reached.
     start: [f32; 3],
     ground: u32,
+    /// Counts the steps for the refresh. Not `World::tick`, which goes on in a pause.
+    steps: u64,
 }
 
 impl Follow {
@@ -528,7 +530,8 @@ pub(crate) fn step(w: &mut World) {
         };
         let here = Vec3::from(at);
         let ground = w.navigation.ground(radius, height);
-        let due = (w.tick + id.0).is_multiple_of(REFRESH);
+        let steps = follow.route.as_ref().map_or(w.tick, |r| r.steps + 1);
+        let due = (steps + id.0).is_multiple_of(REFRESH);
         let kept = follow
             .route
             .take()
@@ -548,9 +551,11 @@ pub(crate) fn step(w: &mut World) {
                     to,
                     start: at,
                     ground,
+                    steps,
                 }
             }
         };
+        route.steps = steps;
         let away = |p: &[f32; 3]| flat_distance(here, Vec3::from(*p));
         // A turn already reached; the last point is dropped only on arrival.
         let done = follow.path.iter().take_while(|p| away(p) < 0.01).count();
