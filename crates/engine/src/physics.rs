@@ -4,7 +4,10 @@
 
 use crate::{Id, Pos, Rotation, Shape, Terrain, World};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
-use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
+use rapier3d::parry::query::{
+    DefaultQueryDispatcher, PersistentQueryDispatcher, ShapeCastOptions, cast_shapes,
+    intersection_test,
+};
 use rapier3d::parry::shape::HeightFieldFlags;
 use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::PhysicsWorld;
@@ -14,6 +17,8 @@ use std::collections::BTreeMap;
 
 const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
+/// A walker touches what is this close: Rapier says `grounded` at this distance.
+const TOUCH: f32 = 0.051;
 const MAX_FALL: f32 = 100.0;
 /// The highest step a `Walker` goes up without jumping.
 pub(crate) const STEP: f32 = 0.3;
@@ -57,6 +62,47 @@ pub struct Walker {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Sensor;
 
+/// Who an object collides with: bits, 32 groups at most. Two objects see each
+/// other only when the `mask` of each has a bit of the other's `group`. It holds for
+/// solids, bodies, walkers, sensors, terrain and rays, and may change at any time.
+/// A shot that goes through its team: `Groups { group: SHOT, mask: !TEAM }`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Groups {
+    pub group: u32,
+    pub mask: u32,
+}
+
+/// The same as an object without `Groups`: in the first group, collides with all.
+impl Default for Groups {
+    fn default() -> Self {
+        Self {
+            group: 1,
+            mask: u32::MAX,
+        }
+    }
+}
+
+impl Groups {
+    fn rapier(self) -> InteractionGroups {
+        InteractionGroups::new(
+            Group::from_bits_retain(self.group),
+            Group::from_bits_retain(self.mask),
+            InteractionTestMode::And,
+        )
+    }
+}
+
+/// What `World::contacts` found.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Contact {
+    /// The other object.
+    pub id: Id,
+    /// How hard, in kilogram metres per second: the speed at which they met times the
+    /// mass, or times `m1 * m2 / (m1 + m2)` when both can move. A `Walker` weighs
+    /// 80 kg. Bounce and spin do not count.
+    pub impulse: f32,
+}
+
 /// What `World::ray` found.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Hit {
@@ -88,8 +134,9 @@ struct Made {
     /// Last seen; different ones mean that the game moved the object.
     pos: [f32; 3],
     turn: [f32; 3],
-    /// Where the last step started.
+    /// Where the last step started, and how fast.
     before: Pose,
+    speed: Vector,
 }
 
 /// A solid that the game moved in this step.
@@ -104,6 +151,22 @@ pub(crate) struct Physics {
     rapier: PhysicsWorld,
     made: BTreeMap<Id, Made>,
     pub(crate) touching: BTreeMap<Id, Vec<Id>>,
+    /// Pairs touching after the last step, both ways round.
+    pairs: BTreeMap<(Id, Id), Touch>,
+}
+
+#[derive(Default)]
+struct Touch {
+    impulse: f32,
+    /// They were not touching one step before.
+    started: bool,
+}
+
+fn touch(pairs: &mut BTreeMap<(Id, Id), Touch>, a: Id, b: Id, impulse: f32) {
+    for key in [(a, b), (b, a)] {
+        let touch = pairs.entry(key).or_default();
+        touch.impulse = touch.impulse.max(impulse);
+    }
 }
 
 pub(crate) fn kind(w: &World, id: Id) -> Option<Kind> {
@@ -136,10 +199,12 @@ pub(crate) fn step(w: &mut World) {
     let mut p = std::mem::take(&mut w.physics);
     let movers = p.sync(w);
     for made in p.made.values_mut() {
-        made.before = *p.rapier.bodies[made.handle].position();
+        let body = &p.rapier.bodies[made.handle];
+        (made.before, made.speed) = (*body.position(), body.linvel());
     }
-    p.walk(w, &movers);
+    let pairs = p.walk(w, &movers);
     p.rapier.step();
+    p.meet(pairs);
     p.write_back(w);
     p.sense();
     w.physics = p;
@@ -190,7 +255,11 @@ impl Physics {
         let mut fresh = vec![];
         for (id, (kind, form, pos, turn)) in wanted {
             let to = pose(pos, turn);
+            let groups = w.get::<Groups>(id).unwrap_or_default().rapier();
             if let Some(made) = self.made.get_mut(&id) {
+                if self.rapier.colliders[made.collider].collision_groups() != groups {
+                    self.rapier.colliders[made.collider].set_collision_groups(groups);
+                }
                 if made.pos != pos || made.turn != turn {
                     let body = &mut self.rapier.bodies[made.handle];
                     if kind == Kind::Solid {
@@ -237,7 +306,9 @@ impl Physics {
                     ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
                 }
             }
-            .sensor(kind == Kind::Sensor);
+            .sensor(kind == Kind::Sensor)
+            .collision_groups(groups)
+            .user_data(id.0.into());
             if let Some(body) = w.get::<Body>(id) {
                 collider = collider
                     .mass(body.mass)
@@ -254,6 +325,7 @@ impl Physics {
                 pos,
                 turn,
                 before: to,
+                speed: Vector::ZERO,
             };
             self.made.insert(id, made);
         }
@@ -281,10 +353,15 @@ impl Physics {
     ) -> Vector {
         let dt = self.rapier.integration_parameters.dt;
         let shape = self.rapier.colliders[made.collider].shape();
+        let groups = self.rapier.colliders[made.collider].collision_groups();
         let start = self.rapier.bodies[made.handle].position();
         let mut current = *start;
         for mover in movers {
-            let solid = self.rapier.colliders[mover.collider].shape();
+            let solid = &self.rapier.colliders[mover.collider];
+            if !groups.test(solid.collision_groups()) {
+                continue;
+            }
+            let solid = solid.shape();
             let rides = cast_shapes(
                 &current,
                 Vector::new(0.0, -2.0 * GROUND_PROBE, 0.0),
@@ -304,6 +381,7 @@ impl Physics {
             let filter = QueryFilter::default()
                 .exclude_rigid_body(made.handle)
                 .exclude_sensors()
+                .groups(groups)
                 .predicate(&others);
             let moved = controller.move_shape(
                 dt,
@@ -318,7 +396,9 @@ impl Physics {
         current.translation - start.translation
     }
 
-    fn walk(&mut self, w: &mut World, movers: &[Mover]) {
+    /// Says what the walkers ran into.
+    fn walk(&mut self, w: &mut World, movers: &[Mover]) -> BTreeMap<(Id, Id), Touch> {
+        let mut pairs = BTreeMap::new();
         let dt = self.rapier.integration_parameters.dt;
         let gravity = self.rapier.gravity.y;
         let controller = KinematicCharacterController {
@@ -350,7 +430,8 @@ impl Physics {
             };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(made.handle)
-                .exclude_sensors();
+                .exclude_sensors()
+                .groups(self.rapier.colliders[made.collider].collision_groups());
             let shape = self.rapier.colliders[made.collider].shared_shape().clone();
             let mut hits = vec![];
             let queries = self.rapier.query_pipeline_with_filter(filter);
@@ -374,6 +455,34 @@ impl Physics {
             moved.translation += controller
                 .move_shape(dt, &queries, &*shape, &candidate, down, |_| {})
                 .translation;
+            // The solver leaves out walkers against solids and each other, and the
+            // sweeps above miss some landings.
+            let velocity = Vector::new(*x, *fall, *z);
+            let mut end = start;
+            end.translation += moved.translation;
+            let near = shape.compute_aabb(&end).loosened(TOUCH);
+            for (_, other) in queries.intersect_aabb_conservative(near) {
+                let id2 = Id(other.user_data as u64);
+                let place = end.inv_mul(other.position());
+                let mut found: Vec<ContactManifold> = vec![];
+                // An unsupported pair of shapes leaves `found` empty.
+                let _ = DefaultQueryDispatcher.contact_manifolds(
+                    &place,
+                    &*shape,
+                    other.shape(),
+                    TOUCH,
+                    &mut found,
+                    &mut None,
+                );
+                let other = &self.made[&id2];
+                for manifold in found {
+                    if manifold.points.iter().any(|p| p.dist <= TOUCH) {
+                        let normal = end.rotation * manifold.local_n1;
+                        let closing = (velocity - other.speed).dot(normal);
+                        touch(&mut pairs, *id, id2, self.blow(made, other, closing));
+                    }
+                }
+            }
             let rising = *fall > 0.0;
             // A ceiling ends the rise, and the ground the fall.
             if moved.translation.y.abs() < rise.abs() * 0.5 {
@@ -400,6 +509,56 @@ impl Physics {
             );
             w.set(*id, walker);
         }
+        pairs
+    }
+
+    /// The impulse that stops two objects closing in at this speed.
+    fn blow(&self, a: &Made, b: &Made, closing: f32) -> f32 {
+        let lightness = |made: &Made| match made.kind {
+            Kind::Walker => 1.0 / WALKER_MASS,
+            Kind::Body => 1.0 / self.rapier.bodies[made.handle].mass(),
+            Kind::Sensor | Kind::Solid => 0.0,
+        };
+        closing.max(0.0) / (lightness(a) + lightness(b))
+    }
+
+    /// Adds the solver's contacts to those of the walkers.
+    fn meet(&mut self, mut pairs: BTreeMap<(Id, Id), Touch>) {
+        for pair in self.rapier.contact_pairs() {
+            let [a, b] = [pair.collider1, pair.collider2]
+                .map(|c| Id(self.rapier.colliders[c].user_data as u64));
+            if !pair.has_any_active_contact() {
+                continue;
+            }
+            let (one, two) = (&self.made[&a], &self.made[&b]);
+            let now = |made: &Made| self.rapier.bodies[made.handle].linvel();
+            let known = self.pairs.contains_key(&(a, b)) || pair.total_impulse_magnitude() > 0.0;
+            for manifold in pair.solver_manifolds() {
+                // A fast hit may be split over two steps, so the speed before it tells
+                // how hard it is.
+                let closing = (one.speed - two.speed).dot(manifold.data.normal);
+                let after = (now(one) - now(two)).dot(manifold.data.normal);
+                // Rapier also counts what is only about to touch, or passes close by.
+                if known || after < closing * 0.5 {
+                    touch(&mut pairs, a, b, self.blow(one, two, closing));
+                }
+            }
+        }
+        for (key, touch) in &mut pairs {
+            touch.started = !self.pairs.contains_key(key);
+        }
+        self.pairs = pairs;
+    }
+
+    pub(crate) fn contacts(&self, id: Id) -> Vec<Contact> {
+        self.pairs
+            .range((id, Id(0))..=(id, Id(u64::MAX)))
+            .filter(|(_, touch)| touch.started)
+            .map(|((_, id), touch)| Contact {
+                id: *id,
+                impulse: touch.impulse,
+            })
+            .collect()
     }
 
     fn write_back(&mut self, w: &mut World) {
@@ -439,6 +598,9 @@ impl Physics {
                 .filter(|(_, m)| matches!(m.kind, Kind::Walker | Kind::Body))
                 .filter(|(_, m)| {
                     let mover = &self.rapier.colliders[m.collider];
+                    if !area.collision_groups().test(mover.collision_groups()) {
+                        return false;
+                    }
                     let now = self.rapier.bodies[m.handle].position();
                     // Fast objects must not jump over a thin sensor.
                     intersection_test(now, mover.shape(), area.position(), area.shape())
@@ -480,6 +642,7 @@ impl Physics {
 
     pub(crate) fn ray(
         &self,
+        w: &World,
         from: [f32; 3],
         to: [f32; 3],
         radius: f32,
@@ -492,12 +655,17 @@ impl Physics {
             return None;
         }
         let ray = Ray::new(origin, delta / length);
+        let groups = ignore.map(|id| w.get::<Groups>(id).unwrap_or_default().rapier());
         let ball = (radius > 0.0).then(|| SharedShape::ball(radius));
         self.made
             .iter()
             .filter(|(id, made)| ignore != Some(**id) && made.kind != Kind::Sensor)
             .filter_map(|(id, made)| {
-                let shape = self.rapier.colliders[made.collider].shape();
+                let collider = &self.rapier.colliders[made.collider];
+                if groups.is_some_and(|g| !g.test(collider.collision_groups())) {
+                    return None;
+                }
+                let shape = collider.shape();
                 let at = self.rapier.bodies[made.handle].position();
                 let distance = match &ball {
                     None => shape.cast_ray(at, &ray, length, true)?,
@@ -693,5 +861,312 @@ mod tests {
             noticed |= g.world.touching(Id(2)) == [Id(1)];
         }
         assert!(noticed);
+    }
+
+    const RED: u32 = 2;
+    const SHOT: u32 = 4;
+
+    fn block(at: [f32; 3], size: [f32; 3], groups: Groups) -> (Pos, Shape, Solid, Groups) {
+        (Pos(at), Shape::Box(size), Solid, groups)
+    }
+
+    /// Everyone except these groups.
+    fn except(group: u32, not: u32) -> Groups {
+        Groups { group, mask: !not }
+    }
+
+    #[test]
+    fn a_shot_goes_through_its_team_and_hits_the_others() {
+        let mut g = Game::new().setup(|w| {
+            let shape = Shape::Sphere(0.1);
+            w.spawn((
+                Pos([0.0, 1.0, 0.0]),
+                shape,
+                Body::default(),
+                except(SHOT, RED),
+            ));
+            // A mate and a stranger, both in the way.
+            let mate = person(w, [0.0, 1.0, 2.0], [0.0; 3]);
+            w.set(mate, except(RED, 0));
+            person(w, [0.0, 1.0, 4.0], [0.0; 3]);
+            floor(w);
+        });
+        run(&mut g, 1);
+        let from = [0.0, 1.0, 0.0];
+        let to = [0.0, 1.0, 9.0];
+        let seen = |g: &Game, ignore| {
+            let ray = g.world.ray(from, to, ignore).unwrap().id;
+            assert_eq!(g.world.sweep(from, to, 0.05, ignore).unwrap().id, ray);
+            ray
+        };
+        assert_eq!(seen(&g, Some(Id(1))), Id(3));
+        assert_eq!(seen(&g, Some(Id(4))), Id(1), "no groups: hits everyone");
+        g.world.impulse(Id(1), [0.0, 0.0, 200.0]);
+        let mut hits = vec![];
+        for _ in 0..30 {
+            run(&mut g, 1);
+            hits.extend(g.world.contacts(Id(1)));
+        }
+        assert_eq!(hits[0].id, Id(3), "{hits:?}");
+        assert!((hits[0].impulse - 200.0 / 1.125).abs() < 5.0, "{hits:?}");
+        assert!(hits.iter().all(|hit| hit.id != Id(2)), "{hits:?}");
+        // One side is enough, and it may change during the game.
+        let shot = regroup(&mut g, Id(1), Groups::default());
+        assert_eq!(seen(&g, shot), Id(2));
+        regroup(&mut g, Id(2), except(RED, 1));
+        assert_eq!(seen(&g, shot), Id(3));
+        assert_eq!(g.world.ray([0.0, 1.0, 1.0], to, None).unwrap().id, Id(2));
+    }
+
+    fn regroup(g: &mut Game, id: Id, groups: Groups) -> Option<Id> {
+        assert!(g.world.set(id, groups));
+        run(g, 1);
+        Some(id)
+    }
+
+    #[test]
+    fn walkers_carriers_and_sensors_follow_the_groups() {
+        // Where the walker ends, and who the sensor saw.
+        let play = |not: u32| {
+            let mut g = Game::new()
+                .setup(move |w| {
+                    floor(w);
+                    let id = person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+                    w.set(id, except(RED, 0));
+                    w.spawn(block([0.0, 1.0, 3.0], [4.0, 2.0, 0.2], except(1, not)));
+                    let area = Shape::Box([4.0; 3]);
+                    w.spawn((Pos([0.0; 3]), area, Sensor, except(1, not)));
+                    // Rises through the feet of another one, who stands still.
+                    let id = person(w, [9.0, 0.9, 0.0], [0.0; 3]);
+                    w.set(id, except(RED, 0));
+                    w.spawn(block([9.0, -0.6, 0.0], [2.0, 1.0, 2.0], except(1, not)));
+                })
+                .tick(|w| {
+                    let Pos([x, y, z]) = w.get(Id(6)).unwrap();
+                    w.set(Id(6), Pos([x, y + 0.01, z]));
+                });
+            run(&mut g, 5);
+            let inside = g.world.touching(Id(4));
+            run(&mut g, 95);
+            let at = |id| g.world.get::<Pos>(id).unwrap().0;
+            (at(Id(2))[2], at(Id(5))[1], inside)
+        };
+        let (z, y, inside) = play(0);
+        assert!(z < 2.7 && (y - 1.8).abs() < 0.05, "{z} {y}");
+        assert_eq!(inside, [Id(2)]);
+        let (z, y, inside) = play(RED);
+        assert!(z > 4.5 && (y - 0.9).abs() < 0.05, "{z} {y}");
+        assert_eq!(inside, []);
+    }
+
+    #[test]
+    fn a_lift_takes_a_walker_through_what_it_does_not_collide_with() {
+        let rise = |not: u32| {
+            let mut g = Game::new()
+                .setup(move |w| {
+                    w.spawn(block([0.0, -0.5, 0.0], [2.0, 1.0, 2.0], except(1, 0)));
+                    let id = person(w, [0.0, 0.9, 0.0], [0.0; 3]);
+                    w.set(id, except(RED, 0));
+                    w.spawn(block([0.0, 2.5, 0.0], [2.0, 1.0, 2.0], except(1, not)));
+                })
+                .tick(|w| {
+                    let Pos([x, y, z]) = w.get(Id(1)).unwrap();
+                    w.set(Id(1), Pos([x, y + 0.01, z]));
+                });
+            run(&mut g, 50);
+            g.world.get::<Pos>(Id(2)).unwrap().0[1]
+        };
+        let (free, held) = (rise(RED), rise(0));
+        assert!((free - 1.4).abs() < 0.05 && held < 1.2, "{free} {held}");
+    }
+
+    #[test]
+    fn groups_can_be_queried_and_saved() {
+        let mut g = Game::new()
+            .saves("groups")
+            .setup(|w| {
+                w.spawn(block([0.0; 3], [1.0; 3], except(RED, SHOT)));
+            })
+            .tick(|w| match w.tick() {
+                1 => w.save("a"),
+                2 => {
+                    w.set(Id(1), Groups::default());
+                    w.load("a");
+                }
+                _ => {}
+            });
+        run(&mut g, 2);
+        assert_eq!(g.world.save_error(), None);
+        let seen = g.handle(&json!({"op": "query"}));
+        let wanted = json!({"group": RED, "mask": !SHOT});
+        assert_eq!(seen["objects"][0]["Groups"], wanted);
+    }
+
+    #[test]
+    fn contacts_tell_once_who_was_hit_and_how_hard() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            // Falls 2 m: 6.3 m/s.
+            person(w, [0.0, 2.9, 0.0], [0.0; 3]);
+            let mass = Body {
+                mass: 2.0,
+                ..Body::default()
+            };
+            w.spawn((Pos([5.0, 2.5, 0.0]), Shape::Box([1.0; 3]), mass));
+            // Two that walk into each other.
+            person(w, [-5.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
+            person(w, [-5.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
+        });
+        let mut seen = vec![];
+        for _ in 0..60 {
+            run(&mut g, 1);
+            let floor = g.world.contacts(Id(1));
+            assert!(floor.is_sorted_by(|a, b| a.id < b.id));
+            for hit in &floor {
+                let back = Contact { id: Id(1), ..*hit };
+                assert!(g.world.contacts(hit.id).contains(&back));
+            }
+            seen.extend(floor);
+            seen.extend(g.world.contacts(Id(4)).iter().filter(|c| c.id != Id(1)));
+        }
+        seen.sort_by_key(|hit| hit.id);
+        let ids: Vec<u64> = seen.iter().map(|hit| hit.id.0).collect();
+        assert_eq!(ids, [2, 3, 4, 5, 5], "{seen:?}");
+        let near = |i: usize, wanted: f32| {
+            let got = seen[i].impulse;
+            assert!((got - wanted).abs() < wanted * 0.1, "{seen:?}");
+        };
+        near(0, 80.0 * 6.3);
+        near(1, 2.0 * 6.3);
+    }
+
+    #[test]
+    fn a_hit_is_as_hard_wherever_the_step_ends() {
+        for speed in [5.0, 20.0, 60.0] {
+            for part in 0..5 {
+                let z = 1.0 + speed / 60.0 * part as f32 / 5.0;
+                let mut g = Game::new().setup(|w| {
+                    person(w, [0.0, 1.0, z], [0.0; 3]);
+                    let body = Body {
+                        mass: 1.0,
+                        ..Body::default()
+                    };
+                    w.spawn((Pos([0.0, 1.0, 0.0]), Shape::Sphere(0.1), body));
+                });
+                run(&mut g, 1);
+                g.world.impulse(Id(2), [0.0, 0.0, speed]);
+                let mut hits = vec![];
+                for _ in 0..20 {
+                    run(&mut g, 1);
+                    hits.extend(g.world.contacts(Id(2)));
+                }
+                let hit = hits.first().expect("a hit").impulse;
+                let wanted = speed / (1.0 + 1.0 / WALKER_MASS);
+                assert!(
+                    (hit / wanted - 1.0).abs() < 0.05,
+                    "{speed} {part}: {hits:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_walker_on_the_ground_does_not_land_again_and_again() {
+        for tilt in [0.0, 20.0, -20.0] {
+            let mut g = Game::new().setup(move |w| {
+                let turn = Rotation([tilt, 0.0, 0.0]);
+                w.spawn((Pos([0.0; 3]), turn, Shape::Box([9.0, 1.0, 60.0]), Solid));
+                person(w, [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]);
+            });
+            let mut landed = vec![];
+            for _ in 0..200 {
+                run(&mut g, 1);
+                landed.extend(g.world.contacts(Id(2)));
+            }
+            assert_eq!(landed.len(), 1, "{tilt}: {landed:?}");
+            assert!(landed[0].impulse > 200.0, "{tilt}: {landed:?}");
+        }
+    }
+
+    #[test]
+    fn friction_and_restitution_change_only_what_declares_them() {
+        // On a slope of 20 degrees, only the one without friction slides.
+        let mut g = Game::new().setup(|w| {
+            let turn = Rotation([0.0, 0.0, 20.0]);
+            w.spawn((Pos([0.0; 3]), turn, Shape::Box([20.0, 0.2, 9.0]), Solid));
+            for (z, friction) in [(-1.0, 0.0), (1.0, 0.5)] {
+                let body = Body {
+                    friction,
+                    ..Body::default()
+                };
+                w.spawn((Pos([0.0, 0.66, z]), turn, Shape::Box([1.0; 3]), body));
+            }
+        });
+        run(&mut g, 60);
+        let x = [2, 3].map(|id| g.world.get::<Pos>(Id(id)).unwrap().0[0]);
+        assert!(x[0] < -0.4 && x[1] > -0.1, "{x:?}");
+
+        // How high each gets after it first reaches the floor.
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            for (x, restitution) in [(-2.0, 0.9), (2.0, 0.0)] {
+                let body = Body {
+                    restitution,
+                    ..Body::default()
+                };
+                w.spawn((Pos([x, 2.5, 0.0]), Shape::Sphere(0.5), body));
+            }
+        });
+        let (mut landed, mut top) = ([false; 2], [0.0f32; 2]);
+        for _ in 0..180 {
+            run(&mut g, 1);
+            for i in 0..2 {
+                let id = Id(i as u64 + 2);
+                landed[i] |= !g.world.contacts(id).is_empty();
+                if landed[i] {
+                    top[i] = top[i].max(g.world.get::<Pos>(id).unwrap().0[1]);
+                }
+            }
+        }
+        assert!(top[0] > 0.8 && top[1] < 0.6, "{top:?}");
+    }
+
+    #[test]
+    fn dropped_boxes_stack_and_stay() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            for i in 0..4 {
+                let at = Pos([0.0, 0.5 + 1.2 * i as f32, 0.0]);
+                w.spawn((at, Shape::Box([1.0; 3]), Body::default()));
+            }
+        });
+        for steps in [180, 300] {
+            run(&mut g, steps);
+            for i in 0..4 {
+                let [x, y, z] = g.world.get::<Pos>(Id(i + 2)).unwrap().0;
+                let off = (y - 0.5 - i as f32).abs().max(x.abs()).max(z.abs());
+                assert!(off < 0.03, "{i}: {x} {y} {z}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_rotation_of_a_body_survives_the_round_trip() {
+        for turn in [[30.0, 40.0, 50.0], [-120.0, 5.0, 170.0], [10.0, 90.0, 0.0]] {
+            let mut g = Game::new().setup(move |w| {
+                let body = (Shape::Box([1.0; 3]), Body::default());
+                w.spawn((Pos([0.0; 3]), Rotation(turn), body.0, body.1));
+            });
+            // A spin too small to see makes the engine write the rotation back.
+            run(&mut g, 1);
+            let made = &g.world.physics.made[&Id(1)];
+            let spin = Vector::new(0.001, 0.0, 0.0);
+            g.world.physics.rapier.bodies[made.handle].set_angvel(spin, true);
+            run(&mut g, 1);
+            let now = g.world.get::<Rotation>(Id(1)).unwrap();
+            assert_ne!(now.0, turn, "it was not written back");
+            let apart = now.quat().dot(Rotation(turn).quat()).abs();
+            assert!(apart > 0.99999, "{turn:?} {now:?}");
+        }
     }
 }
