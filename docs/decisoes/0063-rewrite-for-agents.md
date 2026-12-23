@@ -59,7 +59,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - O chão andável é refeito inteiro quando um `Solid` muda: um sólido que se move sempre custa uma malha por passo. O perfil `dev` da raiz otimiza o `rerecast`; um jogo em workspace próprio precisa repetir essa linha, ou a malha demora muito mais. Num mundo com mais de cerca de 340 raios do agente de lado, as células crescem e passagens estreitas fecham.
 - O `rerecast` é novo e mantido quase só por uma pessoa. Ele entra em pânico num mundo menor que uma célula, caso barrado antes de chamá-lo; qualquer outro pânico ou erro vira "sem caminho", com aviso no terminal. Nenhum tipo dele aparece na API, então pode ser trocado sem mexer nos jogos.
-- `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens.
+- `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens. Ele guarda a rota, que faz parte do jogo salvo, e só procura outra quando o objetivo muda mais de um décimo da distância que falta, o chão muda ou o personagem sai dela; por garantia, também a cada 30 passos. Um atalho que se abre longe da rota, ou um personagem levado só para cima ou para baixo, pode levar esse meio segundo para ser notado.
 - Só componentes registrados aparecem na consulta.
 - O pacote é feito para o sistema em que `cle pack` roda; não há compilação cruzada nem assinatura.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível. Também diz as luzes e quantos objetos foram desenhados e cortados.
