@@ -10,6 +10,8 @@ use std::process::Command;
 use zip::write::SimpleFileOptions;
 
 const NOTICES: &str = "THIRD-PARTY.txt";
+/// Notices that a crate leaves out of its package, by the name of the crate.
+const MISSING: [(&str, &str); 1] = [("meshopt", include_str!("../notices/meshoptimizer.txt"))];
 
 fn output(project: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
@@ -39,6 +41,23 @@ fn licenses(folder: &Path) -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+}
+
+/// The licenses of fonts inside a package: text files next to them.
+fn font_licenses(package: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(package.join("fonts"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "txt"))
+        .collect();
+    files.sort();
+    files
+}
+
+fn notice_of(package: &Value) -> &'static str {
+    let known = MISSING.iter().find(|(name, _)| package["name"] == *name);
+    known.map_or("", |(_, notice)| notice)
 }
 
 fn folder(package: &Value) -> &Path {
@@ -88,25 +107,31 @@ fn notices(project: &Path, metadata: &Value, host: &str) -> Result<String, Strin
                 _ => return Err(format!("{name} has no license file")),
             }
         }
+        files.extend(font_licenses(folder(package)));
         for file in files {
             let bytes = fs::read(&file).map_err(|e| format!("license of {name}: {e}"))?;
             text += &String::from_utf8_lossy(&bytes);
             text.push('\n');
         }
+        text += notice_of(package);
     }
     Ok(text)
+}
+
+fn metadata(project: &Path, host: &str) -> Result<Value, String> {
+    let metadata = output(
+        project,
+        "cargo",
+        &["metadata", "--format-version=1", "--filter-platform", host],
+    )?;
+    serde_json::from_str(&metadata).map_err(|e| e.to_string())
 }
 
 /// Writes `dist/NAME/` and `dist/NAME.zip` inside the project.
 pub fn pack(project: &Path) -> Result<String, String> {
     let host = output(project, "rustc", &["--print", "host-tuple"])?;
     let host = host.trim();
-    let metadata = output(
-        project,
-        "cargo",
-        &["metadata", "--format-version=1", "--filter-platform", host],
-    )?;
-    let metadata: Value = serde_json::from_str(&metadata).map_err(|e| e.to_string())?;
+    let metadata = metadata(project, host)?;
 
     // The last prefix that matches wins, so the widest comes first.
     let home = std::env::home_dir().ok_or("no home folder")?;
@@ -200,4 +225,31 @@ fn write(dist: &Path, name: &str, files: &[(String, Vec<u8>)]) -> std::io::Resul
     }
     zip.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notices_have_what_the_crates_of_the_game_leave_out() {
+        let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo");
+        let host = output(&game, "rustc", &["--print", "host-tuple"]).unwrap();
+        let metadata = metadata(&game, host.trim()).unwrap();
+        let text = notices(&game, &metadata, host.trim()).unwrap();
+        for license in [
+            "SIL OPEN FONT LICENSE Version 1.1",
+            "UBUNTU FONT LICENCE Version 1.0",
+            "BITSTREAM VERA LICENSE",
+        ] {
+            assert!(text.contains(license), "{license}");
+        }
+
+        // A crate brings its notice only when the game uses it.
+        let meshoptimizer = "Copyright (c) 2016-2026 Arseny Kapoulkine";
+        let packages = metadata["packages"].as_array().unwrap();
+        let used = packages.iter().any(|p| p["name"] == "meshopt");
+        assert_eq!(text.contains(meshoptimizer), used);
+        assert!(notice_of(&json!({"name": "meshopt"})).contains(meshoptimizer));
+    }
 }
