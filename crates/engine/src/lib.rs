@@ -429,6 +429,7 @@ impl Game {
         }
         if self.world.paused {
             self.world.audio.wait();
+            self.world.physics.wait();
         } else {
             navigation::step(&mut self.world);
             physics::step(&mut self.world);

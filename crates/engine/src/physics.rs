@@ -5,7 +5,7 @@
 use crate::{Id, Pos, Rotation, Shape, Terrain, World};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::query::{
-    DefaultQueryDispatcher, PersistentQueryDispatcher, ShapeCastOptions, cast_shapes,
+    DefaultQueryDispatcher, PersistentQueryDispatcher, ShapeCastOptions, cast_shapes, contact,
     intersection_test,
 };
 use rapier3d::parry::shape::HeightFieldFlags;
@@ -18,8 +18,12 @@ use std::collections::BTreeMap;
 const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 /// A walker touches what is this close: Rapier says `grounded` at this distance.
-const TOUCH: f32 = 0.051;
+const WALKER_REACH: f32 = 0.051;
 const MAX_FALL: f32 = 100.0;
+/// Objects put side by side may be this deep in one another.
+const PLACED_DEPTH: f32 = 0.01;
+/// So may objects that already met: a landing or a push goes this deep for a moment.
+const CRASH: f32 = 0.2;
 /// The highest step a `Walker` goes up without jumping.
 pub(crate) const STEP: f32 = 0.3;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
@@ -460,7 +464,7 @@ impl Physics {
             let velocity = Vector::new(*x, *fall, *z);
             let mut end = start;
             end.translation += moved.translation;
-            let near = shape.compute_aabb(&end).loosened(TOUCH);
+            let near = shape.compute_aabb(&end).loosened(WALKER_REACH);
             for (_, other) in queries.intersect_aabb_conservative(near) {
                 let id2 = Id(other.user_data as u64);
                 let place = end.inv_mul(other.position());
@@ -470,13 +474,13 @@ impl Physics {
                     &place,
                     &*shape,
                     other.shape(),
-                    TOUCH,
+                    WALKER_REACH,
                     &mut found,
                     &mut None,
                 );
                 let other = &self.made[&id2];
                 for manifold in found {
-                    if manifold.points.iter().any(|p| p.dist <= TOUCH) {
+                    if manifold.points.iter().any(|p| p.dist <= WALKER_REACH) {
                         let normal = end.rotation * manifold.local_n1;
                         let closing = (velocity - other.speed).dot(normal);
                         touch(&mut pairs, *id, id2, self.blow(made, other, closing));
@@ -548,6 +552,13 @@ impl Physics {
             touch.started = !self.pairs.contains_key(key);
         }
         self.pairs = pairs;
+    }
+
+    /// Nothing starts to touch in a step without physics.
+    pub(crate) fn wait(&mut self) {
+        for touch in self.pairs.values_mut() {
+            touch.started = false;
+        }
     }
 
     pub(crate) fn contacts(&self, id: Id) -> Vec<Contact> {
@@ -686,6 +697,47 @@ impl Physics {
                 distance,
                 point: array(ray.point_at(distance)),
             })
+    }
+
+    /// Pairs that are inside each other, and how deep. Two solids may cross, and so may
+    /// what `Groups` keep from colliding. It reads the components, so it also answers before the first step.
+    pub(crate) fn overlaps(w: &World) -> Vec<(Id, Id, f32)> {
+        let mut now = Self::default();
+        now.sync(w);
+        let blocks: Vec<_> = now
+            .made
+            .iter()
+            .filter(|(_, made)| made.kind != Kind::Sensor)
+            .map(|(id, made)| {
+                let stepped = w.physics.made.get(id).is_some_and(|m| m.pos == made.pos);
+                let collider = &now.rapier.colliders[made.collider];
+                (*id, made.kind, stepped, collider, collider.compute_aabb())
+            })
+            .collect();
+        let mut found = vec![];
+        for (i, (a, kind, stepped, one, near)) in blocks.iter().enumerate() {
+            for (b, other_kind, other_stepped, other, far) in &blocks[i + 1..] {
+                if (*kind, *other_kind) == (Kind::Solid, Kind::Solid) || !near.intersects(far) {
+                    continue;
+                }
+                if !one.collision_groups().test(other.collision_groups()) {
+                    continue;
+                }
+                let limit = if *stepped && *other_stepped {
+                    CRASH
+                } else {
+                    PLACED_DEPTH
+                };
+                let (at, to) = (one.position(), other.position());
+                let hit = contact(at, one.shape(), to, other.shape(), 0.0);
+                if let Ok(Some(hit)) = hit
+                    && hit.dist < -limit
+                {
+                    found.push((*a, *b, -hit.dist));
+                }
+            }
+        }
+        found
     }
 }
 
@@ -1038,6 +1090,24 @@ mod tests {
         };
         near(0, 80.0 * 6.3);
         near(1, 2.0 * 6.3);
+    }
+
+    #[test]
+    fn a_pause_does_not_repeat_a_hit() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            w.spawn((Pos([0.0, 0.6, 0.0]), Shape::Box([1.0; 3]), Body::default()));
+        });
+        while g.world.contacts(Id(2)).is_empty() {
+            assert!(g.world.tick() < 60, "it never landed");
+            run(&mut g, 1);
+        }
+        g.world.pause(true);
+        run(&mut g, 1);
+        assert_eq!(g.world.contacts(Id(2)), []);
+        g.world.pause(false);
+        run(&mut g, 1);
+        assert_eq!(g.world.contacts(Id(2)), []);
     }
 
     #[test]

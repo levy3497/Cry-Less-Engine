@@ -1,6 +1,7 @@
 //! What the camera sees and hears, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
+use crate::physics::Physics;
 use crate::text::{glyph, place};
 use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, Walker, World};
 use glam::Vec3;
@@ -256,12 +257,22 @@ pub(crate) fn describe(
         warnings.insert(0, json!({"code": "left_world", "id": id}));
     }
     let (texts, text_warnings) = texts(world, frame);
-    // Text warnings go ahead of the objects that only lack a color.
+    let overlaps = Physics::overlaps(world).into_iter();
+    let overlaps = overlaps.map(|(a, b, depth)| {
+        let depth = (f64::from(depth) * 100.0).round() / 100.0;
+        json!({"code": "overlap", "ids": [a, b], "depth": depth})
+    });
+    // Once per file, by its place in the models of `query`.
+    let ignored = world.models.iter().enumerate();
+    let ignored = ignored
+        .filter(|(_, asset)| !asset.ignored.is_empty())
+        .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
+    // These go ahead of the objects that only lack a color.
     let at = warnings
         .iter()
         .take_while(|w| w["code"] == "walker_off_camera" || w["code"] == "left_world")
         .count();
-    warnings.splice(at..at, text_warnings);
+    warnings.splice(at..at, overlaps.chain(text_warnings).chain(ignored));
     let total_warnings = warnings.len();
     warnings.truncate(MAX_WARNINGS);
     let total = entries.len();
@@ -324,7 +335,7 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Solid;
+    use crate::{Body, Game, Sensor, Solid};
 
     const FRAME: (u32, u32) = (768, 512);
 
@@ -391,6 +402,244 @@ mod tests {
         let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));
         assert_eq!(data["objects"][0]["view"], "partial");
         assert_eq!(codes(&data), [""; 0]);
+    }
+
+    #[test]
+    fn a_model_tells_once_what_the_engine_ignores() {
+        type Edit = fn(&mut Value);
+        let load = |w: &mut World, edit: Edit| {
+            let wrap = gltf::texture::WrappingMode::Repeat;
+            w.load_model(&crate::model::sheet_with(wrap, false, [1.0; 3], edit))
+        };
+        let told = |edit: Edit| {
+            let mut w = World::default();
+            let model = load(&mut w, |_| {});
+            w.spawn((Pos::default(), model));
+            let model = load(&mut w, edit);
+            w.spawn((Pos::default(), model.clone()));
+            w.spawn((Pos::default(), model));
+            run(&w, &mut None, json!({}))["warnings"].clone()
+        };
+        // These say that there is nothing to miss.
+        let plain = told(|t| {
+            t["materials"][0]["alphaMode"] = json!("MASK");
+            t["materials"][0]["emissiveFactor"] = json!([0, 0, 0]);
+            t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(0);
+            t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(1);
+            t["samplers"][0]["magFilter"] = json!(9729);
+        });
+        assert_eq!(plain, json!([]));
+        let cases: [(Edit, &[&str]); 13] = [
+            (
+                |t| t["materials"][0]["normalTexture"] = json!({"index": 0}),
+                &["normal_map"],
+            ),
+            (
+                |t| t["materials"][0]["occlusionTexture"] = json!({"index": 0}),
+                &["occlusion_map"],
+            ),
+            (
+                |t| t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]),
+                &["emission"],
+            ),
+            (
+                |t| t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(1),
+                &["metalness"],
+            ),
+            (
+                |t| t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.5),
+                &["roughness"],
+            ),
+            (
+                |t| {
+                    t["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+                        json!({"index": 0})
+                },
+                &["metalness", "roughness"],
+            ),
+            (
+                |t| t["materials"][0]["alphaMode"] = json!("BLEND"),
+                &["half_transparency"],
+            ),
+            (
+                |t| {
+                    t["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(1);
+                    t["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] =
+                        json!(1);
+                },
+                &["second_uv"],
+            ),
+            (
+                |t| t["samplers"][0]["magFilter"] = json!(9728),
+                &["nearest_filter"],
+            ),
+            (
+                |t| t["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}]),
+                &["morph_targets"],
+            ),
+            (
+                |t| t["meshes"][0]["primitives"][0]["attributes"]["JOINTS_1"] = json!(0),
+                &["more_than_4_joints"],
+            ),
+            (
+                |t| {
+                    let camera =
+                        json!({"type": "perspective", "perspective": {"yfov": 1, "znear": 1}});
+                    t["cameras"] = json!([camera]);
+                },
+                &["cameras"],
+            ),
+            (
+                |t| t["extensionsUsed"] = json!(["KHR_materials_unlit"]),
+                &["KHR_materials_unlit"],
+            ),
+        ];
+        for (edit, names) in cases {
+            let warning = json!({"code": "model_ignored", "model": 1, "ignored": names});
+            assert_eq!(told(edit), json!([warning]));
+        }
+        // Three times and values: before, at and after the only key.
+        let spline = told(|t| {
+            let accessors = t["accessors"].as_array_mut().unwrap();
+            accessors.extend([
+                json!({"bufferView": 0, "componentType": 5126, "count": 1, "type": "SCALAR",
+                    "min": [-1], "max": [-1]}),
+                json!({"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
+            ]);
+            t["animations"] = json!([{
+                "samplers": [{"input": 2, "output": 3, "interpolation": "CUBICSPLINE"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
+            }]);
+        });
+        assert_eq!(spline[0]["ignored"], json!(["cubic_spline"]));
+    }
+
+    #[test]
+    fn objects_inside_each_other_are_told_and_touching_ones_are_not() {
+        const CUBE: Shape = Shape::Box([1.0; 3]);
+        const PERSON: Shape = Shape::Capsule {
+            radius: 0.4,
+            height: 1.8,
+        };
+        let white = Color([1.0; 3]);
+        // The floor's top is at 0. No step runs: this is how the game starts.
+        let start = |other: &dyn Fn(&mut World)| {
+            let mut w = World::default();
+            w.camera.eye = [0.0, 4.0, 12.0];
+            w.spawn((
+                Pos([0.0, -0.5, 0.0]),
+                Shape::Box([9.0, 1.0, 9.0]),
+                white,
+                Solid,
+            ));
+            other(&mut w);
+            run(&w, &mut None, json!({}))["warnings"].clone()
+        };
+        let body = Body::default();
+        let quiet: [&dyn Fn(&mut World); 6] = [
+            // At rest, side by side and stacked.
+            &|w| {
+                for at in [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.0, 1.5, 0.0]] {
+                    w.spawn((Pos(at), CUBE, white, body));
+                }
+            },
+            &|w| {
+                w.spawn((Pos([0.0, 0.9, 0.0]), PERSON, white, Walker::default()));
+                w.spawn((Pos([0.8, 0.9, 0.0]), PERSON, white, Walker::default()));
+            },
+            &|w| {
+                w.spawn((Pos([0.0, 0.5, 0.0]), Shape::Sphere(0.5), white, body));
+            },
+            // Walls may cross the floor, and anything may be in a sensor.
+            &|w| {
+                w.spawn((Pos::default(), CUBE, white, Solid));
+            },
+            &|w| {
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, Sensor));
+            },
+            // So may what does not collide.
+            &|w| {
+                let mate = crate::Groups { group: 2, mask: !2 };
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
+                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
+            },
+        ];
+        for (i, other) in quiet.into_iter().enumerate() {
+            assert_eq!(start(other), json!([]), "{i}");
+        }
+        let told =
+            |ids: [u64; 2], depth: f64| json!([{"code": "overlap", "ids": ids, "depth": depth}]);
+        for (shape, y, depth) in [
+            (CUBE, 0.3, 0.2),
+            (Shape::Sphere(0.5), 0.0, 0.5),
+            (PERSON, 0.0, 0.9),
+        ] {
+            let sunk = start(&|w| {
+                w.spawn((Pos([0.0, y, 0.0]), shape, white, body));
+            });
+            assert_eq!(sunk, told([1, 2], depth));
+        }
+        // Two at the very same place.
+        let twice = start(&|w| {
+            w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
+            w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
+        });
+        assert_eq!(twice, told([2, 3], 1.0));
+    }
+
+    #[test]
+    fn an_object_that_stays_inside_another_is_still_told() {
+        let mut g = Game::new().setup(|w| {
+            w.spawn((Pos::default(), Shape::Box([9.0; 3]), Color([1.0; 3]), Solid));
+            let body = Body::default();
+            w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3]), body));
+        });
+        g.handle(&json!({"op": "step", "n": 5}));
+        let seen = g.handle(&json!({"op": "describe"}));
+        assert_eq!(codes(&seen), ["overlap"]);
+    }
+
+    #[test]
+    fn play_on_uneven_ground_gives_no_overlap() {
+        let white = Color([1.0; 3]);
+        let mut g = Game::new().setup(|w| {
+            let land = Terrain {
+                size: 40.0,
+                cells: 40,
+                ..Terrain::default()
+            };
+            w.spawn((Pos::default(), land));
+            for i in 0..4 {
+                let x = i as f32 * 1.5;
+                let y = w.ground(x, 0.0).unwrap_or_default() + 1.5 + 4.0 * i as f32;
+                let body = Body::default();
+                w.spawn((Pos([x, y, 0.0]), Shape::Box([1.0; 3]), white, body));
+                let person = Shape::Capsule {
+                    radius: 0.4,
+                    height: 1.8,
+                };
+                // Two rows that meet, pushing the boxes between them.
+                for side in [-1.0f32, 1.0] {
+                    let z = side * 4.0;
+                    let y = w.ground(x, z).unwrap_or_default() + 1.5;
+                    let walker = Walker {
+                        velocity: [0.0, 0.0, -side * 3.0],
+                        grounded: false,
+                    };
+                    w.spawn((Pos([x, y, z]), person, white, walker));
+                }
+            }
+        });
+        for tick in 0..240 {
+            let seen = g.handle(&json!({"op": "describe"}));
+            assert!(
+                !codes(&seen).contains(&"overlap"),
+                "{tick}: {}",
+                seen["warnings"]
+            );
+            g.handle(&json!({"op": "step", "n": 1}));
+        }
     }
 
     #[test]
