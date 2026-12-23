@@ -71,7 +71,7 @@ impl Systems {
         if let Some(program) = &mut self.program {
             program.begin_batch();
             if let Some(intention) = &intention {
-                program.apply_intention(intention);
+                program.apply_intention(&intention.1);
             }
         }
         let mut applied = 0;
@@ -91,8 +91,13 @@ impl Systems {
             self.physics.advance(direction, 1)?;
             let mut triggered = vec![];
             for contact in &self.physics.contacts {
-                if let physics::Record::SensorEnter { other, .. } = contact {
-                    for trigger in self.triggers.iter().filter(|t| t.sensor == *other) {
+                if let physics::Record::SensorEnter { entity, other, .. } = contact {
+                    let actor = self.physics.actor().to_string();
+                    for trigger in self
+                        .triggers
+                        .iter()
+                        .filter(|t| t.sensor == *other && t.fired_by(entity, &actor))
+                    {
                         if let Some(event) = trigger
                             .signal
                             .as_ref()
@@ -410,6 +415,106 @@ mod tests {
             scene.physics.as_mut().unwrap().patrols = vec![serde_json::from_value(bad).unwrap()];
             assert!(Systems::new(&scene, scene.physics.as_ref().unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn a_pushed_box_and_a_patrol_fire_triggers_the_actor_does_not() {
+        let scene = |by: serde_json::Value, kind: &str| -> State {
+            let block = |id: &str, x: f32, y: f32, z: f32| serde_json::json!({"id":id,"transform":{"position":[x,y,z],"scale":[0.1,0.1,0.1]}});
+            let body = |id: &str, kind: &str, half: [f32; 3]| serde_json::json!({"entity":id,"kind":kind,"shape":{"type":"box","half_extents_m":half}});
+            let mut trigger = serde_json::json!({"sensor":"plate","action":"press"});
+            if !by.is_null() {
+                trigger["by"] = by;
+            }
+            serde_json::from_value(serde_json::json!({
+                "id":"main",
+                "camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+                "objects":[block("actor",0.,0.,0.),block("crate",0.5,0.,0.),block("floor",0.,-0.202,0.),
+                    // Beyond where the actor ends up: only the pushed box gets there.
+                    block("plate",2.1,0.,0.),block("guard",2.1,0.,-2.)],
+                "physics":{"actor":"actor","speed_m_s":1,
+                    "colliders":[body("actor","kinematic",[1.,1.,1.]),body("crate",kind,[1.,1.,1.]),
+                        body("floor","static",[60.,1.,60.]),body("plate","sensor",[0.5,1.,1.]),
+                        body("guard","sensor",[1.,1.,1.])],
+                    "triggers":[trigger],
+                    "patrols":[{"entity":"guard","to":[[2.1,0,2]],"speed_m_s":100}]},
+                "program":{"counters":{"n":0},"actions":{"press":{"add":["n",1]}}}
+            }))
+            .unwrap()
+        };
+        let count = |by: serde_json::Value, direction: Direction| {
+            let state = scene(by, "dynamic");
+            let mut world = Systems::new(&state, state.physics.as_ref().unwrap()).unwrap();
+            let run = |world: &mut Systems| {
+                world.advance(direction, 120, None).unwrap();
+                world.report("x")["counters"]["n"].as_u64().unwrap()
+            };
+            let first = run(&mut world);
+            world.reset();
+            assert_eq!(run(&mut world), first);
+            first
+        };
+        assert_eq!(count(serde_json::json!(["crate"]), Direction::D), 1);
+        // Negative: without `by`, or with the box left alone, nothing fires.
+        assert_eq!(count(serde_json::Value::Null, Direction::D), 0);
+        assert_eq!(count(serde_json::json!(["crate"]), Direction::Neutral), 0);
+        // The guard moves 1.7 m a tick and still does not jump over the plate.
+        assert!(count(serde_json::json!(["guard"]), Direction::Neutral) > 1);
+
+        for by in [
+            serde_json::json!(["plate"]),
+            serde_json::json!(["none"]),
+            serde_json::json!(["crate", "crate"]),
+        ] {
+            let state = scene(by, "dynamic");
+            assert!(Systems::new(&state, state.physics.as_ref().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn counter_conditions_pick_an_action_and_timers_fire_on_their_tick() {
+        let program = |actions: serde_json::Value| -> actions::Program {
+            serde_json::from_value(serde_json::json!({"counters":{"lives":2},"actions":actions}))
+                .unwrap()
+        };
+        let actions = serde_json::json!({
+            "hit":{"add":["lives",-1],"after":[30,"check"]},
+            "check":{"equals":["lives",0],"outcome":"failure","otherwise":"alive"},
+            "alive":{},
+            "low":{"below":["lives",2]}
+        });
+        let state = state();
+        let mut world = actions::World::new(program(actions.clone()), &state);
+        assert!(world.advance("low", 1).is_err(), "2 is not below 2");
+        world.advance("hit", 1).unwrap();
+        assert_eq!(world.report("x")["timers"]["check"], 30);
+        world.advance("low", 29).unwrap();
+        assert_eq!(world.report("x")["timers"]["check"], 1, "not yet due");
+        world.advance("alive", 1).unwrap();
+        assert!(world.report("x")["timers"].is_null());
+        assert!(world.outcome.is_none(), "one life left");
+        let history = world.history.read(None, 128).unwrap().to_string();
+        assert!(history.contains("timer_action"));
+
+        world.advance("hit", 30).unwrap();
+        assert!(world.outcome.is_none());
+        world.advance("alive", 1).unwrap();
+        assert_eq!(world.report("x")["outcome"], "failure");
+        world.reset();
+        world.advance("hit", 1).unwrap();
+        world.reset();
+        assert!(world.report("x")["timers"].is_null());
+
+        for bad in [
+            serde_json::json!({"a":{"otherwise":"a"}}),
+            serde_json::json!({"a":{"otherwise":"none"}}),
+            serde_json::json!({"a":{"after":[0,"a"]}}),
+            serde_json::json!({"a":{"after":[1,"none"]}}),
+            serde_json::json!({"a":{"equals":["none",0]}}),
+        ] {
+            assert!(!program(bad.clone()).valid(&state), "{bad}");
+        }
+        assert!(program(actions).valid(&state));
     }
 
     #[test]

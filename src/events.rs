@@ -28,6 +28,9 @@ pub enum Event {
     TriggerAction {
         action: String,
     },
+    TimerAction {
+        action: String,
+    },
     SceneChange {
         scene: String,
     },
