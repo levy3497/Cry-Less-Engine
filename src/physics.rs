@@ -129,6 +129,11 @@ pub struct Body {
     /// Only for dynamic bodies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mass_kg: Option<f32>,
+    /// Surface values of static and dynamic bodies. A contact averages both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restitution: Option<f32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +247,12 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
             || body
                 .mass_kg
                 .is_some_and(|m| body.kind != Kind::Dynamic || !(0.1..=1000.).contains(&m))
+            // The actor's controller and sensors ignore surface values.
+            || [(body.friction, 2.), (body.restitution, 1.)].into_iter().any(|(v, most)| {
+                v.is_some_and(|v| {
+                    !matches!(body.kind, Kind::Static | Kind::Dynamic) || !(0.0..=most).contains(&v)
+                })
+            })
         {
             return Err(bad());
         }
@@ -416,10 +427,16 @@ fn build(source: &[(Body, Transform)]) -> Result<Built> {
     let mut dynamic = BTreeMap::new();
     for (body, transform) in source {
         let scale = transform.scale[0];
-        let collider = ColliderBuilder::new(shape(&body.shape, scale).ok_or_else(bad)?)
+        let mut collider = ColliderBuilder::new(shape(&body.shape, scale).ok_or_else(bad)?)
             .sensor(body.kind == Kind::Sensor)
             .enabled(body.enabled)
             .collision_groups(groups(body));
+        if let Some(v) = body.friction {
+            collider = collider.friction(v);
+        }
+        if let Some(v) = body.restitution {
+            collider = collider.restitution(v);
+        }
         let handle = if body.kind == Kind::Dynamic {
             // The body origin is the entity origin, so its pose is the entity pose.
             let start = pose(transform, [0.; 3]);
@@ -1614,6 +1631,61 @@ mod tests {
         assert_eq!(settle(&reversed, 2), expected);
     }
     #[test]
+    fn friction_and_restitution_change_only_what_declares_them() {
+        use crate::game::Direction;
+        let surface = |state: &mut State, friction, restitution| {
+            for body in &mut state.physics.as_mut().unwrap().colliders {
+                if matches!(body.kind, Kind::Static | Kind::Dynamic) {
+                    (body.friction, body.restitution) = (friction, restitution);
+                }
+            }
+        };
+        // Highest the dropped box gets after it first reaches the floor.
+        let bounce = |restitution| {
+            let mut state = crates();
+            state.objects.last_mut().unwrap().transform.position[1] = 2.;
+            surface(&mut state, None, restitution);
+            let mut world = open(&state);
+            let (mut landed, mut top) = (false, 0f64);
+            for _ in 0..180 {
+                world.advance(Direction::Neutral, 1).unwrap();
+                let y = world.report("x")["bodies"][0]["position_m"][1]
+                    .as_f64()
+                    .unwrap();
+                landed |= y < 0.45;
+                if landed {
+                    top = top.max(y);
+                }
+            }
+            top
+        };
+        assert!(bounce(None) < 0.5, "{}", bounce(None));
+        assert!(bounce(Some(0.9)) > 0.8, "{}", bounce(Some(0.9)));
+
+        // A box on a 20 degree slope stays by default and slides without friction.
+        let slide = |friction| {
+            let mut state = obstacle([5., 1.5, 0.], 20., [3., 0.1, 2.]);
+            let mut object = state.objects[0].clone();
+            object.id = "crate".into();
+            object.transform.position = [5., 2.1, 0.];
+            object.transform.rotation_degrees = [0., 0., 20.];
+            state.objects.push(object);
+            state.physics.as_mut().unwrap().colliders.push(
+                serde_json::from_value(serde_json::json!({"entity":"crate","kind":"dynamic",
+                    "shape":{"type":"box","half_extents_m":[0.3,0.3,0.3]}}))
+                .unwrap(),
+            );
+            surface(&mut state, friction, None);
+            let mut world = open(&state);
+            world.advance(Direction::Neutral, 60).unwrap();
+            world.report("x")["bodies"][0]["position_m"][0]
+                .as_f64()
+                .unwrap()
+        };
+        assert!(slide(None) > 4.8, "{}", slide(None));
+        assert!(slide(Some(0.)) < 4.2, "{}", slide(Some(0.)));
+    }
+    #[test]
     fn invalid_dynamic_bodies_are_rejected() {
         let state = crates();
         let rejected = |change: &dyn Fn(&mut State)| {
@@ -1624,6 +1696,15 @@ mod tests {
         assert!(!rejected(&|_| {}));
         assert!(rejected(
             &|s| s.physics.as_mut().unwrap().colliders[4].mass_kg = Some(0.01)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[4].friction = Some(2.5)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[1].restitution = Some(f32::NAN)
+        ));
+        assert!(rejected(
+            &|s| s.physics.as_mut().unwrap().colliders[0].friction = Some(1.)
         ));
         assert!(rejected(
             &|s| s.physics.as_mut().unwrap().colliders[4].mass_kg = Some(f32::NAN)
