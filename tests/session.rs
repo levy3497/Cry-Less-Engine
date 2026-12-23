@@ -2273,12 +2273,22 @@ fn a_broken_destination_keeps_the_running_scene() {
         "cryless.json",
         json!({"schema":2,"id":"demo","startup":{"snapshot":"one"}}),
     );
-    write(&c, "scene-one.json", scene("one", None, json!({"go":{"scene":"two"}})));
+    write(
+        &c,
+        "scene-one.json",
+        scene("one", None, json!({"go":{"scene":"two"}})),
+    );
     // The file exists, so the link is accepted; its content only fails on the switch.
-    write(&c, "scene-two.json", scene("two", Some("missing"), json!({})));
+    write(
+        &c,
+        "scene-two.json",
+        scene("two", Some("missing"), json!({})),
+    );
     assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
-    let start = c.call(json!({"op":"run.start","project_id":"demo","scene_id":"one",
-        "control":"commanded","headless":true}));
+    let start = c.call(
+        json!({"op":"run.start","project_id":"demo","scene_id":"one",
+        "control":"commanded","headless":true}),
+    );
     let run = start["data"]["run_id"].clone();
     let failed = c.call(json!({"op":"game.action","run_id":run,"round_id":1,
         "expected_step":0,"action":"go","steps":1}));
@@ -2288,7 +2298,11 @@ fn a_broken_destination_keeps_the_running_scene() {
     assert_eq!(state["data"]["game_id"], "one", "{state}");
     let reset = c.call(json!({"op":"game.reset","run_id":run,"round_id":1,
         "expected_step":state["data"]["step"]}));
-    assert_eq!((&reset["ok"], &reset["data"]["game_id"]), (&json!(true), &json!("one")), "{reset}");
+    assert_eq!(
+        (&reset["ok"], &reset["data"]["game_id"]),
+        (&json!(true), &json!("one")),
+        "{reset}"
+    );
     let after = c.call(json!({"op":"game.state","run_id":run}));
     assert_eq!(after["ok"], true, "{after}");
 }
