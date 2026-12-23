@@ -461,6 +461,42 @@ mod tests {
         assert_eq!(menu(&g).clicks, 1);
     }
 
+    /// Esc pauses a game with a captured cursor, and a button goes on.
+    #[test]
+    fn a_menu_works_while_the_game_is_paused() {
+        let mut g = Game::new()
+            .setup(|w| {
+                let ball = (Pos([0.0, 50.0, 0.0]), Shape::Sphere(0.5), Body::default());
+                w.spawn(ball);
+            })
+            .tick(|w| {
+                if w.just_pressed("escape") {
+                    w.pause(true);
+                }
+                if w.paused() {
+                    egui::Window::new("Pausa").show(&w.ui(), |ui| {
+                        if ui.button("Continuar").clicked() {
+                            w.pause(false);
+                        }
+                    });
+                }
+                w.capture_cursor(!w.paused());
+            });
+        let height = |g: &Game| g.world.each::<Pos>()[0].1.0[1];
+        step(&mut g, 5);
+        input(&mut g, json!({"held": ["escape"]}));
+        input(&mut g, json!({"held": []}));
+        step(&mut g, 3);
+        let held = height(&g);
+        let at = middle(&mut g, "Continuar");
+        input(&mut g, json!({"cursor": at, "held": ["mouse1"]}));
+        assert_eq!((g.world.paused(), height(&g)), (true, held));
+        input(&mut g, json!({"held": []}));
+        step(&mut g, 2);
+        assert!(!g.world.paused() && g.world.cursor_captured());
+        assert!(height(&g) < held);
+    }
+
     #[test]
     fn a_menu_survives_loading_an_earlier_game() {
         let mut g = game();
