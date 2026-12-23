@@ -18,7 +18,7 @@ Um mapa `state.models` define `mesh`, `finish` e `collider`, todos opcionais. O 
 ## Alternativas consideradas
 
 - Resolver o modelo em cada consumidor: renderer, física, descrição e ações teriam de conhecer modelos.
-- Permitir ajustes por instância: adia-se até um jogo precisar. Hoje, variações usam outro modelo.
+- Permitir ajustes por instância: adiado aqui; o colisor passou a ser ajustável no [ADR 0053](0053-instance-overrides.md).
 
 ## Consequências
 

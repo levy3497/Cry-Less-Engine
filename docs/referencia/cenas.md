@@ -140,6 +140,8 @@ No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyr
 | `finish` | entrada de `environment.palette`. `environment.assignments` do objeto tem prioridade |
 | `collider` | `kind` (`static`, `dynamic` ou `sensor`), `shape` e, se preciso, `offset_m`, `group`, `mask` e `mass_kg`. Exige `physics` na cena |
 
+Cada objeto é uma instância com ID e `transform` próprios. Para ajustar só uma, declare em `environment.assignments` outro acabamento, ou em `physics.colliders` um colisor com o ID dela: ele substitui o do modelo por inteiro, sem misturar campos ([ADR 0053](../decisoes/0053-instance-overrides.md)).
+
 São até 64 modelos. Um objeto com `model` não aceita `mesh`. Nome inexistente retorna `invalid_model` com o campo em `field`; ao abrir um projeto, também `file`. Os colisores vindos de modelos contam nos limites de física. Salvar, `scene.state` e `scene.page` devolvem a forma curta.
 
 ## Valores padrão

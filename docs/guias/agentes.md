@@ -46,7 +46,7 @@ Um projeto é uma pasta com `cryless.json`, `scene-<nome>.json` e, se precisar, 
 - **IDs:** 1 a 64 caracteres entre letras, números, `_` e `-`.
 - **Malhas:** `box:[largura,altura,profundidade]`, `plane:[largura,profundidade]` (virado para cima, uma face só), `sphere: raio` com `segments` opcional (3 a 64). `center` desloca a forma. Ou `triangles`.
 - **Objeto:** `mesh` ou `model`, nunca os dois. Sem nenhum, é um cubo de lado 2.
-- **Cor:** `environment.palette` declara; `environment.assignments` liga o ID do objeto ao nome da cor. Objeto com `model` recebe o `finish` do modelo.
+- **Cor:** `environment.palette` declara; `environment.assignments` liga o ID do objeto ao nome da cor. Objeto com `model` recebe o `finish` e o `collider` do modelo; uma atribuição ou um colisor com o ID do objeto substitui só o daquela instância.
 - **`floor`:** `true` desenha um chão decorativo em y = -1, sem colisão. Para pisar ou apoiar caixas, declare um objeto e um colisor.
 - **Padrões (pode omitir):** `position` e `rotation_degrees` zero, `scale` um, `cast` e `receive` verdadeiros, `offset_m` zero, `enabled` verdadeiro.
 - **Física:** um só colisor `kinematic`, o do `actor`. Ele não vem de modelo. `half_extents_m` é a metade do tamanho da caixa. A escala de um objeto com colisor é igual nos três eixos. Caixas `dynamic` não começam sobrepostas. São até 32 colisores e 16 dinâmicos.

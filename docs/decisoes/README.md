@@ -63,6 +63,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0049 — Gatilhos por objeto, condições e temporizador](0049-game-logic.md)
 - [0050 — Queda, pulo e diagonal do ator](0050-actor-movement.md)
 - [0051 — Saída de sensor e cancelamento de temporizador](0051-exit-and-cancel.md)
+- [0053 — Ajuste por instância de modelo](0053-instance-overrides.md)
 
 ## Modelo
 
