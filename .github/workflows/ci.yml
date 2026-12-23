@@ -109,8 +109,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2-dev
       - if: steps.scope.outputs.docs_only != 'true'
         run: cargo +stable fmt --all --check
+      # One system is enough on next: the tests still compile it on Windows, and main lints both.
       - name: Lint the new engine only
-        if: steps.scope.outputs.new_only == 'true'
+        if: steps.scope.outputs.new_only == 'true' && runner.os == 'Linux'
         run: cargo +stable clippy ${{ env.NEW_ENGINE }} --all-targets --locked -- -D warnings
       - name: Test the new engine only
         if: steps.scope.outputs.new_only == 'true'

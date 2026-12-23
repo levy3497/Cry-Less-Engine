@@ -61,6 +61,16 @@ class ScopeTests(unittest.TestCase):
                 with self.subTest(path=path, env=env):
                     self.assertEqual(self.outputs((*self.NEW, path), **env)["new_only"], "false")
 
+    def test_the_root_manifest_may_only_gain_dev_profiles(self):
+        old = '[dependencies]\na = "1"\n[profile.dev]\ndebug = 0\n[profile.dev.package.x]\nopt-level = 3\n'
+        more = "[profile.dev.package.y]\nopt-level = 3\n"
+        for new, expected in ((old + more, True), (old, True), (old.replace('"1"', '"2"') + more, False),
+                              (old.replace("debug = 0", "debug = 1"), False), (old.replace("= 3", "= 1"), False),
+                              (old.split("[profile.dev.package.x]")[0] + more, False), ("not toml", False)):
+            files = {"base:Cargo.toml": old, "HEAD:Cargo.toml": new}
+            with self.subTest(new=new), patch.object(docs_only, "git", lambda _, name: files[name].encode()):
+                self.assertEqual(docs_only.only_adds_profiles("base"), expected)
+
     def test_main_and_uncertain_targets_run_everything(self):
         full = {"docs_only": "false", "new_only": "false"}
         for env in ({"GITHUB_BASE_REF": "main", "GITHUB_HEAD_REF": "next"},
