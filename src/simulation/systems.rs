@@ -343,6 +343,76 @@ mod tests {
     }
 
     #[test]
+    fn a_patrol_repeats_and_touching_it_loses() {
+        let mut state = corridor();
+        // The guard waits off the corridor and crosses it at x = 2.
+        state.objects[1].transform.position = [2., 0., -2.];
+        let physics = state.physics.as_mut().unwrap();
+        physics.triggers = vec![
+            serde_json::from_value(serde_json::json!({"sensor":"k1","action":"caught"})).unwrap(),
+        ];
+        physics.patrols = serde_json::from_value(
+            serde_json::json!([{"entity":"k1","to":[[2,0,2]],"speed_m_s":2}]),
+        )
+        .unwrap();
+        state.program.as_mut().unwrap().actions.insert(
+            "caught".into(),
+            serde_json::from_value(serde_json::json!({"outcome":"failure"})).unwrap(),
+        );
+        let run = |steps: u32| {
+            let mut world = Systems::new(&state, state.physics.as_ref().unwrap()).unwrap();
+            world.advance(Direction::Neutral, steps, None).unwrap();
+            world
+        };
+        let z = |w: &Systems| {
+            w.report("x")["patrols"][0]["position_m"][2]
+                .as_f64()
+                .unwrap()
+        };
+        // Out 4 m and back 4 m at 2 m/s: a loop of 240 ticks.
+        for (ticks, at) in [(30, -1.), (60, 0.), (120, 2.)] {
+            assert!(
+                (z(&run(ticks)) - at).abs() < 1e-4,
+                "{ticks} {}",
+                z(&run(ticks))
+            );
+        }
+        let mut world = run(120);
+        world.advance(Direction::Neutral, 120, None).unwrap();
+        assert!((z(&world) + 2.).abs() < 1e-4);
+        assert!(world.report("x")["outcome"].is_null());
+        // The guard reaches x = 2, z = 0 on tick 60; so does a late enough actor.
+        let mut world = run(20);
+        world.advance(Direction::D, 60, None).unwrap();
+        assert_eq!(world.report("x")["outcome"], "failure");
+        let history = |w: &Systems| w.physics.history.read(None, 128).unwrap()["events"].clone();
+        let first = history(&world);
+        world.reset();
+        world.advance(Direction::Neutral, 20, None).unwrap();
+        world.advance(Direction::D, 60, None).unwrap();
+        let strip = |events: serde_json::Value| {
+            events
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| (e["tick"].clone(), e["kind"].clone(), e["payload"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(history(&world)), strip(first));
+
+        for bad in [
+            serde_json::json!({"entity":"actor","to":[[1,0,0]],"speed_m_s":1}),
+            serde_json::json!({"entity":"k1","to":[],"speed_m_s":1}),
+            serde_json::json!({"entity":"k1","to":[[1,0,0]],"speed_m_s":0}),
+            serde_json::json!({"entity":"none","to":[[1,0,0]],"speed_m_s":1}),
+        ] {
+            let mut scene = state.clone();
+            scene.physics.as_mut().unwrap().patrols = vec![serde_json::from_value(bad).unwrap()];
+            assert!(Systems::new(&scene, scene.physics.as_ref().unwrap()).is_err());
+        }
+    }
+
+    #[test]
     fn invalid_action_steps_do_not_apply_visual_intention() {
         let state = state();
         let mut world = actions::World::new(*state.program.clone().unwrap(), &state);

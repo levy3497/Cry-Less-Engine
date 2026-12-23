@@ -31,7 +31,7 @@ const model = z.strictObject({
 });
 export const state = z.strictObject({
   models: z.record(id, model).optional(),
-  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id.optional(),action:id.optional()})).max(32).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
+  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id.optional(),action:id.optional()})).max(32).optional(),patrols:z.array(z.strictObject({entity:id,to:z.array(vec).min(1).max(16),speed_m_s:z.number().min(0.001).max(600)})).max(16).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
     shape:colliderShape,offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
   })).max(32).optional()}).optional(),
   environment: z.strictObject({

@@ -76,6 +76,8 @@ Fases: `"actions":{"next":{"scene":"level2"}}` encerra a cena e abre `scene-leve
 
 Para a câmera seguir o ator: `"physics":{"camera_follow":true,...}`. Enquadre o ator em `camera` como ele deve aparecer; a câmera anda junto.
 
+Inimigo que anda sozinho: `"physics":{"patrols":[{"entity":"wolf","to":[[3,0.4,2]],"speed_m_s":1.5}]}`. Ele sai do lugar declarado, passa pelos pontos de `to` e volta, sem parar. Para perder ao tocar, dê a ele um colisor `"kind":"sensor"` e um gatilho: `{"sensor":"wolf","action":"caught"}` com `"caught":{"outcome":"failure"}`.
+
 Trocar de câmera e voltar são duas ações e duas teclas: `"actions":{"perto":{"camera":{"position":[0,4,5],"target":[0,0,0],"fov_y_degrees":45}},"longe":{"camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45}}}` e `"bindings":{"KeyE":"perto","KeyQ":"longe"}`. `duration` é opcional.
 
 Texto: `"texts":[{"text":"Olá","position":[0.5,0.08]}]`. `position` é o **centro** da linha, de 0 a 1, a partir do canto superior esquerdo. `size` é 2 (1 a 8), `color` é branco, `from` é 0 e sem `until` não some.
