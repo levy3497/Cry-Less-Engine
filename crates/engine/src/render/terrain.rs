@@ -3,11 +3,12 @@
 use super::scene::instance;
 use super::{INSTANCE_FLOATS, buffer};
 use crate::describe::View;
-use crate::terrain::{BLOCK_VERTICES, block_indices};
+use crate::terrain::{BLOCK, BLOCK_VERTICES, STEPS, block_indices};
 use crate::{Color, Id, Pos, Terrain, World};
 use glam::{Mat4, Vec3};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use wgpu::util::DeviceExt;
 
 /// A terrain; the renderer keeps its mesh.
@@ -15,8 +16,22 @@ pub(super) struct Land {
     id: Id,
     terrain: Terrain,
     instance: u32,
-    /// Which of its blocks the camera may see.
-    visible: Vec<bool>,
+    blocks: Vec<Block>,
+}
+
+struct Block {
+    /// Whether the camera may see it.
+    visible: bool,
+    /// Which of `STEPS` it is drawn with, in both passes: else it shades itself.
+    level: usize,
+}
+
+/// Halves the detail each time the distance doubles, from two blocks away.
+fn level(distance: f32, side: f32) -> usize {
+    [2.0, 4.0, 8.0]
+        .iter()
+        .filter(|far| distance > **far * side)
+        .count()
 }
 
 /// Adds an instance for each terrain, and counts the visible and the hidden.
@@ -31,17 +46,22 @@ pub(super) fn gather(
         let Some(Pos(at)) = world.get(id) else {
             continue;
         };
-        let sees = |[low, high]: &[Vec3; 2]| {
+        let side = terrain.size / terrain.cells as f32 * BLOCK as f32;
+        let eye = Vec3::from(world.camera.eye) - Vec3::from(at);
+        let block = |[low, high]: &[Vec3; 2]| {
             let middle = Vec3::from(at) + (*low + *high) / 2.0;
-            camera.sees(middle, (*high - *low).length() / 2.0)
+            Block {
+                visible: camera.sees(middle, (*high - *low).length() / 2.0),
+                level: level(eye.distance(eye.max(*low).min(*high)), side),
+            }
         };
-        let visible: Vec<bool> = terrain.blocks().iter().map(sees).collect();
-        count[usize::from(!visible.contains(&true))] += 1;
+        let blocks: Vec<Block> = terrain.blocks().iter().map(block).collect();
+        count[usize::from(!blocks.iter().any(|b| b.visible))] += 1;
         lands.push(Land {
             id,
             terrain,
             instance: (instances.len() / INSTANCE_FLOATS) as u32,
-            visible,
+            blocks,
         });
         let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
         let finish = world.get(id).unwrap_or_default();
@@ -53,17 +73,31 @@ pub(super) fn gather(
 
 /// What `describe` tells of the blocks, if there is any terrain.
 pub(super) fn count(lands: &[Land]) -> Option<Value> {
-    let blocks = || lands.iter().flat_map(|l| &l.visible);
-    let drawn = blocks().filter(|v| **v).count();
-    (!lands.is_empty()).then(|| json!({"drawn": drawn, "culled": blocks().count() - drawn}))
+    if lands.is_empty() {
+        return None;
+    }
+    let blocks = || lands.iter().flat_map(|l| &l.blocks);
+    let drawn = blocks().filter(|b| b.visible).count();
+    let ranges = block_indices().1;
+    let levels: Vec<Value> = (0..STEPS.len())
+        .filter_map(|level| {
+            let seen = |b: &&Block| b.visible && b.level == level;
+            let blocks = blocks().filter(seen).count();
+            let triangles = blocks * ranges[level].len() / 3;
+            let told = json!({"step": STEPS[level], "blocks": blocks, "triangles": triangles});
+            (blocks > 0).then_some(told)
+        })
+        .collect();
+    let culled = blocks().count() - drawn;
+    Some(json!({"drawn": drawn, "culled": culled, "levels": levels}))
 }
 
 #[derive(Default)]
 pub(super) struct Lands {
     /// The mesh of each terrain and what it was made from.
     made: BTreeMap<Id, (Terrain, wgpu::Buffer)>,
-    /// The triangles of any block, and how many indices they have.
-    indices: Option<(wgpu::Buffer, u32)>,
+    /// The triangles of any block, and which of them each level draws.
+    indices: Option<(wgpu::Buffer, [Range<u32>; 4])>,
 }
 
 impl Lands {
@@ -73,14 +107,14 @@ impl Lands {
             .retain(|id, (made, _)| world.get::<Terrain>(*id) == Some(*made));
         for land in lands {
             self.indices.get_or_insert_with(|| {
-                let indices = block_indices();
+                let (indices, levels) = block_indices();
                 let bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
                 let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: None,
                     contents: &bytes,
                     usage: wgpu::BufferUsages::INDEX,
                 });
-                (buffer, indices.len() as u32)
+                (buffer, levels)
             });
             self.made.entry(land.id).or_insert_with(|| {
                 let mesh = buffer(device, &land.terrain.mesh(), wgpu::BufferUsages::VERTEX);
@@ -97,17 +131,18 @@ impl Lands {
         camera: bool,
         skin: &wgpu::BindGroup,
     ) {
-        let Some((indices, count)) = &self.indices else {
+        let Some((indices, levels)) = &self.indices else {
             return;
         };
         pass.set_bind_group(1, skin, &[]);
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
         for land in lands {
             pass.set_vertex_buffer(0, self.made[&land.id].1.slice(..));
-            for (i, visible) in land.visible.iter().enumerate() {
-                if *visible || !camera {
+            for (i, block) in land.blocks.iter().enumerate() {
+                if block.visible || !camera {
                     let first = (i * BLOCK_VERTICES) as i32;
-                    pass.draw_indexed(0..*count, first, land.instance..land.instance + 1);
+                    let level = levels[block.level].clone();
+                    pass.draw_indexed(level, first, land.instance..land.instance + 1);
                 }
             }
         }
@@ -183,6 +218,52 @@ mod tests {
         assert!((2..=24).contains(&drawn), "{drawn}");
         assert_eq!(told["drawn"], 1);
         assert!(!pixels(&world).contains(&SKY), "a hole in the ground");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn no_sky_shows_between_levels_of_detail() {
+        let mut steps = std::collections::BTreeSet::new();
+        for (eye, target) in [
+            ([-100.0, 90.0, 5.0], [0.0, 10.0, 0.0]),
+            ([-180.0, 210.0, 5.0], [0.0, 10.0, 0.0]),
+            ([5.0, 90.0, 100.0], [0.0, 10.0, 0.0]),
+        ] {
+            let world = world(|w| {
+                w.camera.eye = eye;
+                w.camera.target = target;
+                w.camera.fov_degrees = 20.0;
+                w.sky.background = [1.0, 0.0, 1.0];
+                // Sharp hills, so that the levels differ by metres.
+                let land = Terrain {
+                    size: 256.0,
+                    cells: 256,
+                    height: 40.0,
+                    hills: 20.0,
+                    ..Terrain::default()
+                };
+                w.spawn((Pos::default(), land));
+            });
+            let frame = (EDGE, EDGE);
+            let told = crate::describe::describe(&world, &json!({}), frame, &mut None).unwrap();
+            let blocks = &told["terrain_blocks"];
+            let levels = blocks["levels"].as_array().unwrap();
+            assert!(levels.len() > 1, "one level has no cracks: {levels:?}");
+            let sum = |key| levels.iter().map(|l| l[key].as_u64().unwrap()).sum::<u64>();
+            assert_eq!(sum("blocks"), blocks["drawn"].as_u64().unwrap());
+            assert!(sum("triangles") < sum("blocks") * 2304);
+            steps.extend(levels.iter().map(|l| l["step"].as_u64().unwrap()));
+            let holes = pixels(&world).iter().filter(|p| **p == SKY).count();
+            assert_eq!(holes, 0, "from {eye:?}");
+        }
+        assert!(steps.len() >= 3, "{steps:?}");
+    }
+
+    #[test]
+    fn detail_falls_with_the_distance() {
+        let at = |distance| level(distance, 32.0);
+        assert_eq!([0.0, 64.0, 65.0, 128.0].map(at), [0, 0, 1, 1]);
+        assert_eq!([129.0, 256.0, 257.0, 1e9].map(at), [2, 2, 3, 3]);
     }
 
     #[test]

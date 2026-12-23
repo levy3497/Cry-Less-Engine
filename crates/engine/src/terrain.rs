@@ -6,14 +6,20 @@ use glam::Vec3;
 use noise_functions::{Noise, OpenSimplex2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
-/// At this limit the mesh takes about 3 MB of GPU memory.
+/// At this limit the mesh takes about 4 MB of GPU memory.
 const MAX_CELLS: u32 = 256;
 /// Cells along each side of a block, the piece that is drawn or left out whole.
-const BLOCK: usize = 32;
+pub(crate) const BLOCK: usize = 32;
+const SIDE: usize = BLOCK + 1;
+/// Corners of the cells of a block. In `Terrain::mesh`, its skirts follow them.
+const CORNERS: usize = SIDE * SIDE;
 /// Vertices of each block in `Terrain::mesh`.
-pub(crate) const BLOCK_VERTICES: usize = (BLOCK + 1) * (BLOCK + 1);
+pub(crate) const BLOCK_VERTICES: usize = CORNERS + 4 * SIDE;
+/// Levels of detail: how many cells the side of a drawn cell spans.
+pub(crate) const STEPS: [usize; 4] = [1, 2, 4, 8];
 // shortcut: the oldest recipe leaves first; raise it if a game shows more terrains.
 const REMEMBERED: usize = 64;
 
@@ -203,6 +209,8 @@ impl Terrain {
     /// Vertices as the renderer reads them, `BLOCK_VERTICES` for each block.
     /// Blocks repeat the corners that they share. One cut short by the end of the
     /// terrain repeats its last corners, so that `block_indices` serves them all.
+    /// Under each side that joins another block hangs a skirt: it hides the crack
+    /// between two levels of detail.
     pub(crate) fn mesh(&self) -> Vec<f32> {
         let heights = self.heights();
         let last = heights.side - 1;
@@ -218,23 +226,83 @@ impl Terrain {
                 [p.x, p.y, p.z, n.x, n.y, n.z, 0.0, 0.0, r, g, b, 1.0]
             })
             .collect();
-        self.block_starts()
-            .flat_map(|[x, z]| {
-                (0..BLOCK_VERTICES)
-                    .map(move |i| [x + i / (BLOCK + 1), z + i % (BLOCK + 1)].map(|v| v.min(last)))
-            })
-            .flat_map(|[x, z]| corners[x * heights.side + z])
-            .collect()
+        let mut out = vec![];
+        for [x, z] in self.block_starts() {
+            let index = |i: usize, j: usize| (x + i).min(last) * heights.side + (z + j).min(last);
+            out.extend((0..CORNERS).flat_map(|i| corners[index(i / SIDE, i % SIDE)]));
+            let outer = [x == 0, x + BLOCK >= last, z == 0, z + BLOCK >= last];
+            for (side, outer) in outer.into_iter().enumerate() {
+                let top: [_; SIDE] = std::array::from_fn(|k| {
+                    let [i, j] = on_side(side, k);
+                    corners[index(i, j)]
+                });
+                let length = last - [z, x][side / 2];
+                // Also over the pinholes where a corner meets the middle of an edge.
+                let margin = self.size / self.cells as f32 * 0.1;
+                let depth = if outer {
+                    0.0
+                } else {
+                    largest_gap(&top.map(|v| v[1])[..=length.min(BLOCK)]) + margin
+                };
+                for mut vertex in top {
+                    vertex[1] -= depth;
+                    out.extend(vertex);
+                }
+            }
+        }
+        out
     }
 }
 
-/// The triangles of a block, split as in `Terrain::triangles`.
-pub(crate) fn block_indices() -> Vec<u16> {
-    let whole = Terrain {
-        cells: BLOCK as u32,
-        ..Terrain::default()
+/// The place in its block of the corner `k` of a side: -X, +X, -Z and +Z.
+fn on_side(side: usize, k: usize) -> [usize; 2] {
+    [[0, k], [BLOCK, k], [k, 0], [k, BLOCK]][side]
+}
+
+/// The most that two levels of detail differ along a side with these heights.
+fn largest_gap(heights: &[f32]) -> f32 {
+    let last = heights.len() - 1;
+    let gap = |i: usize| {
+        let levels = STEPS.map(|step| {
+            let from = i / step * step;
+            let to = (from + step).min(last);
+            let along = (i - from) as f32 / (to - from).max(1) as f32;
+            heights[from] + (heights[to] - heights[from]) * along
+        });
+        levels.into_iter().fold(f32::MIN, f32::max) - levels.into_iter().fold(f32::MAX, f32::min)
     };
-    whole.triangles().flatten().map(|i| i as u16).collect()
+    // Between two corners every level is straight, so the most is at a corner.
+    (0..=last).map(gap).fold(0.0, f32::max)
+}
+
+/// The triangles of a block and its skirts, and which of them each level draws.
+/// Those of the ground are split as in `Terrain::triangles`.
+pub(crate) fn block_indices() -> (Vec<u16>, [Range<u32>; 4]) {
+    let mut out = vec![];
+    let levels = STEPS.map(|step| {
+        let start = out.len() as u32;
+        let starts = || (0..BLOCK).step_by(step);
+        for here in starts().flat_map(|x| starts().map(move |z| x * SIDE + z)) {
+            let (along_x, along_z) = (here + step * SIDE, here + step);
+            out.extend([here, along_z, along_x, along_z, along_x + step, along_x]);
+        }
+        for (side, k) in (0..4).flat_map(|side| starts().map(move |k| (side, k))) {
+            let [a, b] = [k, k + step].map(|k| {
+                let [i, j] = on_side(side, k);
+                i * SIDE + j
+            });
+            let [under_a, under_b] = [k, k + step].map(|k| CORNERS + side * SIDE + k);
+            // Facing away from the block, from where a crack is seen.
+            let [a, b, under_a, under_b] = if matches!(side, 0 | 3) {
+                [a, b, under_a, under_b]
+            } else {
+                [b, a, under_b, under_a]
+            };
+            out.extend([b, a, under_a, b, under_a, under_b]);
+        }
+        start..out.len() as u32
+    });
+    (out.into_iter().map(|i| i as u16).collect(), levels)
 }
 
 /// Grass low, dry grass higher, snow on top, and rock where it is steep.
@@ -313,15 +381,16 @@ mod tests {
 
     /// Height of the drawn triangle over a place, from the vertices sent to the GPU.
     fn drawn(mesh: &[f32], x: f32, z: f32) -> f32 {
-        let indices = block_indices();
+        let (indices, levels) = block_indices();
+        let indices = &indices[..levels[0].end as usize];
         mesh.chunks(BLOCK_VERTICES * FLOATS)
             .flat_map(|block| indices.chunks(3).map(move |t| (block, t)))
             .find_map(|(block, t)| {
                 let [a, b, c] =
                     [0, 1, 2].map(|i| Vec3::from_slice(&block[usize::from(t[i]) * FLOATS..]));
                 let n = (b - a).cross(c - a);
-                // Past the end of the terrain, in a block cut short.
-                if n == Vec3::ZERO {
+                // A skirt, or past the end of the terrain in a block cut short.
+                if n.y == 0.0 {
                     return None;
                 }
                 assert!(n.y > 0.0, "every triangle faces up");
@@ -370,7 +439,8 @@ mod tests {
         let heights = LARGE.heights();
         assert_eq!(mesh.len(), 9 * BLOCK_VERTICES * FLOATS);
         let mut shared = std::collections::BTreeMap::new();
-        for (i, vertex) in mesh.chunks(FLOATS).enumerate() {
+        let ground = |(i, _): &(usize, &[f32])| i % BLOCK_VERTICES < CORNERS;
+        for (i, vertex) in mesh.chunks(FLOATS).enumerate().filter(ground) {
             let [x, z] =
                 [vertex[0], vertex[2]].map(|v| ((v / LARGE.size + 0.5) * 70.0).round() as usize);
             assert_eq!(vertex[1], heights.values[x * heights.side + z]);
@@ -392,13 +462,103 @@ mod tests {
         }
     }
 
+    /// Every pair of levels on every side that two blocks share, on the vertices
+    /// that are drawn: the skirt of the higher one reaches down to the lower one.
+    #[test]
+    fn a_skirt_covers_the_crack_between_any_two_levels() {
+        let mesh = LARGE.mesh();
+        let blocks: Vec<_> = mesh.chunks(BLOCK_VERTICES * FLOATS).collect();
+        let level = |heights: [f32; SIDE], step: usize, i: usize, last: usize| {
+            let from = i / step * step;
+            let to = (from + step).min(last);
+            let along = (i - from) as f32 / (to - from).max(1) as f32;
+            heights[from] + (heights[to] - heights[from]) * along
+        };
+        let mut widest = 0.0f32;
+        for (here, there, side) in (0..9).flat_map(|b| [(b, b + 3, 1), (b, b + 1, 3)]) {
+            let [next, across] = if side == 1 {
+                [here / 3, here % 3]
+            } else {
+                [here % 3, here / 3]
+            };
+            if next == 2 {
+                continue;
+            }
+            // The last block along each axis is cut short.
+            let last = if across == 2 { 70 - 2 * BLOCK } else { BLOCK };
+            let heights = |block: usize, side: usize, skirt: bool| -> [f32; SIDE] {
+                std::array::from_fn(|k| {
+                    let [i, j] = on_side(side, k);
+                    let ground = i * SIDE + j;
+                    let vertex = if skirt {
+                        CORNERS + side * SIDE + k
+                    } else {
+                        ground
+                    };
+                    blocks[block][vertex * FLOATS + 1]
+                })
+            };
+            for (own, own_side, other, other_side) in
+                [(here, side, there, side - 1), (there, side - 1, here, side)]
+            {
+                for (a, b) in STEPS.iter().flat_map(|a| STEPS.map(|b| (*a, b))) {
+                    for i in 0..=last {
+                        let top = level(heights(own, own_side, false), a, i, last);
+                        let bottom = level(heights(own, own_side, true), a, i, last);
+                        let floor = level(heights(other, other_side, false), b, i, last);
+                        assert!(
+                            bottom < floor,
+                            "{own} {other} {a} {b} {i}: {bottom} {floor}"
+                        );
+                        widest = widest.max(top - floor);
+                    }
+                }
+            }
+        }
+        assert!(widest > 0.5, "nothing to cover: {widest}");
+    }
+
+    #[test]
+    fn every_level_covers_its_block_and_its_skirts_face_out() {
+        let (indices, levels) = block_indices();
+        let mesh = LARGE.mesh();
+        // The one in the middle has all its skirts.
+        let block = &mesh[4 * BLOCK_VERTICES * FLOATS..][..BLOCK_VERTICES * FLOATS];
+        let [low, high] = LARGE.blocks()[4];
+        let middle = (low + high) / 2.0;
+        for (level, step) in levels.into_iter().zip(STEPS) {
+            let across = BLOCK / step;
+            assert_eq!(level.len() / 3, across * across * 2 + across * 8);
+            let (mut area, mut skirts) = (0.0, 0);
+            for t in indices[level.start as usize..level.end as usize].chunks(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| Vec3::from_slice(&block[usize::from(t[i]) * FLOATS..]));
+                let n = (b - a).cross(c - a);
+                if n.y == 0.0 {
+                    let out = (a - middle) * Vec3::new(1.0, 0.0, 1.0);
+                    assert!(n.dot(out) > 0.0, "step {step}: {a} {b} {c}");
+                    skirts += 1;
+                } else {
+                    assert!(n.y > 0.0);
+                    area += n.y / 2.0;
+                }
+            }
+            let expected = (high.x - low.x) * (high.z - low.z);
+            assert!(
+                (area - expected).abs() < 0.01,
+                "step {step}: {area} {expected}"
+            );
+            assert_eq!(skirts, across * 8);
+        }
+    }
+
     #[test]
     fn blocks_have_tight_boxes_that_are_made_once() {
         let blocks = LARGE.blocks();
         let mesh = LARGE.mesh();
         assert_eq!(blocks.len(), 9);
         for (block, vertices) in blocks.iter().zip(mesh.chunks(BLOCK_VERTICES * FLOATS)) {
-            let points = || vertices.chunks(FLOATS).map(Vec3::from_slice);
+            let points = || vertices.chunks(FLOATS).take(CORNERS).map(Vec3::from_slice);
             let low = points().fold(Vec3::MAX, Vec3::min);
             assert_eq!(*block, [low, points().fold(Vec3::MIN, Vec3::max)]);
         }
