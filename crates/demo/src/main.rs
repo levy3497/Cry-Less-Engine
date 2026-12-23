@@ -1,7 +1,9 @@
-//! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate.
+//! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate
+//! with a sound.
 
 use cryless::{
-    Body, Color, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Text, Walker, World,
+    Body, Color, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text, Walker,
+    World,
 };
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +14,7 @@ struct Player;
 struct Plate {
     opens: Id,
     hint: Id,
+    sound: Sound,
 }
 
 fn setup(w: &mut World) {
@@ -31,10 +34,18 @@ fn setup(w: &mut World) {
         Color([0.85, 0.35, 0.25]),
         Solid,
     ));
+    let sound = Sound {
+        at: Some([0.0, 1.0, 5.0]),
+        ..w.load_sound(include_bytes!("../assets/gate.wav"))
+    };
     let hint = w.spawn((Text::new("Pise na placa amarela", [0.5, 0.08]),));
     w.spawn((
         Name("plate".into()),
-        Plate { opens: gate, hint },
+        Plate {
+            opens: gate,
+            hint,
+            sound,
+        },
         Pos([0.0, 0.0, 2.0]),
         Shape::Box([1.0, 0.1, 1.0]),
         Color([0.95, 0.8, 0.2]),
@@ -94,9 +105,10 @@ fn plates(w: &mut World) {
             .touching(id)
             .into_iter()
             .any(|o| w.get::<Player>(o).is_some());
-        if pressed {
-            w.despawn(plate.opens);
+        // Gone already on the steps after the first.
+        if pressed && w.despawn(plate.opens) {
             w.despawn(plate.hint);
+            w.play(plate.sound);
         }
     }
 }

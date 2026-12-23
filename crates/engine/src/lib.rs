@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
+mod audio;
 mod describe;
 mod input;
 mod model;
@@ -17,6 +18,7 @@ mod text;
 mod textures;
 mod window;
 
+pub use audio::{Sound, Voice};
 pub use hecs::Component;
 pub use model::{Fade, Model, Playback};
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
@@ -99,6 +101,7 @@ pub struct World {
     input: input::Input,
     physics: physics::Physics,
     models: Vec<std::sync::Arc<model::Asset>>,
+    audio: audio::Audio,
     pub camera: Camera,
 }
 
@@ -344,6 +347,7 @@ impl Game {
         }
         physics::step(&mut self.world);
         self.world.animate();
+        self.world.audio.step(self.world.tick);
         self.world.input.end_step();
     }
 
