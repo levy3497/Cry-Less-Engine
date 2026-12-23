@@ -18,6 +18,7 @@ mod physics;
 mod random;
 mod render;
 mod save;
+mod terrain;
 mod text;
 mod textures;
 mod window;
@@ -28,6 +29,7 @@ pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use navigation::Follow;
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
+pub use terrain::Terrain;
 pub use text::Text;
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
@@ -282,6 +284,7 @@ impl Game {
             .register::<Text>()
             .register::<Light>()
             .register::<Material>()
+            .register::<Terrain>()
     }
 
     /// Makes a component visible to `query` and part of a save, under its type name.
@@ -347,7 +350,8 @@ impl Game {
                                 object[key] = value;
                             }
                         }
-                        if let Some(bounds) = self.world.bounds(id) {
+                        let bounds = self.world.bounds(id);
+                        if let Some(bounds) = bounds.or_else(|| self.world.terrain_bounds(id)) {
                             object["bounds"] = json!(bounds);
                         }
                         Some(object)

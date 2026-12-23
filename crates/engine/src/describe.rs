@@ -2,7 +2,7 @@
 //! world with the renderer's camera. Occlusion is ignored.
 
 use crate::text::{glyph, place};
-use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Text, Walker, World};
+use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, Walker, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -116,6 +116,10 @@ impl View {
 
 /// World triangles of one object, as posed now.
 fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
+    if let Some(terrain) = world.get::<Terrain>(id) {
+        let at = Vec3::from(world.get::<Pos>(id)?.0);
+        return Some(terrain.faces().map(|t| t.map(|v| at + v)).collect());
+    }
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
         world.models[model.asset]
@@ -222,7 +226,10 @@ pub(crate) fn describe(
         if let Some(rect) = rect {
             entry.insert("rect".into(), json!(rect));
         }
-        if let Some(model) = world.get::<Model>(id) {
+        if let Some([low, high]) = world.terrain_bounds(id) {
+            // Lowest and highest ground, in the world.
+            entry.insert("terrain".into(), json!([low[1], high[1]]));
+        } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
         } else if let Some(Color(rgb)) = world.get(id) {
             entry.insert(

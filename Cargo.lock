@@ -568,6 +568,7 @@ dependencies = [
  "gltf",
  "hecs",
  "kira",
+ "noise-functions",
  "png",
  "pollster",
  "postcard",
@@ -1660,6 +1661,12 @@ dependencies = [
  "cfg_aliases",
  "libc",
 ]
+
+[[package]]
+name = "noise-functions"
+version = "0.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "261113528d5d9510c2f75dafdf1b837275419a845358e00501563842950e637c"
 
 [[package]]
 name = "num-bigint"

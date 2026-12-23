@@ -4,10 +4,11 @@
 use crate::describe::{FAR, NEAR, View, lamps};
 use crate::model::Image;
 use crate::overlay::Overlay;
-use crate::{Color, Material, Model, Pattern, Pos, Rotation, Shape, Text, World};
+use crate::{Color, Id, Material, Model, Pattern, Pos, Rotation, Shape, Terrain, Text, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::{look_at_mat4, look_to_mat4};
 use glam::{Mat4, Vec3};
+use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -194,6 +195,14 @@ struct Posed {
     visible: bool,
 }
 
+/// A terrain; the renderer keeps its mesh.
+struct Land {
+    id: Id,
+    terrain: Terrain,
+    instance: u32,
+    visible: bool,
+}
+
 /// What is sent to the GPU. The shadow pass takes everything; the camera pass
 /// leaves out the objects that it cannot see.
 pub(crate) struct Scene {
@@ -201,6 +210,7 @@ pub(crate) struct Scene {
     /// Instances of each mesh: how many are visible, which come first, and in all.
     shapes: [[u32; 2]; 3],
     posed: Vec<Posed>,
+    lands: Vec<Land>,
     /// Objects in the camera pass, and left out of it.
     pub drawn: usize,
     pub culled: usize,
@@ -212,7 +222,7 @@ impl Scene {
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 3] = Default::default();
         for (id, shape) in world.each::<Shape>() {
-            if world.get::<Model>(id).is_some() {
+            if world.get::<Model>(id).is_some() || world.get::<Terrain>(id).is_some() {
                 continue;
             }
             let Some(Pos(at)) = world.get(id) else {
@@ -269,10 +279,31 @@ impl Scene {
                 instance(&mut instances, place, white, finish, part.both_sides);
             }
         }
+        let mut lands = vec![];
+        for (id, terrain) in world.each::<Terrain>() {
+            let Some(Pos(at)) = world.get(id) else {
+                continue;
+            };
+            let size = Vec3::new(terrain.size, terrain.height, terrain.size);
+            let middle = Vec3::from(at) + Vec3::Y * terrain.height / 2.0;
+            let visible = camera.sees(middle, size.length() / 2.0);
+            count[usize::from(!visible)] += 1;
+            lands.push(Land {
+                id,
+                terrain,
+                instance: (instances.len() / INSTANCE_FLOATS) as u32,
+                visible,
+            });
+            let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+            let finish = world.get(id).unwrap_or_default();
+            let place = Mat4::from_translation(at.into());
+            instance(&mut instances, place, [r, g, b, 0.0], finish, true);
+        }
         Self {
             instances,
             shapes,
             posed,
+            lands,
             drawn: count[0],
             culled: count[1],
         }
@@ -295,6 +326,8 @@ pub(crate) struct Renderer {
     white: wgpu::BindGroup,
     /// Textures of each loaded model, uploaded on first use.
     images: Vec<Vec<wgpu::BindGroup>>,
+    /// The mesh of each terrain and what it was made from.
+    lands: BTreeMap<Id, (Terrain, wgpu::Buffer)>,
 }
 
 impl Renderer {
@@ -415,6 +448,7 @@ impl Renderer {
             shadows,
             white,
             images: vec![],
+            lands: BTreeMap::new(),
         })
     }
 
@@ -523,6 +557,14 @@ impl Renderer {
             .iter()
             .map(|part| (part, buffer(&part.vertices, wgpu::BufferUsages::VERTEX)))
             .collect();
+        self.lands
+            .retain(|id, (made, _)| world.get::<Terrain>(*id) == Some(*made));
+        for land in &scene.lands {
+            self.lands.entry(land.id).or_insert_with(|| {
+                let mesh = buffer(&land.terrain.mesh(), wgpu::BufferUsages::VERTEX);
+                (land.terrain, mesh)
+            });
+        }
         let objects = |pass: &mut wgpu::RenderPass, camera: bool| {
             let Some(placed) = &placed else { return };
             pass.set_vertex_buffer(1, placed.slice(..));
@@ -547,6 +589,14 @@ impl Renderer {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 let count = (part.vertices.len() / VERTEX_FLOATS) as u32;
                 pass.draw(0..count, part.instance..part.instance + 1);
+            }
+            for land in scene.lands.iter().filter(|l| l.visible || !camera) {
+                if camera {
+                    pass.set_bind_group(1, &self.white, &[]);
+                }
+                pass.set_vertex_buffer(0, self.lands[&land.id].1.slice(..));
+                let count = land.terrain.cells * land.terrain.cells * 6;
+                pass.draw(0..count, land.instance..land.instance + 1);
             }
         };
         let depth_to = |view| wgpu::RenderPassDepthStencilAttachment {
@@ -1088,6 +1138,15 @@ mod tests {
                     check(&w);
                     w.despawn(id);
                 }
+                let land = Terrain {
+                    size: 1.0,
+                    cells: 4,
+                    height: 1.0,
+                    ..Terrain::default()
+                };
+                let id = w.spawn((Pos(at), land));
+                check(&w);
+                w.despawn(id);
                 for time in [0.0, 0.25, 0.5, 0.75] {
                     let model = Model {
                         time,
@@ -1100,5 +1159,60 @@ mod tests {
             }
         }
         assert!(shown > 100 && culled > 100, "{shown} {culled}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_terrain_is_drawn_and_remade_only_when_it_changes() {
+        let mut w = world(|w| {
+            w.spawn((Pos::default(), Terrain::default()));
+        });
+        let mut camera = Camera2Image::new().unwrap();
+        let mut draw = |w: &World| {
+            let png = camera.png(w, 64, 64).unwrap();
+            let buffers = camera.0.lands.values().map(|l| l.1.clone());
+            (png, buffers.collect::<Vec<_>>())
+        };
+        let first = draw(&w);
+        assert_eq!(first, draw(&w));
+        let seed = Terrain {
+            seed: 2,
+            ..Terrain::default()
+        };
+        w.set(Id(1), seed);
+        let other = draw(&w);
+        assert!(first.0 != other.0 && first.1 != other.1);
+        w.despawn(Id(1));
+        let empty = draw(&w);
+        assert!(empty.0 != other.0 && empty.1.is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_terrain_takes_a_material_and_shades_from_out_of_view() {
+        let flat = |size| Terrain {
+            size,
+            cells: 4,
+            height: 0.0,
+            ..Terrain::default()
+        };
+        let ground = |finish: Material, roof: bool| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 6.0, -0.1];
+                w.sky.sun = [1.0, 0.5, 0.0];
+                w.spawn((Pos::default(), flat(20.0), finish));
+                if roof {
+                    w.spawn((Pos([6.0, 3.0, 0.0]), flat(4.0)));
+                }
+            });
+            let scene = Scene::new(&world, (EDGE, EDGE));
+            assert_eq!((scene.drawn, scene.culled), (1, usize::from(roof)));
+            look(&world, [[50, 50]])[0]
+        };
+        let plain = Material::default();
+        let (open, shaded) = (ground(plain, false), ground(plain, true));
+        assert!(shaded[1] + 20 < open[1], "open {open:?}, shaded {shaded:?}");
+        let glow = [0.0, 0.0, 1.0];
+        assert_eq!(ground(Material { glow, ..plain }, false)[2], 255);
     }
 }

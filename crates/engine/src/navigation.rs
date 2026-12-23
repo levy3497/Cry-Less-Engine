@@ -1,10 +1,10 @@
-//! Ways around the solids. The walkable floor is derived from the `Solid` objects
-//! and made again only when one of them changes. `rerecast` makes it and stays behind
-//! this module; the search over it is ours. No threads and no hash order here: the
+//! Ways around the solids. The walkable floor is derived from the terrains and the
+//! `Solid` objects and made again only when one of them changes. `rerecast` makes it
+//! and stays behind this module; the search over it is ours. No threads and no hash order here: the
 //! same solids and points give the same path.
 
-use crate::physics::{EDGE, Kind, kind};
-use crate::{Id, Pos, Rotation, Shape, Walker, World};
+use crate::physics::{EDGE, Form, Kind, kind};
+use crate::{Id, Pos, Rotation, Shape, Terrain, Walker, World};
 use glam::{Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
@@ -50,7 +50,7 @@ impl Follow {
     }
 }
 
-type Solids = Vec<(Id, Shape, [f32; 3], Rotation)>;
+type Solids = Vec<(Id, Form, [f32; 3], Rotation)>;
 
 /// The floors made for the current solids, one for each size of who walks.
 #[derive(Default)]
@@ -82,7 +82,7 @@ struct Door {
 fn solids(w: &World) -> Solids {
     w.each::<Shape>()
         .into_iter()
-        .filter(|(id, _)| kind(w, *id) == Some(Kind::Solid))
+        .filter(|(id, _)| kind(w, *id) == Some(Kind::Solid) && w.get::<Terrain>(*id).is_none())
         .filter_map(|(id, shape)| {
             let turn = w.get::<Rotation>(id).unwrap_or_default();
             let pos = w.get::<Pos>(id)?.0;
@@ -95,15 +95,38 @@ fn solids(w: &World) -> Solids {
             // again in every step.
             let known = [pos, size, turn.0];
             let known = known.as_flattened().iter().all(|v| v.is_finite());
-            known.then_some((id, shape, pos, turn))
+            known.then_some((id, Form::Shape(shape), pos, turn))
         })
+        .chain(w.each().into_iter().filter_map(|(id, terrain)| {
+            let at = w.get::<Pos>(id)?.0;
+            let known = at.iter().all(|v| v.is_finite());
+            known.then_some((id, Form::Terrain(terrain), at, Rotation::default()))
+        }))
         .collect()
 }
 
 fn triangles(solids: &Solids) -> TriMesh {
     let mut all = TriMesh::default();
-    for (_, shape, pos, turn) in solids {
-        let (points, faces) = match *shape {
+    for (_, form, pos, turn) in solids {
+        let shape = match form {
+            Form::Shape(shape) => *shape,
+            Form::Terrain(terrain) => {
+                let corners = terrain.faces().flatten();
+                let vertices: Vec<_> = corners
+                    .map(|p| (p + Vec3::from(*pos)).to_array().into())
+                    .collect();
+                let count = vertices.len() as u32 / 3;
+                all.extend(TriMesh {
+                    vertices,
+                    area_types: vec![AreaType::NOT_WALKABLE; count as usize],
+                    indices: (0..count)
+                        .map(|i| [i * 3, i * 3 + 1, i * 3 + 2].into())
+                        .collect(),
+                });
+                continue;
+            }
+        };
+        let (points, faces) = match shape {
             Shape::Box(size) => Cuboid::new(size.map(|v| v / 2.0).into()).to_trimesh(),
             Shape::Sphere(radius) => Ball::new(radius).to_trimesh(20, 20),
             Shape::Capsule { radius, height } => {
@@ -975,5 +998,59 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    #[test]
+    fn a_follower_crosses_a_terrain_around_its_steep_hill() {
+        // From above: how steep the ground is at a place, in degrees.
+        let steep = |w: &World, x: f32, z: f32| {
+            let y = |x, z| w.ground(x, z).unwrap();
+            let (dx, dz) = (
+                y(x + 0.05, z) - y(x - 0.05, z),
+                y(x, z + 0.05) - y(x, z - 0.05),
+            );
+            (dx.hypot(dz) / 0.1).atan().to_degrees()
+        };
+        let land = Terrain {
+            seed: 26,
+            size: 30.0,
+            cells: 30,
+            height: 14.0,
+            hills: 22.0,
+            octaves: 1,
+            ..Terrain::default()
+        };
+        let mut g = Game::new().setup(|w| {
+            w.spawn((Pos([3.0, 1.0, 0.0]), land));
+            let on = |w: &World, x| [x, w.ground(x, 0.0).unwrap() + 0.95, 0.0];
+            let (from, to) = (on(w, -9.0), on(w, 15.0));
+            walker(w, from, to);
+        });
+        let id = Id(2);
+        let straight = (-90..=150).map(|x| steep(&g.world, x as f32 / 10.0, 0.0));
+        assert!(straight.fold(0.0, f32::max) > 50.0);
+        let mut steps = 0;
+        while !g.world.get::<Follow>(id).unwrap().arrived {
+            step(&mut g, 1);
+            steps += 1;
+            let [x, y, z] = at(&g, id);
+            assert!(steps < 600, "stuck at {x} {y} {z}");
+            let gap = y - 0.9 - g.world.ground(x, z).unwrap();
+            assert!((-0.02..0.2).contains(&gap), "gap {gap} at {x} {z}");
+            assert!(steep(&g.world, x, z) < 45.0, "{x} {z}");
+        }
+        assert!((at(&g, id)[0] - 15.0).abs() < 0.1);
+
+        // The floor follows the terrain: without the hill the way is straight.
+        let flat = Terrain {
+            height: 0.0,
+            ..land
+        };
+        g.world.set(Id(1), flat);
+        let ends = [[-9.0, 1.9, 0.0], [15.0, 1.9, 0.0]];
+        let way = |w: &mut World| w.path(ends[0], ends[1], 0.4, 1.8);
+        assert_eq!(way(&mut g.world).unwrap().len(), 1);
+        g.world.set(Id(1), Pos([3.0, 9.0, 0.0]));
+        assert_eq!(way(&mut g.world), None);
     }
 }

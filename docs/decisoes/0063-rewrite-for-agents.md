@@ -32,6 +32,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rand_chacha` | gerador do sorteio, com estado que pode ser salvo | MIT ou Apache-2.0 | baixo: só em `random.rs`; trocar muda as sequências |
 | `rand` | faixas, chance e escolha sobre o gerador, sem os recursos padrão | MIT ou Apache-2.0 | junto com `rand_chacha` |
 | `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
+| `noise-functions` | ruído do terreno gerado | MIT ou Apache-2.0 | baixo: só numa função de `terrain.rs`; trocar muda os terrenos |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 | `toml` | lê os casos de teste e o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
 | `zip` | grava o pacote; usa o `flate2`, que já estava no lockfile | MIT | baixo: só em `pack.rs` |
@@ -53,7 +54,8 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 - O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
 - O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base, com o modo de repetição e as faces de dois lados do arquivo. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
-- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
+- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; `Terrain` já é sólido.
+- O terreno é um quadrado de até 256 células por lado, sem rotação, cavernas nem níveis de detalhe. Dois terrenos vizinhos não se encaixam. O caminho passa por ele e evita ladeira acima de 40°; num terreno de centenas de metros a grade do caminho fica grossa, e um ponto no alto de um morro pode não ser achado.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - O chão andável é refeito inteiro quando um `Solid` muda: um sólido que se move sempre custa uma malha por passo. O perfil `dev` da raiz otimiza o `rerecast`; um jogo em workspace próprio precisa repetir essa linha, ou a malha demora muito mais. Num mundo com mais de cerca de 340 raios do agente de lado, as células crescem e passagens estreitas fecham.
 - O `rerecast` é novo e mantido quase só por uma pessoa. Ele entra em pânico num mundo menor que uma célula, caso barrado antes de chamá-lo; qualquer outro pânico ou erro vira "sem caminho", com aviso no terminal. Nenhum tipo dele aparece na API, então pode ser trocado sem mexer nos jogos.
