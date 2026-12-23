@@ -2308,3 +2308,41 @@ fn keys_is_won_and_lost_across_both_levels() {
         assert_eq!(c.call(json!({"op":"run.stop","run_id":run}))["ok"], true);
     }
 }
+
+#[test]
+fn capabilities_name_the_movement_options_only_when_the_scene_declares_them() {
+    for declared in [false, true] {
+        let mut c = Client::new(&format!("movement-capabilities-{declared}"));
+        fs::create_dir(c.root.join("assets")).unwrap();
+        let source = PathBuf::from("examples/projects/systems");
+        for file in [
+            "cryless.json",
+            "assets/actor.glb",
+            "assets/click.wav",
+            "assets/finish.wav",
+        ] {
+            fs::copy(source.join(file), c.root.join(file)).unwrap();
+        }
+        let mut scene: Value =
+            serde_json::from_slice(&fs::read(source.join("scene-room.json")).unwrap()).unwrap();
+        if declared {
+            scene["state"]["physics"]["gravity_m_s2"] = json!(9.8);
+            scene["state"]["physics"]["jump_m_s"] = json!(4);
+            scene["state"]["physics"]["diagonal"] = json!(true);
+        }
+        fs::write(c.root.join("scene-room.json"), scene.to_string()).unwrap();
+        assert_eq!(c.call(json!({"op":"project.open"}))["ok"], true);
+        let physics =
+            c.call(json!({"op":"project.capabilities","project_id":"systems"}))["data"]["physics"]
+                .clone();
+        if declared {
+            assert_eq!(physics["gravity_m_s2"], json!(9.8));
+            assert_eq!(physics["jump_m_s"].as_f64(), Some(4.));
+            assert_eq!(physics["diagonal"], json!(true));
+        } else {
+            for field in ["gravity_m_s2", "jump_m_s", "diagonal"] {
+                assert!(physics.get(field).is_none(), "{field}: {physics}");
+            }
+        }
+    }
+}
