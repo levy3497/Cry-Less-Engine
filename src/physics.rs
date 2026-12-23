@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const MAX_COLLIDERS: usize = 32;
 pub const MAX_DYNAMIC: usize = 16;
+pub const MAX_PATROLS: usize = 16;
+pub const MAX_WAYPOINTS: usize = 16;
 /// Mass the actor pushes with. The actor itself stays kinematic.
 const ACTOR_MASS_KG: f32 = 80.;
 const DEFAULT_MASS_KG: f32 = 10.;
@@ -51,6 +53,21 @@ pub struct Config {
         deserialize_with = "crate::runtime::records"
     )]
     pub triggers: Vec<Trigger>,
+    /// Objects that walk a loop by themselves.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::runtime::records"
+    )]
+    pub patrols: Vec<Patrol>,
+}
+/// From where the object is declared, through `to`, and back again.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patrol {
+    pub entity: String,
+    pub to: Vec<[f32; 3]>,
+    pub speed_m_s: f32,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +231,30 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
     }) {
         return Err(bad());
     }
+    let mut walkers = BTreeSet::new();
+    if config.patrols.len() > MAX_PATROLS
+        || config.patrols.iter().any(|p| {
+            !walkers.insert(&p.entity)
+                || p.entity == config.actor
+                || !state.objects.iter().any(|o| o.id == p.entity)
+                // Only a sensor can move with a patrol; solid bodies would push.
+                || config
+                    .colliders
+                    .iter()
+                    .any(|b| b.entity == p.entity && b.kind != Kind::Sensor)
+                || !(1..=MAX_WAYPOINTS).contains(&p.to.len())
+                || p.to.iter().flatten().any(|v| !(-1000.0..=1000.0).contains(v))
+                || !(0.001..=600.).contains(&p.speed_m_s)
+                || state.program.as_ref().is_some_and(|program| {
+                    program
+                        .actions
+                        .values()
+                        .any(|a| a.move_to.as_ref().is_some_and(|(id, _)| *id == p.entity))
+                })
+        })
+    {
+        return Err(bad());
+    }
     let mut sensors = BTreeSet::new();
     if config.triggers.len() > MAX_COLLIDERS
         || config.triggers.iter().any(|t| {
@@ -234,6 +275,40 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         return Err(bad());
     }
     Ok(())
+}
+
+struct Route {
+    patrol: Patrol,
+    body: Option<Body>,
+    authored: Transform,
+}
+impl Route {
+    /// Where the object is on a tick. It depends on nothing else, so replays
+    /// and resets agree.
+    fn at(&self, tick: u64) -> [f32; 3] {
+        let start = self.authored.position;
+        let points: Vec<_> = std::iter::once(start)
+            .chain(self.patrol.to.iter().copied())
+            .chain(std::iter::once(start))
+            .map(vector)
+            .collect();
+        let total: f64 = points
+            .windows(2)
+            .map(|p| f64::from(p[0].distance(p[1])))
+            .sum();
+        if total <= 0. {
+            return start;
+        }
+        let mut left = (tick as f64 * f64::from(self.patrol.speed_m_s) / 60. % total) as f32;
+        for pair in points.windows(2) {
+            let length = pair[0].distance(pair[1]);
+            if left < length {
+                return array(pair[0].lerp(pair[1], left / length));
+            }
+            left -= length;
+        }
+        start
+    }
 }
 
 pub struct World {
@@ -258,6 +333,7 @@ pub struct World {
     source: Vec<(Body, Transform)>,
     dynamic: BTreeMap<String, Dynamic>,
     absent: BTreeSet<String>,
+    routes: Vec<Route>,
 }
 struct Dynamic {
     handle: RigidBodyHandle,
@@ -415,6 +491,21 @@ impl World {
             handles,
             dynamic,
         } = build(&source)?;
+        let routes = config
+            .patrols
+            .iter()
+            .map(|patrol| {
+                Ok(Route {
+                    patrol: patrol.clone(),
+                    body: config
+                        .colliders
+                        .iter()
+                        .find(|b| b.entity == patrol.entity)
+                        .cloned(),
+                    authored: object(&patrol.entity)?.transform.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         let actor_handle = handles[&config.actor];
         let actor = &world.colliders[actor_handle];
         let start = *actor.position();
@@ -446,6 +537,7 @@ impl World {
             source,
             dynamic,
             absent: BTreeSet::new(),
+            routes,
         })
     }
     pub fn tick(&self) -> u64 {
@@ -570,6 +662,14 @@ impl World {
             }
             self.current.translation += movement.translation;
             self.tick += 1;
+            for route in &self.routes {
+                if let Some(body) = &route.body {
+                    let mut transform = route.authored.clone();
+                    transform.position = route.at(self.tick);
+                    self.world.colliders[self.handles[&body.entity]]
+                        .set_position(pose(&transform, body.offset_m));
+                }
+            }
             // Callback poses preserve the piecewise path when sliding around a corner.
             let mut path = vec![before];
             for hit in &hits {
@@ -722,6 +822,15 @@ impl World {
         if let Some(object) = state.objects.iter_mut().find(|o| o.id == self.actor) {
             object.transform.position = self.position();
         }
+        for route in &self.routes {
+            if let Some(object) = state
+                .objects
+                .iter_mut()
+                .find(|o| o.id == route.patrol.entity)
+            {
+                object.transform.position = route.at(self.tick);
+            }
+        }
         for (id, dynamic) in &self.dynamic {
             let Some(object) = state.objects.iter_mut().find(|o| o.id == *id) else {
                 continue;
@@ -738,6 +847,13 @@ impl World {
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
         let mut report = serde_json::json!({"object":self.actor,"round_id":self.round,"step":self.tick,"position_m":self.position(),"status":"playing","control":control,"events":self.contacts,"events_dropped":self.dropped});
+        if !self.routes.is_empty() {
+            report["patrols"] = self
+                .routes
+                .iter()
+                .map(|r| serde_json::json!({"entity":r.patrol.entity,"position_m":r.at(self.tick)}))
+                .collect();
+        }
         // Absent without dynamic bodies, so older reports do not change.
         if !self.dynamic.is_empty() {
             report["bodies"] = self
