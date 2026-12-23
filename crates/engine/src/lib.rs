@@ -7,11 +7,13 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
+mod model;
 mod physics;
 mod render;
 mod window;
 
 pub use hecs::Component;
+pub use model::{Model, Yaw};
 pub use physics::{Body, Sensor, Solid, Walker};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
@@ -68,6 +70,7 @@ pub struct World {
     tick: u64,
     held: BTreeSet<String>,
     physics: physics::Physics,
+    models: Vec<std::sync::Arc<model::Asset>>,
     pub camera: Camera,
 }
 
@@ -104,6 +107,62 @@ impl World {
             .keys()
             .filter_map(|id| Some((*id, self.get::<T>(*id)?)))
             .collect()
+    }
+
+    /// Loads a binary glTF, normally `include_bytes!("../assets/hero.glb")`.
+    #[track_caller]
+    pub fn load_model(&mut self, glb: &[u8]) -> Model {
+        match model::load(glb) {
+            Ok(asset) => self.models.push(asset),
+            Err(error) => panic!("cannot load the model: {error}"),
+        }
+        Model::new(self.models.len() - 1)
+    }
+
+    /// Advances clips by one step.
+    fn animate(&mut self) {
+        for (id, mut model) in self.each::<Model>() {
+            let Some(name) = &model.clip else { continue };
+            let asset = &self.models[model.asset];
+            let Some(clip) = asset.clip(name) else {
+                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
+                panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
+            };
+            let time = model.time + model.speed / 60.0;
+            model.time = if clip.duration <= 0.0 {
+                0.0
+            } else if model.looping {
+                time.rem_euclid(clip.duration)
+            } else {
+                time.clamp(0.0, clip.duration)
+            };
+            self.set(id, model);
+        }
+    }
+
+    /// Where an object's model is drawn.
+    fn place(&self, id: Id, model: &Model) -> glam::Mat4 {
+        let Pos(at) = self.get(id).unwrap_or_default();
+        let Yaw(yaw) = self.get(id).unwrap_or_default();
+        glam::Mat4::from_scale_rotation_translation(
+            glam::Vec3::splat(model.scale),
+            glam::Quat::from_rotation_y(yaw.to_radians()),
+            glam::Vec3::from(at) + glam::Vec3::from(model.offset),
+        )
+    }
+
+    /// The box around an object's model as it is posed now.
+    fn bounds(&self, id: Id) -> Option<[[f32; 3]; 2]> {
+        let model = self.get::<Model>(id)?;
+        let place = self.place(id, &model);
+        let mut min = glam::Vec3::MAX;
+        let mut max = glam::Vec3::MIN;
+        let posed = self.models[model.asset].pose(model.clip.as_deref(), model.time);
+        for v in posed.iter().flatten() {
+            let p = place.transform_point3(v.position);
+            (min, max) = (min.min(p), max.max(p));
+        }
+        Some([min.to_array(), max.to_array()])
     }
 
     /// Who is inside a `Sensor` after the last step, in creation order.
@@ -146,6 +205,8 @@ impl Game {
             .register::<Body>()
             .register::<Walker>()
             .register::<Sensor>()
+            .register::<Model>()
+            .register::<Yaw>()
     }
 
     /// Makes a component visible to `query`, under its type name.
@@ -203,10 +264,26 @@ impl Game {
                                 object[key] = value;
                             }
                         }
+                        if let Some(bounds) = self.world.bounds(id) {
+                            object["bounds"] = json!(bounds);
+                        }
                         Some(object)
                     })
                     .collect();
-                json!({"tick": self.world.tick, "objects": objects})
+                let models: Vec<Value> = self
+                    .world
+                    .models
+                    .iter()
+                    .map(|m| {
+                        let clips: Vec<Value> = m
+                            .clips
+                            .iter()
+                            .map(|c| json!({"name": c.name, "seconds": c.duration}))
+                            .collect();
+                        json!({"clips": clips})
+                    })
+                    .collect();
+                json!({"tick": self.world.tick, "objects": objects, "models": models})
             }
             Some("shot") => match self.shot(request) {
                 Ok(()) => json!({"tick": self.world.tick}),
@@ -222,6 +299,7 @@ impl Game {
             system(&mut self.world);
         }
         physics::step(&mut self.world);
+        self.world.animate();
     }
 
     /// Writes the current frame as a PNG file at `path`.
@@ -355,6 +433,20 @@ mod tests {
             g.handle(&json!({"op":"query"}))
         };
         assert_eq!(play(), play());
+    }
+
+    #[test]
+    fn a_skinned_model_moves_with_its_clip() {
+        let mut g = Game::new().setup(|w| {
+            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+            w.spawn((Name("m".into()), Pos([2.0, 0.0, 0.0]), model.play("reach")));
+        });
+        let start = g.handle(&json!({"op":"query"}));
+        assert_eq!(start["models"][0]["clips"][1]["name"], "reach");
+        g.handle(&json!({"op":"step","n":20}));
+        let later = g.handle(&json!({"op":"query"}));
+        assert!(later["objects"][0]["Model"]["time"].as_f64().unwrap() > 0.3);
+        assert_ne!(start["objects"][0]["bounds"], later["objects"][0]["bounds"]);
     }
 
     #[test]

@@ -249,4 +249,4 @@ jobs:
         run: sh ci/display.sh ${{ matrix.display }}
       - name: New engine renders without a window
         if: steps.scope.outputs.docs_only != 'true'
-        run: cargo +stable test --locked -p cle -- --ignored
+        run: cargo +stable test --locked -p cle -p cryless-engine -- --ignored

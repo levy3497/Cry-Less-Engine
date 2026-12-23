@@ -22,9 +22,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | --- | --- | --- | --- |
 | `hecs` | entidades e componentes, sem agenda nem framework | MIT ou Apache-2.0 | baixo: fica atrás de `World` |
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
+| `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-As três são mantidas e rodam em Windows e Linux. Só `hecs` entra no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs` e `gltf` entram no executável do jogo.
 
 ## Alternativas consideradas
 
@@ -34,7 +35,8 @@ As três são mantidas e rodam em Windows e Linux. Só `hecs` entra no executáv
 
 ## Limites conhecidos
 
-- O render desenha só caixas e esferas, sem sombra; ainda não há assets, áudio nem interface na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Ainda não há áudio nem interface na engine nova.
+- Os modelos usam só a cor e a textura base. A pose é calculada na CPU; não há mistura entre clipes nem morph targets, e `Yaw` gira o desenho, não o colisor.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; corpos dinâmicos não giram enquanto não houver orientação.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.

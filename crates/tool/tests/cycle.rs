@@ -35,6 +35,12 @@ fn edit_rebuild_and_return_to_the_same_point() {
     )
     .unwrap();
     std::fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
+    std::fs::create_dir_all(project.join("assets")).unwrap();
+    std::fs::copy(
+        workspace.join("crates/demo/assets/bear.glb"),
+        project.join("assets/bear.glb"),
+    )
+    .unwrap();
     let main = project.join("src/main.rs");
     let good = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
     std::fs::write(&main, &good).unwrap();
