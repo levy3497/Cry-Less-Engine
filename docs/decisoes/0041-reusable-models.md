@@ -13,7 +13,7 @@ Três caixas iguais repetiam o colisor e o acabamento em três lugares da cena. 
 
 Um mapa `state.models` define `mesh`, `finish` e `collider`, todos opcionais. O objeto usa `"model":"nome"`. Na leitura, a engine preenche a malha, a atribuição de acabamento e o corpo físico de cada instância. Ao escrever (salvar, `scene.state`, `scene.page`), remove o que preencheu. Adicionar ou remover um objeto refaz as partes derivadas.
 
-`physics.colliders` passa a ser opcional e lista só o que os modelos não dão. Um objeto com modelo e colisor próprio ao mesmo tempo é recusado por colisor repetido.
+`physics.colliders` passa a ser opcional e lista só o que os modelos não dão. Um objeto com modelo e colisor próprio ao mesmo tempo era recusado por colisor repetido; o [ADR 0053](0053-instance-overrides.md) mudou isso.
 
 ## Alternativas consideradas
 
