@@ -68,14 +68,12 @@ struct Vertex {
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
-// Four words per slot (offset, width, height, unused), then RGBA8 texels.
+// Four words per slot (offset, width, height, mip levels), then RGBA8 texels.
 @group(0) @binding(6) var<storage, read> texels: array<u32>;
 
-// Bilinear and repeating. Stored sRGB bytes reach the Unorm target unchanged,
+// Trilinear and repeating. Stored sRGB bytes reach the Unorm target unchanged,
 // so the lighting below works in the same space as the other colors.
-fn base_texture(slot: u32, uv: vec2f) -> vec3f {
-    let offset = texels[4u*slot];
-    let size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
+fn mip(offset: u32, size: vec2i, uv: vec2f) -> vec3f {
     let at = fract(uv)*vec2f(size) - 0.5;
     let low = vec2i(floor(at));
     let t = fract(at);
@@ -85,6 +83,22 @@ fn base_texture(slot: u32, uv: vec2f) -> vec3f {
         samples[i] = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb;
     }
     return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
+}
+
+// dx and dy are the screen derivatives of uv, taken before any branch.
+fn base_texture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
+    var offset = texels[4u*slot];
+    var size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
+    let texels_per_pixel = max(length(dx*vec2f(size)), length(dy*vec2f(size)));
+    let lod = clamp(log2(max(texels_per_pixel, 1.0)), 0.0, f32(texels[4u*slot+3u] - 1u));
+    for (var level = 0u; level < u32(lod); level++) {
+        offset += u32(size.x*size.y);
+        size = max(size/2, vec2i(1));
+    }
+    let near = mip(offset, size, uv);
+    if fract(lod) == 0.0 { return near; }
+    let far = mip(offset + u32(size.x*size.y), max(size/2, vec2i(1)), uv);
+    return mix(near, far, fract(lod));
 }
 
 fn light_clip(world: vec3f) -> vec4f {
@@ -199,6 +213,8 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
 }
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
     if dot(in.normal,in.normal) < 0.5 {
         if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(vec3f(0.08),1.0); }
         let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
@@ -236,7 +252,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let slot = u32(in.base_color.w + 0.5);
-    if slot >= 2u { color *= base_texture(slot-2u, in.uv); }
+    if slot >= 2u { color *= base_texture(slot-2u, in.uv, uv_dx, uv_dy); }
     if in.style >= 5.0 && in.style <= 8.0 {
         if !covered(in.style,in.uv) { discard; }
         color *= 1.13;

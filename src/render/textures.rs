@@ -46,14 +46,15 @@ impl Textures {
     fn bytes(&self) -> Vec<u8> {
         let mut offset = self.0.len() as u32 * 4;
         let mut words = Vec::new();
+        let mut texels = Vec::new();
         for t in &self.0 {
-            words.extend([offset, t.width, t.height, 0]);
-            offset += t.width * t.height;
+            let (levels, chain) = mips(t);
+            words.extend([offset, t.width, t.height, levels]);
+            offset += chain.len() as u32 / 4;
+            texels.extend(chain);
         }
         let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-        for t in &self.0 {
-            bytes.extend_from_slice(&t.rgba);
-        }
+        bytes.extend(texels);
         // A runtime-sized array needs a minimum binding even when unused.
         bytes.resize(bytes.len().max(16), 0);
         bytes
@@ -81,5 +82,53 @@ impl Textures {
         });
         queue.write_buffer(&buffer, 0, &bytes);
         Ok(buffer)
+    }
+}
+
+/// The image followed by each half-size level down to 1x1, a third more bytes.
+// shortcut: a 2x2 box filter drops the last row or column of an odd level; use a
+// weighted filter if art with odd sizes shows it.
+fn mips(texture: &Texture) -> (u32, Vec<u8>) {
+    let (mut width, mut height) = (texture.width as usize, texture.height as usize);
+    let mut chain = texture.rgba.clone();
+    let (mut start, mut levels) = (0, 1);
+    while width > 1 || height > 1 {
+        let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+        let next = chain.len();
+        for y in 0..h {
+            for x in 0..w {
+                for channel in 0..4 {
+                    let sum: u32 = (0..4)
+                        .map(|i| {
+                            let sx = (2 * x + (i & 1)).min(width - 1);
+                            let sy = (2 * y + (i >> 1)).min(height - 1);
+                            u32::from(chain[start + (sy * width + sx) * 4 + channel])
+                        })
+                        .sum();
+                    chain.push(((sum + 2) / 4) as u8);
+                }
+            }
+        }
+        (width, height, start) = (w, h, next);
+        levels += 1;
+    }
+    (levels, chain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mips_average_down_to_one_texel() {
+        let texture = Texture {
+            width: 4,
+            height: 2,
+            rgba: [[0u8; 4], [200; 4]].repeat(4).concat(),
+        };
+        let (levels, chain) = mips(&texture);
+        assert_eq!(levels, 3);
+        assert_eq!(chain.len(), (8 + 2 + 1) * 4);
+        assert_eq!(chain[32..], [100; 12]);
     }
 }
