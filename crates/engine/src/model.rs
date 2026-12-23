@@ -500,14 +500,16 @@ impl Asset {
                     let Some(tilts) = &tilts else {
                         return (rigid * v.normal).normalize_or_zero();
                     };
-                    let one = |i: usize| tilts[v.joints[i] as usize] * v.normal;
+                    // Unit length, or a shrunken joint would outweigh the others.
+                    let one =
+                        |i: usize| (tilts[v.joints[i] as usize] * v.normal).normalize_or_zero();
                     let used = (0..4).filter(|&i| v.weights[i] > 0.0);
                     let sum: Vec3 = used.map(|i| one(i) * v.weights[i]).sum();
                     // Joints that cancel out: take the strongest one.
                     sum.try_normalize().unwrap_or_else(|| {
                         let strongest =
                             (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b]));
-                        one(strongest.unwrap_or(0)).normalize_or_zero()
+                        one(strongest.unwrap_or(0))
                     })
                 };
                 let mut posed: Vec<Vertex> = part
@@ -688,6 +690,15 @@ mod tests {
             (v.joints, v.weights) = ([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]);
         }
         assert!(seen(asset).length() > 0.99, "{}", seen(asset));
+
+        // A joint shrunk to hide its part barely counts at a small weight.
+        let turned = Mat4::from_rotation_y(1.5) * Mat4::from_scale(Vec3::splat(0.01));
+        asset.skins = vec![vec![(0, Mat4::IDENTITY), (0, turned)]];
+        asset.rest[0].2 = Vec3::ONE;
+        for v in &mut asset.parts[0].vertices {
+            v.weights = [0.9, 0.1, 0.0, 0.0];
+        }
+        assert!(seen(asset).dot(slanted) > 0.98, "{}", seen(asset));
     }
 
     #[test]
