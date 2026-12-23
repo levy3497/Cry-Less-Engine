@@ -46,9 +46,11 @@ pub(crate) fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 pub struct Finish {
     pub rgb: [u8; 3],
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checker: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub cast: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub receive: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlit: bool,
@@ -58,6 +60,13 @@ pub struct Finish {
         deserialize_with = "records"
     )]
     pub layers: Vec<materials::Layer>,
+}
+
+pub(crate) fn yes() -> bool {
+    true
+}
+pub(crate) fn is_true(value: &bool) -> bool {
+    *value
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -214,16 +223,54 @@ pub struct Object {
         deserialize_with = "material"
     )]
     pub material: Option<Material>,
-    #[serde(deserialize_with = "named")]
+    #[serde(
+        default,
+        skip_serializing_if = "Transform::is_default",
+        deserialize_with = "named"
+    )]
     pub transform: Transform,
 }
 
+/// Omitted parts mean no translation, no rotation and unit scale.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transform {
+    #[serde(skip_serializing_if = "zero")]
     pub position: [f32; 3],
+    #[serde(skip_serializing_if = "zero")]
     pub rotation_degrees: [f32; 3],
+    #[serde(skip_serializing_if = "unit")]
     pub scale: [f32; 3],
+}
+// Bits, not values: -0.0 is written back as it was.
+fn zero(v: &[f32; 3]) -> bool {
+    v.iter().all(|x| x.to_bits() == 0)
+}
+fn unit(v: &[f32; 3]) -> bool {
+    *v == [1.; 3]
+}
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            position: [0.; 3],
+            rotation_degrees: [0.; 3],
+            scale: [1.; 3],
+        }
+    }
+}
+impl Transform {
+    fn is_default(&self) -> bool {
+        zero(&self.position) && zero(&self.rotation_degrees) && unit(&self.scale)
+    }
+}
+
+/// An edit names only what changes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    position: Option<[f32; 3]>,
+    rotation_degrees: Option<[f32; 3]>,
+    scale: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize)]
@@ -250,7 +297,7 @@ pub(crate) enum Operation {
     Transform {
         id: String,
         #[serde(deserialize_with = "named")]
-        transform: Transform,
+        transform: Change,
     },
     Camera {
         #[serde(deserialize_with = "named")]
@@ -608,8 +655,12 @@ impl State {
             }
             Operation::Transform { id, transform } => {
                 let i = self.index(&id)?;
-                budget::validate_transform(&transform)?;
-                self.objects[i].transform = transform;
+                let mut next = self.objects[i].transform.clone();
+                next.position = transform.position.unwrap_or(next.position);
+                next.rotation_degrees = transform.rotation_degrees.unwrap_or(next.rotation_degrees);
+                next.scale = transform.scale.unwrap_or(next.scale);
+                budget::validate_transform(&next)?;
+                self.objects[i].transform = next;
             }
             Operation::Camera { camera } => {
                 self.camera = camera;

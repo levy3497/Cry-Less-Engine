@@ -56,6 +56,14 @@ try {
       assert.ok(code && cause && action);
     } else assert.ok(reply.content[0].text);
   }
+  // Replies omit default values (ADR 0042), so expected scenes do too.
+  function short(objects) {
+    for (const { transform } of objects) {
+      for (const [key, value] of [["position", 0], ["rotation_degrees", 0], ["scale", 1]]) {
+        if (transform[key]?.every(x => Object.is(x, value))) delete transform[key];
+      }
+    }
+  }
   const { state } = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
   {
     const layer = { type: "rect", space: "uv", min: [0, 0], max: [1, 1], rgb: [50, 80, 140] };
@@ -159,6 +167,7 @@ try {
   const twins = JSON.parse(await readFile("examples/scenes/pyramids.json", "utf8")).state;
   // The size fixtures below are measured without the panel declaration.
   for (const object of twins.objects) delete object.material;
+  short(twins.objects);
   const create = () => call("scene_create", { project_id, state: twins });
   twins.objects[0].mesh = "missing";
   const missing = (await create()).structuredContent;
@@ -340,6 +349,8 @@ try {
   };
   const tiny = [[1e-5,1e-5,1e-5],[1,1e-5,1e-5],[1e-5,1,1e-5]];
   twins.meshes[0].triangles = Array(958).fill(tiny);
+  // The long ID keeps the snapshot just under the limit now that defaults are omitted.
+  twins.id = twins.id.padEnd(64, "x");
   const original = JSON.stringify({ schema: 1, state: twins }).replaceAll("0.00001", "1e-5");
   const snapshot = inspect(original, 0).data.state;
   const edit = { schema: 1, state: snapshot };
@@ -390,11 +401,12 @@ try {
   assert.deepEqual((await readScene()).state.sun, solar.sun);
   assert.ok((await release(solar.id)).structuredContent.ok);
   const pairFixture = JSON.parse(await readFile("examples/scenes/pair.json", "utf8"));
-  const finish = rgb => ({ rgb, checker: false, cast: true, receive: true });
+  const finish = rgb => ({ rgb });
   const materialScene = { ...pairFixture.state, id: "material-test",
     objects: [{ ...pairFixture.state.objects[0] }, { ...pairFixture.ops[0].object }],
     environment: { floor: true, palette: { wall: finish([56, 74, 102]), mark: { ...finish([5, 125, 26]), unlit: true } },
       assignments: { [pairFixture.state.objects[0].id]: "wall", [pairFixture.ops[0].object.id]: "mark" } } };
+  short(materialScene.objects);
   const materials = await call("scene_create", { project_id, state: materialScene });
   assert.equal(materials.structuredContent?.ok, true, materials.content[0].text);
   assert.deepEqual((await readScene()).state, materialScene);
