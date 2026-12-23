@@ -392,7 +392,7 @@ mod tests {
             "menu='Play'\nrole='Button'\ncount=1",
             "menu='Play'\ncount=2",
             "menu='Name'\nfield='value'\nis='Ana'",
-            "menu='Score'\ncount=1",
+            "menu='Score'\nfield='value'\nis='Score'",
             "role='TextInput'\nfield='label'\nis='Name'",
             "sound=1\nfield='volume'\nabove=0.3\ncount=2",
             "sound=7\ncount=0",
