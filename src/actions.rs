@@ -96,6 +96,9 @@ pub struct Action {
     /// Pushes a dynamic body once, in newton seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impulse: Option<(String, [f32; 3])>,
+    /// Hands the input, and the camera that follows, to another kinematic body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<String>,
     #[serde(default)]
     pub camera: Option<Camera>,
     #[serde(default)]
@@ -269,6 +272,13 @@ impl Program {
                             })
                         }) && push.iter().all(|v| (-10000.0..=10000.0).contains(v))
                     })
+                    && a.control.as_ref().is_none_or(|id| {
+                        state.physics.as_ref().is_some_and(|p| {
+                            p.colliders.iter().any(|b| {
+                                b.entity == *id && b.kind == crate::physics::Kind::Kinematic
+                            })
+                        })
+                    })
                     && a.play.as_ref().is_none_or(|p| p.valid(state))
                     && a.camera.is_none_or(crate::runtime::valid_camera)
                     && a.camera_blend.is_none_or(|ticks| {
@@ -332,6 +342,8 @@ pub struct World {
     events: Vec<Value>,
     /// Pushes asked for this tick, which only the physics can apply.
     pub(crate) impulses: Vec<(String, [f32; 3])>,
+    /// The actor asked for this tick, also for the physics.
+    pub(crate) control: Option<String>,
     pub cue: Option<(String, u64)>,
 }
 impl World {
@@ -398,6 +410,7 @@ impl World {
             saved: BTreeSet::new(),
             events: vec![],
             impulses: vec![],
+            control: None,
             cue: None,
         }
     }
@@ -614,6 +627,9 @@ impl World {
             self.absent.remove(id);
         }
         self.impulses.extend(action.impulse.clone());
+        if action.control.is_some() {
+            self.control.clone_from(&action.control);
+        }
         if let Some((counter, value)) = &action.add
             && let Some(count) = self.counters.get_mut(counter)
         {

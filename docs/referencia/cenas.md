@@ -219,6 +219,8 @@ Um gatilho em `state.physics.triggers` tem `sensor`, `action` ou `signal`, e `ex
 
 `impulse: ["caixa", [x, y, z]]` empurra uma vez um corpo `dynamic`, em newton-segundos (até 10000 por eixo), pelo centro de massa; o movimento aparece no tick seguinte ([ADR 0059](../decisoes/0059-impulse-action.md)).
 
+`control: "outro"` passa a entrada, os gatilhos sem `by`, o `jump` e a câmera que segue para outro objeto com colisor `kinematic`, a partir do tick seguinte. Quem espera fica onde parou e é um obstáculo sólido ([ADR 0062](../decisoes/0062-switched-control.md)).
+
 Uma ação aceita as condições `requires`, `at_least`, `equals` e `below`; todas precisam valer. Se uma falhar, roda a ação de `otherwise`, que pode ter a sua própria cadeia, sem ciclos. Sem `otherwise`, uma tecla é recusada e um gatilho, marco ou temporizador é ignorado.
 
 `after: [ticks, ação]` agenda outra ação, de 1 a 216000 ticks. Há um temporizador por ação agendada: pedir de novo reinicia a espera, e uma ação que se agenda se repete. `cancel: "ação"` desarma o temporizador dela, se houver, antes do `after` da mesma ação. As condições são conferidas na hora de rodar. No mesmo tick a ordem é tecla, gatilhos (entradas e saídas na ordem da física), temporizadores (por nome) e `timeline`; assim uma saída cancela um temporizador que venceria no mesmo tick. O relatório mostra `timers` com os ticks que faltam, o histórico registra `timer_action` e reiniciar zera tudo. Veja o [ADR 0049](../decisoes/0049-game-logic.md) e o [ADR 0051](../decisoes/0051-exit-and-cancel.md).
