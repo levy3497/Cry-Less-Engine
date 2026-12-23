@@ -1,5 +1,7 @@
 # Conectar um agente à Cry Less Engine
 
+Comece pelo [guia curto para agentes](../guias/agentes.md) e pelo [esquema da cena](cena.schema.json).
+
 Cada conexão inicia o adaptador MCP em Node.js e um processo Rust `cryless session`. Ambos usam [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Não há porta aberta. A janela do jogo aparece na sessão gráfica do usuário que inicia o cliente.
 
 ## Preparação
