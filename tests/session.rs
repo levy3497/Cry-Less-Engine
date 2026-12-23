@@ -2647,6 +2647,21 @@ fn a_ray_names_the_first_solid_body_without_advancing() {
     assert!(ray(&mut c, [0.; 3], [3., 0., 0.], Some("actor"))["data"]["hit"].is_null());
     assert!(ray(&mut c, [0.; 3], [0., 10., 0.], Some("actor"))["data"]["hit"].is_null());
 
+    // A ball grazes what a line at the same height misses.
+    let swept = |c: &mut Client, radius: f32| {
+        c.call(
+            json!({"op":"game.ray","run_id":run,"from":[0,0.8,0],"to":[10,0.8,0],
+            "radius_m":radius,"ignore":"actor"}),
+        )
+    };
+    assert!(ray(&mut c, [0., 0.8, 0.], [10., 0.8, 0.], Some("actor"))["data"]["hit"].is_null());
+    assert!(swept(&mut c, 0.2)["data"]["hit"].is_null());
+    let grazed = swept(&mut c, 0.5);
+    assert_eq!(grazed["data"]["hit"]["entity"], "wall", "{grazed}");
+    let distance = grazed["data"]["hit"]["distance_m"].as_f64().unwrap();
+    assert!((3.0..3.5).contains(&distance), "{grazed}");
+    assert_eq!(swept(&mut c, 0.)["error"]["code"], "invalid_ray");
+
     let opened = c.call(json!({"op":"game.action","run_id":run,"round_id":1,
         "expected_step":0,"action":"open","steps":1}));
     assert_eq!(opened["ok"], true, "{opened}");

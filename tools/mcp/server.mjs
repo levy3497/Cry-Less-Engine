@@ -119,8 +119,8 @@ tool("game.state", "Read the commanded game without advancing it. Query here if 
 tool("game.events", "Read retained logical events without consuming them. Omit cursor to start at retained history; inspect dropped and reset errors.", {
   run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative(),run_id:id.optional()}).optional(), limit:z.int().min(1).max(128),
 });
-tool("game.ray", "First solid collider on the segment from→to in metres, or hit:null. Sensors do not block; ignore skips one object (the actor, when casting from it). Does not advance time.", {
-  run_id:id, from:vec, to:vec, ignore:id.optional(),
+tool("game.ray", "First solid collider on the segment from→to in metres, or hit:null. Sensors do not block; ignore skips one object (the actor, when casting from it). radius_m sweeps a ball instead; point_m is then where its centre stops. Does not advance time.", {
+  run_id:id, from:vec, to:vec, radius_m:z.number().min(0.01).max(10).optional(), ignore:id.optional(),
 });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D", "WA", "WD", "SA", "SD"]), jump: z.boolean().optional(), steps: z.int().min(1).max(120),
