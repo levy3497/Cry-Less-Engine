@@ -139,6 +139,8 @@ impl Systems {
                 break;
             }
         }
+        // Queries between batches see what the last tick removed or created.
+        self.sync_presence();
         Ok(applied)
     }
     /// Whether the scene lets the actor jump; the next tick tries to.

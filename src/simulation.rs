@@ -179,6 +179,13 @@ impl Simulation {
         }
     }
     /// The object the player steers, when there is one.
+    /// The collision world, in scenes that declare physics.
+    pub fn physics(&self) -> Option<&crate::physics::World> {
+        match self {
+            Self::Systems(w) => Some(&w.physics),
+            _ => None,
+        }
+    }
     pub fn actor(&self) -> Option<&str> {
         match self {
             Self::Systems(w) => Some(w.physics.actor()),

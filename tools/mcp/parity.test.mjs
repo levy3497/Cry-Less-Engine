@@ -33,6 +33,7 @@ const requests = {
   "game.action": { ...step, action: "a", steps: 1 },
   "game.state": r,
   "game.events": { ...r, limit: 1 },
+  "game.ray": { ...r, from: [0, 0, 0], to: [1, 0, 0] },
   "game.step": { ...step, direction: "W", steps: 1 },
   "game.reset": step,
   "run.state": r,

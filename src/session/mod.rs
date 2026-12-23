@@ -165,6 +165,14 @@ enum Op {
         cursor: Option<EventCursor>,
         limit: u32,
     },
+    #[serde(rename = "game.ray")]
+    Ray {
+        run_id: String,
+        from: [f32; 3],
+        to: [f32; 3],
+        #[serde(default)]
+        ignore: Option<String>,
+    },
     #[serde(rename = "game.step")]
     GameStep {
         run_id: String,
@@ -317,6 +325,7 @@ impl Role {
                 | Op::Action { .. }
                 | Op::GameState { .. }
                 | Op::GameEvents { .. }
+                | Op::Ray { .. }
                 | Op::GameStep { .. }
                 | Op::GameReset { .. }
                 | Op::Stop { .. } => true,
@@ -916,6 +925,34 @@ impl Session {
                 limit.unwrap_or(describe::DEFAULT_PAGE),
                 changes,
             ),
+            Op::Ray {
+                run_id,
+                from,
+                to,
+                ignore,
+            } => {
+                let inside = |v: &[f32; 3]| v.iter().all(|x| x.abs() <= 1000.);
+                if !inside(&from) || !inside(&to) || from == to {
+                    return Err(error(
+                        "invalid_ray",
+                        "Expected two different points within 1000 m",
+                        "Give from and to in metres",
+                    ));
+                }
+                let game = self.game(&run_id)?;
+                let physics = game.physics().ok_or_else(|| {
+                    error(
+                        "no_physics",
+                        "The scene declares no physics",
+                        "Query a scene with state.physics",
+                    )
+                })?;
+                Ok(json!({
+                    "run_id": run_id,
+                    "step": physics.tick(),
+                    "hit": physics.ray(from, to, ignore.as_deref()),
+                }))
+            }
             Op::GameEvents {
                 run_id,
                 cursor,

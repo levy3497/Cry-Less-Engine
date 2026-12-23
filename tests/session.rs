@@ -2605,3 +2605,57 @@ fn composed_rules_survive_saving_a_broken_exit_and_reset() {
     open(&mut second, "kept", &bytes);
     play(&mut second);
 }
+
+#[test]
+fn a_ray_names_the_first_solid_body_without_advancing() {
+    let mut c = Client::new("ray");
+    c.open();
+    let collider = |id: &str, kind: &str| json!({"entity":id,"kind":kind,"shape":{"type":"box","half_extents_m":[0.5,0.5,0.5]}});
+    let created = c.call(json!({"op":"scene.create","project_id":"demo","state":{
+        "id":"yard","camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+        "objects":[{"id":"actor"},
+            {"id":"zone","transform":{"position":[2,0,0]}},
+            {"id":"wall","transform":{"position":[4,0,0]}},
+            {"id":"box","transform":{"position":[6,0,0]}}],
+        "physics":{"actor":"actor","speed_m_s":3,"colliders":[
+            collider("actor","kinematic"),collider("zone","sensor"),
+            collider("wall","static"),collider("box","dynamic")]},
+        "program":{"actions":{"open":{"remove":["wall"]}}}}}));
+    assert_eq!(created["ok"], true, "{created}");
+    let start = c.call(
+        json!({"op":"run.start","project_id":"demo","scene_id":"yard",
+        "control":"commanded","headless":true}),
+    );
+    let run = start["data"]["run_id"].clone();
+    let ray = |c: &mut Client, from: [f32; 3], to: [f32; 3], ignore: Option<&str>| {
+        let mut call = json!({"op":"game.ray","run_id":run,"from":from,"to":to});
+        if let Some(id) = ignore {
+            call["ignore"] = json!(id);
+        }
+        c.call(call)
+    };
+
+    // The actor is in the way of its own ray unless ignored; the sensor never is.
+    let own = ray(&mut c, [0.; 3], [10., 0., 0.], None);
+    assert_eq!(own["data"]["hit"]["entity"], "actor", "{own}");
+    let wall = ray(&mut c, [0.; 3], [10., 0., 0.], Some("actor"));
+    assert_eq!(wall["data"]["hit"]["entity"], "wall", "{wall}");
+    assert_eq!(wall["data"]["hit"]["distance_m"], 3.5);
+    assert_eq!(wall["data"]["hit"]["point_m"], json!([3.5, 0.0, 0.0]));
+    assert_eq!(wall["data"]["step"], 0);
+    // Too short, and aimed elsewhere.
+    assert!(ray(&mut c, [0.; 3], [3., 0., 0.], Some("actor"))["data"]["hit"].is_null());
+    assert!(ray(&mut c, [0.; 3], [0., 10., 0.], Some("actor"))["data"]["hit"].is_null());
+
+    let opened = c.call(json!({"op":"game.action","run_id":run,"round_id":1,
+        "expected_step":0,"action":"open","steps":1}));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let behind = ray(&mut c, [0.; 3], [10., 0., 0.], Some("actor"));
+    assert_eq!(behind["data"]["hit"]["entity"], "box", "{behind}");
+
+    for (from, to) in [([0.; 3], [0.; 3]), ([0.; 3], [2000., 0., 0.])] {
+        assert_eq!(ray(&mut c, from, to, None)["error"]["code"], "invalid_ray");
+    }
+    let other = c.call(json!({"op":"game.ray","run_id":"other","from":[0,0,0],"to":[1,0,0]}));
+    assert_eq!(other["error"]["code"], "run_not_found", "{other}");
+}
