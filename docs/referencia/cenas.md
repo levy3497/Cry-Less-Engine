@@ -15,6 +15,8 @@ O campo opcional `state.physics` associa formas primitivas a IDs de entidades, i
 
 `kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Corpos `static` e `dynamic` aceitam `friction` (0 a 2, padrão 0,5) e `restitution` (0 a 1, padrão 0); no contato vale a média dos dois lados. O ator e os sensores não usam esses valores ([ADR 0052](../decisoes/0052-surface-values.md)). Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
 
+`physics.patrols` leva um objeto em laço pelos pontos de `to`, a `speed_m_s` ([ADR 0048](../decisoes/0048-patrol.md)). Com colisor `sensor`, só avisa quem entra. Com colisor `kinematic`, é uma plataforma ou porta móvel: leva o ator que está em cima, empurra o ator e as caixas no caminho, e não carrega caixas apoiadas nela ([ADR 0061](../decisoes/0061-kinematic-patrols.md)).
+
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
 ## Editar a cena em sessão
