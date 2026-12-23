@@ -13,7 +13,7 @@ Uma versão de `schema` que o binário não lê é recusada com `file`, `field`,
 
 O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. `physics` e `program` podem compor uma agenda conforme o [ADR 0018](../decisoes/0018-composed-simulation.md). O formato `rules` foi removido pelo ADR 0031; a caminhada simples ainda existe como controlador separado.
 
-`kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
+`kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Corpos `static` e `dynamic` aceitam `friction` (0 a 2, padrão 0,5) e `restitution` (0 a 1, padrão 0); no contato vale a média dos dois lados. O ator e os sensores não usam esses valores ([ADR 0052](../decisoes/0052-surface-values.md)). Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
 
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
@@ -138,7 +138,7 @@ No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyr
 | --- | --- |
 | `mesh` | ID de `meshes` ou de `resources`. Sem ele, o cubo |
 | `finish` | entrada de `environment.palette`. `environment.assignments` do objeto tem prioridade |
-| `collider` | `kind` (`static`, `dynamic` ou `sensor`), `shape` e, se preciso, `offset_m`, `group`, `mask` e `mass_kg`. Exige `physics` na cena |
+| `collider` | `kind` (`static`, `dynamic` ou `sensor`), `shape` e, se preciso, `offset_m`, `group`, `mask`, `mass_kg`, `friction` e `restitution`. Exige `physics` na cena |
 
 Cada objeto é uma instância com ID e `transform` próprios. Para ajustar só uma, declare em `environment.assignments` outro acabamento, ou em `physics.colliders` um colisor com o ID dela: ele substitui o do modelo por inteiro, sem misturar campos ([ADR 0053](../decisoes/0053-instance-overrides.md)).
 

@@ -45,6 +45,16 @@
           "minimum": 0.1,
           "maximum": 1000
          },
+         "friction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+         },
+         "restitution": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+         },
          "offset_m": {
           "$ref": "#/$defs/__schema2"
          },
@@ -877,6 +887,16 @@
      "type": "number",
      "minimum": 0.1,
      "maximum": 1000
+    },
+    "friction": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 2
+    },
+    "restitution": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
     },
     "shape": {
      "$ref": "#/$defs/__schema1"
