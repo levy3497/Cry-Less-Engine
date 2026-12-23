@@ -31,7 +31,7 @@ const model = z.strictObject({
 });
 export const state = z.strictObject({
   models: z.record(id, model).optional(),
-  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,signal:id.optional(),action:id.optional()})).max(32).optional(),patrols:z.array(z.strictObject({entity:id,to:z.array(vec).min(1).max(16),speed_m_s:z.number().min(0.001).max(600)})).max(16).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
+  physics:z.strictObject({triggers:z.array(z.strictObject({sensor:id,by:z.array(id).max(32).optional(),signal:id.optional(),action:id.optional()})).max(32).optional(),patrols:z.array(z.strictObject({entity:id,to:z.array(vec).min(1).max(16),speed_m_s:z.number().min(0.001).max(600)})).max(16).optional(),actor:id,camera_follow:z.boolean().optional(),speed_m_s:z.number().min(0.001).max(600),colliders:z.array(z.strictObject({entity:id,kind:z.enum(["static","kinematic","sensor","dynamic"]),mass_kg:z.number().min(0.1).max(1000).optional(),
     shape:colliderShape,offset_m:vec.optional(),enabled:z.boolean().optional(),group:z.int().min(0).max(4294967295).optional(),mask:z.int().min(0).max(4294967295).optional()
   })).max(32).optional()}).optional(),
   environment: z.strictObject({
@@ -45,7 +45,7 @@ export const state = z.strictObject({
   playback:z.record(id,z.strictObject({clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),phase_ticks:z.int().min(0).max(4294967295),rate:z.number().min(0).max(16)})).optional(),
   program: z.strictObject({
     actions: z.record(id, z.strictObject({
-      cue:id.optional(), requires: id.optional(), signal: id.optional(), at_least: z.tuple([id,z.int().min(0).max(1000000)]).optional(), add: z.tuple([id,z.int().min(-1000000).max(1000000)]).optional(), remove: z.array(id).max(64).optional(), create: z.array(id).max(64).optional(), scene: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
+      cue:id.optional(), requires: id.optional(), signal: id.optional(), at_least: z.tuple([id,z.int().min(0).max(1000000)]).optional(), equals: z.tuple([id,z.int().min(0).max(1000000)]).optional(), below: z.tuple([id,z.int().min(0).max(1000000)]).optional(), otherwise: id.optional(), after: z.tuple([z.int().min(1).max(216000),id]).optional(), add: z.tuple([id,z.int().min(-1000000).max(1000000)]).optional(), remove: z.array(id).max(64).optional(), create: z.array(id).max(64).optional(), scene: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
       camera: camera.optional(), camera_blend: z.int().min(1).max(3600).optional(), save: id.optional(), play: z.strictObject({entity:id,clip:z.union([z.int().min(0).max(15),z.string().min(1).max(64)]),mode:z.enum(["once","loop","ping_pong","rest"]).optional(),rate:z.number().min(0).max(16).optional(),blend:z.int().min(1).max(600).optional()}).optional(), outcome: z.enum(["success","failure","duration"]).optional(),
     })),
     timeline: z.array(z.strictObject({tick:z.int().positive(),action:id})).max(256).optional(),

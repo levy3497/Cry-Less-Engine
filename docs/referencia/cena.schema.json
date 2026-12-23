@@ -296,6 +296,57 @@
           "minItems": 2,
           "maxItems": 2
          },
+         "equals": {
+          "type": "array",
+          "prefixItems": [
+           {
+            "$ref": "#/$defs/__schema0"
+           },
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+           }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+         },
+         "below": {
+          "type": "array",
+          "prefixItems": [
+           {
+            "$ref": "#/$defs/__schema0"
+           },
+           {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+           }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+         },
+         "otherwise": {
+          "$ref": "#/$defs/__schema0"
+         },
+         "after": {
+          "type": "array",
+          "prefixItems": [
+           {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 216000
+           },
+           {
+            "$ref": "#/$defs/__schema0"
+           }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+         },
          "add": {
           "type": "array",
           "prefixItems": [
@@ -741,6 +792,13 @@
    "properties": {
     "sensor": {
      "$ref": "#/$defs/__schema0"
+    },
+    "by": {
+     "maxItems": 32,
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/__schema0"
+     }
     },
     "signal": {
      "$ref": "#/$defs/__schema0"

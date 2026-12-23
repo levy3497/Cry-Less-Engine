@@ -194,6 +194,14 @@ O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O veto
 
 Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe uma sombra preta. Ela encolhe para caber na largura da janela e encosta na borda em vez de sair do quadro. Erros usam `invalid_text` e indicam o campo, por exemplo `state.program.texts[1].text`. O texto só aparece durante uma execução. Veja o projeto [texts](../../examples/projects/texts/README.md) e o [ADR 0029](../decisoes/0029-screen-text.md).
 
+## Gatilhos, condições e temporizador
+
+Um gatilho em `state.physics.triggers` tem `sensor`, `action` ou `signal`, e `by` opcional: até 32 objetos com colisor que o disparam. Sem `by`, só o ator. O gatilho dispara na entrada, uma vez por objeto, e de novo depois que ele sai e volta. O sensor não pode estar em `by`, e cada par sensor e objeto aparece num só gatilho. Os filtros `group` e `mask` dos colisores valem.
+
+Uma ação aceita as condições `requires`, `at_least`, `equals` e `below`; todas precisam valer. Se uma falhar, roda a ação de `otherwise`, que pode ter a sua própria cadeia, sem ciclos. Sem `otherwise`, uma tecla é recusada e um gatilho, marco ou temporizador é ignorado.
+
+`after: [ticks, ação]` agenda outra ação, de 1 a 216000 ticks. Há um temporizador por ação agendada: pedir de novo reinicia a espera, e uma ação que se agenda se repete. As condições são conferidas na hora de rodar. No mesmo tick a ordem é tecla, gatilhos, temporizadores (por nome) e `timeline`. O relatório mostra `timers` com os ticks que faltam, o histórico registra `timer_action` e reiniciar zera tudo. Veja o [ADR 0049](../decisoes/0049-game-logic.md).
+
 ## Orçamento de cena
 
 O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.
