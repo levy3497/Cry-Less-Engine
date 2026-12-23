@@ -15,6 +15,10 @@ pub enum Direction {
     A,
     S,
     D,
+    WA,
+    WD,
+    SA,
+    SD,
 }
 
 impl Direction {
@@ -25,6 +29,18 @@ impl Direction {
             Direction::A => [-1, 0],
             Direction::S => [0, 1],
             Direction::D => [1, 0],
+            Direction::WA => [-1, -1],
+            Direction::WD => [1, -1],
+            Direction::SA => [-1, 1],
+            Direction::SD => [1, 1],
+        }
+    }
+    /// One axis, for scenes without diagonal movement: the horizontal one wins.
+    pub fn straight(self) -> Self {
+        match self {
+            Direction::WA | Direction::SA => Direction::A,
+            Direction::WD | Direction::SD => Direction::D,
+            other => other,
         }
     }
 }

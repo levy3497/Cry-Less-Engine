@@ -172,6 +172,8 @@ enum Op {
         expected_step: u64,
         #[serde(deserialize_with = "text_enum")]
         direction: Direction,
+        #[serde(default)]
+        jump: bool,
         steps: u32,
     },
     #[serde(rename = "game.reset")]
@@ -930,6 +932,7 @@ impl Session {
                 expected_step,
                 direction,
                 steps,
+                jump,
             } => {
                 let game = self.game(&run_id)?;
                 game.check_progress(round_id, expected_step)?;
@@ -945,6 +948,13 @@ impl Session {
                         "game_finished",
                         "Round already won",
                         "Read game.state and reset the round",
+                    ));
+                }
+                if jump && !game.jump() {
+                    return Err(error(
+                        "jump_unavailable",
+                        "This scene has no jump",
+                        "Declare physics.gravity_m_s2 and physics.jump_m_s",
                     ));
                 }
                 let applied = game.advance(direction, steps)?;

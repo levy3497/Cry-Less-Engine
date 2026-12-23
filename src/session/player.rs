@@ -16,12 +16,16 @@ struct Controls {
     started: bool,
 }
 
-/// One axis at a time: the horizontal pair wins, opposite keys cancel.
+/// Opposite keys cancel. Scenes without diagonal movement keep one axis.
 fn direction(input: &Input) -> Direction {
     let held = |a, b| i8::from(input.held.contains(&a) || input.held.contains(&b));
     let x = held(KeyCode::KeyD, KeyCode::ArrowRight) - held(KeyCode::KeyA, KeyCode::ArrowLeft);
     let z = held(KeyCode::KeyS, KeyCode::ArrowDown) - held(KeyCode::KeyW, KeyCode::ArrowUp);
     match (x, z) {
+        (1, -1) => Direction::WD,
+        (1, 1) => Direction::SD,
+        (-1, -1) => Direction::WA,
+        (-1, 1) => Direction::SA,
         (1, _) => Direction::D,
         (-1, _) => Direction::A,
         (_, -1) => Direction::W,
@@ -54,6 +58,8 @@ impl Controls {
                 if !game.finished() && game.action(&action, 1).is_ok() {
                     present(game);
                 }
+            } else if key == KeyCode::Space && !game.finished() && game.jump() {
+                self.started = true;
             }
         }
         let direction = direction(input);
@@ -325,6 +331,7 @@ mod tests {
         input.held.insert(KeyCode::KeyW);
         assert_eq!(direction(&input), Direction::W);
         input.held.remove(&KeyCode::KeyA);
-        assert_eq!(direction(&input), Direction::D);
+        assert_eq!(direction(&input), Direction::WD);
+        assert_eq!(direction(&input).straight(), Direction::D);
     }
 }

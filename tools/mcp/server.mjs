@@ -120,7 +120,7 @@ tool("game.events", "Read retained logical events without consuming them. Omit c
   run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative(),run_id:id.optional()}).optional(), limit:z.int().min(1).max(128),
 });
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
-  ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
+  ...progress, direction: z.enum(["neutral", "W", "A", "S", "D", "WA", "WD", "SA", "SD"]), jump: z.boolean().optional(), steps: z.int().min(1).max(120),
 });
 tool("game.reset", "Start a new round if the run, round and expected step match.", progress);
 tool("diagnostics.list", "Get up to 128 recent session errors.", { project_id: id.nullish() });

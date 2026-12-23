@@ -97,6 +97,19 @@
        "minimum": 0.001,
        "maximum": 600
       },
+      "gravity_m_s2": {
+       "type": "number",
+       "minimum": 0.1,
+       "maximum": 100
+      },
+      "jump_m_s": {
+       "type": "number",
+       "minimum": 0.1,
+       "maximum": 100
+      },
+      "diagonal": {
+       "type": "boolean"
+      },
       "colliders": {
        "maxItems": 32,
        "type": "array",
