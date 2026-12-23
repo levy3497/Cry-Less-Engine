@@ -1,11 +1,15 @@
 //! Menus with egui. One egui pass runs inside each fixed step, around the ticks
 //! of the game, so menus repeat with the input and work without a window.
-//! Nothing draws the result yet.
+//! `render/menus.rs` draws the last step.
 
 use crate::World;
 use egui::accesskit::{Node, NodeId, Role, Toggled};
-use egui::{Context, Event, FullOutput, Key, Modifiers, PointerButton, RawInput, Rect};
+use egui::{
+    ClippedPrimitive, Context, Event, FullOutput, Key, Modifiers, PointerButton, RawInput, Rect,
+    TexturesDelta,
+};
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Height of the screen in egui points, whatever its size in pixels.
@@ -87,8 +91,10 @@ pub(crate) fn button(
 
 pub(crate) struct Ui {
     context: Context,
-    /// Of the last step. Its texture changes add up until someone draws them.
+    /// Of the last step, without its texture changes.
     output: FullOutput,
+    /// They add up until someone draws them.
+    textures: RefCell<TexturesDelta>,
     /// egui needs a clock that never goes back, and loading a game takes `tick` back.
     steps: u64,
 }
@@ -102,6 +108,7 @@ impl Default for Ui {
         Self {
             context,
             output: FullOutput::default(),
+            textures: Default::default(),
             steps: 0,
         }
     }
@@ -110,7 +117,7 @@ impl Default for Ui {
 impl Drop for Ui {
     fn drop(&mut self) {
         // egui panics when texture changes are dropped by accident.
-        self.output.textures_delta.clear();
+        self.textures.get_mut().clear();
     }
 }
 
@@ -136,9 +143,26 @@ impl Ui {
     pub fn end(&mut self) {
         let mut output = self.context.end_pass();
         let new = std::mem::take(&mut output.textures_delta);
-        std::mem::swap(&mut output.textures_delta, &mut self.output.textures_delta);
-        output.textures_delta.append(new);
+        self.textures.get_mut().append(new);
         self.output = output;
+    }
+
+    /// The texture changes since the last call. Only for who uploads them now:
+    /// egui sends each one once.
+    pub fn take_textures(&self) -> TexturesDelta {
+        self.textures.take()
+    }
+
+    /// Triangles of the last step for a frame this many pixels high, and the
+    /// pixels in a point.
+    pub fn shapes(&self, height: u32) -> (Vec<ClippedPrimitive>, f32) {
+        let scale = height as f32 / HEIGHT;
+        let shapes = self.output.shapes.clone();
+        // Before the first step egui has no fonts, and refuses.
+        if shapes.is_empty() {
+            return (vec![], scale);
+        }
+        (self.context.tessellate(shapes, scale), scale)
     }
 
     /// What the last step showed, in the order it was added, for a frame this
@@ -532,7 +556,9 @@ mod tests {
             // The scroll is still gliding.
             step(&mut g, 2);
             assert!(menu(&g).scroll > 0.0);
-            let fonts = &g.world.ui.output.textures_delta.set[&egui::TextureId::default()];
+            let mut textures = g.world.ui.take_textures();
+            let fonts = textures.set.remove(&egui::TextureId::default()).unwrap();
+            textures.clear();
             // The first change is the whole texture.
             assert!(fonts[0].is_whole());
             let seen = g.handle(&json!({"op":"describe"}));

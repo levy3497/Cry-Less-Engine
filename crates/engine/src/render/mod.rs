@@ -1,6 +1,7 @@
 //! Draws the world's shapes and models, with one sun and its shadows and any
 //! number of lamps, into a window or into an image for the agent.
 
+mod menus;
 mod scene;
 mod shadow;
 mod terrain;
@@ -69,6 +70,7 @@ pub(crate) struct Renderer {
     /// Textures of each loaded model, uploaded on first use.
     images: Vec<Vec<Skin>>,
     lands: Lands,
+    menus: menus::Menus,
 }
 
 impl Renderer {
@@ -146,6 +148,7 @@ impl Renderer {
         let white =
             [&pipeline, &shadows.pipeline].map(|p| texture_group(&device, p, &blank, repeat));
         let overlay = Overlay::new(&device, format);
+        let menus = menus::Menus::new(&device, format);
         Ok(Self {
             device,
             queue,
@@ -158,6 +161,7 @@ impl Renderer {
             white,
             images: vec![],
             lands: Lands::default(),
+            menus,
         })
     }
 
@@ -309,6 +313,10 @@ impl Renderer {
         for i in 0..shadow::CASCADES {
             objects(&mut self.shadows.pass(encoder, i), Some(i));
         }
+        let size = (width, height);
+        let menus = self
+            .menus
+            .update(&self.device, &self.queue, world, size, encoder);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
@@ -331,6 +339,7 @@ impl Renderer {
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
         self.overlay.draw(&mut pass);
+        self.menus.draw(pass, &menus);
     }
 }
 
@@ -502,14 +511,20 @@ mod tests {
         world
     }
 
-    /// Red, green and blue of some pixels of a square frame.
-    pub(super) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
-        let png = Camera2Image::new().unwrap().png(world, EDGE, EDGE).unwrap();
+    /// The pixels of a PNG, four bytes each.
+    pub(super) fn decode(png: Vec<u8>) -> Vec<u8> {
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut pixels).unwrap();
+        pixels
+    }
+
+    /// Red, green and blue of some pixels of a square frame.
+    pub(super) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
+        let png = Camera2Image::new().unwrap().png(world, EDGE, EDGE).unwrap();
+        let pixels = decode(png);
         at.map(|[x, y]| {
             let i = (y * EDGE as usize + x) * 4;
             [pixels[i], pixels[i + 1], pixels[i + 2]]

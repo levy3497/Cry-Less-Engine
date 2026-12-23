@@ -35,6 +35,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `noise-functions` | ruído do terreno gerado | MIT ou Apache-2.0 | baixo: só numa função de `terrain.rs`; trocar muda os terrenos |
 | `egui` | menus: botões, campos, barras e janelas, com a fonte padrão e a árvore do AccessKit | MIT ou Apache-2.0; as fontes são OFL-1.1, UFL-1.0 e MIT | médio: os jogos usam os widgets dele direto, sem camada nossa |
+| `egui-wgpu` | desenha os menus sobre a cena, com o mesmo `wgpu`, sem os recursos padrão | MIT ou Apache-2.0 | baixo: só em `render/menus.rs`; prende a versão do `wgpu` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 | `toml` | lê os casos de teste e o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
 | `zip` | grava o pacote; usa o `flate2`, que já estava no lockfile | MIT | baixo: só em `pack.rs` |
@@ -51,7 +52,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, até 160 m do olho, ou um quarto além do alvo da câmera se ele estiver mais longe. São três mapas de 2048 por 2048, cada um para uma faixa mais distante e com menos detalhe; `describe` diz em `shadows` quantos objetos cada um desenha. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` já funcionam por texto e com o mouse e o teclado, mas ainda não são desenhados.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, até 160 m do olho, ou um quarto além do alvo da câmera se ele estiver mais longe. São três mapas de 2048 por 2048, cada um para uma faixa mais distante e com menos detalhe; `describe` diz em `shadows` quantos objetos cada um desenha. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` ficam por cima de tudo, na janela e no `shot`.
 - `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
 - O que está fora da câmera não é desenhado, mas continua fazendo sombra se estiver até 1000 m do que a câmera vê, na direção do sol. Um modelo é medido na pose atual.
 - Um modelo com menos de 200, 80 e 30 pixels na tela, medidos pela esfera em volta dele, usa versões com cada vez menos triângulos, feitas ao carregar e limitadas a cerca de um pixel de erro. A versão é a mesma na imagem e na sombra. `describe` conta em `model_triangles` os triângulos desenhados por versão; retângulos e `bounds` usam sempre o modelo inteiro. O erro é medido na pose do arquivo: uma animação que estica muito o modelo pode mostrá-lo.
@@ -78,7 +79,8 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 - Com a ferramenta e nos testes, os jogos salvos ficam só em memória.
 - Janela e ferramenta `input` alimentam o mesmo código de teclas e mouse. Movimento, roda e `just_pressed` valem um passo. Prender o cursor e a tela cheia de verdade só existem com janela; sem ela, a consulta mostra só o que foi pedido.
 - O `egui` roda uma passada por passo fixo, também num jogo sem menus. A tela dele tem sempre 540 pontos de altura. O estado dele não é salvo: o foco e a rolagem ficam como estão ao carregar. Não há área de transferência nem IME.
-- `cle pack` ainda não inclui os textos das licenças das fontes do `egui` (OFL e UFL), que ficam na subpasta `fonts/` do pacote `epaint_default_fonts`.
+- O menu é medido na proporção da janela, ou de 960x540 sem ela. Um `shot` de outra proporção mostra o mesmo menu na escala da altura, sem refazer a disposição.
+- `cle pack` junta os textos de licença ao lado das fontes de cada dependência. O aviso que uma dependência deixa fora do pacote dela entra na tabela `MISSING` de `pack.rs`.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
 ## Reavaliar
