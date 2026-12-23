@@ -63,8 +63,11 @@ fn answer(result: Result<impl ToString, String>) -> CallToolResult {
 
 #[tool_router(server_handler)]
 impl Server {
-    #[tool(description = "Create a small game that runs, in a new or empty folder")]
-    fn new(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+    #[tool(
+        name = "new",
+        description = "Create a small game that runs, in a new or empty folder"
+    )]
+    fn create(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
         answer(cle::create(p.project.as_ref()))
     }
 
