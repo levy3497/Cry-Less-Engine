@@ -171,6 +171,8 @@ enum Op {
         from: [f32; 3],
         to: [f32; 3],
         #[serde(default)]
+        radius_m: Option<f32>,
+        #[serde(default)]
         ignore: Option<String>,
     },
     #[serde(rename = "game.step")]
@@ -929,14 +931,19 @@ impl Session {
                 run_id,
                 from,
                 to,
+                radius_m,
                 ignore,
             } => {
                 let inside = |v: &[f32; 3]| v.iter().all(|x| x.abs() <= 1000.);
-                if !inside(&from) || !inside(&to) || from == to {
+                if !inside(&from)
+                    || !inside(&to)
+                    || from == to
+                    || radius_m.is_some_and(|r| !(0.01..=10.).contains(&r))
+                {
                     return Err(error(
                         "invalid_ray",
                         "Expected two different points within 1000 m",
-                        "Give from and to in metres",
+                        "Give from and to in metres, and radius_m from 0.01 to 10",
                     ));
                 }
                 let game = self.game(&run_id)?;
@@ -950,7 +957,7 @@ impl Session {
                 Ok(json!({
                     "run_id": run_id,
                     "step": physics.tick(),
-                    "hit": physics.ray(from, to, ignore.as_deref()),
+                    "hit": physics.ray(from, to, radius_m, ignore.as_deref()),
                 }))
             }
             Op::GameEvents {

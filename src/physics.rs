@@ -1066,11 +1066,20 @@ impl World {
     }
     /// The first solid body on the segment, as it stands now. Sensors and absent
     /// objects do not block; a segment that starts inside a body hits it at 0.
-    pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<&str>) -> Option<RayHit> {
+    /// With a radius a ball is swept instead, and the hit is where its centre stops.
+    pub fn ray(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius_m: Option<f32>,
+        ignore: Option<&str>,
+    ) -> Option<RayHit> {
         let origin = Vector::new(from[0], from[1], from[2]);
         let delta = Vector::new(to[0], to[1], to[2]) - origin;
         let length = delta.length();
         let ray = Ray::new(origin, delta / length);
+        let ball = radius_m.map(SharedShape::ball);
+        let start = Pose::from_translation(origin);
         self.handles
             .iter()
             .filter(|(id, _)| ignore != Some(id.as_str()) && !self.absent.contains(*id))
@@ -1085,7 +1094,22 @@ impl World {
                 } else {
                     collider.position()
                 };
-                let distance = collider.shape().cast_ray(pose, &ray, length, true)?;
+                let distance = match &ball {
+                    None => collider.shape().cast_ray(pose, &ray, length, true)?,
+                    Some(ball) => {
+                        let hit = rapier3d::parry::query::cast_shapes(
+                            &start,
+                            delta,
+                            &**ball,
+                            pose,
+                            Vector::ZERO,
+                            collider.shape(),
+                            rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(1.),
+                        )
+                        .ok()??;
+                        hit.time_of_impact * length
+                    }
+                };
                 Some((id, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
