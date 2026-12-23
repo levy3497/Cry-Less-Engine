@@ -1,6 +1,8 @@
 # ADR 0040 — Formato curto: formas prontas
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; segue-se a reutilização de modelos e defaults nos ADRs [0041](0041-reusable-models.md) e [0042](0042-default-values.md).
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0006](0006-scene-meshes.md).
 
 ## Contexto

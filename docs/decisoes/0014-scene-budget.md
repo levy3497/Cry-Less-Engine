@@ -1,5 +1,7 @@
 # 0014 — Orçamento de cena e carregamento em lotes
 
+> **Estado da implementação:** Orçamentos efetivos em [cenas](../referencia/cenas.md#orçamento-de-cena); materiais, texturas e física adicionaram cobranças próprias.
+
 Decisão de 20/12/2026 implementada em #22. Complementa 0011–0013 e substitui as cotas por origem das cenas e malhas.
 
 ## Problema

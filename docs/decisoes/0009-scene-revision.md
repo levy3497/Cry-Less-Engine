@@ -1,5 +1,7 @@
 # 0009 — Revisão da cena em memória
 
+> **Estado da implementação:** A leitura por ID e o retorno delta ampliam esse contrato no [0043](0043-read-and-edit-parts.md).
+
 Aceito no controle de estabilização T1–T5.
 
 ## Contexto

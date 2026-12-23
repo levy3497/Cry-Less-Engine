@@ -1,6 +1,8 @@
-# Cenas por JSON — esquema 1
+# Cenas por JSON
 
-O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. Physics e program podem compor uma agenda conforme o [ADR0018](../decisoes/0018-composed-simulation.md); rules e o controlador de caminhada legado permanecem separados.
+A CLI em lote e os pedidos da sessão usam esquema 1. Manifestos e snapshots de projeto usam esquema 2, com referências ao catálogo. Para começar, use o [guia curto](../guias/agentes.md) e o [JSON Schema](cena.schema.json).
+
+O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. `physics` e `program` podem compor uma agenda conforme o [ADR 0018](../decisoes/0018-composed-simulation.md). O formato `rules` foi removido pelo ADR 0031; a caminhada simples ainda existe como controlador separado.
 
 `kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
 
@@ -17,7 +19,7 @@ A edição mantém as definições das malhas ao remover a última referência. 
 
 ### Materiais de objeto
 
-O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos são `panel` para o painel texturizado, `fur_shell` e `fur_cards`. Sem `material`, o objeto é cinza liso ([ADR 0033](../decisoes/0033-neutral-defaults.md)). Outras aparências usam `environment.palette`. Os nomes `barrier`, `goal`, `asphalt`, `sidewalk` e `facade` saíram ([ADR 0032](../decisoes/0032-remove-named-materials.md)).
+O campo opcional `material` está disponível nos objetos e na operação de adicionar objeto. Os valores aceitos são `panel` para o painel texturizado, `fur_shell` e `fur_cards`. Sem `material`, cor de asset ou acabamento atribuído, o objeto é cinza liso ([ADR 0033](../decisoes/0033-neutral-defaults.md)). Outras aparências usam `environment.palette`. Os nomes `barrier`, `goal`, `asphalt`, `sidewalk` e `facade` saíram ([ADR 0032](../decisoes/0032-remove-named-materials.md)).
 
 ## Executar
 
@@ -64,10 +66,10 @@ Omitir `--stdin` mantém a demonstração Orbit. `cryless scene --inspect` devol
 }
 ```
 
-- `ops` é opcional. A ordem é significativa. `add` exige um ID livre. `transform` substitui a transformação completa. `camera` substitui a câmera completa. `{"op":"remove","id":"alvo"}` remove pelo ID. Índices da lista não são identificadores.
+- `ops` é opcional. A ordem é significativa. `add` exige um ID livre. `transform` altera somente os campos informados. `camera` substitui a câmera completa. `{"op":"remove","id":"alvo"}` remove pelo ID. Índices da lista não são identificadores.
 - IDs da cena e dos objetos aceitam 1 a 64 caracteres ASCII alfanuméricos, hífen e sublinhado. IDs de objetos são únicos por cena e distinguem maiúsculas de minúsculas.
 - Registros como cena, câmera, transformação e malha exigem objetos JSON com campos nomeados. Use listas para coleções, vetores e faces.
-- Vetores XYZ usam f32, com Y para cima. Os limites numéricos se aplicam após converter o número para f32. A CLI, a sessão e o MCP delegam essa validação à engine. Sem `mesh`, cada objeto é um cubo texturizado com lado inicial 2 e origem no centro. Aplica-se escala local, rotações em graus nos eixos X, Y e Z nessa ordem e, por último, translação. Posições e alvo aceitam componentes entre −1000 e 1000, rotações entre −360 e 360 e escalas entre 0,001 e 100.
+- Vetores XYZ usam f32, com Y para cima. Os limites numéricos se aplicam após converter o número para f32. A CLI, a sessão e o MCP delegam essa validação à engine. Sem `mesh` nem `model`, cada objeto é um cubo com lado inicial 2 e origem no centro. Aplica-se escala local, rotações em graus nos eixos X, Y e Z nessa ordem e, por último, translação. Posições e alvo aceitam componentes entre −1000 e 1000, rotações entre −360 e 360 e escalas entre 0,001 e 100.
 - A câmera é perspectiva. O campo vertical aceita de 10 a 120 graus. A distância no plano XZ entre posição e alvo deve ser pelo menos 0,001 para definir o eixo horizontal.
 - Cada pedido admite até 65.536 bytes, com até 128 operações em `ops`. Campos desconhecidos, referências ausentes e estados inválidos interrompem o lote inteiro antes da criação da janela. Nenhuma operação lê caminhos, executa comandos ou carrega shaders externos.
 
@@ -170,7 +172,7 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 
 ### Luz direcional opcional
 
-O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
+O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o sol conserva a iluminação padrão quando ambiente e luzes também estão ausentes. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
 
 ## Texto na tela
 
@@ -213,7 +215,7 @@ O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou
 
 A estimativa soma 512 bytes por objeto ou definição de malha e 256 por face única. Por instância animada, acrescente 128 bytes por vértice e 64 por face ou nó da hierarquia. A segunda cota soma as faces das instâncias, com 12 por cubo. As estimativas não garantem consumo máximo de RAM ou VRAM. Os limites reais dos buffers gráficos e do importador continuam independentes. O orçamento de bytes também limita o tamanho do snapshot em disco.
 
-Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
+O teto de vértices posados é 250.000 e o orçamento de texturas é 32 MiB. Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
 
 ## Progresso salvo
 

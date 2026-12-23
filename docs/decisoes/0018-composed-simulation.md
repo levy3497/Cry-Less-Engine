@@ -1,5 +1,7 @@
 # 0018 — Composicao de acoes, controle cinematico e tempo
 
+> **Estado da implementação:** O contrato original foi ampliado pelos ADRs [0031](0031-remove-grid-game.md), [0039](0039-dynamic-bodies.md), [0044](0044-counters-and-conditions.md) a [0050](0050-actor-movement.md). Não usar regras de grade ou concluir que dinâmica continua ausente.
+
 Agenda composta integrada em #38. Complementa 0015–0017.
 
 ## Decisao

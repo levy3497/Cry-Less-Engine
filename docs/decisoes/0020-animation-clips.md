@@ -1,5 +1,7 @@
 # 0020 — Clips de animação por rig
 
+> **Estado da implementação:** Integrada. Trocas de clipe e transições em execução foram acrescentadas pelo [0038](0038-clip-transitions.md).
+
 Decisão de 2026-12-21.
 
 ## Contrato

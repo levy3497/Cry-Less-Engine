@@ -1,6 +1,8 @@
 # 0024 — Pacote genérico de projeto
 
-- **Estado:** Proposta
+> **Estado da implementação:** Integrada. O pacote também inclui cenas alcançáveis por ações de troca ([0046](0046-scene-change.md)). Consulte [empacotar](../guias/empacotar.md).
+
+- **Estado original:** Proposta
 - **Data:** 2026-12-22
 
 ## Contexto e problema

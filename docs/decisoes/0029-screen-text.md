@@ -1,6 +1,8 @@
 # 0029 — Texto na tela
 
-Estado: Proposta, 2026-12-22. Complementa 0018 e 0026.
+> **Estado da implementação:** Integrada. O texto pode usar progresso salvo ([0036](0036-saved-progress.md)) e contadores ([0044](0044-counters-and-conditions.md)).
+
+Estado original: Proposta, 2026-12-22. Complementa 0018 e 0026.
 
 ## Contexto
 

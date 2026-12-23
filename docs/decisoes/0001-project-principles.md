@@ -1,5 +1,7 @@
 # ADR 0001: Princípios de projeto
 
+> **Estado da implementação:** Os princípios permanecem válidos. O fluxo de integração atual está em [CONTRIBUTING](../../CONTRIBUTING.md).
+
 - **Estado:** Aceita como direção inicial
 - **Data:** 2026-12-18
 

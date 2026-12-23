@@ -1,6 +1,8 @@
 # 0022 — Reproducao autonoma
 
-Estado: Proposta, 2026-12-22. Complementa 0018 e 0020.
+> **Estado da implementação:** Integrada. O [0026](0026-timeline-camera.md) acrescentou timeline/câmera interpolada e o [0046](0046-scene-change.md) acrescentou troca de cena; os limites abaixo são os da primeira fatia.
+
+Estado original: Proposta, 2026-12-22. Complementa 0018 e 0020.
 
 ## Decisao
 

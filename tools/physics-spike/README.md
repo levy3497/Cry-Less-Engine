@@ -1,5 +1,7 @@
 # Estudo isolado de colisao
 
+> Estudo isolado concluído. Rapier já está incorporado ao runtime, com colisores, corpos dinâmicos e controle de ator. Para o contrato vigente, veja [ADR 0017](../../docs/decisoes/0017-entity-colliders.md), [0039](../../docs/decisoes/0039-dynamic-bodies.md) e [0050](../../docs/decisoes/0050-actor-movement.md). O conteúdo abaixo registra a comparação original; não é uma proposta para reimplementá-la.
+
 Estas crates sao estudos de teste, fora do workspace e do binario da CLE. Nao alteram cena, schema, protocolo, parser WASM, biblioteca matematica ou dependencias do runtime. Compile separadamente; o estudo Rapier usa Parry transitivamente e fixa a mesma revisao para comparar as mesmas queries, sem instalar dois backends no runtime.
 
 ```sh

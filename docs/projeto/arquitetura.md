@@ -1,59 +1,37 @@
-# Arquitetura proposta
+# Arquitetura
 
-Esta arquitetura é conceitual. O [ADR 0003](../decisoes/0003-rust-foundation.md) registra a fundação implementada. A [cena mínima](../referencia/renderizacao.md) já separa ciclo de janela e desenho. A organização completa abaixo continua conceitual.
+A Cry Less Engine separa o documento do projeto, o estado de execução e a apresentação. Um projeto carrega cenas por dados; alterar regras declarativas, geometria ou material não exige recompilar a engine. O motor é Rust e a camada de ferramentas não contém lógica de jogo.
 
-A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../../LICENSE). Contribuições seguem [CONTRIBUTING.md](../../CONTRIBUTING.md).
+## Mapa do código
 
-## Código atual
+| Fronteira | Módulos | Responsabilidade |
+| --- | --- | --- |
+| Entrada | `src/main.rs`, `src/session/`, `tools/mcp/` | CLI, sessão JSONL, papéis, comandos e adaptação MCP local |
+| Projetos e assets | `src/project.rs`, `src/import.rs`, `importer/`, `src/model.rs` | Manifesto, snapshots, referências de catálogo, decodificação WASM e validação do host |
+| Autoria | `src/runtime.rs`, `src/runtime/` | Estado, operações, formas, modelos, materiais, orçamentos e revisão |
+| Simulação | `src/simulation.rs`, `src/simulation/systems.rs`, `src/physics.rs`, `src/actions.rs`, `src/events.rs` | Agenda a 60 Hz, movimento, Rapier, ações, sinais, temporizadores e histórico |
+| Apresentação | `src/scene/`, `src/render/`, `src/animation.rs`, `src/text.rs` | Janela, passes wgpu, pose, texto, buffers, visibilidade, luz e captura |
+| Áudio e progresso | `src/audio/`, `src/audio.rs`, `src/progress.rs` | Cues, dispositivo e progresso limitado |
+| Verificação | `tests/`, `tools/verify-*.py`, `ci/` | Regressões, projetos portáteis e matriz gráfica |
 
-A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `docs/historico/prototipos/`.
+O workspace contém o executável e o importador; não existe ECS próprio completo nem divisão em crates de todos os subsistemas. A divisão acompanha as fronteiras reais. [Cargo.toml](../../Cargo.toml) e o [índice de ADRs](../decisoes/README.md) registram dependências e escolhas.
 
-A [T5 inicial](../decisoes/0006-scene-meshes.md) mantém as definições de malha no estado validado e os recursos gráficos na execução. A sessão controla o descarregamento da cena.
+## Fluxos de dados
 
-O [ADR 0007](../decisoes/0007-scene-replay.md) mantém o estado tipado até a escrita da resposta. A sessão lê pedidos na thread de entrada e saída e aplica operações na principal. O formato compacto opcional de triângulos não altera a representação de CPU ou GPU.
+1. O operador abre um projeto e define papel, caminho e orçamento do processo. A engine valida manifesto e assets.
+2. A sessão instala uma cena com revisão opaca. Edições da cena parada exigem a revisão observada; o resultado retorna delta, sem alterar parcialmente um estado inválido.
+3. O run mantém a simulação separada da cena autorada. Ações e movimento obedecem à mesma agenda. A física tem autoridade sobre entidades com colisor. O histórico lógico retém eventos pagináveis; reset e mudança de cena são fronteiras de estado.
+4. A apresentação lê transformações, materiais, câmera, poses e texto. Janela e captura compartilham o desenho; o modo headless não inicializa a GPU nem o dispositivo de áudio.
+5. O agente consulta estado, eventos ou `run.describe` por texto. Capturas servem para propriedades visuais que a representação textual não prova. Salvamentos exigem cena parada e preservam arquivos anteriores.
 
-A sessão oferece [consulta resumida e histórico de erros](../decisoes/0008-run-summary.md). O resumo lê quadro, objetos e referências diretamente da cena ativa. O renderer continua responsável pelo relatório gráfico completo.
+A [referência de cenas](../referencia/cenas.md), a [referência MCP](../referencia/mcp.md) e o [ADR 0018](../decisoes/0018-composed-simulation.md) detalham esses contratos.
 
-## Camadas conceituais
+## Relógio, recursos e segurança
 
-1. **Interface para agentes:** CLI com JSON por linha e [adaptador MCP local](../referencia/mcp.md).
-2. **Desenvolvimento e validação:** build, testes, inspeção, profiling, logs e captura.
-3. **Runtime:** ciclo de vida, cenas, eventos, ECS e carregamento de recursos necessários ao jogo.
-4. **Sistemas de jogo:** gráficos, simulação, conteúdo, áudio e gameplay.
-5. **Abstração de plataforma:** janela, entrada, armazenamento, CPU e acesso a GPU.
+Teclado, execução autônoma e sessão comandada compartilham a transição a 60 Hz. No teclado, o acumulador limita a recuperação a oito passos por atualização. Na sessão, mutações aguardam execução, rodada e passo esperados. A apresentação não altera o documento de autoria.
 
-A camada de ferramentas e o runtime devem ser separáveis. O runtime final deve incluir apenas capacidades usadas pelo jogo.
+A carga de assets não confiáveis passa pelo importador WASM compilado com a engine; o processo nativo permanece sob autoridade do operador. Papéis, limites e publicação sem sobrescrita são salvaguardas distintas. Consulte [ADR 0013](../decisoes/0013-import-isolation.md) e [ADR 0014](../decisoes/0014-scene-budget.md).
 
-## Fluxo esperado de operação
+## Evolução
 
-Um agente envia uma operação estruturada; a engine valida formato, permissões e referências; executa ou rejeita a operação com diagnóstico estruturado; o agente consulta o estado, executa o jogo e obtém evidências para revisão.
-
-## Princípios de modularidade
-
-- Definir contratos antes de permitir trabalho paralelo em subsistemas.
-- Evitar dependências circulares.
-- Manter acesso e mutações de cena explícitos e auditáveis.
-- Separar formatos de projeto das representações internas quando isso reduzir acoplamento.
-- Não criar crates vazios para representar uma arquitetura ainda não testada.
-
-## Organização Rust futura
-
-Foi sugerido um workspace com crates para core, plataforma, renderização, ECS/cenas, assets, física, animação, áudio, scripting, ferramentas para IA, diagnósticos e runtime. Isso é apenas uma proposta. A granularidade deve acompanhar fronteiras reais e só será registrada em ADR após protótipos.
-
-## Pendências de arquitetura
-
-- ECS próprio ou biblioteca.
-- Fronteiras entre cena e ECS.
-- Modelo de plugins e recursos opcionais.
-- Formato de configuração e serialização.
-- Interface de scripting e hot reload.
-- Protocolo e modelo de permissões das ferramentas de agentes.
-- Política de compatibilidade de projetos e assets.
-
-## Passo de simulação
-
-Teclado, execução autônoma e sessão comandada aplicam a mesma transição a 60 passos por segundo. No teclado, o acumulador aplica até oito passos por atualização, retém a fração de tempo e descarta passos inteiros excedentes. Na sessão comandada, as mutações aguardam a execução, a rodada e o passo esperados. A apresentação lê a simulação e não altera a cena instalada.
-
-## Identidade da cena em sessão
-
-Cada instalação de cena recebe uma revisão opaca. Para liberar a cena, o cliente apresenta a revisão que observou. A consulta funciona também sem janela. O [ADR 0009](../decisoes/0009-scene-revision.md) descreve o contrato e sua aplicação a operações futuras.
+Não introduzir ECS, novas crates, scripting ou backend sem necessidade verificável. Preservar o runtime generalista, as mensagens pequenas e a propriedade dos dados. Os próximos recortes e seus critérios estão no [roadmap](roadmap.md).

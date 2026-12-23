@@ -1,29 +1,36 @@
 # Plano de implementação
 
-A [visão do projeto](../projeto/visao.md) e o [roadmap](../projeto/roadmap.md) descrevem direção e escopo. O [checklist](checklist.md) acompanha o trabalho em aberto.
+O [roadmap](../projeto/roadmap.md) é a fonte de direção e marcos. Use as issues e pull requests para o estado de cada tarefa. Este plano descreve a sequência técnica e não repete a lista de capacidades já disponíveis.
 
-## Fase 6 — Evolução audiovisual e eficiência verificável
+## M0 · Base comum
 
-A [especificação da T6](../historico/t6-apresentacao.md) define os critérios da primeira entrega e das propostas seguintes. A [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13) acompanha a resolução de abertura.
+1. Conferir a revisão de `next`, tarefas abertas e alterações em andamento antes de abrir outra branch.
+2. Reproduzir build, testes de sessão, contratos MCP, abertura de projetos e pacote. Separar resultado em software de hardware físico.
+3. Preservar os contratos de edição por revisão, respostas delta, defaults omitidos, formas e modelos compactos. Verificar limites, paridade entre implementação e documentação e recuperação após resposta perdida.
+4. Registrar lacunas por subsistema com caso reproduzível. Integrar correções pequenas antes de ampliar o escopo.
 
-### Sequência da T6
+## M1 · Sistemas fundamentais
 
-1. Fixar os casos funcionais da base: Orbit, Pair, replay e demonstração MCP.
-2. Derivar tamanho de superfície, profundidade, projeção e layout do PPM da área cliente concedida. Verificar alinhamento de linhas e compatibilidade no padrão.
-3. Conectar o par de dimensões à CLI, à sessão e ao MCP. Validar rejeições, novo início e a matriz gráfica nas três resoluções.
-4. Entregar T6-04 em PR separado após a base T6-02–03: redimensionamento, DPI e retomada.
-5. Executar T6-05 como calibração pública independente do ensaio reservado.
-6. Avaliar T6-06a–d e T6-06f por critérios independentes; propor T6-06e somente se T6-06a revelar necessidade observável.
-7. Executar T6-07 como ensaio reservado, com avaliador independente e revisões de base, defeito e correção verificadas.
-8. Investigar T6-08 de forma exploratória somente com hipótese e carga reproduzível.
+| Área | Próxima fatia | Teste mínimo |
+| --- | --- | --- |
+| Física | Evoluir a configuração de movimento, consultas e contatos com Rapier | Colisores, sensores, queda, pulo, reset e entradas inválidas |
+| Autoria e simulação | Compor dados, ações e condições sem acoplar a lógica de um jogo ao runtime | Instâncias, gatilhos e mudança de cena preservam identidade e estado autorado |
+| Assets e render | Melhorar o subconjunto de importação e a coerência de materiais e iluminação | Recursos simples, padrões locais e erros de arquivo sem publicação parcial |
+| Animação | Validar clipes, transições e deformação com recursos independentes | Poses e transições por entidade; reset e passes de cor/profundidade coerentes |
+| Áudio | Preservar a distinção entre evento lógico e reprodução; evoluir quando a fixture exigir | Cues distintos, pausa, reset, falta de dispositivo e limites |
 
-### Validações do próximo ciclo
+Implementar um contrato por vez, mantendo a compatibilidade onde possível. Quando houver uma quebra deliberada, documentar a migração. Não ampliar limites ou adicionar dependências sem demonstrar o requisito.
 
-1. Ampliar a matriz de proporções em Windows, Wayland e X11. Incluir retrato e paisagem larga dentro dos limites da área cliente. Conferir projeção, leitura da passagem e dimensões de captura, com o estado preservado no passo 191 até vitória e reset.
-2. Preparar os ensaios físicos de janela e áudio. Em Linux com GPU física, repetir a matriz de resolução. Em dois monitores com escalas diferentes, verificar a mudança da área cliente e a retomada. Em uma saída de áudio real, medir a latência entre a vitória e o início do sinal, além do custo de processamento.
-3. Repetir a T6-08 em modo release no hardware de referência. Usar a cena da partida e a carga de 32 objetos com a mesma resolução. Comparar desenho, cópia, espera, conversão e publicação. Qualquer proposta de otimização deverá preservar o PPM e o estado da partida no mesmo roteiro.
-4. Comparar o replay atual com um verificador de pontos de controle em casos pareados, com agentes em sessões novas e orçamento idêntico. Medir tempo até a reprodução, comandos de teste e intervenções. O verificador deverá apontar o primeiro ponto divergente, sinalizar falha pelo código de saída e aprovar o replay de referência. Manter o contrato atual da CLI como referência da comparação. Só propor integração ao runtime se a comparação demonstrar benefício.
+## M2 · Composição de sistemas
 
-## Como tratar uma mudança
+Validar interfaces entre física, apresentação, ações, áudio, catálogo e armazenamento. Usar cenas técnicas pequenas, não jogos complexos. Repetir entradas em lotes equivalentes e verificar estado, eventos, conflitos, reset e reabertura. Medir gargalos antes de otimizar.
 
-Defina o caso mínimo, o comportamento esperado e os limites de cobertura. Atualize os contratos públicos na mesma mudança e siga o [fluxo de contribuição](../../CONTRIBUTING.md). Não use o plano como diário de execução; vincule o trabalho aberto às issues.
+- Física → pose → desenho e sombra.
+- Ações → condições e temporizador → eventos e áudio.
+- Assets/modelos → cena → edição seletiva → salvamento, pacote e reabertura.
+
+Usar o [mesmo binário](../guias/testes-funcionais.md) em projetos diferentes. Uma alteração em conteúdo não deve exigir compilar o runtime novamente. Se um teste revelar lacuna de uso geral, tratar essa capacidade em PR independente.
+
+## Integração
+
+Siga [CONTRIBUTING](../../CONTRIBUTING.md) e o [guia de manutenção](../projeto/manutencao.md). Todos os PRs de desenvolvimento vão para `next`. A promoção de uma série para `main` é decisão do mantenedor e precisa das verificações correspondentes. Não usar este plano como diário de execução nem como autorização para reescrever sistemas.

@@ -1,5 +1,7 @@
 # ADR 0007 — Reenvio do estado e integridade dos pedidos
 
+> **Estado da implementação:** A representação compacta e edição por revisão foram ampliadas em [0040–0043](0040-ready-shapes.md). Este ADR trata de reenvio de cena, não do comando de replay do jogo de grade, removido pelo [0031](0031-remove-grid-game.md).
+
 **Aceita em 18/12/2026.** Complementa [0004](0004-scene-state.md), [0005](0005-local-session.md) e [0006](0006-scene-meshes.md).
 
 ## Contexto

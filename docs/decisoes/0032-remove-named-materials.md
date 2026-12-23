@@ -1,5 +1,7 @@
 # 0032 — Remover nomes de material de um jogo
 
+> **Estado da implementação:** Integrada; a referência atual de materiais está em [cenas](../referencia/cenas.md#materiais-de-objeto).
+
 Estado: Aceita, 2026-12-22. Substitui a compatibilidade de presets descrita em 0019.
 
 ## Contexto

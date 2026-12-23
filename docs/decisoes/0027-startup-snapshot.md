@@ -1,6 +1,8 @@
 # 0027 — Snapshot salvo como cena inicial
 
-Estado: Proposta, 2026-12-22. Comportamento aprovado pelo mantenedor. Complementa 0015.
+> **Estado da implementação:** Integrada. O contrato de startup foi ampliado pela troca de cena em [0046](0046-scene-change.md).
+
+Estado original: Proposta, 2026-12-22. Comportamento aprovado pelo mantenedor. Complementa 0015.
 
 ## Contexto
 

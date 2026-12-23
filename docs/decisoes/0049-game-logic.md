@@ -1,6 +1,8 @@
 # ADR 0049 — Gatilhos por objeto, condições e temporizador
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; as regras de gatilho, condições e temporizador estão na [referência de cenas](../referencia/cenas.md#gatilhos-condições-e-temporizador).
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0016](0016-simulation-events.md) e o [ADR 0026](0026-timeline-camera.md).
 
 ## Contexto

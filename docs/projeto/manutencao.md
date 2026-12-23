@@ -25,7 +25,7 @@ O mapa não altera ownership do código nem cria crates. Mudanças que cruzam á
 
 ## Ciclo de integração
 
-A integração passa por `next` em todas as áreas. A primeira parte do nome agrupa o trabalho por subsistema, por exemplo `physics`, `render`, `runtime`, `simulation`, `assets`, `audio` ou `infra`. Os tipos aceitos são `feat`, `fix`, `docs`, `test`, `refactor`, `ci`, `chore`, `perf`, `build` e `revert`. Use letras minúsculas sem acentos, dígitos e hífens. O subsistema começa por letra e o assunto por letra ou dígito.
+A integração contínua passa por `next` em todas as áreas. `main` recebe somente marcos promovidos pelo mantenedor; ficar atrás de `next` entre promoções é esperado. A primeira parte do nome agrupa o trabalho por subsistema, por exemplo `physics`, `render`, `runtime`, `simulation`, `assets`, `audio` ou `infra`. Os tipos aceitos são `feat`, `fix`, `docs`, `test`, `refactor`, `ci`, `chore`, `perf`, `build` e `revert`. Use letras minúsculas sem acentos, dígitos e hífens. O subsistema começa por letra e o assunto por letra ou dígito.
 
 ```text
 <subsistema>/<tipo>/<assunto> -> PR -> next -> PR de promoção -> main
@@ -56,6 +56,6 @@ Distinguir testes headless, Vulkan por software, GPU física e dispositivos de �
 
 ## Critério de generalidade e piloto
 
-O objetivo é que projetos usem a versão compilada do motor e contratos públicos, sem reescrever o núcleo para cada cena. Mudanças do runtime devem acrescentar capacidades de uso geral. O primeiro piloto da integração deve ser documental ou uma pequena correção verificável; depois, séries curtas de funcionalidades. Avalie regressões, conflitos e retrabalho após promoções antes de acrescentar burocracia.
+O objetivo é que projetos usem a versão compilada do motor e contratos públicos, sem reescrever o núcleo para cada cena. Mudanças do runtime devem acrescentar capacidades de uso geral. Integre séries curtas de funcionalidades e correções verificáveis. Avalie regressões, conflitos e retrabalho após promoções antes de acrescentar burocracia.
 
 Referência de processo: [documentação do kernel Linux](https://docs.kernel.org/translations/pt_BR/process/2.Process.html).

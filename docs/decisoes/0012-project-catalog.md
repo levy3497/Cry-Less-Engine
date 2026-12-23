@@ -1,6 +1,8 @@
 # 0012 — Leitura do catálogo local de projeto
 
-Proposta em 20/12/2026.
+> **Estado da implementação:** Integrada no catálogo atual. O isolamento do decodificador e os contratos de salvamento estão no [0013](0013-import-isolation.md) e na [referência MCP](../referencia/mcp.md).
+
+Proposta original de 20/12/2026.
 
 ## Contexto
 

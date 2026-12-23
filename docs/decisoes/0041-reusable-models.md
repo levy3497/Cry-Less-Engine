@@ -1,6 +1,8 @@
 # ADR 0041 — Modelos reusáveis
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; modelos reusáveis não constituem subcenas com hierarquia e ajustes arbitrários.
+
+- **Estado original** Proposta em 22/12/2026
 - Passo 2 do [ADR 0040](0040-ready-shapes.md). Estende o [ADR 0039](0039-dynamic-bodies.md).
 
 ## Contexto

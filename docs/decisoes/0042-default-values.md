@@ -1,6 +1,8 @@
 # ADR 0042 — Valores padrão omitidos
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; preserve valores omitidos ao ler respostas e ao editar campos.
+
+- **Estado original** Proposta em 22/12/2026
 - Passo 3 do [ADR 0040](0040-ready-shapes.md).
 
 ## Contexto

@@ -1,5 +1,7 @@
 # 0021 — Cues com áudio do catálogo
 
+> **Estado da implementação:** Integrada. O som de passo foi generalizado no [0035](0035-walk-step-cue.md).
+
 Decisão de 2026-12-21.
 
 O manifesto associa o nome de um cue a um ativo PCM WAV mono com volume opcional. O catálogo valida caminhos, arquivo estável, versão e tamanho antes de decodificar no worker WASM. O host relê e valida os limites da saída. Reutilizações do mesmo ativo compartilham as amostras. Sem catálogo de cues, jogos anteriores conservam o pulso de ação sintetizado.

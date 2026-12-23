@@ -1,6 +1,8 @@
 # ADR 0050 — Queda, pulo e diagonal do ator
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; opções de movimento são explícitas e não alteram os defaults de cenas existentes.
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0017](0017-entity-colliders.md).
 
 ## Contexto

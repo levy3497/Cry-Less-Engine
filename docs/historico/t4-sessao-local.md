@@ -1,5 +1,7 @@
 # Contrato da sessão local T4.1
 
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
 Este plano histórico deu origem à sessão local. Para o contrato em vigor, leia o [guia MCP](../referencia/mcp.md) e o [ADR 0005](../decisoes/0005-local-session.md).
 
 ## Contrato da sessão

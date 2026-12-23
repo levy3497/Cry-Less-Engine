@@ -1,5 +1,7 @@
 # ADR 0004 — Estado de cena e edições locais
 
+> **Estado da implementação:** O formato inicial foi ampliado por [0006](0006-scene-meshes.md), [0014](0014-scene-budget.md) e [0040–0043](0040-ready-shapes.md). A referência vigente é [cenas](../referencia/cenas.md), incluindo edição parcial e respostas delta.
+
 - **Estado:** Aceita
 - **Data:** 2026-12-18
 

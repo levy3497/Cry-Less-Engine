@@ -1,6 +1,8 @@
 # ADR 0043 — Ler e editar um pedaço
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; a interface vigente está no [guia MCP](../referencia/mcp.md).
+
+- **Estado original** Proposta em 22/12/2026
 - Passo 4 do [ADR 0040](0040-ready-shapes.md). Estende o [ADR 0009](0009-scene-revision.md).
 
 ## Contexto

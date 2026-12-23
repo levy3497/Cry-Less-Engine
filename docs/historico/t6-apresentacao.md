@@ -1,5 +1,7 @@
 # T6 · Resolução e apresentação verificável
 
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
 **Primeira entrega integrada.** A T6-01 fixou a linha de base. A T6-02 e a T6-03 entregaram resolução de abertura no escopo da [issue #13](https://github.com/levy3497/Cry-Less-Engine/issues/13). O jogo de referência (removido em 12/2026) fornece os critérios funcionais. A T6-04 tratou redimensionamento e retomada em PR separado após a base T6-02–03.
 
 ## Problemas e ordem de trabalho

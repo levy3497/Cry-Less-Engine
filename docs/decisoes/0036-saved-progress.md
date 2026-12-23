@@ -1,6 +1,8 @@
 # 0036 — Progresso salvo
 
-Estado: Proposta, 2026-12-22.
+> **Estado da implementação:** Integrada no escopo de nomes salvos; não representa um savegame completo.
+
+Estado original: Proposta, 2026-12-22.
 
 ## Contexto
 

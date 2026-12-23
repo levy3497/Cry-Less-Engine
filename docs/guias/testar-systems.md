@@ -1,6 +1,6 @@
 # Testar Systems
 
-O projeto [Systems](../../examples/projects/systems/README.md) está disponível em `next`. Ele mostra um ator animado que atravessa um sensor, para diante de uma parede e libera uma interação que muda a cor e a posição de um objeto.
+O projeto [Systems](../../examples/projects/systems/README.md) demonstra a composição de sistemas. Ele mostra um ator animado que atravessa um sensor, para diante de uma parede e libera uma interação que muda a cor e a posição de um objeto.
 
 ## Jogar pelo teclado
 

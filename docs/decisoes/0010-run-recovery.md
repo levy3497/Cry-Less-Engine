@@ -1,5 +1,7 @@
 # 0010 — Recuperação de execução e publicação de captura
 
+> **Estado da implementação:** A referência vigente de desenho e captura está em [renderização](../referencia/renderizacao.md).
+
 Aceito em 19/12/2026 na T5-08.
 
 ## Contexto

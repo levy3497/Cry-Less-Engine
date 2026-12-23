@@ -1,11 +1,12 @@
 # Registros de decisão arquitetural
 
-ADRs registram decisões relevantes, contexto, alternativas, consequências e estado. Eles evitam que recomendações ou hipóteses sejam tratadas como decisões aprovadas.
+ADRs registram decisões relevantes, contexto, alternativas, consequências e estado. São registros de decisões no momento de sua formulação; extensões posteriores e o contrato vigente são indicados no início de cada registro quando aplicável. Eles evitam que recomendações ou hipóteses sejam tratadas como decisões aprovadas.
 
 ## Estados
 
 - **Proposta:** aguardando avaliação.
 - **Aceita:** decisão em vigor.
+- **Integrada:** a implementação do recorte consta na linha de desenvolvimento. Não implica que o recurso esteja completo ou que toda proposta original tenha sido aprovada.
 - **Substituída:** decisão substituída por ADR posterior.
 - **Rejeitada:** alternativa avaliada e não escolhida.
 
@@ -59,6 +60,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0046 — Trocar de cena](0046-scene-change.md)
 - [0047 — Câmera que segue o ator](0047-camera-follow.md)
 - [0048 — Patrulha](0048-patrol.md)
+- [0049 — Gatilhos por objeto, condições e temporizador](0049-game-logic.md)
 - [0050 — Queda, pulo e diagonal do ator](0050-actor-movement.md)
 
 ## Modelo

@@ -1,6 +1,8 @@
 # ADR 0044 — Contadores e condições
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; condições e gatilhos ganharam extensões no [0049](0049-game-logic.md).
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0018](0018-composed-simulation.md).
 
 ## Contexto

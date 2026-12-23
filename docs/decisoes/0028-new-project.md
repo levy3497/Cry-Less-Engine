@@ -1,6 +1,8 @@
 # 0028 — Criacao de projeto
 
-Estado: Proposta, 2026-12-22. Comando aprovado pelo mantenedor.
+> **Estado da implementação:** Integrada. Consulte o [guia curto](../guias/agentes.md) para o formato de criação atual.
+
+Estado original: Proposta, 2026-12-22. Comando aprovado pelo mantenedor.
 
 ## Contexto
 

@@ -1,5 +1,7 @@
 # Experimento de janela e desenho com winit e wgpu
 
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../../../projeto/roadmap.md) para o estado da engine.
+
 Protótipo independente usado para avaliar a escolha registrada no [ADR 0002](../../../decisoes/0002-mvp-platform.md). Não faz parte do executável principal. Os resultados do protótipo não definem os requisitos da engine.
 
 ## Executar

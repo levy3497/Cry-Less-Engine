@@ -1,6 +1,6 @@
 # Rua de teste
 
-No Windows, execute `./cryless.exe session --project project --captures shots --role player`. Envie um pedido JSON por linha, começando com
+Street é uma fixture técnica. Para movimento pelo teclado, use `cargo run --locked -- game play --project examples/projects/street`. Para controle comandado no pacote Windows, execute `./cryless.exe session --project project --captures shots --role player`. Envie um pedido JSON por linha, começando com
 
 ```json
 {"schema":1,"request_id":"1","op":"project.open"}
@@ -17,7 +17,7 @@ Substitua RUN pelo run_id recebido. Cada lote abaixo avança um segundo.
 
 Depois de um timeout, consulte game.state antes de reenviar uma ação. Para simular sem janela, adicione `"headless":true` ao segundo pedido. O perfil evaluator também admite run.capture.
 
-Para criar uma variante, copie a pasta. Altere speed_mm_s no cryless.json, camera.position e a escala de um bloco em scene-avenue.json. Reabra em processo novo. O nome da cena deve coincidir com startup.snapshot. As colisões são explícitas e precisam acompanhar as alterações de geometria.
+Para criar uma variante, copie a pasta. Altere speed_mm_s no cryless.json, camera.position e a escala de um bloco em scene-avenue.json. Reabra em processo novo. O campo startup.snapshot identifica o nome do arquivo; o ID da cena vem do conteúdo. As colisões são explícitas e precisam acompanhar as alterações de geometria.
 
 A rua usa cubos originais sob a licença MIT do projeto. Consulte LICENSE e THIRD-PARTY.txt. O pacote é local para testes. Para gerá-lo no repositório, execute python -B tools/package-project.py examples/projects/street PASTA_NOVA, conforme [Empacotar um projeto](../guias/empacotar.md).
 
@@ -39,4 +39,4 @@ Para substituir o personagem na cópia de autoria, use um GLB autocontido compat
 
 No repositório, rode `python examples/projects/street/checks/verify-street.py PASTA_NOVA` sobre o pacote original de confiança. A prova usa uma cópia temporária, compara os eventos de duas rodadas com as execuções gráficas, altera dados e verifica a falha por arquivo ausente. Exige desktop Windows com DX12 e Vulkan. Os arquivos de verificação ficam no repositório, fora do pacote.
 
-O exemplo testa a cadeia de autoria e execução. A caminhada desloca o personagem com uma animação de cabeça. O protocolo recebe comandos W, A, S, D e neutral. A janela não captura essas teclas diretamente. O controlador não simula gravidade, articulação de pernas ou física de corpo rígido.
+O exemplo testa a cadeia de autoria e execução. A caminhada desloca o personagem com uma animação de cabeça. O protocolo recebe comandos W, A, S, D e neutral. Na sessão comandada, a janela não captura essas teclas diretamente; game play usa teclado. O controlador não simula gravidade, articulação de pernas ou física de corpo rígido.

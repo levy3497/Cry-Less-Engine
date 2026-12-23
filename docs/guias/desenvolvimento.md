@@ -2,7 +2,7 @@
 
 Veja [sessões locais e MCP](../referencia/mcp.md) para configurar um cliente e testar as ferramentas de agentes.
 
-O workspace contém um pacote executável, `cryless`. O [experimento gráfico histórico](../historico/prototipos/wgpu-window/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
+O workspace contém o executável `cryless` e o módulo de importação WebAssembly `importer`. O [experimento gráfico histórico](../historico/prototipos/wgpu-window/README.md) tem manifesto e lockfile próprios e está excluído do workspace. O comando `info` roda sem display, driver gráfico ou GPU. O modo `scene --inspect` também funciona sem janela. Para renderizar, `scene` exige uma sessão gráfica e Vulkan ou, no Windows, D3D12.
 
 ## Preparação
 
@@ -11,6 +11,7 @@ Instale [Rust estável com rustup](https://rustup.rs/) e um linker nativo. No Wi
 ```sh
 rustup default stable
 rustup component add rustfmt clippy
+rustup target add wasm32-unknown-unknown
 rustc --version
 cargo build --locked
 cargo run --quiet --locked -- info
@@ -22,11 +23,11 @@ cargo test --workspace --locked
 
 Para automação, use diretamente `target/debug/cryless.exe` no Windows ou `./target/debug/cryless` no Linux. O Cargo pode emitir mensagens próprias em stderr.
 
-## Contrato inicial de desenvolvimento
+## Contrato de diagnóstico
 
 `cryless info [--log off|info]` informa a versão do pacote, o sistema e a arquitetura de compilação e a configuração efetiva de log. Para `info`, a única fonte de configuração é a linha de comando. A opção é sensível a maiúsculas, aceita uma ocorrência e assume `off`. Não lê arquivos de projeto nem detecta adaptadores gráficos.
 
-Cada processo emite em stdout uma linha JSON UTF-8 com `schema` inteiro e `ok` booleano. A ordem dos campos é irrelevante. Exemplo de sucesso com saída 0:
+O comando `info` emite em stdout uma linha JSON UTF-8 com `schema` inteiro e `ok` booleano. A ordem dos campos é irrelevante. Exemplo de sucesso com saída 0:
 
 ```json
 {"schema":1,"ok":true,"data":{"version":"0.1.0","os":"linux","arch":"x86_64","log":"off"}}
@@ -39,7 +40,7 @@ Com `--log info`, stderr recebe uma linha JSON com `level` igual a `info` e `eve
 | invalid_command | Comando ausente ou diferente de info |
 | invalid_config | Opção desconhecida, incompleta, repetida, valor inválido ou argumento excedente |
 
-Este contrato cobre a ferramenta de diagnóstico inicial. O protocolo de operação de cenas continua em aberto conforme o [ADR 0002](../decisoes/0002-mvp-platform.md).
+Este contrato cobre `info`. As interfaces de cena e sessão estão em [cenas](../referencia/cenas.md) e [MCP](../referencia/mcp.md).
 
 ## Cena Orbit
 
@@ -55,8 +56,8 @@ cargo run --locked -- scene --width 641 --height 480 --frames 3 --capture orbit-
 
 - `--frames N` aceita de 1 a 1.000.000 quadros. A câmera avança a cada quadro. A velocidade em tempo real varia com o computador.
 - `--capture caminho.ppm` grava PPM binário RGB8 no último quadro. Sem contagem explícita, a captura usa o quadro 3. O diretório deve existir e o arquivo deve estar livre.
-- `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela passou a aceitar redimensionamento durante a execução, dentro dos mesmos limites de área e do dispositivo. Uma área vazia ou fora desses limites passou a suspender a apresentação até retornar a um tamanho válido.
-- A opção `--fullscreen` foi acrescentada a `scene` e `game play` para abrir em tela cheia sem bordas. O atalho **F11** passou a alternar entre tela cheia e janela. O par `--width` e `--height` continuou a configurar a área de abertura em modo janela.
+- `--width N --height N` pede o tamanho físico da área cliente na abertura. Informe o par ou omita ambos para usar 768 × 512. Cada dimensão aceita de 1 a 4.096 e a área pode ter até 2.073.600 pixels. A janela aceita redimensionamento durante a execução, dentro dos mesmos limites de área e do dispositivo. Uma área vazia ou fora desses limites suspende a apresentação até retornar a um tamanho válido.
+- A opção `--fullscreen` está disponível em `scene` e `game play` para abrir em tela cheia sem bordas. O atalho **F11** alterna entre tela cheia e janela. O par `--width` e `--height` configura a área de abertura em modo janela.
 - `--backend vulkan` restringe a seleção a Vulkan. `--backend dx12` está disponível no Windows. Por padrão wgpu escolhe entre as APIs habilitadas, sem filtro de fabricante.
 - No Linux, use uma sessão Wayland ou X11 com bibliotecas do sistema de janelas, libxkbcommon e driver Vulkan. Para testar X11 em sessão mista, remova WAYLAND_DISPLAY e WAYLAND_SOCKET apenas do ambiente do processo. Para confirmar Wayland nativo, retire DISPLAY e confira o campo `data.display`.
 
@@ -66,7 +67,7 @@ Saída 2 indica opções inválidas. Saída 1 indica falha operacional. Consulte
 
 ## Integração contínua
 
-O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. O cache de compilação usa `actions/cache`, a action do próprio GitHub (sem terceiros), fixada por SHA; a chave inclui o sistema, a versão do compilador e o `Cargo.lock`. Os estudos de `tools/physics-spike` só rodam quando essa pasta ou o workflow mudam, ou na execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Exigir checks para merge depende das regras do repositório.
+O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. O cache de compilação usa `actions/cache`, a action do próprio GitHub (sem terceiros), fixada por SHA; a chave inclui o sistema, a versão do compilador e o `Cargo.lock`. Os estudos de `tools/physics-spike` só rodam quando essa pasta ou o workflow mudam, ou na execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Os quatro jobs são obrigatórios em `next` e `main`, além do gate de integração da branch.
 
 | Job | O que verifica |
 | --- | --- |
@@ -80,17 +81,18 @@ Para reproduzir os jobs gráficos em Linux, use a raiz do repositório e instale
 ```sh
 sudo apt-get update
 sudo apt-get install -y weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
+rustup target add --toolchain stable wasm32-unknown-unknown
 cargo +stable build --locked
 npm ci --prefix tools/mcp --ignore-scripts
 sh ci/display.sh wayland
 sh ci/display.sh x11
 ```
 
-O [script](../../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. A matriz de abertura testa 641 × 480, 1280 × 720 e 1920 × 1080 na CLI. Ela confere proporções de cubo e malha, dimensões do PPM e visibilidade do jogador e da meta. O hash das capturas padrão serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
+O [script](../../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. A matriz de abertura testa 641 × 480, 1280 × 720 e 1920 × 1080 na CLI. Ela confere proporções de cubo e malha, dimensões do PPM e visibilidade de objetos do projeto. O hash das capturas padrão serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Os resultados atuais estão no [workflow de CI](../../.github/workflows/ci.yml). A cobertura gráfica em Linux usa renderização por software.
 
-Os jobs Rust executam `python -B tools/verify-projects.py target/debug/cryless` (com `.exe` no Windows), com timeout de três minutos. A prova copia o mesmo binário e os projetos Switches/Inspection para fora do checkout, verifica os três papéis, lotes de 1/2/60 ticks, revisão, reset, reabertura e rejeição de recurso alterado. Os jobs Vulkan também executam a opção `vulkan` desse script, com timeout de 180 segundos: dois rigs independentes, dois GLBs e geometria inline atravessam a antiga fronteira de slots, com comparação de capturas após reordenação. O stress de 100 mil instâncias permanece manual.
+Os jobs Rust executam os verificadores `verify-projects.py`, `verify-physics.py` e `verify-systems.py` (com o executável correspondente), além de testes de papéis, paridade e schema MCP. A primeira prova copia o mesmo binário e os projetos Switches/Inspection para fora do checkout, verifica os três papéis, lotes de 1/2/60 ticks, revisão, reset, reabertura e rejeição de recurso alterado. Os jobs Vulkan também executam a opção `vulkan` desse script, com timeout de 180 segundos: dois rigs independentes, dois GLBs e geometria inline atravessam a antiga fronteira de slots, com comparação de capturas após reordenação. O stress de 100 mil instâncias permanece manual.
 
 ### Executar as rotas gráficas com testes já compilados
 

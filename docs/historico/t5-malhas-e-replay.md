@@ -1,5 +1,7 @@
 # Cenas, sessões e jogo de referência
 
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
 A branch principal inclui cenas JSON, sessões locais e a partida de referência It Was Right There (removido em 12/2026). Esses recursos validam partes do runtime. Não constituem um pipeline geral de produção de jogos.
 
 ## Cenas e malhas
