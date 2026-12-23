@@ -2,14 +2,14 @@
 
 Street é uma fixture técnica. Para movimento pelo teclado, use `cargo run --locked -- game play --project examples/projects/street`. Para controle comandado no pacote Windows, execute `./cryless.exe session --project project --captures shots --role player`. Envie um pedido JSON por linha, começando com
 
-```json
+```jsonl
 {"schema":1,"request_id":"1","op":"project.open"}
 {"schema":1,"request_id":"2","op":"run.start","project_id":"street","scene_id":"avenue","control":"commanded"}
 ```
 
 Substitua RUN pelo run_id recebido. Cada lote abaixo avança um segundo.
 
-```json
+```jsonl
 {"schema":1,"request_id":"3","op":"game.step","run_id":"RUN","round_id":1,"expected_step":0,"steps":60,"direction":"W"}
 {"schema":1,"request_id":"4","op":"game.state","run_id":"RUN"}
 {"schema":1,"request_id":"5","op":"run.stop","run_id":"RUN"}

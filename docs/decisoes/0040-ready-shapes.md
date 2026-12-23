@@ -19,7 +19,7 @@ O formato curto chega em três passos, cada um em um PR:
 
 Este ADR fixa o passo 1:
 
-```json
+```jsonl
 {"id":"wall","box":[8.4,0.4,0.2]}
 {"id":"ground","plane":[8,6],"center":[0,0.1,0]}
 {"id":"ball","sphere":0.5,"segments":16}

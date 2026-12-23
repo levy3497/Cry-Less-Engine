@@ -38,7 +38,7 @@ No Windows, quem tiver Vulkan disponível pode repetir com `--backend vulkan` e 
 
 ## 3. Envie o resultado
 
-O mantenedor pode receber o relatório JSON **em privado**, depois de você verificar os campos. Não publique inventário do computador, caminhos pessoais, logs brutos ou o arquivo de analytics. Use o [formulário de feedback de teste](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=test_feedback.md) para registrar sucesso ou falha. Para um bug reproduzível, prefira o [relato de problema](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Basta copiar este resumo:
+O mantenedor pode receber o relatório JSON **em privado**, depois de você verificar os campos. Não publique inventário do computador, caminhos pessoais, logs brutos ou o arquivo de analytics. Abra um [feedback de teste](https://github.com/levy3497/Cry-Less-Engine/issues/new?title=%5BTeste%5D%20) para registrar sucesso ou falha. Para um bug reproduzível, prefira o [relato de problema](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Copie o resumo abaixo na issue. O formulário dedicado ficará disponível quando este conteúdo chegar à branch principal.
 
 ```text
 Branch/revisão:

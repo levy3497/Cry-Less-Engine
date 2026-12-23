@@ -40,7 +40,7 @@ These are working foundations with explicit limits, not claims of production rea
 
 **Testing on a different computer is one of the most useful things you can do for CLE right now.** Follow the [quick tester guide](docs/guias/testadores.md) to build, try a project and collect a short analytics report on Windows or Linux. The [analytics tutorial](docs/guias/analytics.md) explains longer comparisons.
 
-A reproducible bug or a simple note that a build and scene worked is valuable too. Send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=test_feedback.md), even for a successful run, or file a [bug report](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Keep raw analytics and any machine-specific details private.
+A reproducible bug or a simple note that a build and scene worked is valuable too. Send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?title=%5BTeste%5D%20), even for a successful run, or file a [bug report](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Keep raw analytics and any machine-specific details private.
 
 ## Getting started
 

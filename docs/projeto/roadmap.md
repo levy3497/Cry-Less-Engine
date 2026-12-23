@@ -31,7 +31,7 @@ Os nomes abaixo agrupam entregas por resultado observável. O acompanhamento de 
 
 ### M1 · Sistemas fundamentais
 
-**Próximo.** Evoluir em recortes independentes colisões e movimento, autoria e ações, importação de materiais, animação e áudio. Usar bibliotecas Rust já existentes quando atendam critérios de licença, segurança e manutenção. Não recomeçar o runtime nem substituir sistemas integrados sem necessidade demonstrada.
+**Próximo.** Evoluir em recortes independentes colisões e movimento, autoria e ações, importação de materiais, animação e áudio. Usar bibliotecas Rust já existentes quando atendam aos critérios de licença, segurança e manutenção. Não recomeçar o runtime nem substituir sistemas integrados sem necessidade demonstrada.
 
 **Aceite:** uma prova mínima positiva e negativa por capacidade, no mesmo binário, com contrato de dados explícito e custo de recursos observado.
 
