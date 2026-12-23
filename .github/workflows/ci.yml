@@ -247,3 +247,6 @@ jobs:
         run: npm ci --prefix tools/mcp --ignore-scripts
       - if: steps.scope.outputs.docs_only != 'true'
         run: sh ci/display.sh ${{ matrix.display }}
+      - name: New engine renders without a window
+        if: steps.scope.outputs.docs_only != 'true'
+        run: cargo +stable test --locked -p cle -- --ignored

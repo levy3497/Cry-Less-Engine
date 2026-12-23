@@ -332,6 +332,7 @@ dependencies = [
 name = "cle"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "rmcp",
  "serde",
  "serde_json",
@@ -518,9 +519,14 @@ dependencies = [
 name = "cryless-engine"
 version = "0.1.0"
 dependencies = [
+ "glam 0.34.3",
  "hecs",
+ "png",
+ "pollster",
  "serde",
  "serde_json",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

@@ -59,10 +59,12 @@ fn edit_rebuild_and_return_to_the_same_point() {
     assert!(!gate_is_open(&mut session));
 
     // A panic comes back with its message, and a fix recovers the session.
+    let head = "fn walk(w: &mut World) {";
     let crash = good.replace(
-        "if !w.pressed(\"w\") {",
-        "if w.tick() > 0 { panic!(\"boom\") }\n    if !w.pressed(\"w\") {",
+        head,
+        &format!("{head}\n    assert!(w.tick() == 0, \"boom\");"),
     );
+    assert_ne!(crash, good);
     std::fs::write(&main, crash).unwrap();
     let error = session.reload().unwrap_err();
     assert!(error.contains("boom"), "{error}");
@@ -102,5 +104,23 @@ fn mcp_lists_the_tools() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["input", "query", "reload", "start", "step"]);
+    assert_eq!(names, ["input", "query", "reload", "shot", "start", "step"]);
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan driver"]
+fn the_image_shows_the_gate_leaving() {
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo");
+    let mut session = Session::default();
+    session.start(&demo).unwrap();
+    let before = session.shot().unwrap();
+    assert!(before.starts_with(b"\x89PNG"));
+    assert_eq!(before, session.shot().unwrap(), "same state, same image");
+    walk_to_the_plate(&mut session);
+    let after = session.shot().unwrap();
+    assert_ne!(before, after);
+    if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
+        std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();
+        std::fs::write(Path::new(&folder).join("after.png"), after).unwrap();
+    }
 }
