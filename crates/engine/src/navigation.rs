@@ -24,10 +24,15 @@ const SLOPE: f32 = 40.0;
 const REACH: f32 = 3.0;
 const ARRIVED: f32 = 0.05;
 const STEPS_PER_SECOND: f32 = 60.0;
+/// Steps until a way is searched again although nothing asked for it: it notices a
+/// shortcut that opened elsewhere and a walker moved straight up or down.
+const REFRESH: u64 = 30;
+/// Part of the distance to the goal that the goal may move without a new search.
+const DRIFT: f32 = 0.1;
 
 /// Takes a `Walker` to a point, around the solids. The engine sets the horizontal
-/// velocity from `speed` and finds the way again each step, so the game may change
-/// `to` and `speed` at any time; speed 0 waits.
+/// velocity from `speed` and keeps the way until the goal, the floor or the walker
+/// moves off it, so the game may change `to` and `speed` at any time; speed 0 waits.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Follow {
     pub to: [f32; 3],
@@ -38,6 +43,17 @@ pub struct Follow {
     pub path: Vec<[f32; 3]>,
     /// Set by the engine.
     pub arrived: bool,
+    /// Saved with the rest, so that a loaded game searches in the same steps.
+    route: Option<Route>,
+}
+
+/// What `Follow::path` was searched for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Route {
+    to: [f32; 3],
+    /// Where the walker was, or the last turn it reached.
+    start: [f32; 3],
+    ground: u32,
 }
 
 impl Follow {
@@ -57,6 +73,8 @@ type Solids = Vec<(Id, Form, [f32; 3], Rotation)>;
 pub(crate) struct Navigation {
     solids: Solids,
     floors: Vec<([f32; 2], Option<Floor>)>,
+    #[cfg(test)]
+    searches: u32,
 }
 
 struct Floor {
@@ -68,6 +86,8 @@ struct Floor {
     islands: Vec<usize>,
     /// Triangles that follow the real height, each with its polygon.
     surface: Vec<(usize, [Vec3; 3])>,
+    /// Hash of the surface: tells one floor from another without a history.
+    ground: u32,
 }
 
 /// Convex; the edges with a polygon on the other side.
@@ -230,12 +250,17 @@ fn build(
             surface.push((index, face.map(|v| Vec3::from(corner(v).to_array()))));
         }
     }
+    let mut ground = crc32fast::Hasher::new();
+    for value in surface.iter().flat_map(|(_, t)| t).flat_map(Vec3::to_array) {
+        ground.update(&value.to_le_bytes());
+    }
     Ok(Some(Floor {
         corners: corners.collect(),
         turns,
         polygons,
         islands,
         surface,
+        ground: ground.finalize(),
     }))
 }
 
@@ -422,19 +447,27 @@ impl World {
         radius: f32,
         height: f32,
     ) -> Option<Vec<[f32; 3]>> {
+        self.navigation.update(solids(self));
+        self.navigation.path(from.into(), to.into(), radius, height)
+    }
+}
+
+impl Navigation {
+    fn update(&mut self, now: Solids) {
+        if self.solids != now {
+            self.floors.clear();
+            self.solids = now;
+        }
+    }
+
+    fn floor(&mut self, radius: f32, height: f32) -> Option<&Floor> {
         if !(radius > 0.0 && height > 0.0) {
             return None;
         }
-        let now = solids(self);
-        let navigation = &mut self.navigation;
-        if navigation.solids != now {
-            navigation.floors.clear();
-            navigation.solids = now;
-        }
         let size = [radius, height];
-        let known = navigation.floors.iter().position(|(s, _)| *s == size);
+        let known = self.floors.iter().position(|(s, _)| *s == size);
         let index = known.unwrap_or_else(|| {
-            let solids = &navigation.solids;
+            let solids = &self.solids;
             // A young library: its panic must not end the game.
             let made = std::panic::catch_unwind(|| build(solids, radius, height));
             let floor = made.unwrap_or_else(|_| Err("panic".into()));
@@ -442,19 +475,47 @@ impl World {
                 eprintln!("no walkable floor for radius {radius} and height {height}: {error}");
                 None
             });
-            navigation.floors.push((size, floor));
-            navigation.floors.len() - 1
+            self.floors.push((size, floor));
+            self.floors.len() - 1
         });
-        let floor = navigation.floors[index].1.as_ref()?;
-        floor.path(from.into(), to.into(), radius, height)
+        self.floors[index].1.as_ref()
+    }
+
+    fn path(&mut self, from: Vec3, to: Vec3, radius: f32, height: f32) -> Option<Vec<[f32; 3]>> {
+        #[cfg(test)]
+        {
+            self.searches += 1;
+        }
+        self.floor(radius, height)?.path(from, to, radius, height)
+    }
+
+    /// Hash of the floor for this size; 0 without one.
+    fn ground(&mut self, radius: f32, height: f32) -> u32 {
+        self.floor(radius, height).map_or(0, |floor| floor.ground)
+    }
+}
+
+impl Follow {
+    /// Whether the way still serves a walker at `here`. NaN never does.
+    fn keeps(&self, route: &Route, here: Vec3) -> bool {
+        let (to, start) = (Vec3::from(self.to), Vec3::from(route.start));
+        let off = match self.path.first() {
+            Some(next) => flat_distance(here, on_edge(here, start, Vec3::from(*next))),
+            None if self.arrived => flat_distance(here, start),
+            None => here.distance(start),
+        };
+        off <= ARRIVED && to.distance(route.to.into()) <= flat_distance(here, to) * DRIFT
     }
 }
 
 /// Runs after the game's systems and before physics.
-// shortcut: every follower searches in every step; keep the way between steps when
-// a game has hundreds of them.
 pub(crate) fn step(w: &mut World) {
-    for (id, mut follow) in w.each::<Follow>() {
+    let followers = w.each::<Follow>();
+    if followers.is_empty() {
+        return;
+    }
+    w.navigation.update(solids(w));
+    for (id, mut follow) in followers {
         let (Some(mut walker), Some(Pos(at)), Some(shape)) =
             (w.get::<Walker>(id), w.get::<Pos>(id), w.get::<Shape>(id))
         else {
@@ -465,18 +526,44 @@ pub(crate) fn step(w: &mut World) {
             Shape::Sphere(radius) => (radius, radius * 2.0),
             Shape::Capsule { radius, height } => (radius, height),
         };
-        follow.path = w.path(at, follow.to, radius, height).unwrap_or_default();
         let here = Vec3::from(at);
+        let ground = w.navigation.ground(radius, height);
+        let due = (w.tick + id.0).is_multiple_of(REFRESH);
+        let kept = follow
+            .route
+            .take()
+            .filter(|route| !due && route.ground == ground && follow.keeps(route, here));
+        let mut route = match kept {
+            Some(route) => {
+                if follow.arrived {
+                    follow.path = vec![route.start];
+                }
+                route
+            }
+            None => {
+                let to = follow.to;
+                let path = w.navigation.path(here, to.into(), radius, height);
+                follow.path = path.unwrap_or_default();
+                Route {
+                    to,
+                    start: at,
+                    ground,
+                }
+            }
+        };
         let away = |p: &[f32; 3]| flat_distance(here, Vec3::from(*p));
         // A turn already reached; the last point is dropped only on arrival.
         let done = follow.path.iter().take_while(|p| away(p) < 0.01).count();
-        follow
-            .path
-            .drain(..done.min(follow.path.len().saturating_sub(1)));
+        let done = done.min(follow.path.len().saturating_sub(1));
+        if let Some(turn) = follow.path.drain(..done).next_back() {
+            route.start = turn;
+        }
         follow.arrived = follow.path.len() == 1 && away(&follow.path[0]) < ARRIVED;
         if follow.arrived {
+            route.start = follow.path[0];
             follow.path.clear();
         }
+        follow.route = Some(route);
         let toward = follow.path.first().map_or(Vec3::ZERO, |next| {
             let way = (Vec3::from(*next) - here).with_y(0.0);
             // Does not go past the turn.
@@ -733,6 +820,88 @@ mod tests {
         w.set(Id(2), Pos([-3.0, 1.0, 0.0]));
         assert_ne!(look(&mut w), way);
         assert!(!marked(&w));
+    }
+
+    /// Searches made while `n` steps run.
+    fn searches(g: &mut Game, n: u32) -> u32 {
+        let before = g.world.navigation.searches;
+        step(g, n);
+        g.world.navigation.searches - before
+    }
+
+    /// The walker is `Id(3)`: its refresh is due in the steps 27, 57, 87...
+    fn walk() -> Game {
+        Game::new().saves("test").setup(|w| {
+            yard(w);
+            walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
+        })
+    }
+
+    #[test]
+    fn a_way_is_searched_again_only_for_a_reason() {
+        let mut g = walk();
+        let id = Id(3);
+        assert_eq!(searches(&mut g, 26), 1);
+        assert_eq!(searches(&mut g, 30), 1, "the refresh");
+        assert_eq!(searches(&mut g, 1), 1, "the refresh");
+
+        let follow = |g: &Game| g.world.get::<Follow>(id).unwrap();
+        let aim = |g: &mut Game, to| {
+            let follow = Follow { to, ..follow(g) };
+            g.world.set(id, follow);
+        };
+        aim(&mut g, [0.05, 0.9, 5.0]);
+        assert_eq!(searches(&mut g, 1), 0, "a goal that hardly moved");
+        aim(&mut g, [3.0, 0.9, 5.0]);
+        assert_eq!(searches(&mut g, 5), 1, "a new goal");
+        assert_eq!(follow(&g).path.last().unwrap()[0], 3.0);
+
+        let [x, y, z] = at(&g, id);
+        g.world.set(id, Pos([x - 0.5, y, z - 0.5]));
+        assert_eq!(searches(&mut g, 5), 1, "a push");
+
+        let extra = block(&mut g.world, [-6.0, 0.5, -6.0], [1.0; 3]);
+        assert_eq!(searches(&mut g, 1), 1, "a new floor");
+        g.world.despawn(extra);
+        step(&mut g, 400);
+        assert!(follow(&g).arrived);
+        assert_eq!(searches(&mut g, 60), 2, "arrived, only the refresh");
+        assert!(follow(&g).arrived);
+        g.world.set(id, Pos([1.0, 0.9, 5.0]));
+        step(&mut g, 1);
+        assert!(!follow(&g).arrived && !follow(&g).path.is_empty());
+        aim(&mut g, [0.0, 0.9, 30.0]);
+        step(&mut g, 1);
+        assert_eq!(searches(&mut g, 60), 2, "no way, only the refresh");
+        assert!(!follow(&g).arrived && follow(&g).path.is_empty());
+    }
+
+    #[test]
+    fn a_loaded_game_searches_in_the_same_steps() {
+        let mut g = walk();
+        // The goal drifts too little for a search, so the way is not the one that a
+        // search in this step would find.
+        let aim = |g: &mut Game| {
+            let follow = g.world.get::<Follow>(Id(3)).unwrap();
+            let to = [0.6, 0.9, 5.0];
+            g.world.set(Id(3), Follow { to, ..follow });
+        };
+        step(&mut g, 5);
+        aim(&mut g);
+        g.world.save("drift");
+        assert_eq!(searches(&mut g, 1), 0);
+        let play = |g: &mut Game| {
+            let mut log = vec![];
+            for _ in 0..60 {
+                log.push((searches(g, 1), seen(g)));
+            }
+            log
+        };
+        let first = play(&mut g);
+        g.world.load("drift");
+        step(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        assert_eq!(play(&mut g), first);
     }
 
     /// Repeatable numbers from 0 to 1.
