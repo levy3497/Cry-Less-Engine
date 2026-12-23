@@ -65,6 +65,14 @@ impl View {
         ]
     }
 
+    /// From the eye to the far plane, through a fraction of the frame.
+    pub(crate) fn ray(&self, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+        let [right, up, forward] = self.basis;
+        let across = right * ((x * 2. - 1.) * self.half[0]) + up * ((1. - y * 2.) * self.half[1]);
+        let to = self.eye + (forward + across) * FAR;
+        (self.eye.to_array(), to.to_array())
+    }
+
     /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
     fn bounds(&self, triangles: impl Iterator<Item = [Vec3; 3]>) -> Option<[f32; 4]> {
         let mut bounds: Option<[f32; 4]> = None;
