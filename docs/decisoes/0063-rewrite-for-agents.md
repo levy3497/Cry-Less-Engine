@@ -12,7 +12,8 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 
 - O jogo é um programa Rust que usa a engine como biblioteca. Não há JSON de cena, script nem editor.
 - A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
-- O julgamento de um teste fica fora do jogo.
+- O julgamento de um teste fica fora do jogo: casos em TOML, em `tests/*.toml`, que `cle test` roda duas vezes para provar a repetição. O [guia do `cle`](../../crates/tool/README.md) descreve o formato.
+- `cle new` cria um jogo mínimo, e `cle pack` gera a pasta e o .zip do jogador com as licenças e sem caminhos do computador que compilou.
 - O código Rust da engine antiga é portado quando serve, sem os módulos de cena em JSON.
 - Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
 - O código novo nasce ao lado do antigo, em `crates/`. O antigo sai quando uma fatia o substituir. `cle` passa a se chamar `cryless` quando o binário antigo sair.
@@ -31,8 +32,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rand` | faixas, chance e escolha sobre o gerador, sem os recursos padrão | MIT ou Apache-2.0 | junto com `rand_chacha` |
 | `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
+| `toml` | lê os casos de teste e o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
+| `zip` | grava o pacote; usa o `flate2`, que já estava no lockfile | MIT | baixo: só em `pack.rs` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora do executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `zip` ficam fora do executável do jogo.
 
 ## Alternativas consideradas
 
@@ -50,6 +53,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora 
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
+- O pacote é feito para o sistema em que `cle pack` roda; não há compilação cruzada nem assinatura.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível. Também diz as luzes e quantos objetos foram desenhados e cortados.
 - A repetição da ferramenta refaz a entrada desde o início; ela não parte de um jogo salvo.
 - O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera, o céu e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
