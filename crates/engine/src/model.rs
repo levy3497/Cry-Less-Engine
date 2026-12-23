@@ -4,6 +4,7 @@ use crate::lod;
 use crate::textures::encode;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::sync::Arc;
 
 /// What happens at the end of a clip.
@@ -183,10 +184,134 @@ pub(crate) struct Asset {
     pub images: Vec<Image>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
+    /// What the file has and the engine does not show, for `describe`.
+    pub ignored: Vec<String>,
+}
+
+/// Names what `load` leaves out. It reads the text of the file, because the `gltf`
+/// crate gives a material that says nothing about metal the default of full metal.
+fn ignored(file: &Value) -> Vec<String> {
+    fn list(v: &Value) -> &[Value] {
+        v.as_array().map_or(&[], Vec::as_slice)
+    }
+    let positive = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
+    let materials = list(&file["materials"]);
+    let finish = |test: &dyn Fn(&Value, bool) -> bool| {
+        materials.iter().any(|m| {
+            let pbr = &m["pbrMetallicRoughness"];
+            test(pbr, pbr["metallicRoughnessTexture"].is_object())
+        })
+    };
+    let has = |key: &str| materials.iter().any(|m| m[key].is_object());
+    let glows = |m: &Value| list(&m["emissiveFactor"]).iter().any(positive);
+    let second_uv =
+        |m: &Value| positive(&m["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]);
+    let meshes = list(&file["meshes"]).iter();
+    let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
+    let mut curves = list(&file["animations"])
+        .iter()
+        .flat_map(|a| list(&a["samplers"]));
+    let found = [
+        ("normal_map", has("normalTexture")),
+        ("occlusion_map", has("occlusionTexture")),
+        ("emission", materials.iter().any(glows)),
+        (
+            "metalness",
+            finish(&|pbr, map| {
+                let factor = &pbr["metallicFactor"];
+                positive(factor) || map && factor.is_null()
+            }),
+        ),
+        (
+            "roughness",
+            finish(&|pbr, map| map || pbr["roughnessFactor"].as_f64().is_some_and(|v| v < 1.0)),
+        ),
+        (
+            "half_transparency",
+            materials.iter().any(|m| m["alphaMode"] == "BLEND"),
+        ),
+        ("second_uv", materials.iter().any(second_uv)),
+        (
+            "nearest_filter",
+            list(&file["samplers"])
+                .iter()
+                .any(|s| s["magFilter"] == gltf::texture::MagFilter::Nearest.as_gl_enum()),
+        ),
+        (
+            "morph_targets",
+            primitives.iter().any(|p| !list(&p["targets"]).is_empty()),
+        ),
+        (
+            "more_than_4_joints",
+            primitives
+                .iter()
+                .any(|p| p["attributes"]["JOINTS_1"].is_u64()),
+        ),
+        (
+            "cubic_spline",
+            curves.any(|s| s["interpolation"] == "CUBICSPLINE"),
+        ),
+        ("cameras", !list(&file["cameras"]).is_empty()),
+    ];
+    let extensions = list(&file["extensionsUsed"]).iter();
+    found
+        .into_iter()
+        .filter_map(|(name, found)| found.then_some(name))
+        .chain(extensions.filter_map(Value::as_str))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
-    let (doc, buffers, images) = gltf::import_slice(bytes).map_err(|e| e.to_string())?;
+    if !bytes.starts_with(b"glTF") {
+        return Err("this is not a GLB file".into());
+    }
+    let size = bytes
+        .get(8..12)
+        .map_or(12, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if size < 12 {
+        return Err("the GLB header is damaged".into());
+    }
+    if bytes.len() < size as usize {
+        return Err(format!(
+            "the file is cut short: {} of {size} bytes",
+            bytes.len()
+        ));
+    }
+    let glb = gltf::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
+    let ignored = ignored(&serde_json::from_slice(&glb.json).map_err(|e| e.to_string())?);
+    let gltf::Gltf {
+        document: doc,
+        blob,
+    } = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+    let buffers = gltf::import_buffers(&doc, None, blob).map_err(|e| e.to_string())?;
+    // The `gltf` crate trusts these, and panics or finds nothing when they are wrong.
+    for view in doc.views() {
+        let end = view.offset().checked_add(view.length());
+        if end.is_none_or(|end| end > buffers[view.buffer().index()].len()) {
+            return Err(format!(
+                "buffer view {} ends outside its buffer",
+                view.index()
+            ));
+        }
+    }
+    for accessor in doc.accessors() {
+        let Some(view) = accessor.view() else {
+            continue;
+        };
+        let stride = view.stride().unwrap_or(accessor.size());
+        let end = (accessor.count().checked_sub(1))
+            .and_then(|last| last.checked_mul(stride))
+            .and_then(|last| last.checked_add(accessor.offset()))
+            .and_then(|start| start.checked_add(accessor.size()));
+        if end.is_none_or(|end| end > view.length()) {
+            return Err(format!(
+                "accessor {} is empty or ends outside its buffer view",
+                accessor.index()
+            ));
+        }
+    }
+    let images = gltf::import_images(&doc, None, &buffers).map_err(|e| e.to_string())?;
     let data = |b: gltf::Buffer| buffers.get(b.index()).map(|d| d.0.as_slice());
 
     let mut order = vec![];
@@ -426,6 +551,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         images,
         textures,
         clips,
+        ignored,
     }))
 }
 
@@ -582,6 +708,22 @@ pub(crate) fn sheet(
     scale: [f32; 3],
     cutout: Option<f32>,
 ) -> Vec<u8> {
+    sheet_with(wrap, both_sides, scale, |text| {
+        if let Some(cutoff) = cutout {
+            text["materials"][0]["alphaMode"] = "MASK".into();
+            text["materials"][0]["alphaCutoff"] = cutoff.into();
+        }
+    })
+}
+
+/// The same GLB after `edit` changed its text.
+#[cfg(test)]
+pub(crate) fn sheet_with(
+    wrap: gltf::texture::WrappingMode,
+    both_sides: bool,
+    scale: [f32; 3],
+    edit: impl FnOnce(&mut Value),
+) -> Vec<u8> {
     use serde_json::json;
     let mut image = vec![];
     let mut encoder = png::Encoder::new(&mut image, 2, 1);
@@ -627,10 +769,7 @@ pub(crate) fn sheet(
         ],
         "buffers": [{"byteLength": data.len()}]
     });
-    if let Some(cutoff) = cutout {
-        text["materials"][0]["alphaMode"] = json!("MASK");
-        text["materials"][0]["alphaCutoff"] = json!(cutoff);
-    }
+    edit(&mut text);
     let mut text = text.to_string().into_bytes();
     text.resize(text.len().next_multiple_of(4), b' ');
     let mut glb = b"glTF".to_vec();
@@ -666,6 +805,48 @@ mod tests {
                 assert_eq!(asset.textures[0].wrap, [wrap; 2]);
                 assert_eq!(asset.parts[0].both_sides, both_sides);
             }
+        }
+    }
+
+    #[test]
+    fn a_broken_file_says_what_is_wrong() {
+        type Edit = fn(&mut Value);
+        let edited =
+            |edit: Edit| sheet_with(gltf::texture::WrappingMode::Repeat, false, [1.0; 3], edit);
+        let fails = |glb: &[u8], reason: &str| {
+            let error = load(glb).err().unwrap_or_default();
+            assert!(error.contains(reason), "`{error}` lacks `{reason}`");
+        };
+        let whole = edited(|_| {});
+        for size in 0..whole.len() {
+            let cut = &whole[..size];
+            fails(cut, if size < 4 { "not a GLB" } else { "cut short" });
+        }
+        let mut header = whole.clone();
+        header[8..12].fill(0);
+        fails(&header, "header is damaged");
+        // A short file whose header agrees with its size.
+        let mut short = whole[..whole.len() - 8].to_vec();
+        let size = (short.len() as u32).to_le_bytes();
+        short[8..12].copy_from_slice(&size);
+        fails(&short, "BIN");
+        fails(b"\x89PNG\r\n", "not a GLB");
+        let edits: [(Edit, &str); 6] = [
+            (
+                |t| t["bufferViews"][2]["byteLength"] = 9999.into(),
+                "buffer view 2",
+            ),
+            (|t| t["accessors"][0]["count"] = 7.into(), "accessor 0"),
+            (|t| t["accessors"][1]["count"] = 0.into(), "accessor 1"),
+            (
+                |t| t["buffers"][0]["byteLength"] = 9999.into(),
+                "9999 bytes",
+            ),
+            (|t| t["nodes"][0]["mesh"] = 5.into(), "nodes[0].mesh"),
+            (|t| t["nodes"] = Value::Array(vec![]), "no mesh"),
+        ];
+        for (edit, reason) in edits {
+            fails(&edited(edit), reason);
         }
     }
 

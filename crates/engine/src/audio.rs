@@ -315,7 +315,7 @@ mod tests {
     use crate::{Game, Name, Pos};
     use kira::backend::Renderer;
 
-    const RISE: &[u8] = include_bytes!("../../../examples/projects/cues/assets/rise.wav");
+    const RISE: &[u8] = include_bytes!("../fixtures/rise.wav");
     const FALL: &[u8] = include_bytes!("../fixtures/fall.ogg");
     const RATE: u32 = 48_000;
 

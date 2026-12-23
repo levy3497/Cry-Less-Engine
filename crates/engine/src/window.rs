@@ -184,6 +184,11 @@ fn key_name(key: &Key) -> Option<String> {
         Key::Named(NamedKey::Control) => "control".into(),
         Key::Named(NamedKey::Escape) => "escape".into(),
         Key::Named(NamedKey::F11) => "f11".into(),
+        Key::Named(NamedKey::Tab) => "tab".into(),
+        Key::Named(NamedKey::Backspace) => "backspace".into(),
+        Key::Named(NamedKey::Delete) => "delete".into(),
+        Key::Named(NamedKey::Home) => "home".into(),
+        Key::Named(NamedKey::End) => "end".into(),
         Key::Named(NamedKey::ArrowUp) => "up".into(),
         Key::Named(NamedKey::ArrowDown) => "down".into(),
         Key::Named(NamedKey::ArrowLeft) => "left".into(),
@@ -225,6 +230,8 @@ struct App {
     speakers: Speakers,
     last: Instant,
     owed: f64,
+    /// Presented so far.
+    frames: u64,
     error: Option<String>,
 }
 
@@ -275,6 +282,9 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if let Some(text) = event.text.as_ref().filter(|_| !is_synthetic) {
+                    input.type_text(text);
+                }
                 let Some(name) = key_name(&event.logical_key) else {
                     return;
                 };
@@ -285,7 +295,7 @@ impl ApplicationHandler for App {
                     ElementState::Released => {}
                     // Already down when the window got focus.
                     ElementState::Pressed if is_synthetic => input.hold(name),
-                    ElementState::Pressed if event.repeat => {}
+                    ElementState::Pressed if event.repeat => input.tell_ui(&name, true),
                     ElementState::Pressed => input.press(name),
                 }
             }
@@ -323,7 +333,7 @@ impl ApplicationHandler for App {
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);
                 match screen.draw(&self.game) {
-                    Ok(true) => {}
+                    Ok(true) => self.frames += 1,
                     // No display to pace the loop: wait, instead of spinning.
                     Ok(false) => std::thread::sleep(Duration::from_secs_f64(STEP)),
                     Err(error) => {
@@ -345,7 +355,8 @@ impl ApplicationHandler for App {
     }
 }
 
-pub(crate) fn play(game: Game) -> Result<(), String> {
+/// How many frames were shown, once the window closes.
+pub(crate) fn play(game: Game) -> Result<u64, String> {
     let events = EventLoop::new().map_err(|e| format!("no window system: {e}"))?;
     let mut app = App {
         game,
@@ -354,16 +365,25 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
+        frames: 0,
         error: None,
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
-    app.error.map_or(Ok(()), Err)
+    app.error.map_or(Ok(app.frames), Err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use winit::keyboard::KeyCode;
+
+    #[test]
+    fn keys_that_edit_text_have_names() {
+        use NamedKey::*;
+        let names = [Tab, Backspace, Delete, Home, End].map(|k| key_name(&Key::Named(k)));
+        let expected = ["tab", "backspace", "delete", "home", "end"];
+        assert_eq!(names, expected.map(|n| Some(n.to_owned())));
+    }
 
     #[test]
     fn a_key_released_under_another_name_does_not_stay_down() {
