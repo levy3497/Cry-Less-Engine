@@ -13,7 +13,7 @@ Arte exportada de ferramentas comuns era recusada: o importador não aceitava im
 
 - (Limite de um por modelo ampliado pelo [0054](0054-several-textures.md).) Um GLB pode ter um PNG embutido, de 8 bits por canal e até 1024×1024, usado como `baseColorTexture` com `TEXCOORD_0`. A repetição é o único modo de borda (os demais vieram no [0056](0056-texture-wrap.md)); a amostragem é bilinear, sem mipmaps (mipmaps acrescentados pelo [0055](0055-mipmaps.md)).
 - A decodificação fica no worker isolado, com o crate `png`. A saída passa a ser o JSON, um byte zero e os pixels RGBA8.
-- Os bytes sRGB chegam sem conversão ao alvo Unorm. O fator de cor e a luz multiplicam esses valores, no mesmo espaço das outras cores da engine. O canal alpha é ignorado.
+- Os bytes sRGB chegam sem conversão ao alvo Unorm. O fator de cor e a luz multiplicam esses valores, no mesmo espaço das outras cores da engine. O canal alpha é ignorado (recorte opcional no [0060](0060-alpha-cutout.md)).
 - `doubleSided` duplica a primitiva com a face invertida. Ela conta em dobro nos orçamentos de faces; o limite de 32.768 faces únicas por modelo vale sobre o resultado.
 - Recusas previsíveis informam o motivo em `error.cause`, com o código `invalid_asset`.
 - As texturas de uma cena somam no máximo 32 MiB, em um único buffer lido pelo shader.

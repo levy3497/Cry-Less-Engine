@@ -34,12 +34,14 @@ pub fn png(bytes: &[u8]) -> Result<Image, &'static str> {
     reader.finish().map_err(|_| BAD)?;
     data.truncate(info.buffer_size());
     let channels = info.color_type.samples();
-    // Materials are opaque, so any alpha channel is ignored.
+    // Only cutout materials read the alpha; the others draw every texel.
     let rgba = data
         .chunks_exact(channels)
         .flat_map(|p| match channels {
-            1 | 2 => [p[0], p[0], p[0], 255],
-            _ => [p[0], p[1], p[2], 255],
+            1 => [p[0], p[0], p[0], 255],
+            2 => [p[0], p[0], p[0], p[1]],
+            3 => [p[0], p[1], p[2], 255],
+            _ => [p[0], p[1], p[2], p[3]],
         })
         .collect();
     Ok(Image {

@@ -71,6 +71,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0057 — Iluminação em espaço linear](0057-color-space.md)
 - [0058 — Consulta de raio](0058-ray-query.md)
 - [0059 — Ação de impulso](0059-impulse-action.md)
+- [0060 — Recorte por alpha](0060-alpha-cutout.md)
 
 ## Modelo
 

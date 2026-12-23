@@ -232,6 +232,38 @@ mod texture_tests {
     }
 
     #[test]
+    fn cutout_materials_carry_their_threshold() {
+        let image = png(2, 1, png::BitDepth::Eight);
+        let mask = |cutoff: Value| {
+            glb(&image, move |d| {
+                d["materials"][0]["alphaMode"] = json!("MASK");
+                if !cutoff.is_null() {
+                    d["materials"][0]["alphaCutoff"] = cutoff;
+                }
+            })
+        };
+        for (cutoff, byte) in [(Value::Null, 128), (json!(0), 0), (json!(1), 255)] {
+            let (model, _) = decode(&mask(cutoff)).unwrap();
+            assert_eq!(model["primitives"][0]["cutoff"], byte, "{model}");
+        }
+        let (opaque, _) = decode(&glb(&image, |_| ())).unwrap();
+        assert!(opaque["primitives"][0].get("cutoff").is_none());
+        let (model, _) = decode(&mask(json!(1.5))).unwrap();
+        assert!(model["rejected"].as_str().unwrap().contains("alphaCutoff"));
+        for edit in [
+            (|d: &mut Value| d["materials"][0] = json!({"alphaMode":"MASK"})) as fn(&mut Value),
+            |d| {
+                d["materials"][0]["alphaMode"] = json!("MASK");
+                d["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] =
+                    json!([1, 1, 1, 0.5]);
+            },
+        ] {
+            let (model, _) = decode(&glb(&image, edit)).unwrap();
+            assert!(model["rejected"].as_str().unwrap().contains("Cutout"));
+        }
+    }
+
+    #[test]
     fn unsupported_textures_say_why_and_yield_no_model() {
         let image = png(2, 2, png::BitDepth::Eight);
         let refused = |bytes: Vec<u8>, expected: &str| {

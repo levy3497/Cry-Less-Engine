@@ -8,20 +8,26 @@ use std::sync::Arc;
 const BUDGET: usize = 32 << 20;
 
 #[derive(Default)]
-pub(super) struct Textures(Vec<Arc<Texture>>, bool);
+pub(super) struct Textures(Vec<(Arc<Texture>, u8)>, bool);
 
 impl Textures {
     pub fn collect(state: &State) -> Result<Self> {
-        let mut list: Vec<Arc<Texture>> = Vec::new();
+        let mut list: Vec<(Arc<Texture>, u8)> = Vec::new();
         let mut bytes = 0;
-        for texture in state
+        // shortcut: one image under two thresholds is uploaded and counted twice;
+        // share the texels if a model ever does that near the budget.
+        for (texture, cutoff) in state
             .meshes
             .iter()
-            .filter_map(|m| m.primitive.as_ref()?.texture.as_ref())
+            .filter_map(|m| m.primitive.as_ref())
+            .filter_map(|p| Some((p.texture.as_ref()?, p.cutoff)))
         {
-            if !list.iter().any(|t| Arc::ptr_eq(t, texture)) {
+            if !list
+                .iter()
+                .any(|(t, c)| Arc::ptr_eq(t, texture) && *c == cutoff)
+            {
                 bytes += texture.rgba.len();
-                list.push(texture.clone());
+                list.push((texture.clone(), cutoff));
             }
         }
         if bytes > BUDGET {
@@ -39,7 +45,11 @@ impl Textures {
         primitive
             .texture
             .as_ref()
-            .and_then(|texture| self.0.iter().position(|t| Arc::ptr_eq(t, texture)))
+            .and_then(|texture| {
+                self.0
+                    .iter()
+                    .position(|(t, c)| Arc::ptr_eq(t, texture) && *c == primitive.cutoff)
+            })
             .map_or(1., |slot| 2. + slot as f32)
     }
 
@@ -47,10 +57,15 @@ impl Textures {
         let mut offset = self.0.len() as u32 * 4;
         let mut words = Vec::new();
         let mut texels = Vec::new();
-        for t in &self.0 {
+        for (t, cutoff) in &self.0 {
             let (levels, chain) = mips(t, self.1);
             let [s, t_axis] = t.wrap.map(u32::from);
-            words.extend([offset, t.width, t.height, levels | s << 8 | t_axis << 16]);
+            words.extend([
+                offset,
+                t.width,
+                t.height,
+                levels | s << 8 | t_axis << 16 | u32::from(*cutoff) << 24,
+            ]);
             offset += chain.len() as u32 / 4;
             texels.extend(chain);
         }

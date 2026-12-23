@@ -35,8 +35,11 @@ fn unsupported(doc: &Value) -> Option<&'static str> {
         return Some("Texture wrap must be repeat, clamp to edge or mirrored repeat");
     }
     for material in array(doc, "materials")? {
-        if material.get("alphaMode").is_some_and(|m| m != "OPAQUE") {
-            return Some("Transparent materials (alphaMode) are not supported");
+        if material
+            .get("alphaMode")
+            .is_some_and(|m| m != "OPAQUE" && m != "MASK")
+        {
+            return Some("Blended transparency (alphaMode BLEND) is not supported");
         }
         if material.get("normalTexture").is_some() {
             return Some("Normal maps are not supported");
@@ -420,7 +423,7 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                 vertices.push([x, y, z, u, nx, ny, nz, v]);
             }
             let mut color = json!([1, 1, 1, 1]);
-            let (mut texture, mut double_sided) = (None, false);
+            let (mut texture, mut double_sided, mut cutoff) = (None, false, None);
             if let Some(id) = p.get("material") {
                 let material = materials.get(number(id)?)?;
                 if !material.is_object() {
@@ -443,6 +446,22 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                 }
                 if let Some(c) = pbr.get("baseColorFactor") {
                     color = c.clone();
+                }
+                if material.get("alphaMode").is_some_and(|m| m == "MASK") {
+                    let value = match material.get("alphaCutoff") {
+                        Some(value) => value.as_f64()?,
+                        None => 0.5,
+                    };
+                    if !(0.0..=1.0).contains(&value) {
+                        return reject("alphaCutoff must lie between 0 and 1");
+                    }
+                    if texture.is_none() || color[3].as_f64()? != 1.0 {
+                        return reject(
+                            "Cutout materials need a base color texture and an opaque factor",
+                        );
+                    }
+                    // The smallest texel alpha that is drawn; 0 draws them all.
+                    cutoff = Some((value * 255.0).ceil() as u8);
                 }
             }
             let mut influences = Vec::new();
@@ -468,12 +487,18 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                     colors.push(a.floats::<4>(i)?);
                 }
             }
+            if cutoff.is_some() && colors.iter().any(|c| c[3] != 1.0) {
+                return reject("Cutout materials need opaque vertex colors");
+            }
             let mut primitive = json!({"colors":colors,"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()});
             if let Some(index) = texture {
                 primitive["texture"] = json!(index);
             }
             if double_sided {
                 primitive["double_sided"] = json!(true);
+            }
+            if let Some(cutoff) = cutoff {
+                primitive["cutoff"] = json!(cutoff);
             }
             primitives.push(primitive);
         }

@@ -922,6 +922,7 @@ impl ScenePass {
             &uniform,
             &positions,
             &materials,
+            &texels,
             state.sun.as_ref().is_some_and(|s| s.shadows),
         )?;
         let group = device.create_bind_group(&BindGroupDescriptor {
