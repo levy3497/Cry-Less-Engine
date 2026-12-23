@@ -44,7 +44,7 @@ cd Cry-Less-Engine
 cargo run --locked -p cle-demo
 ```
 
-WASD walks, space jumps and Esc leaves. To create a game of your own:
+WASD walks, space jumps and Esc opens the pause menu. To create a game of your own:
 
 ```sh
 cargo run --locked -p cle -- new ../my-game

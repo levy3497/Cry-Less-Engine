@@ -25,7 +25,7 @@ cd Cry-Less-Engine
 cargo run --locked -p cle-demo
 ```
 
-A primeira compilação baixa as dependências. WASD anda, espaço pula e Esc sai. Sem `--branch next`, o clone usa `main`, a linha de marcos.
+A primeira compilação baixa as dependências. WASD anda, espaço pula e Esc abre o menu de pausa. Sem `--branch next`, o clone usa `main`, a linha de marcos.
 
 ## 3. Conectar o agente
 
