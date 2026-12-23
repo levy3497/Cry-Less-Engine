@@ -284,6 +284,8 @@ pub(crate) fn describe(
     let scene = crate::render::Scene::new(world, frame);
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
+    // In each cascade of the sun's shadows, the nearest first.
+    data["shadows"] = json!(scene.shadows);
     let sky = world.sky;
     data["sky"] = json!({
         "sun": short(sky.sun),

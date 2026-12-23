@@ -1,6 +1,7 @@
 //! What of the world is drawn, where and with which finish, before the GPU.
 
 use super::INSTANCE_FLOATS;
+use super::shadow::{CASCADES, Cascade, cascades};
 use super::terrain::{self, Land};
 use crate::describe::View;
 use crate::{Color, Material, Model, Pattern, Pos, Rotation, Shape, Terrain, World};
@@ -158,17 +159,22 @@ pub(super) struct Posed {
     pub visible: bool,
 }
 
-/// What is sent to the GPU. The shadow pass takes everything; the camera pass
-/// leaves out the objects that it cannot see.
+/// What is sent to the GPU. The camera pass leaves out the objects that it cannot
+/// see, and each shadow pass those that shade nothing in its part of the view.
 pub(crate) struct Scene {
     pub(super) instances: Vec<f32>,
     /// Instances of each mesh: how many are visible, which come first, and in all.
     pub(super) shapes: [[u32; 2]; 3],
     pub(super) posed: Vec<Posed>,
     pub(super) lands: Vec<Land>,
+    pub(super) cascades: [Cascade; CASCADES],
+    /// Which cascades take each instance of the shapes and models.
+    pub(super) casts: Vec<[bool; CASCADES]>,
     /// Objects in the camera pass, and left out of it.
     pub drawn: usize,
     pub culled: usize,
+    /// Objects in the shadow pass of each cascade.
+    pub shadows: [usize; CASCADES],
 }
 
 impl Scene {
@@ -176,6 +182,16 @@ impl Scene {
         let camera = View::new(world, frame);
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 3] = Default::default();
+        let mut masks: [[Vec<[bool; CASCADES]>; 2]; 3] = Default::default();
+        let cascades = cascades(world, frame);
+        let mut shadows = [0; CASCADES];
+        let mut catch = |center: Vec3, radius: f32| {
+            std::array::from_fn(|i| {
+                let caught = cascades[i].catches(center, radius);
+                shadows[i] += usize::from(caught);
+                caught
+            })
+        };
         for (id, shape) in world.each::<Shape>() {
             if world.get::<Model>(id).is_some() || world.get::<Terrain>(id).is_some() {
                 continue;
@@ -189,10 +205,12 @@ impl Scene {
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
+            let caught = catch(at.into(), reach(shape));
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
                 let out = &mut lists[mesh][hidden];
                 instance(out, place * piece, color, finish, true, 0.0);
+                masks[mesh][hidden].push(caught);
             }
         }
         let shapes = [0, 1, 2].map(|i| {
@@ -200,6 +218,7 @@ impl Scene {
             [seen, seen + hidden]
         });
         let mut instances = lists.concat().concat();
+        let mut casts = masks.concat().concat();
         let mut posed = vec![];
         for (id, model) in world.each::<Model>() {
             let asset = &world.models[model.asset];
@@ -211,7 +230,9 @@ impl Scene {
             let min = points().fold(Vec3::MAX, Vec3::min);
             let max = points().fold(Vec3::MIN, Vec3::max);
             let ball = (max - min).length() / 2.0 * model.scale.abs();
-            let visible = camera.sees(place.transform_point3((min + max) / 2.0), ball);
+            let middle = place.transform_point3((min + max) / 2.0);
+            let visible = camera.sees(middle, ball);
+            let caught = catch(middle, ball);
             count[usize::from(!visible)] += 1;
             for (part, vertices) in asset.parts.iter().zip(&parts) {
                 if vertices.is_empty() {
@@ -234,6 +255,7 @@ impl Scene {
                 let white = [1.0, 1.0, 1.0, 0.0];
                 let (both, cutoff) = (part.both_sides, part.cutoff);
                 instance(&mut instances, place, white, finish, both, cutoff);
+                casts.push(caught);
             }
         }
         let lands = terrain::gather(world, &camera, &mut count, &mut instances);
@@ -241,7 +263,11 @@ impl Scene {
             instances,
             shapes,
             posed,
+            // Every shadow pass draws every terrain.
+            shadows: shadows.map(|n| n + lands.len()),
             lands,
+            cascades,
+            casts,
             drawn: count[0],
             culled: count[1],
         }

@@ -49,9 +49,9 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, até 160 m do olho, ou um quarto além do alvo da câmera se ele estiver mais longe. São três mapas de 2048 por 2048, cada um para uma faixa mais distante e com menos detalhe; `describe` diz em `shadows` quantos objetos cada um desenha. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
 - `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
-- O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
+- O que está fora da câmera não é desenhado, mas continua fazendo sombra se estiver até 1000 m do que a câmera vê, na direção do sol. Um modelo é medido na pose atual.
 - O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base, com o modo de repetição, as faces de dois lados e o recorte por transparência do arquivo, que vale também na sombra; não há meia transparência. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; `Terrain` já é sólido. Um `Walker` sobe degraus de até 0,3 m, e as rotas de `Follow` contam com isso.

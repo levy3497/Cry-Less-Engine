@@ -28,8 +28,8 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x2];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 34;
-/// Two matrices and four vectors.
-const FRAME_BYTES: u64 = 192;
+/// The view, a matrix and a vector for each cascade, and four vectors.
+const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 64;
 const LAMP_FLOATS: usize = 8;
 const SHADER: &str = include_str!("../render.wgsl");
 
@@ -135,7 +135,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let shadows = Shadows::new(&device, caster, &uniform);
+        let shadows = Shadows::new(&device, caster);
         let blank = Image {
             width: 1,
             height: 1,
@@ -201,7 +201,14 @@ impl Renderer {
         let mut frame = view(world, width as f32 / height as f32)
             .to_cols_array()
             .to_vec();
-        frame.extend(shadow::shade(world).to_cols_array());
+        let scene = Scene::new(world, (width, height));
+        for cascade in &scene.cascades {
+            frame.extend(cascade.matrix.to_cols_array());
+        }
+        for cascade in &scene.cascades {
+            frame.extend(cascade.measures());
+        }
+        self.shadows.update(&self.queue, &scene.cascades);
         let sky = world.sky;
         for (rgb, w) in [
             (world.camera.eye, lamps.len() as f32),
@@ -252,7 +259,6 @@ impl Renderer {
                 lights.as_entire_binding(),
             ],
         );
-        let scene = Scene::new(world, (width, height));
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
         let posed: Vec<_> = scene
@@ -266,7 +272,10 @@ impl Renderer {
             })
             .collect();
         self.lands.update(&self.device, world, &scene.lands);
-        let objects = |pass: &mut wgpu::RenderPass, camera: bool| {
+        // For the camera, or for the shadows of one cascade.
+        let objects = |pass: &mut wgpu::RenderPass, cascade: Option<usize>| {
+            let camera = cascade.is_none();
+            let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
             let Some(placed) = &placed else { return };
             pass.set_vertex_buffer(1, placed.slice(..));
             pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -275,11 +284,17 @@ impl Renderer {
             let (mut vertex, mut instance) = (0, 0);
             for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
                 let count = if camera { visible } else { all };
-                pass.draw(vertex..vertex + size, instance..instance + count);
+                let instances: Vec<u32> = (instance..instance + count).collect();
+                for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
+                    if casts(run[0]) {
+                        let end = run[0] + run.len() as u32;
+                        pass.draw(vertex..vertex + size, run[0]..end);
+                    }
+                }
                 (vertex, instance) = (vertex + size, instance + all);
             }
             for (part, vertices) in &posed {
-                if camera && !part.visible {
+                if (camera && !part.visible) || !casts(part.instance) {
                     continue;
                 }
                 let texture = part.texture.map(|t| &self.images[part.asset][t]);
@@ -291,7 +306,9 @@ impl Renderer {
             self.lands
                 .draw(pass, &scene.lands, camera, &self.white[skin]);
         };
-        objects(&mut self.shadows.pass(encoder), false);
+        for i in 0..shadow::CASCADES {
+            objects(&mut self.shadows.pass(encoder, i), Some(i));
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
@@ -312,7 +329,7 @@ impl Renderer {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &frame, &[]);
-        objects(&mut pass, true);
+        objects(&mut pass, None);
         self.overlay.draw(&mut pass);
     }
 }
