@@ -220,6 +220,18 @@ impl Simulation {
     pub fn next_scene(&self) -> Option<&str> {
         self.program()?.next.as_deref()
     }
+    /// Drops the request for another scene, so this one goes on.
+    pub fn stay(&mut self) {
+        match self {
+            Self::Actions(w) => w.next = None,
+            Self::Systems(w) => {
+                if let Some(program) = &mut w.program {
+                    program.next = None;
+                }
+            }
+            Self::Walking(_) => {}
+        }
+    }
     fn round(&self) -> u64 {
         match self {
             Self::Systems(w) => w.physics.round,

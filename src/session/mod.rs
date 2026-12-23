@@ -494,11 +494,21 @@ impl Session {
         let (Some(source), Some(project)) = (&self.source, &self.project) else {
             return Ok(false);
         };
-        let state = source.load(project, &scene, self.catalog.as_ref())?;
-        let mut next = Game::new(&state, None)?;
-        next.follow(game, &scene);
-        self.live.enter(state, next)?;
-        Ok(true)
+        let loaded = source
+            .load(project, &scene, self.catalog.as_ref())
+            .and_then(|state| {
+                let mut next = Game::new(&state, None)?;
+                next.follow(game, &scene);
+                Ok((state, next))
+            });
+        let entered = loaded.and_then(|(state, next)| self.live.enter(state, next));
+        // A destination that fails to load leaves the match where it was.
+        if entered.is_err()
+            && let Some(game) = &mut self.live.game
+        {
+            game.stay();
+        }
+        entered.map(|()| true)
     }
 
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
