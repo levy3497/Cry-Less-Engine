@@ -190,7 +190,10 @@ mod texture_tests {
     fn embedded_png_becomes_rgba_pixels() {
         let image = png(2, 1, png::BitDepth::Eight);
         let (model, pixels) = decode(&glb(&image, |_| ())).unwrap();
-        assert_eq!(model["textures"], json!([{"width":2,"height":1}]));
+        assert_eq!(
+            model["textures"],
+            json!([{"width":2,"height":1,"wrap":[0,0]}])
+        );
         assert_eq!(model["primitives"][0]["texture"], 0);
         assert_eq!(pixels, [200, 200, 200, 255, 200, 200, 200, 255]);
     }
@@ -214,6 +217,18 @@ mod texture_tests {
         let nine = |d: &mut Value| d["textures"] = json!(vec![json!({"source":0}); 9]);
         let (model, _) = decode(&glb(&image, nine)).unwrap();
         assert!(model["rejected"].as_str().unwrap().contains("At most 8"));
+    }
+
+    #[test]
+    fn each_texture_keeps_its_wrap_modes() {
+        let image = png(2, 1, png::BitDepth::Eight);
+        let (model, _) = decode(&glb(&image, |d| {
+            d["samplers"] = json!([{"wrapS":33071,"wrapT":33648}]);
+            d["textures"] = json!([{"source":0,"sampler":0},{"source":0}]);
+        }))
+        .unwrap();
+        assert_eq!(model["textures"][0]["wrap"], json!([1, 2]));
+        assert_eq!(model["textures"][1]["wrap"], json!([0, 0]));
     }
 
     #[test]
@@ -249,7 +264,8 @@ mod texture_tests {
             plain(|d| d["images"][0] = json!({"uri":"skin.png"})),
             "External",
         );
-        refused(plain(|d| d["samplers"] = json!([{"wrapS":33071}])), "wrap");
+        refused(plain(|d| d["samplers"] = json!([{"wrapS":1}])), "wrap");
+        refused(plain(|d| d["textures"][0]["sampler"] = json!(0)), "sampler");
         refused(plain(|d| d["cameras"] = json!([{}])), "Cameras");
         refused(
             plain(|d| d["materials"][0]["alphaMode"] = json!("BLEND")),

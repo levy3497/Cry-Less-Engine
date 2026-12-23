@@ -556,12 +556,37 @@ pub(super) fn check_texture(gpu: &Offscreen) {
         quadrants(&gpu.render(&scene, size)),
         [green, red, white, blue],
     );
+    // UVs moved one tile away show what each wrap mode does outside 0..1.
+    scene.camera.position = [0., 0., 3.2];
+    scene.sun.as_mut().unwrap().direction = [0., 0., -1.];
+    let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
+    for vertex in &mut primitive.vertices {
+        vertex[3] += 1.;
+        vertex[7] += 1.;
+    }
+    let original = primitive.texture.clone().unwrap();
+    for (mode, wanted) in [
+        (0, [red, green, blue, white]),
+        (1, [white; 4]),
+        (2, [white, blue, green, red]),
+    ] {
+        let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
+        primitive.texture = Some(std::sync::Arc::new(crate::model::Texture {
+            width: original.width,
+            height: original.height,
+            wrap: [mode; 2],
+            rgba: original.rgba.clone(),
+        }));
+        near(quadrants(&gpu.render(&scene, size)), wanted);
+    }
+    scene.sun.as_mut().unwrap().direction = [0., 0., 1.];
     // One-texel checkers seen from afar average to grey instead of sparkling.
     scene.camera.position = [0., 0., -70.];
     let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
     primitive.texture = Some(std::sync::Arc::new(crate::model::Texture {
         width: 64,
         height: 64,
+        wrap: [0; 2],
         rgba: (0..64 * 64)
             .flat_map(|i| {
                 let v = if (i + i / 64) % 2 == 0 { 0 } else { 254 };

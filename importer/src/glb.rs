@@ -27,13 +27,12 @@ fn unsupported(doc: &Value) -> Option<&'static str> {
             return Some("Only PNG textures are supported");
         }
     }
-    // Sampling always repeats; other wrap modes would look different.
     if array(doc, "samplers")?.iter().any(|s| {
         ["wrapS", "wrapT"]
             .iter()
-            .any(|key| s.get(key).is_some_and(|w| w != 10497))
+            .any(|key| wrap_mode(s, key).is_none())
     }) {
-        return Some("Only repeating texture wrap is supported");
+        return Some("Texture wrap must be repeat, clamp to edge or mirrored repeat");
     }
     for material in array(doc, "materials")? {
         if material.get("alphaMode").is_some_and(|m| m != "OPAQUE") {
@@ -58,8 +57,18 @@ fn unsupported(doc: &Value) -> Option<&'static str> {
     None
 }
 
-/// The image of every entry of `textures`, sharing one pixel budget.
-fn images(doc: &Value, bin: &[u8]) -> Result<Vec<texture::Image>, &'static str> {
+/// Wrap mode of one axis: 0 repeats, 1 clamps to the edge, 2 mirrors.
+fn wrap_mode(sampler: &Value, key: &str) -> Option<u8> {
+    match sampler.get(key).map_or(Some(10497), Value::as_u64)? {
+        10497 => Some(0),
+        33071 => Some(1),
+        33648 => Some(2),
+        _ => None,
+    }
+}
+
+/// The image and wrap of every entry of `textures`, sharing one pixel budget.
+fn images(doc: &Value, bin: &[u8]) -> Result<Vec<(texture::Image, [u8; 2])>, &'static str> {
     const OUTSIDE: &str = "Texture data lies outside the buffer";
     let mut decoded = Vec::new();
     let mut total = 0;
@@ -81,7 +90,16 @@ fn images(doc: &Value, bin: &[u8]) -> Result<Vec<texture::Image>, &'static str> 
         if total > texture::MAX_BYTES {
             return Err("Textures of a model exceed 4 MiB of pixels, one 1024x1024 image");
         }
-        decoded.push(image);
+        let wrap = match entry.get("sampler") {
+            None => [0; 2],
+            Some(index) => {
+                let sampler = number(index)
+                    .and_then(|i| doc["samplers"].get(i))
+                    .ok_or("Texture names a missing sampler")?;
+                ["wrapS", "wrapT"].map(|key| wrap_mode(sampler, key).unwrap_or(0))
+            }
+        };
+        decoded.push((image, wrap));
     }
     Ok(decoded)
 }
@@ -466,9 +484,9 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
     if !images.is_empty() {
         model["textures"] = images
             .iter()
-            .map(|i| json!({"width":i.width,"height":i.height}))
+            .map(|(i, wrap)| json!({"width":i.width,"height":i.height,"wrap":wrap}))
             .collect();
-        for image in images {
+        for (image, _) in images {
             pixels.extend(image.rgba);
         }
     }
