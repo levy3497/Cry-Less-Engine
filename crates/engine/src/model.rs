@@ -131,13 +131,20 @@ pub(crate) struct Image {
     pub rgba: Vec<u8>,
 }
 
+/// An image and how it continues past its edges, across and down.
+pub(crate) struct Texture {
+    pub image: usize,
+    pub wrap: [wgpu::AddressMode; 2],
+}
+
 pub(crate) struct Part {
     node: usize,
     skin: Option<usize>,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
-    /// Index into `Asset::images`.
-    pub image: Option<usize>,
+    /// Index into `Asset::textures`.
+    pub texture: Option<usize>,
+    pub both_sides: bool,
 }
 
 enum Values {
@@ -169,6 +176,7 @@ pub(crate) struct Asset {
     skins: Vec<Vec<(usize, Mat4)>>,
     pub parts: Vec<Part>,
     pub images: Vec<Image>,
+    pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
 }
 
@@ -297,9 +305,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 skin,
                 vertices,
                 indices,
-                image: material
-                    .base_color_texture()
-                    .map(|t| t.texture().source().index()),
+                texture: material.base_color_texture().map(|t| t.texture().index()),
+                both_sides: primitive.material().double_sided(),
             });
         }
     }
@@ -329,6 +336,19 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             })
         })
         .collect::<Result<_, String>>()?;
+
+    let wrap = |mode| match mode {
+        gltf::texture::WrappingMode::Repeat => wgpu::AddressMode::Repeat,
+        gltf::texture::WrappingMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        gltf::texture::WrappingMode::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
+    };
+    let textures = doc
+        .textures()
+        .map(|t| Texture {
+            image: t.source().index(),
+            wrap: [wrap(t.sampler().wrap_s()), wrap(t.sampler().wrap_t())],
+        })
+        .collect();
 
     let mut clips = vec![];
     for (number, animation) in doc.animations().enumerate() {
@@ -390,6 +410,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         skins,
         parts,
         images,
+        textures,
         clips,
     }))
 }
@@ -453,29 +474,143 @@ impl Asset {
                         .map(|&(node, bind)| global[node] * bind)
                         .collect()
                 });
-                part.indices
+                let matrix = |v: &Vertex| match &joints {
+                    Some(joints) => (0..4).fold(Mat4::ZERO, |sum, i| {
+                        sum + joints[v.joints[i] as usize] * v.weights[i]
+                    }),
+                    None => global[part.node],
+                };
+                let mut posed: Vec<Vertex> = part
+                    .indices
                     .iter()
                     .map(|&i| {
                         let mut v = part.vertices[i as usize];
-                        let matrix = match &joints {
-                            Some(joints) => (0..4).fold(Mat4::ZERO, |sum, i| {
-                                sum + joints[v.joints[i] as usize] * v.weights[i]
-                            }),
-                            None => global[part.node],
-                        };
+                        let matrix = matrix(&v);
                         v.position = matrix.transform_point3(v.position);
                         v.normal = matrix.transform_vector3(v.normal).normalize_or_zero();
                         v
                     })
-                    .collect()
+                    .collect();
+                // A mirrored part would show its back: turn its triangles around.
+                let first = part.indices.first().map(|&i| &part.vertices[i as usize]);
+                let mirrored = first.is_some_and(|v| matrix(v).determinant() < 0.0);
+                if mirrored != (model.scale < 0.0) {
+                    for triangle in posed.as_chunks_mut::<3>().0 {
+                        triangle.swap(1, 2);
+                    }
+                }
+                posed
             })
             .collect()
     }
 }
 
+/// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
+/// twice.
+#[cfg(test)]
+pub(crate) fn sheet(
+    wrap: gltf::texture::WrappingMode,
+    both_sides: bool,
+    scale: [f32; 3],
+) -> Vec<u8> {
+    use serde_json::json;
+    let mut image = vec![];
+    let mut encoder = png::Encoder::new(&mut image, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+    writer.finish().unwrap();
+    let corners = [
+        [-1.0f32, -1.0],
+        [1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, 1.0],
+    ];
+    let positions = corners.iter().flat_map(|[x, y]| [*x, *y, 0.0]);
+    let uvs = corners.iter().flat_map(|[x, y]| [x + 1.0, 1.0 - y]);
+    let mut data: Vec<u8> = positions.chain(uvs).flat_map(f32::to_le_bytes).collect();
+    data.extend(&image);
+    data.resize(data.len().next_multiple_of(4), 0);
+    let mut text = json!({
+        "asset": {"version": "2.0"},
+        "nodes": [{"mesh": 0, "scale": scale}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+        "materials": [{
+            "doubleSided": both_sides,
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+        }],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"wrapS": wrap.as_gl_enum(), "wrapT": wrap.as_gl_enum()}],
+        "images": [{"bufferView": 2, "mimeType": "image/png"}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+             "min": [-1, -1, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": 72},
+            {"buffer": 0, "byteOffset": 72, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 120, "byteLength": image.len()}
+        ],
+        "buffers": [{"byteLength": data.len()}]
+    })
+    .to_string()
+    .into_bytes();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let mut glb = b"glTF".to_vec();
+    let word = |glb: &mut Vec<u8>, v: usize| glb.extend((v as u32).to_le_bytes());
+    word(&mut glb, 2);
+    word(&mut glb, 28 + text.len() + data.len());
+    word(&mut glb, text.len());
+    glb.extend(b"JSON");
+    glb.extend(&text);
+    word(&mut glb, data.len());
+    glb.extend(b"BIN\0");
+    glb.extend(&data);
+    glb
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_chooses_texture_edges_and_sides() {
+        use gltf::texture::WrappingMode;
+        for (mode, wrap) in [
+            (WrappingMode::Repeat, wgpu::AddressMode::Repeat),
+            (WrappingMode::ClampToEdge, wgpu::AddressMode::ClampToEdge),
+            (
+                WrappingMode::MirroredRepeat,
+                wgpu::AddressMode::MirrorRepeat,
+            ),
+        ] {
+            for both_sides in [false, true] {
+                let asset = load(&sheet(mode, both_sides, [1.0; 3])).unwrap();
+                assert_eq!(asset.textures[0].wrap, [wrap; 2]);
+                assert_eq!(asset.parts[0].both_sides, both_sides);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_part_keeps_its_front() {
+        for (node, scale) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            let glb = sheet(gltf::texture::WrappingMode::Repeat, false, [node, 1.0, 1.0]);
+            let model = Model {
+                scale,
+                ..Model::new(0)
+            };
+            let posed = load(&glb).unwrap().pose(&model);
+            for [a, b, c] in posed[0].as_chunks::<3>().0 {
+                let [p, q, r] = [a, b, c].map(|v| v.position * scale);
+                let front = (q - p).cross(r - p);
+                assert!(front.dot(a.normal * scale) > 0.0, "{node} {scale}");
+            }
+        }
+    }
 
     #[test]
     fn playback_modes_wrap_time() {

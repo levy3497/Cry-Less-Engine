@@ -45,18 +45,20 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp` e `tokio` ficam fora 
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
+- `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
+- O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
 - O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
-- Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
+- Os modelos usam só a cor e a textura base, com o modo de repetição e as faces de dois lados do arquivo. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - O chão andável é refeito inteiro quando um `Solid` muda: um sólido que se move sempre custa uma malha por passo. O perfil `dev` da raiz otimiza o `rerecast`; um jogo em workspace próprio precisa repetir essa linha, ou a malha demora muito mais. Num mundo com mais de cerca de 340 raios do agente de lado, as células crescem e passagens estreitas fecham.
 - O `rerecast` é novo e mantido quase só por uma pessoa. Ele entra em pânico num mundo menor que uma célula, caso barrado antes de chamá-lo; qualquer outro pânico ou erro vira "sem caminho", com aviso no terminal. Nenhum tipo dele aparece na API, então pode ser trocado sem mexer nos jogos.
 - `Follow` contorna só `Solid`; não desvia de corpos nem de outros personagens.
 - Só componentes registrados aparecem na consulta.
-- `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
+- `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível. Também diz as luzes e quantos objetos foram desenhados e cortados.
 - A repetição da ferramenta refaz a entrada desde o início; ela não parte de um jogo salvo.
-- O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
+- O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera, o céu e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
 - Ao carregar, as teclas e o cursor ficam como o jogador está. Os sons que tocavam param; as músicas em repetição do jogo salvo voltam do começo, com o mesmo `Voice`. Um som sem repetição não volta.
 - Um arquivo salvo danificado, grande demais, de outro jogo ou de outra versão é recusado com erro e nunca é sobrescrito. Não há migração: mudar um componente invalida os arquivos salvos, e a troca de dois campos do mesmo tipo não é percebida.
 - Com a ferramenta e nos testes, os jogos salvos ficam só em memória.

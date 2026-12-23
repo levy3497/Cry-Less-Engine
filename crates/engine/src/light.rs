@@ -1,0 +1,73 @@
+//! What lights the scene and how surfaces answer to light. Colors are red, green
+//! and blue; those of lights may go above 1 for a stronger light.
+
+use serde::{Deserialize, Serialize};
+
+/// The light that reaches everything, in `World::sky`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sky {
+    /// Direction from the ground toward the sun, of any length.
+    pub sun: [f32; 3],
+    /// Black turns the sun off.
+    pub sun_color: [f32; 3],
+    pub ambient: [f32; 3],
+    pub background: [f32; 3],
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            sun: [0.4, 1.0, -0.3],
+            sun_color: [0.65; 3],
+            ambient: [0.35; 3],
+            background: [0.08, 0.1, 0.14],
+        }
+    }
+}
+
+impl Sky {
+    pub(crate) fn toward_sun(&self) -> glam::Vec3 {
+        glam::Vec3::from(self.sun).normalize_or(glam::Vec3::Y)
+    }
+}
+
+/// A lamp at the object's `Pos`. It fades to nothing at `range` and casts no shadow.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Light {
+    pub color: [f32; 3],
+    pub range: f32,
+}
+
+/// The finish of a `Shape` or `Model`. Without one a surface is matte.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Material {
+    /// From 0, a sharp highlight, to 1, none.
+    pub roughness: f32,
+    /// Seen even in the dark. It lights nothing else: add a `Light` for that.
+    pub glow: [f32; 3],
+    pub pattern: Option<Pattern>,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            roughness: 1.0,
+            glow: [0.0; 3],
+            pattern: None,
+        }
+    }
+}
+
+/// Drawn over the object's color, in metres from its center, and moves with it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Pattern {
+    /// Every other square of side `size` has `color`.
+    Checker { size: f32, color: [f32; 3] },
+    /// Lines `width` wide, one every `size`, across each axis of a face. A width
+    /// of 0 leaves that axis without lines, which makes stripes.
+    Grid {
+        size: [f32; 2],
+        width: [f32; 2],
+        color: [f32; 3],
+    },
+}

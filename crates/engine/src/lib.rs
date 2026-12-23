@@ -10,6 +10,7 @@ use std::io::{BufRead, Write};
 mod audio;
 mod describe;
 mod input;
+mod light;
 mod model;
 mod navigation;
 mod overlay;
@@ -23,6 +24,7 @@ mod window;
 
 pub use audio::{Sound, Voice};
 pub use hecs::Component;
+pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use navigation::Follow;
 pub use physics::{Body, Hit, Sensor, Solid, Walker};
@@ -95,6 +97,22 @@ impl Default for Camera {
     }
 }
 
+impl Camera {
+    /// Right, up and forward on screen. Straight down or up there is no level
+    /// direction, so +Z is at the top; with nowhere to look, it looks along -Z.
+    pub(crate) fn basis(&self) -> [glam::Vec3; 3] {
+        use glam::Vec3;
+        let toward = Vec3::from(self.target) - Vec3::from(self.eye);
+        let forward = toward.normalize_or(Vec3::NEG_Z);
+        let mut right = forward.cross(Vec3::Y);
+        if right.length_squared() < 1e-8 {
+            right = forward.cross(Vec3::Z);
+        }
+        let right = right.normalize();
+        [right, right.cross(forward), forward]
+    }
+}
+
 /// Everything the game knows. Logic reads time and input only from here.
 #[derive(Default)]
 pub struct World {
@@ -111,6 +129,7 @@ pub struct World {
     save_error: Option<String>,
     audio: audio::Audio,
     pub camera: Camera,
+    pub sky: Sky,
 }
 
 impl World {
@@ -261,6 +280,8 @@ impl Game {
             .register::<Model>()
             .register::<Rotation>()
             .register::<Text>()
+            .register::<Light>()
+            .register::<Material>()
     }
 
     /// Makes a component visible to `query` and part of a save, under its type name.
