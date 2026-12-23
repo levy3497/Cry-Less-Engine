@@ -7,10 +7,12 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
+mod physics;
 mod render;
 mod window;
 
 pub use hecs::Component;
+pub use physics::{Body, Sensor, Solid, Walker};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
@@ -30,7 +32,7 @@ pub struct Name(pub String);
 pub struct Pos(pub [f32; 3]);
 
 /// What an object looks like: full sizes of a box, or the radius of a sphere.
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub enum Shape {
     Box([f32; 3]),
     Sphere(f32),
@@ -65,6 +67,7 @@ pub struct World {
     next: u64,
     tick: u64,
     held: BTreeSet<String>,
+    physics: physics::Physics,
     pub camera: Camera,
 }
 
@@ -103,6 +106,15 @@ impl World {
             .collect()
     }
 
+    /// Who is inside a `Sensor` after the last step, in creation order.
+    pub fn touching(&self, sensor: Id) -> Vec<Id> {
+        self.physics
+            .touching
+            .get(&sensor)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn pressed(&self, key: &str) -> bool {
         self.held.contains(key)
     }
@@ -130,6 +142,10 @@ impl Game {
             .register::<Pos>()
             .register::<Shape>()
             .register::<Color>()
+            .register::<Solid>()
+            .register::<Body>()
+            .register::<Walker>()
+            .register::<Sensor>()
     }
 
     /// Makes a component visible to `query`, under its type name.
@@ -205,6 +221,7 @@ impl Game {
         for system in &mut self.ticks {
             system(&mut self.world);
         }
+        physics::step(&mut self.world);
     }
 
     /// Writes the current frame as a PNG file at `path`.
@@ -281,6 +298,63 @@ mod tests {
         let first = play(game());
         assert_eq!(first, play(game()));
         assert_eq!(first[2]["objects"][0]["Pos"], json!([3.0, 0.0, 0.0]));
+    }
+
+    /// A walker on a floor, going toward a wall; a box dropped into a sensor.
+    fn yard(wall: bool) -> Game {
+        Game::new().setup(move |w| {
+            let still = |at, size| (Pos(at), Shape::Box(size), Solid);
+            w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
+            if wall {
+                w.spawn(still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]));
+            }
+            let walker = Walker {
+                velocity: [0.0, 0.0, 3.0],
+                ..Walker::default()
+            };
+            w.spawn((
+                Name("walker".into()),
+                Pos([0.0, 0.4, 0.0]),
+                Shape::Sphere(0.4),
+                walker,
+            ));
+            let size = Shape::Box([1.0; 3]);
+            w.spawn((Name("crate".into()), Pos([5.0, 3.0, 0.0]), size, Body));
+            w.spawn((Pos([5.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Sensor));
+        })
+    }
+
+    fn at(g: &mut Game, name: &str) -> Vec<f64> {
+        let reply = g.handle(&json!({"op":"query","name":name}));
+        let pos = reply["objects"][0]["Pos"].as_array().unwrap();
+        pos.iter().map(|v| v.as_f64().unwrap()).collect()
+    }
+
+    #[test]
+    fn walls_stop_bodies_fall_and_sensors_notice() {
+        let mut g = yard(true);
+        g.handle(&json!({"op":"step","n":120}));
+        let walker = at(&mut g, "walker");
+        assert!((2.3..2.55).contains(&walker[2]), "{walker:?}");
+        assert!((0.39..0.45).contains(&walker[1]), "{walker:?}");
+        let fallen = at(&mut g, "crate");
+        assert!((0.45..0.55).contains(&fallen[1]), "{fallen:?}");
+        let sensor = Id(5);
+        assert_eq!(g.world.touching(sensor), [Id(4)]);
+
+        let mut open = yard(false);
+        open.handle(&json!({"op":"step","n":120}));
+        assert!(at(&mut open, "walker")[2] > 5.0);
+    }
+
+    #[test]
+    fn physics_replays_exactly() {
+        let play = || {
+            let mut g = yard(true);
+            g.handle(&json!({"op":"step","n":90}));
+            g.handle(&json!({"op":"query"}))
+        };
+        assert_eq!(play(), play());
     }
 
     #[test]

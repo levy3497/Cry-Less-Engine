@@ -523,6 +523,7 @@ dependencies = [
  "hecs",
  "png",
  "pollster",
+ "rapier3d",
  "serde",
  "serde_json",
  "wgpu",

@@ -34,7 +34,9 @@ As três são mantidas e rodam em Windows e Linux. Só `hecs` entra no executáv
 
 ## Limites conhecidos
 
-- O render desenha só caixas e esferas, sem sombra; ainda não há física, assets, áudio nem interface na engine nova.
+- O render desenha só caixas e esferas, sem sombra; ainda não há assets, áudio nem interface na engine nova.
+- A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; corpos dinâmicos não giram enquanto não houver orientação.
+- A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
 - Só componentes registrados aparecem na consulta.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
