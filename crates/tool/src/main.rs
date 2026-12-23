@@ -23,8 +23,15 @@ struct Step {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct Input {
-    /// Keys held from now on; an empty list releases all.
-    held: Vec<String>,
+    /// Keys and mouse buttons ("mouse1" left, "mouse2" right, "mouse3" middle) held
+    /// from now on; an empty list releases all. Left out, they stay as they are.
+    held: Option<Vec<String>>,
+    /// Mouse movement in pixels, right and down, for the next step only.
+    moved: Option<[f32; 2]>,
+    /// Cursor position as fractions of the screen from the top left.
+    cursor: Option<[f32; 2]>,
+    /// Wheel notches for the next step only, positive away from the player.
+    wheel: Option<f32>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -73,9 +80,13 @@ impl Server {
         self.with(|s| s.call(json!({"op": "step", "n": p.n})))
     }
 
-    #[tool(description = "Set the keys held down")]
+    #[tool(description = "Set the keys and mouse buttons held down, and move the mouse")]
     fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
-        self.with(|s| s.call(json!({"op": "input", "held": p.held})))
+        self.with(|s| {
+            s.call(json!({
+                "op": "input", "held": p.held, "moved": p.moved, "cursor": p.cursor, "wheel": p.wheel,
+            }))
+        })
     }
 
     #[tool(

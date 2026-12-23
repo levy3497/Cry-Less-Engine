@@ -9,10 +9,17 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its older run. Pushes to next and main all run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   # Smaller build cache. Debug assertions and overflow checks stay on.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # Everything but the old engine, so a crate added to crates/ is covered.
+  NEW_ENGINE: --workspace --exclude cryless --exclude cryless-importer
 
 jobs:
   foundation:
@@ -28,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Classify and validate Markdown-only changes
+      - name: Choose what this change needs
         id: scope
         env:
           BEFORE: ${{ github.event.before }}
@@ -61,7 +68,7 @@ jobs:
       - name: Scope regression tests
         run: python -B -m unittest discover -s ci -p test_docs_only.py
       - name: Detect changes to the isolated studies
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         id: studies
         shell: bash
         env:
@@ -85,15 +92,16 @@ jobs:
         id: rustc
         shell: bash
         run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         if: steps.scope.outputs.docs_only != 'true'
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-
+          key: ${{ steps.scope.outputs.new_only == 'true' && 'cle' || 'rust' }}-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ steps.scope.outputs.new_only == 'true' && 'cle' || 'rust' }}-${{ matrix.os }}-${{ steps.rustc.outputs.hash }}-
       - name: Install Linux audio build dependency
         if: steps.scope.outputs.docs_only != 'true' && (runner.os == 'Linux')
         run: |
@@ -101,61 +109,80 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2-dev
       - if: steps.scope.outputs.docs_only != 'true'
         run: cargo +stable fmt --all --check
-      - if: steps.scope.outputs.docs_only != 'true'
+      - name: Lint the new engine only
+        if: steps.scope.outputs.new_only == 'true'
+        run: cargo +stable clippy ${{ env.NEW_ENGINE }} --all-targets --locked -- -D warnings
+      - name: Test the new engine only
+        if: steps.scope.outputs.new_only == 'true'
+        run: cargo +stable test ${{ env.NEW_ENGINE }} --locked
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: rustup target add --toolchain stable wasm32-unknown-unknown
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable build --locked
       - name: Portable external projects (headless)
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         timeout-minutes: 3
         run: python -B tools/verify-projects.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Portable entity colliders (headless)
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         timeout-minutes: 3
         run: python -B tools/verify-physics.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Portable composed system resources
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         timeout-minutes: 3
         run: python -B tools/verify-systems.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Replay finds the first divergence
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         shell: bash
         run: python -B tools/test_replay.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Security boundary tests
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable test --locked --workspace security_
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable test --workspace --locked
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: python -B -m unittest discover -s tools/benchmarks -p test_analytics.py
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: npm ci --prefix tools/mcp --ignore-scripts
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: node --test tools/mcp/exchange.test.mjs
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: node tools/mcp/roles.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: node tools/mcp/parity.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: node tools/mcp/test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: node tools/mcp/schema.test.mjs target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable run --quiet --locked -- info --log info
       - name: Isolated Parry query study
-        if: steps.scope.outputs.docs_only != 'true' && (steps.studies.outputs.run == 'true')
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true' && (steps.studies.outputs.run == 'true')
         timeout-minutes: 5
         env:
           CARGO_TARGET_DIR: target/collision-studies
         run: cargo +stable test --locked --manifest-path tools/physics-spike/parry/Cargo.toml
       - name: Isolated Rapier controller study
-        if: steps.scope.outputs.docs_only != 'true' && (steps.studies.outputs.run == 'true')
+        if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true' && (steps.studies.outputs.run == 'true')
         timeout-minutes: 5
         env:
           CARGO_TARGET_DIR: target/collision-studies
         run: cargo +stable test --locked --manifest-path tools/physics-spike/rapier/Cargo.toml
+      # Only next and main save. A pull request reads their caches; its own copies
+      # would push those out of the repository quota.
+      - name: Drop from the cache what every checkout rebuilds
+        if: github.event_name == 'push' && steps.scope.outputs.new_only == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: cargo +stable clean -p cryless-engine -p cle -p cle-demo
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.scope.outputs.docs_only != 'true' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   graphics:
     name: Vulkan / ${{ matrix.display }}
@@ -170,7 +197,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Classify and validate Markdown-only changes
+      - name: Choose what this change needs
         id: scope
         env:
           BEFORE: ${{ github.event.before }}
@@ -202,35 +229,41 @@ jobs:
           fi
       - name: Scope regression tests
         run: python -B -m unittest discover -s ci -p test_docs_only.py
-      - if: steps.scope.outputs.docs_only != 'true'
+      # The new engine draws without a window, so one display is enough for it.
+      - name: Decide whether this display runs
+        if: steps.scope.outputs.docs_only != 'true' && (steps.scope.outputs.new_only != 'true' || matrix.display == 'wayland')
+        id: here
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
+      - if: steps.here.outputs.run == 'true'
         run: rustup toolchain install stable --profile minimal
       - name: Identify the compiler for the build cache
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.here.outputs.run == 'true'
         id: rustc
         shell: bash
         run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.scope.outputs.docs_only != 'true'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        if: steps.here.outputs.run == 'true'
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: vulkan-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-
+          key: ${{ steps.scope.outputs.new_only == 'true' && 'cle' || 'vulkan' }}-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ steps.scope.outputs.new_only == 'true' && 'cle' || 'vulkan' }}-ubuntu-24.04-${{ steps.rustc.outputs.hash }}-
       # The package mirror is sometimes very slow; keep the downloaded packages.
       - name: Identify the runner image for the package cache
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.here.outputs.run == 'true'
         id: image
         run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.here.outputs.run == 'true'
         with:
           path: ~/apt-archives
           key: apt-vulkan-ubuntu-24.04-${{ steps.image.outputs.version }}
           restore-keys: apt-vulkan-ubuntu-24.04-
       - name: Install Linux display servers and software Vulkan
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.here.outputs.run == 'true'
         run: |
           mkdir -p "$HOME/apt-archives/partial"
           sudo apt-get update
@@ -239,14 +272,23 @@ jobs:
             weston xvfb libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
           # Root-only files would make the cache step fail to archive.
           sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: rustup target add --toolchain stable wasm32-unknown-unknown
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: cargo +stable build --locked
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: npm ci --prefix tools/mcp --ignore-scripts
-      - if: steps.scope.outputs.docs_only != 'true'
+      - if: steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true'
         run: sh ci/display.sh ${{ matrix.display }}
       - name: New engine renders without a window
-        if: steps.scope.outputs.docs_only != 'true'
-        run: cargo +stable test --locked -p cle -p cryless-engine -- --ignored
+        if: steps.here.outputs.run == 'true'
+        run: cargo +stable test --locked ${{ env.NEW_ENGINE }} -- --ignored
+      # The Rust job saves the cache of the new engine.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.scope.outputs.docs_only != 'true' && steps.scope.outputs.new_only != 'true' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
