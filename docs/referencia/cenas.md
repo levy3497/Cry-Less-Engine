@@ -2,6 +2,15 @@
 
 A CLI em lote e os pedidos da sessão usam esquema 1. Manifestos e snapshots de projeto usam esquema 2, com referências ao catálogo. Para começar, use o [guia curto](../guias/agentes.md) e o [JSON Schema](cena.schema.json).
 
+## Compatibilidade
+
+Uma versão de `schema` que o binário não lê é recusada com `file`, `field`, `found` e `expected`. Manifestos aceitam 1 (sem cena de startup, assets ou cues) e 2; snapshots de projeto usam 2. A forma longa (triângulos e valores padrão escritos) continua abrindo. Contratos removidos são recusados com o campo em `detail`:
+
+| Recusado | Migração |
+| --- | --- |
+| `state.rules` e `game replay` | [ADR 0031](../decisoes/0031-remove-grid-game.md) |
+| `material` `barrier`, `goal`, `asphalt`, `sidewalk`, `facade` | [ADR 0032](../decisoes/0032-remove-named-materials.md) |
+
 O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. `physics` e `program` podem compor uma agenda conforme o [ADR 0018](../decisoes/0018-composed-simulation.md). O formato `rules` foi removido pelo ADR 0031; a caminhada simples ainda existe como controlador separado.
 
 `kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).

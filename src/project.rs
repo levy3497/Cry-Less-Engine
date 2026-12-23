@@ -72,6 +72,16 @@ fn invalid(file: &str, cause: &str) -> Value {
     failure
 }
 
+/// A version this binary does not read, with what it found and what it reads.
+fn version(file: &str, found: u32, expected: &[u32]) -> Value {
+    let mut failure = invalid(file, "Unsupported schema version");
+    failure["action"] = json!("Migrate the file, see docs/referencia/cenas.md#compatibilidade");
+    failure["field"] = json!("schema");
+    failure["found"] = json!(found);
+    failure["expected"] = json!(expected);
+    failure
+}
+
 /// JSON and schema errors point at the line and field. The detail quotes the
 /// author's own file and is bounded.
 fn parse<T: serde::de::DeserializeOwned>(file: &str, bytes: &[u8]) -> Result<T> {
@@ -370,11 +380,14 @@ impl Source {
         )?;
         let saved: Snapshot = parse(&file, &bytes)?;
         let legacy = saved.schema == 1 && saved.project_id.is_empty() && saved.model.is_none();
-        if !legacy && (saved.schema != 2 || saved.project_id != project_id) {
-            return Err(invalid(
-                &file,
-                "Snapshot needs schema 2 and the project_id of cryless.json",
-            ));
+        if !legacy && saved.schema != 2 {
+            return Err(version(&file, saved.schema, &[2]));
+        }
+        if !legacy && saved.project_id != project_id {
+            let mut failure = invalid(&file, "Snapshot belongs to another project");
+            failure["action"] = json!("Use the project_id of cryless.json");
+            failure["field"] = json!("project_id");
+            return Err(failure);
         }
         let mut state = saved.state;
         if let Some(reference) = saved.model {
@@ -517,8 +530,11 @@ pub fn open(path: &Path) -> Result<(String, Option<Catalog>, Source)> {
     if !valid_id(&manifest.id) {
         return Err(invalid("cryless.json", "Invalid project id"));
     }
+    if !matches!(manifest.schema, 1 | 2) {
+        return Err(version("cryless.json", manifest.schema, &[1, 2]));
+    }
     if manifest.startup.is_some() && manifest.schema != 2 {
-        return Err(invalid("cryless.json", "startup requires schema 2"));
+        return Err(version("cryless.json", manifest.schema, &[2]));
     }
     let mut source = Source {
         audio: None,
