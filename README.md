@@ -12,7 +12,7 @@
   <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?branch=next&style=flat-square&label=next%20build&color=D94E28" alt="Development build status"></a>
 </p>
 
-[Get started](docs/guias/instalacao.md) · [Agent guide](docs/guias/agentes.md) · [Help test the engine](docs/guias/testadores.md) · [Roadmap](docs/projeto/roadmap.md) · [Milestones](https://github.com/levy3497/Cry-Less-Engine/milestones)
+[Get started](docs/guias/instalacao.md) · [Agent guide](docs/guias/agentes.md) · [Help test the engine](docs/guias/testadores.md)
 
 ## Why Cry Less?
 
@@ -34,7 +34,7 @@ The development branch, `next`, includes:
 
 These are working foundations with explicit limits, not claims of production readiness. Windows and Linux build and test coverage is automated; Linux graphical CI uses software Vulkan. Physical GPU and audio-device testing still matters.
 
-`next` is the rolling development branch. `main` contains milestones promoted by the maintainer. Read the documentation from the branch you use. See the [roadmap](docs/projeto/roadmap.md) for current scope and the [contribution guide](CONTRIBUTING.md) for the integration process.
+`next` tracks development; `main` holds versions promoted by the maintainer. Read the documentation from the branch you use.
 
 ## Help test the engine
 
@@ -65,27 +65,11 @@ cargo run --locked -- game play --project examples/projects/reach
 
 ## Documentation
 
-| Start here | Guide |
-| --- | --- |
-| Build and run | [Installation](docs/guias/instalacao.md), [development](docs/guias/desenvolvimento.md), [packaging](docs/guias/empacotar.md) |
-| Create with agents | [Short guide](docs/guias/agentes.md), [scenes](docs/referencia/cenas.md), [MCP](docs/referencia/mcp.md) |
-| Test and report | [Tester guide](docs/guias/testadores.md), [functional tests](docs/guias/testes-funcionais.md), [analytics](docs/guias/analytics.md) |
-| Understand the runtime | [Architecture](docs/projeto/arquitetura.md), [rendering](docs/referencia/renderizacao.md), [animation](docs/referencia/animacao.md) |
-| Follow the project | [Vision](docs/projeto/visao.md), [roadmap and milestones](docs/projeto/roadmap.md), [ADRs](docs/decisoes/README.md), [contributing](CONTRIBUTING.md) |
+- [Installation](docs/guias/instalacao.md) · [Development](docs/guias/desenvolvimento.md) · [Packaging](docs/guias/empacotar.md)
+- [Agent guide](docs/guias/agentes.md) · [Scene format](docs/referencia/cenas.md) · [MCP](docs/referencia/mcp.md)
+- [Architecture](docs/projeto/arquitetura.md) · [Roadmap](docs/projeto/roadmap.md) · [Contributing](CONTRIBUTING.md)
 
-The [documentation index](docs/README.md) includes historical records and the remaining reference material.
-
-## Repository layout
-
-```text
-src/          Rust runtime, rendering, physics, simulation and session
-importer/     Isolated WebAssembly asset decoder
-examples/     Small projects and scene fixtures
-tools/        MCP adapter and verification tools
-tests/        Rust integration tests
-ci/           Automated graphical checks
-docs/         Guides, reference, roadmap and decision records
-```
+The [documentation index](docs/README.md) contains the complete reference.
 
 ## Contributors
 
