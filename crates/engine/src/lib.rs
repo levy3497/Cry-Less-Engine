@@ -31,7 +31,7 @@ pub use hecs::Component;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use navigation::Follow;
-pub use physics::{Body, Hit, Sensor, Solid, Walker};
+pub use physics::{Body, Contact, Groups, Hit, Sensor, Solid, Walker};
 pub use terrain::Terrain;
 pub use text::Text;
 
@@ -233,15 +233,25 @@ impl World {
             .unwrap_or_default()
     }
 
+    /// What started to touch this object in the last step, in creation order: for
+    /// damage and hit sounds. A `Walker` touches what is up to 5 cm away. Sensors have
+    /// `touching` instead. After a load, what was already touching starts again.
+    pub fn contacts(&self, id: Id) -> Vec<Contact> {
+        self.physics.contacts(id)
+    }
+
     /// Pushes a `Body` through its center, in kilogram metres per second. False
     /// for anything else, and before the body's first step.
     pub fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
         self.physics.impulse(id, push)
     }
 
-    /// The first object on the way, as of the last step. Sensors do not block.
+    /// The first object on the way, as of the last step. Sensors do not block. The
+    /// ray also passes what the `Groups` of `ignore` do not collide with; an object
+    /// with only `Groups` serves, for a shot with groups of its own. With `None` it
+    /// sees every group.
     pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<Id>) -> Option<Hit> {
-        self.physics.ray(from, to, 0.0, ignore)
+        self.physics.ray(self, from, to, 0.0, ignore)
     }
 
     /// Like `ray` with a ball; the hit is where its center stops.
@@ -252,7 +262,7 @@ impl World {
         radius: f32,
         ignore: Option<Id>,
     ) -> Option<Hit> {
-        self.physics.ray(from, to, radius, ignore)
+        self.physics.ray(self, from, to, radius, ignore)
     }
 
     pub fn tick(&self) -> u64 {
@@ -287,6 +297,7 @@ impl Game {
             .register::<Walker>()
             .register::<Follow>()
             .register::<Sensor>()
+            .register::<Groups>()
             .register::<Model>()
             .register::<Rotation>()
             .register::<Text>()
@@ -424,6 +435,7 @@ impl Game {
         self.world.ui.end();
         if self.world.paused {
             self.world.audio.wait();
+            self.world.physics.wait();
         } else {
             navigation::step(&mut self.world);
             physics::step(&mut self.world);
