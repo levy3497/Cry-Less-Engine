@@ -1,6 +1,6 @@
-//! Demo: WASD walks; stepping on the plate removes the gate.
+//! Demo: WASD walks a bear; stepping on the plate removes the gate.
 
-use cryless::{Color, Game, Id, Name, Pos, Sensor, Shape, Solid, Walker, World};
+use cryless::{Color, Game, Id, Model, Name, Pos, Sensor, Shape, Solid, Walker, World, Yaw};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -36,6 +36,7 @@ fn setup(w: &mut World) {
         Color([0.95, 0.8, 0.2]),
         Sensor,
     ));
+    let bear = w.load_model(include_bytes!("../assets/bear.glb"));
     w.spawn((
         Name("player".into()),
         Player,
@@ -43,6 +44,11 @@ fn setup(w: &mut World) {
         Shape::Sphere(0.4),
         Color([0.3, 0.7, 1.0]),
         Walker::default(),
+        Model {
+            offset: [0.0, -0.4, 0.0],
+            ..bear.play("0")
+        },
+        Yaw(0.0),
     ));
 }
 
@@ -55,6 +61,14 @@ fn walk(w: &mut World) {
         if let Some(mut walker) = w.get::<Walker>(id) {
             walker.velocity = [x, walker.velocity[1], z];
             w.set(id, walker);
+        }
+        let moving = x != 0.0 || z != 0.0;
+        if moving {
+            w.set(id, Yaw(x.atan2(z).to_degrees()));
+        }
+        if let Some(mut model) = w.get::<Model>(id) {
+            model.speed = f32::from(u8::from(moving));
+            w.set(id, model);
         }
     }
 }
