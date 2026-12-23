@@ -31,6 +31,7 @@ struct Step {
     moved: Option<[f32; 2]>,
     cursor: Option<[f32; 2]>,
     wheel: Option<f32>,
+    text: Option<String>,
     n: u64,
 }
 
@@ -156,6 +157,7 @@ fn play(exe: &Path, case: &Case) -> Result<Value, String> {
     for step in &case.steps {
         game.call(&json!({
             "op": "input", "held": step.held, "moved": step.moved, "cursor": step.cursor, "wheel": step.wheel,
+            "text": step.text,
         }))?;
         game.call(&json!({"op": "step", "n": step.n}))?;
     }

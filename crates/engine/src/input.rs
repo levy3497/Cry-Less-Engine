@@ -1,7 +1,7 @@
 //! Keys and mouse. The window and the `input` request feed the same functions,
 //! so a test through `Game::handle` covers what a player does.
 
-use crate::{FRAME, World, describe};
+use crate::{FRAME, World, describe, ui};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -21,6 +21,8 @@ pub(crate) struct Input {
     pub fullscreen: bool,
     /// Window size in pixels; none without a window.
     pub frame: Option<(u32, u32)>,
+    /// The same input, on its way to the menus.
+    pub ui: ui::Events,
 }
 
 #[derive(Deserialize)]
@@ -29,18 +31,24 @@ struct Request {
     moved: Option<[f32; 2]>,
     cursor: Option<[f32; 2]>,
     wheel: Option<f32>,
+    text: Option<String>,
 }
 
 impl Input {
     pub fn press(&mut self, name: String) {
+        let captured = self.captured();
         match name.as_str() {
             "escape" => self.freed = self.capture,
             "f11" => self.fullscreen = !self.fullscreen,
             _ if name.starts_with("mouse") => self.freed = false,
             _ => {}
         }
+        if self.captured() && !captured {
+            self.leave_ui();
+        }
         self.just.insert(name.clone());
-        self.held.insert(name);
+        self.held.insert(name.clone());
+        self.tell_ui(&name, true);
     }
 
     /// Held without counting as pressed now.
@@ -49,11 +57,58 @@ impl Input {
     }
 
     pub fn release(&mut self, name: &str) {
-        self.held.remove(name);
+        if self.held.remove(name) {
+            self.tell_ui(name, false);
+        }
+    }
+
+    /// A key or button goes to the menus. Also for the repetition of a held key,
+    /// which only they want.
+    pub fn tell_ui(&mut self, name: &str, pressed: bool) {
+        if name.starts_with("mouse") && self.captured() {
+            return;
+        }
+        let event = ui::button(name, pressed, self.point(), self.modifiers());
+        event.into_iter().for_each(|e| self.ui.push(e));
+    }
+
+    fn leave_ui(&mut self) {
+        let (at, modifiers) = (self.point(), self.modifiers());
+        let mouse = self.held.iter().filter(|name| name.starts_with("mouse"));
+        self.ui
+            .leave(mouse.filter_map(|name| ui::button(name, false, at, modifiers)));
+    }
+
+    fn modifiers(&self) -> egui::Modifiers {
+        let control = self.held.contains("control");
+        egui::Modifiers {
+            shift: self.held.contains("shift"),
+            ctrl: control,
+            command: control,
+            ..Default::default()
+        }
+    }
+
+    fn point(&self) -> egui::Pos2 {
+        ui::point(self.cursor.unwrap_or([0.5; 2]), self.frame())
+    }
+
+    pub fn frame(&self) -> (u32, u32) {
+        self.frame.unwrap_or(FRAME)
+    }
+
+    /// Typed text, for the field that has the keyboard. Enter, Backspace and the
+    /// like, and shortcuts with Control, are keys and not text.
+    pub fn type_text(&mut self, text: &str) {
+        if !text.contains(char::is_control) && !self.held.contains("control") {
+            self.ui.push(egui::Event::Text(text.into()));
+        }
     }
 
     /// Releases would go to another window, so nothing stays held.
     pub fn lose_focus(&mut self) {
+        self.leave_ui();
+        self.ui.push(egui::Event::WindowFocused(false));
         self.held.clear();
         self.freed = self.capture;
     }
@@ -67,10 +122,22 @@ impl Input {
 
     pub fn move_to(&mut self, at: [f32; 2]) {
         self.cursor = Some(at.map(|v| v.clamp(0.0, 1.0)));
+        if !self.captured() {
+            self.ui.push(egui::Event::PointerMoved(self.point()));
+        }
     }
 
     pub fn scroll(&mut self, notches: f32) {
         self.wheel += notches;
+        if notches != 0.0 && !self.captured() {
+            self.ui.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, notches),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: self.modifiers(),
+            });
+        }
     }
 
     pub fn captured(&self) -> bool {
@@ -87,7 +154,7 @@ impl Input {
     /// Applies an `input` request; what it leaves out stays as it was.
     pub fn request(&mut self, request: &Value) -> Result<(), String> {
         let r = Request::deserialize(request).map_err(|_| {
-            "`held` must be a list of names, `moved` and `cursor` two numbers, `wheel` a number"
+            "`held` must be a list of names, `moved` and `cursor` two numbers, `wheel` a number, `text` a text"
         })?;
         let numbers = r.moved.into_iter().flatten().chain(r.wheel);
         if numbers.into_iter().any(|v| !v.is_finite()) {
@@ -98,16 +165,30 @@ impl Input {
         {
             return Err("`cursor` must be fractions of the screen, 0 to 1".into());
         }
+        let text = r.text.unwrap_or_default();
+        if text.contains(char::is_control) {
+            return Err("`text` is only what is typed; hold \"enter\" or \"tab\" instead".into());
+        }
+        // The buttons act where the cursor goes, not where it was.
+        if let Some(at) = r.cursor {
+            self.move_to(at);
+        }
         if let Some(held) = r.held {
-            self.held.retain(|name| held.contains(name));
-            for name in held {
+            for name in self.held.difference(&held).cloned().collect::<Vec<_>>() {
+                self.release(&name);
+            }
+            // First what changes the meaning of the others, such as in Control and A.
+            let (first, then): (Vec<_>, Vec<_>) = held
+                .into_iter()
+                .partition(|name| name == "control" || name == "shift");
+            for name in first.into_iter().chain(then) {
                 if !self.held.contains(&name) {
                     self.press(name);
                 }
             }
         }
-        if let Some(at) = r.cursor {
-            self.move_to(at);
+        if !text.is_empty() {
+            self.type_text(&text);
         }
         self.move_by(r.moved.unwrap_or_default());
         self.scroll(r.wheel.unwrap_or_default());
@@ -148,8 +229,13 @@ impl World {
     /// Hides and holds the cursor, for a first person camera. Esc or losing focus
     /// frees it until the next click; pass false to give it back.
     pub fn capture_cursor(&mut self, on: bool) {
-        self.input.capture = on;
-        self.input.freed &= on;
+        let input = &mut self.input;
+        let captured = input.captured();
+        input.capture = on;
+        input.freed &= on;
+        if input.captured() && !captured {
+            input.leave_ui();
+        }
     }
 
     /// False also while the player has freed it, a good moment to pause.
@@ -160,7 +246,7 @@ impl World {
     /// The ends of a line from the camera through a point of the screen, for
     /// `ray`: `let (from, to) = w.camera_ray(w.cursor());`.
     pub fn camera_ray(&self, at: [f32; 2]) -> ([f32; 3], [f32; 3]) {
-        describe::View::new(self, self.input.frame.unwrap_or(FRAME)).ray(at)
+        describe::View::new(self, self.input.frame()).ray(at)
     }
 }
 

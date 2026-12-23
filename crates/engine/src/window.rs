@@ -184,6 +184,11 @@ fn key_name(key: &Key) -> Option<String> {
         Key::Named(NamedKey::Control) => "control".into(),
         Key::Named(NamedKey::Escape) => "escape".into(),
         Key::Named(NamedKey::F11) => "f11".into(),
+        Key::Named(NamedKey::Tab) => "tab".into(),
+        Key::Named(NamedKey::Backspace) => "backspace".into(),
+        Key::Named(NamedKey::Delete) => "delete".into(),
+        Key::Named(NamedKey::Home) => "home".into(),
+        Key::Named(NamedKey::End) => "end".into(),
         Key::Named(NamedKey::ArrowUp) => "up".into(),
         Key::Named(NamedKey::ArrowDown) => "down".into(),
         Key::Named(NamedKey::ArrowLeft) => "left".into(),
@@ -275,6 +280,9 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if let Some(text) = event.text.as_ref().filter(|_| !is_synthetic) {
+                    input.type_text(text);
+                }
                 let Some(name) = key_name(&event.logical_key) else {
                     return;
                 };
@@ -285,7 +293,7 @@ impl ApplicationHandler for App {
                     ElementState::Released => {}
                     // Already down when the window got focus.
                     ElementState::Pressed if is_synthetic => input.hold(name),
-                    ElementState::Pressed if event.repeat => {}
+                    ElementState::Pressed if event.repeat => input.tell_ui(&name, true),
                     // The first Esc frees a captured cursor, the next one leaves.
                     ElementState::Pressed if name == "escape" && !input.captured() => events.exit(),
                     ElementState::Pressed => input.press(name),
@@ -363,6 +371,14 @@ pub(crate) fn play(game: Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use winit::keyboard::KeyCode;
+
+    #[test]
+    fn keys_that_edit_text_have_names() {
+        use NamedKey::*;
+        let names = [Tab, Backspace, Delete, Home, End].map(|k| key_name(&Key::Named(k)));
+        let expected = ["tab", "backspace", "delete", "home", "end"];
+        assert_eq!(names, expected.map(|n| Some(n.to_owned())));
+    }
 
     #[test]
     fn a_key_released_under_another_name_does_not_stay_down() {

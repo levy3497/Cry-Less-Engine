@@ -259,6 +259,49 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
 }
 
 #[test]
+fn a_case_clicks_a_menu_and_types_into_it() {
+    let project = new_game("menu-game");
+    let main = project.join("src/main.rs");
+    let code = std::fs::read_to_string(&main).unwrap();
+    let with_menu = code.replace(
+        ".tick(walk)",
+        r#".tick(walk).tick(|w| {
+            use cryless::egui;
+            let (id, _) = w.each::<Player>().remove(0);
+            let Some(Name(mut name)) = w.get(id) else { return };
+            egui::Window::new("Menu")
+                .fixed_pos([100.0, 100.0])
+                .show(&w.ui(), |ui| {
+                    ui.add_sized([200.0, 40.0], egui::TextEdit::singleline(&mut name));
+                    if ui.add_sized([200.0, 40.0], egui::Button::new("+")).clicked() {
+                        name += "!";
+                    }
+                });
+            w.set(id, Name(name));
+        })"#,
+    );
+    assert_ne!(with_menu, code);
+    std::fs::write(&main, with_menu).unwrap();
+    let case = r#"
+        [[case]]
+        name = "a click and a text reach the menu"
+        steps = [
+            { n = 3 },
+            { cursor = [0.2, 0.36], held = ["mouse1"], n = 1 },
+            { n = 1 },
+            { cursor = [0.2, 0.28], held = ["mouse1"], n = 1 },
+            { n = 1 },
+            { held = ["end"], n = 1 },
+            { text = "ção", n = 2 },
+        ]
+        expect = [{ object = "player!ção", count = 1 }]
+    "#;
+    std::fs::write(project.join("tests/menu.toml"), case).unwrap();
+    let report = cle(&["test"], &project).unwrap();
+    assert!(report.contains("2 passed, 0 failed"), "{report}");
+}
+
+#[test]
 fn mcp_lists_the_tools() {
     let mut server = Command::new(env!("CARGO_BIN_EXE_cle"))
         .stdin(Stdio::piped())

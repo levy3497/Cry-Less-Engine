@@ -21,9 +21,11 @@ mod save;
 mod terrain;
 mod text;
 mod textures;
+mod ui;
 mod window;
 
 pub use audio::{Sound, Voice};
+pub use egui;
 pub use hecs::Component;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
@@ -130,6 +132,7 @@ pub struct World {
     requests: Vec<save::Request>,
     save_error: Option<String>,
     audio: audio::Audio,
+    ui: ui::Ui,
     pub camera: Camera,
     pub sky: Sky,
 }
@@ -402,9 +405,12 @@ impl Game {
 
     fn step(&mut self) {
         self.world.tick += 1;
+        let world = &mut self.world;
+        world.ui.begin(world.input.frame(), world.input.ui.take());
         for system in &mut self.ticks {
             system(&mut self.world);
         }
+        self.world.ui.end();
         navigation::step(&mut self.world);
         physics::step(&mut self.world);
         self.world.animate();

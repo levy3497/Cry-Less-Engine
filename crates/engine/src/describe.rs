@@ -307,6 +307,7 @@ pub(crate) fn describe(
         data["sounds_total"] = json!(total_sounds);
     }
     data["sounds"] = json!(sounds);
+    data["ui"] = json!(world.ui.describe(frame.1));
     if next < total {
         data["next_offset"] = json!(next);
     }
