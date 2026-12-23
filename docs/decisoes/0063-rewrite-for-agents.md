@@ -48,6 +48,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível.
 - A repetição refaz a entrada desde o início; não há ponto de salvamento.
 - O pacote é feito para o sistema em que `cle pack` roda; não há compilação cruzada nem assinatura.
+- Janela e ferramenta `input` alimentam o mesmo código de teclas e mouse. Movimento, roda e `just_pressed` valem um passo. Prender o cursor e a tela cheia de verdade só existem com janela; sem ela, a consulta mostra só o que foi pedido.
 - Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
 
 ## Reavaliar

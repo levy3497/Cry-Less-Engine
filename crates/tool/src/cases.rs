@@ -24,9 +24,13 @@ struct Case {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
-    /// Keys held only during these steps.
+    /// Keys and mouse buttons held only during these steps.
     #[serde(default)]
     held: Vec<String>,
+    /// The mouse, as in the `input` request.
+    moved: Option<[f32; 2]>,
+    cursor: Option<[f32; 2]>,
+    wheel: Option<f32>,
     n: u64,
 }
 
@@ -150,7 +154,9 @@ fn difference(a: &Value, b: &Value, at: &str) -> Option<String> {
 fn play(exe: &Path, case: &Case) -> Result<Value, String> {
     let mut game = Game::spawn(exe)?;
     for step in &case.steps {
-        game.call(&json!({"op": "input", "held": step.held}))?;
+        game.call(&json!({
+            "op": "input", "held": step.held, "moved": step.moved, "cursor": step.cursor, "wheel": step.wheel,
+        }))?;
         game.call(&json!({"op": "step", "n": step.n}))?;
     }
     game.call(&json!({"op": "query"}))

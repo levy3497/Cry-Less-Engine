@@ -60,7 +60,16 @@ fn edit_rebuild_and_return_to_the_same_point() {
     )
     .unwrap();
     let main = project.join("src/main.rs");
-    let good = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    // A click leaves a mark that records the mouse.
+    let good = demo.replace(
+        ".tick(walk)",
+        ".tick(walk).tick(|w| if w.just_pressed(\"mouse1\") {
+            let at = [w.mouse_moved()[0], w.wheel(), w.cursor()[0]];
+            w.spawn((Name(\"mark\".into()), Pos(at)));
+        })",
+    );
+    assert_ne!(demo, good);
     std::fs::write(&main, &good).unwrap();
 
     let mut session = Session::default();
@@ -82,11 +91,21 @@ fn edit_rebuild_and_return_to_the_same_point() {
         (&json!([gate["id"]]), &json!([]))
     );
 
+    let click = json!({"op": "input", "held": ["mouse1"], "moved": [4.0, 0.0],
+        "cursor": [0.25, 0.5], "wheel": -1.0});
+    session.call(click).unwrap();
+    session.call(json!({"op": "step", "n": 2})).unwrap();
+    let mark = json!({"op": "query", "name": "mark"});
+    let marked = session.call(mark.clone()).unwrap();
+    assert_eq!(marked["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(marked["objects"][0]["Pos"], json!([4.0, -1.0, 0.25]));
+
     // Planted defect: the plate no longer removes the gate.
     let broken = good.replace("w.despawn(plate.opens);", "let _ = plate.opens;");
     assert_ne!(broken, good);
     std::fs::write(&main, broken).unwrap();
-    assert_eq!(session.reload().unwrap()["tick"], 45);
+    assert_eq!(session.reload().unwrap()["tick"], 47);
+    assert_eq!(session.call(mark).unwrap(), marked);
     assert!(!gate_is_open(&mut session));
 
     // A compile error names the line and leaves the running game alone.
@@ -132,6 +151,21 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
     let wanted = "player.Pos.2: expected above 2.5, found -";
     assert!(error.contains(wanted), "{error}");
     assert!(!error.contains("not repeatable"), "{error}");
+
+    // A case can use the mouse.
+    plant("z * player.speed", "w.mouse_moved()[0]");
+    let mouse = project.join("tests/mouse.toml");
+    let case = r#"
+        [[case]]
+        name = "the mouse reaches the game"
+        steps = [{ moved = [60.0, 0.0], n = 1 }]
+        expect = [{ object = "player", field = "Walker.velocity.2", is = 60 }]
+    "#;
+    std::fs::write(&mouse, case).unwrap();
+    let error = cle(&["test"], &project).unwrap_err();
+    assert!(error.contains("ok   mouse.toml"), "{error}");
+    assert!(error.contains("1 passed, 1 failed"), "{error}");
+    std::fs::remove_file(&mouse).unwrap();
 
     // The process number changes on every run.
     plant(

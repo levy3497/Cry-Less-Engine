@@ -17,7 +17,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `new` | cria um jogo mínimo numa pasta nova ou vazia |
 | `start` | compila e roda o jogo desde o primeiro passo |
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
-| `input` | define as teclas seguradas a partir de agora |
+| `input` | define as teclas e os botões segurados e move o mouse |
 | `step` | avança passos fixos; 60 são um segundo |
 | `describe` | diz em texto o que a câmera vê e o que mudou |
 | `query` | lê os objetos e seus componentes registrados |
@@ -40,7 +40,8 @@ expect = [
 ]
 ```
 
-- `held` vale só naquele passo. `n` é o número de passos fixos.
+- `held` são as teclas e os botões do mouse (`mouse1`, `mouse2`, `mouse3`) e vale só naquele item. `n` é o número de passos fixos.
+- `moved`, `cursor` e `wheel` mexem o mouse, como em `input`. `moved` e `wheel` valem só no primeiro passo do item.
 - `object` é o `Name`. `field` é o componente e o que há dentro dele, como em `query`. Vale para todos os objetos com esse nome.
 - Compare com `is`, `above` ou `below`, ou conte os objetos com `count`.
 - Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio, o sorteio sem semente e a ordem de `HashMap`.
