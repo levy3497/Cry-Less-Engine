@@ -1,0 +1,348 @@
+//! What the camera sees, as text, so an agent needs no image. It projects the
+//! world with the renderer's camera. Occlusion is ignored.
+
+use crate::text::{glyph, place};
+use crate::{Color, Id, Model, Name, Pos, Rotation, Shape, Text, Walker, World};
+use glam::Vec3;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+const DEFAULT_PAGE: u64 = 64;
+const MAX_PAGE: u64 = 128;
+const MAX_WARNINGS: usize = 32;
+/// Same near plane as the renderer.
+const NEAR: f32 = 0.1;
+
+/// Object entries of the previous description.
+pub(crate) type Seen = BTreeMap<Id, Value>;
+
+struct View {
+    eye: Vec3,
+    basis: [Vec3; 3],
+    half: [f32; 2],
+    size: [f32; 2],
+}
+
+impl View {
+    fn new(world: &World, (width, height): (u32, u32)) -> Self {
+        let eye = Vec3::from(world.camera.eye);
+        let forward = (Vec3::from(world.camera.target) - eye).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let tangent = (world.camera.fov_degrees.to_radians() * 0.5).tan();
+        let size = [width.max(1) as f32, height.max(1) as f32];
+        Self {
+            eye,
+            basis: [right, right.cross(forward), forward],
+            half: [tangent * size[0] / size[1], tangent],
+            size,
+        }
+    }
+
+    /// Camera space: right, up, depth.
+    fn local(&self, world: Vec3) -> Vec3 {
+        let delta = world - self.eye;
+        Vec3::from(self.basis.map(|axis| delta.dot(axis)))
+    }
+
+    fn screen(&self, p: Vec3) -> [f32; 2] {
+        let ndc = [p.x / (p.z * self.half[0]), p.y / (p.z * self.half[1])];
+        [
+            (ndc[0] + 1.) * 0.5 * self.size[0],
+            (1. - ndc[1]) * 0.5 * self.size[1],
+        ]
+    }
+
+    /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
+    fn bounds(&self, triangles: impl Iterator<Item = [Vec3; 3]>) -> Option<[f32; 4]> {
+        let mut bounds: Option<[f32; 4]> = None;
+        let mut add = |p: Vec3| {
+            let [x, y] = self.screen(p);
+            let b = bounds.get_or_insert([x, y, x, y]);
+            *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        };
+        for triangle in triangles {
+            let t = triangle.map(|v| self.local(v));
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                if a.z >= NEAR {
+                    add(a);
+                }
+                if (a.z >= NEAR) != (b.z >= NEAR) {
+                    add(a.lerp(b, (NEAR - a.z) / (b.z - a.z)));
+                }
+            }
+        }
+        bounds
+    }
+
+    /// Where bounds fall, and their rectangle cut to the frame.
+    fn place(&self, bounds: Option<[f32; 4]>) -> (&'static str, Option<[i32; 4]>) {
+        let Some([l, t, r, b]) = bounds else {
+            return ("behind", None);
+        };
+        let [w, h] = self.size;
+        if r <= 0. || b <= 0. || l >= w || t >= h {
+            return ("outside", None);
+        }
+        let cut = [l.max(0.), t.max(0.), r.min(w), b.min(h)].map(|v| v.round() as i32);
+        let rect = [cut[0], cut[1], cut[2] - cut[0], cut[3] - cut[1]];
+        // Smaller than a pixel: nothing to see, such as a hidden helper mesh.
+        if r - l < 1. && b - t < 1. {
+            return ("empty", Some(rect));
+        }
+        let inside = l >= -0.5 && t >= -0.5 && r <= w + 0.5 && b <= h + 0.5;
+        (if inside { "inside" } else { "partial" }, Some(rect))
+    }
+}
+
+/// World triangles of one object, as posed now.
+fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
+    let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
+        let place = world.place(id, &model);
+        world.models[model.asset]
+            .pose(&model)
+            .iter()
+            .flatten()
+            .map(|v| place.transform_point3(v.position))
+            .collect()
+    } else {
+        let at = Vec3::from(world.get::<Pos>(id)?.0);
+        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+        let meshes = crate::render::meshes();
+        crate::render::pieces(world.get::<Shape>(id)?)
+            .into_iter()
+            .flat_map(|(mesh, piece)| {
+                meshes[mesh]
+                    .chunks(crate::render::VERTEX_FLOATS)
+                    .map(move |v| at + turn * piece.transform_point3(Vec3::from_slice(v)))
+            })
+            .collect()
+    };
+    Some(corners.as_chunks::<3>().0.to_vec())
+}
+
+/// The lines on screen with their rectangles, and what is wrong with them.
+fn texts(world: &World, (width, height): (u32, u32)) -> (Vec<Value>, Vec<Value>) {
+    let lines: Vec<(Text, [i32; 4], bool)> = world
+        .each::<Text>()
+        .into_iter()
+        .map(|(_, text)| {
+            let at = place(&text, width, height);
+            let rect = [at.origin[0], at.origin[1], at.extent[0], at.extent[1]];
+            (text, rect, at.shrunk)
+        })
+        .collect();
+    let mut warnings = vec![];
+    for (i, (a, [ax, ay, aw, ah], shrunk)) in lines.iter().enumerate() {
+        if *shrunk {
+            warnings.push(json!({"code": "text_shrunk", "text": a.text}));
+        }
+        if let Some(c) = a.text.chars().find(|c| glyph(*c).is_none()) {
+            warnings.push(json!({"code": "text_not_drawable", "text": a.text, "character": c}));
+        }
+        for (b, [bx, by, bw, bh], _) in &lines[i + 1..] {
+            if *aw > 0
+                && *bw > 0
+                && *ax < bx + bw
+                && *bx < ax + aw
+                && *ay < by + bh
+                && *by < ay + ah
+            {
+                warnings.push(json!({"code": "text_overlap", "texts": [a.text, b.text]}));
+            }
+        }
+    }
+    let shown = lines
+        .iter()
+        .map(|(text, rect, _)| json!({"text": text.text, "rect": rect}))
+        .collect();
+    (shown, warnings)
+}
+
+/// Answers `describe`. `seen` keeps what the next `changes` request compares.
+pub(crate) fn describe(
+    world: &World,
+    request: &Value,
+    frame: (u32, u32),
+    seen: &mut Option<Seen>,
+) -> Result<Value, String> {
+    let offset = request["offset"].as_u64().unwrap_or(0) as usize;
+    let limit = request["limit"].as_u64().unwrap_or(DEFAULT_PAGE);
+    if !(1..=MAX_PAGE).contains(&limit) {
+        return Err(format!("`limit` must be 1..={MAX_PAGE}"));
+    }
+    let changes = request["changes"] == true;
+    let camera = View::new(world, frame);
+    let mut warnings = vec![];
+    let mut now = Seen::new();
+    for &id in world.ids.keys() {
+        let Some(shape) = triangles(world, id) else {
+            continue;
+        };
+        let (placed, rect) = camera.place(camera.bounds(shape.into_iter()));
+        let mut entry = Map::new();
+        entry.insert("id".into(), json!(id));
+        if let Some(Name(name)) = world.get(id) {
+            entry.insert("name".into(), json!(name));
+        }
+        entry.insert("view".into(), json!(placed));
+        if let Some(rect) = rect {
+            entry.insert("rect".into(), json!(rect));
+        }
+        if let Some(model) = world.get::<Model>(id) {
+            entry.insert("clip".into(), json!(model.clip));
+        } else if let Some(Color(rgb)) = world.get(id) {
+            entry.insert(
+                "color".into(),
+                json!(rgb.map(|v| (v * 255.0).round() as u8)),
+            );
+        } else if placed != "empty" {
+            warnings.push(json!({"code": "no_color", "id": id}));
+        }
+        if world.get::<Walker>(id).is_some() && matches!(placed, "outside" | "behind") {
+            // First, so a long list never hides it.
+            warnings.insert(0, json!({"code": "walker_off_camera", "id": id}));
+        }
+        now.insert(id, Value::Object(entry));
+    }
+    let previous = seen.take();
+    let mut entries: Vec<(&Id, &Value)> = now.iter().collect();
+    let mut removed: Vec<&Id> = vec![];
+    if changes && let Some(previous) = &previous {
+        entries.retain(|(id, entry)| previous.get(id) != Some(entry));
+        removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
+    }
+    let (texts, text_warnings) = texts(world, frame);
+    // Text warnings go ahead of the objects that only lack a color.
+    let at = warnings
+        .iter()
+        .take_while(|w| w["code"] == "walker_off_camera")
+        .count();
+    warnings.splice(at..at, text_warnings);
+    let total_warnings = warnings.len();
+    warnings.truncate(MAX_WARNINGS);
+    let total = entries.len();
+    let page: Vec<_> = entries
+        .iter()
+        .skip(offset)
+        .take(limit as usize)
+        .map(|(_, entry)| entry)
+        .collect();
+    let next = offset + page.len();
+    let mut data = json!({
+        "tick": world.tick,
+        "frame": [frame.0, frame.1],
+        "total": total,
+        "objects": page,
+        "texts": texts,
+        "warnings": warnings,
+    });
+    if next < total {
+        data["next_offset"] = json!(next);
+    }
+    if total_warnings > MAX_WARNINGS {
+        data["warnings_total"] = json!(total_warnings);
+    }
+    if changes {
+        data["changes"] = json!(previous.is_some());
+        data["removed"] = json!(removed);
+    }
+    *seen = Some(now);
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: (u32, u32) = (768, 512);
+
+    /// A camera on +Z looking at a colored cube that walks.
+    fn scene(at: [f32; 3]) -> World {
+        let mut w = World::default();
+        w.camera.eye = [0.0, 0.0, 10.0];
+        let cube = (Pos(at), Shape::Box([2.0; 3]), Color([1.0; 3]));
+        w.spawn((cube.0, cube.1, cube.2, Walker::default()));
+        w
+    }
+
+    fn run(w: &World, seen: &mut Option<Seen>, request: Value) -> Value {
+        describe(w, &request, FRAME, seen).unwrap()
+    }
+
+    fn codes(data: &Value) -> Vec<&str> {
+        let warnings = data["warnings"].as_array().unwrap();
+        warnings
+            .iter()
+            .map(|w| w["code"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_clean_scene_has_a_centred_rectangle_and_no_warnings() {
+        let data = run(&scene([0.0; 3]), &mut None, json!({}));
+        assert_eq!(codes(&data), [""; 0]);
+        let cube = &data["objects"][0];
+        assert_eq!(cube["view"], "inside");
+        assert_eq!(cube["color"], json!([255, 255, 255]));
+        let [x, y, w, h]: [i64; 4] = serde_json::from_value(cube["rect"].clone()).unwrap();
+        assert!((x + w / 2 - 384).abs() <= 1 && (y + h / 2 - 256).abs() <= 1);
+        assert_eq!(w, h);
+    }
+
+    #[test]
+    fn every_warning_names_its_cause() {
+        let mut plain = World::default();
+        plain.spawn((Pos::default(), Shape::Sphere(1.0)));
+        assert_eq!(codes(&run(&plain, &mut None, json!({}))), ["no_color"]);
+        for (at, view, code) in [
+            ([50.0, 0.0, 0.0], "outside", "walker_off_camera"),
+            ([0.0, 0.0, 20.0], "behind", "walker_off_camera"),
+        ] {
+            let data = run(&scene(at), &mut None, json!({}));
+            assert_eq!(data["objects"][0]["view"], view);
+            assert_eq!(codes(&data), [code]);
+        }
+        for (lines, code) in [
+            (["first", "second"], "text_overlap"),
+            (["", &"W".repeat(99)], "text_shrunk"),
+            (["", "\u{4e2d}"], "text_not_drawable"),
+        ] {
+            let mut w = scene([0.0; 3]);
+            for line in lines {
+                w.spawn((Text::new(line, [0.5, 0.5]),));
+            }
+            let data = run(&w, &mut None, json!({}));
+            assert_eq!(codes(&data), [code]);
+            assert_eq!(data["texts"][1]["text"], lines[1]);
+        }
+        // Half in frame is still on camera.
+        let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));
+        assert_eq!(data["objects"][0]["view"], "partial");
+        assert_eq!(codes(&data), [""; 0]);
+    }
+
+    #[test]
+    fn changes_and_pages_keep_replies_short() {
+        let mut w = scene([0.0; 3]);
+        let other = w.spawn((Pos::default(), Shape::Sphere(1.0), Color([1.0; 3])));
+        let mut seen = None;
+        let changes = json!({"changes": true});
+        let first = run(&w, &mut seen, changes.clone());
+        assert_eq!(first["changes"], false, "nothing to compare with yet");
+        assert_eq!(first["total"], 2);
+        assert_eq!(run(&w, &mut seen, changes.clone())["total"], 0);
+        w.set(other, Pos([1.0, 0.0, 0.0]));
+        let moved = run(&w, &mut seen, changes.clone());
+        assert_eq!(moved["total"], 1);
+        assert_eq!(moved["objects"][0]["id"], json!(other));
+        let page = run(&w, &mut None, json!({"limit": 1}));
+        assert_eq!(
+            (&page["total"], &page["next_offset"]),
+            (&json!(2), &json!(1))
+        );
+        assert!(describe(&w, &json!({"limit": 0}), FRAME, &mut None).is_err());
+        w.despawn(other);
+        assert_eq!(run(&w, &mut seen, changes)["removed"], json!([other]));
+    }
+}

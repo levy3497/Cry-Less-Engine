@@ -531,6 +531,7 @@ dependencies = [
 name = "cryless-engine"
 version = "0.1.0"
 dependencies = [
+ "font8x8",
  "glam 0.34.3",
  "gltf",
  "hecs",

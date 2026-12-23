@@ -1,6 +1,8 @@
-//! Demo: WASD walks a bear; stepping on the plate removes the gate.
+//! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate.
 
-use cryless::{Color, Game, Id, Model, Name, Pos, Sensor, Shape, Solid, Walker, World, Yaw};
+use cryless::{
+    Body, Color, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Text, Walker, World,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -9,6 +11,7 @@ struct Player;
 #[derive(Clone, Serialize, Deserialize)]
 struct Plate {
     opens: Id,
+    hint: Id,
 }
 
 fn setup(w: &mut World) {
@@ -28,27 +31,37 @@ fn setup(w: &mut World) {
         Color([0.85, 0.35, 0.25]),
         Solid,
     ));
+    let hint = w.spawn((Text::new("Pise na placa amarela", [0.5, 0.08]),));
     w.spawn((
         Name("plate".into()),
-        Plate { opens: gate },
+        Plate { opens: gate, hint },
         Pos([0.0, 0.0, 2.0]),
         Shape::Box([1.0, 0.1, 1.0]),
         Color([0.95, 0.8, 0.2]),
         Sensor,
     ));
+    w.spawn((
+        Name("crate".into()),
+        Pos([2.0, 0.5, 2.0]),
+        Shape::Box([1.0; 3]),
+        Color([0.6, 0.45, 0.3]),
+        Body::default(),
+    ));
     let bear = w.load_model(include_bytes!("../assets/bear.glb"));
     w.spawn((
         Name("player".into()),
         Player,
-        Pos([0.0, 0.4, 0.0]),
-        Shape::Sphere(0.4),
-        Color([0.3, 0.7, 1.0]),
+        Pos([0.0, 0.9, 0.0]),
+        Shape::Capsule {
+            radius: 0.4,
+            height: 1.8,
+        },
         Walker::default(),
         Model {
-            offset: [0.0, -0.4, 0.0],
+            offset: [0.0, -0.9, 0.0],
             ..bear.play("0")
         },
-        Yaw(0.0),
+        Rotation::default(),
     ));
 }
 
@@ -59,12 +72,14 @@ fn walk(w: &mut World) {
     let (x, z) = (axis("a", "d") * 3.0, axis("w", "s") * 3.0);
     for (id, _) in w.each::<Player>() {
         if let Some(mut walker) = w.get::<Walker>(id) {
-            walker.velocity = [x, walker.velocity[1], z];
+            let jump = w.pressed("space") && walker.grounded;
+            let y = if jump { 5.0 } else { walker.velocity[1] };
+            walker.velocity = [x, y, z];
             w.set(id, walker);
         }
         let moving = x != 0.0 || z != 0.0;
         if moving {
-            w.set(id, Yaw(x.atan2(z).to_degrees()));
+            w.set(id, Rotation([0.0, x.atan2(z).to_degrees(), 0.0]));
         }
         if let Some(mut model) = w.get::<Model>(id) {
             model.speed = f32::from(u8::from(moving));
@@ -81,6 +96,7 @@ fn plates(w: &mut World) {
             .any(|o| w.get::<Player>(o).is_some());
         if pressed {
             w.despawn(plate.opens);
+            w.despawn(plate.hint);
         }
     }
 }

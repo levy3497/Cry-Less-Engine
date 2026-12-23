@@ -1,8 +1,34 @@
 //! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
 
+use crate::textures::encode;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// What happens at the end of a clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Playback {
+    Once,
+    #[default]
+    Loop,
+    PingPong,
+}
+
+impl Playback {
+    fn time(self, elapsed: f64, duration: f32) -> f32 {
+        let duration = f64::from(duration);
+        if duration == 0. {
+            return 0.;
+        }
+        match self {
+            Self::Once => elapsed.clamp(0., duration) as f32,
+            Self::Loop => elapsed.rem_euclid(duration) as f32,
+            Self::PingPong => {
+                (duration - (elapsed.rem_euclid(2. * duration) - duration).abs()) as f32
+            }
+        }
+    }
+}
 
 /// Draws a loaded model instead of the object's `Shape`. Get one from
 /// `World::load_model`; `play` picks a clip, and the engine advances `time`.
@@ -10,13 +36,24 @@ use std::sync::Arc;
 pub struct Model {
     pub asset: usize,
     pub clip: Option<String>,
-    /// Seconds into the clip.
-    pub time: f32,
+    /// Seconds since the clip started, at `speed`.
+    pub time: f64,
     pub speed: f32,
-    pub looping: bool,
+    pub playback: Playback,
     pub scale: f32,
     /// From `Pos` to the model's origin, usually its feet.
     pub offset: [f32; 3],
+    /// The clip that is giving way to the current one.
+    pub fade: Option<Fade>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fade {
+    pub clip: Option<String>,
+    pub time: f64,
+    pub playback: Playback,
+    pub elapsed: f32,
+    pub seconds: f32,
 }
 
 impl Model {
@@ -26,9 +63,10 @@ impl Model {
             clip: None,
             time: 0.0,
             speed: 1.0,
-            looping: true,
+            playback: Playback::default(),
             scale: 1.0,
             offset: [0.0; 3],
+            fade: None,
         }
     }
 
@@ -36,14 +74,46 @@ impl Model {
     pub fn play(mut self, clip: &str) -> Self {
         self.clip = Some(clip.to_owned());
         self.time = 0.0;
+        self.fade = None;
         self
     }
-}
 
-/// Turns a model around the vertical axis; 0 keeps it as authored.
-// shortcut: colliders stay axis aligned, so this only changes what is drawn.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-pub struct Yaw(pub f32);
+    /// Goes to a clip gradually. Does nothing when it is already the current one,
+    /// so a game may call it on every step.
+    // shortcut: a fade cut by another one jumps; keep more layers if it shows.
+    pub fn fade_to(self, clip: &str, seconds: f32) -> Self {
+        if self.clip.as_deref() == Some(clip) || seconds <= 0.0 {
+            return if self.clip.as_deref() == Some(clip) {
+                self
+            } else {
+                self.play(clip)
+            };
+        }
+        let fade = Fade {
+            clip: self.clip.clone(),
+            time: self.time,
+            playback: self.playback,
+            elapsed: 0.0,
+            seconds,
+        };
+        Self {
+            fade: Some(fade),
+            ..self.play(clip)
+        }
+    }
+
+    pub(crate) fn advance(&mut self) {
+        let step = f64::from(self.speed) / 60.0;
+        self.time += step;
+        if let Some(fade) = &mut self.fade {
+            fade.time += step;
+            fade.elapsed += 1.0 / 60.0;
+            if fade.elapsed >= fade.seconds {
+                self.fade = None;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Vertex {
@@ -89,24 +159,17 @@ pub(crate) struct Clip {
     tracks: Vec<Track>,
 }
 
+type Local = Vec<(Vec3, Quat, Vec3)>;
+
 pub(crate) struct Asset {
     /// Parents come before children.
     order: Vec<(usize, Option<usize>)>,
-    rest: Vec<(Vec3, Quat, Vec3)>,
+    rest: Local,
     /// Joint nodes and their inverse bind matrices.
     skins: Vec<Vec<(usize, Mat4)>>,
     pub parts: Vec<Part>,
     pub images: Vec<Image>,
     pub clips: Vec<Clip>,
-}
-
-/// glTF colors are linear; the engine writes colors as they should look.
-fn srgb(v: f32) -> f32 {
-    if v <= 0.003_130_8 {
-        v * 12.92
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
@@ -211,7 +274,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             }
             for v in &mut vertices {
                 let [r, g, b, a] = v.color;
-                v.color = [srgb(r), srgb(g), srgb(b), a];
+                // glTF colors are linear; the engine writes them as they should look.
+                v.color = [encode(r), encode(g), encode(b), a];
             }
             if let Some(skin) = skin {
                 let (Some(joints), Some(weights)) = (reader.read_joints(0), reader.read_weights(0))
@@ -335,14 +399,14 @@ impl Asset {
         self.clips.iter().find(|c| c.name == name)
     }
 
-    /// The triangles of every part at `time`, in model space.
-    pub fn pose(&self, clip: Option<&str>, time: f32) -> Vec<Vec<Vertex>> {
+    /// Local translation, rotation and scale of every node.
+    fn local(&self, clip: Option<&str>, elapsed: f64, playback: Playback) -> Local {
         let mut local = self.rest.clone();
-        for track in clip
-            .and_then(|c| self.clip(c))
-            .into_iter()
-            .flat_map(|c| &c.tracks)
-        {
+        let Some(clip) = clip.and_then(|c| self.clip(c)) else {
+            return local;
+        };
+        let time = playback.time(elapsed, clip.duration);
+        for track in &clip.tracks {
             let after = track.times.partition_point(|t| *t <= time);
             let a = after.saturating_sub(1);
             let b = after.min(track.times.len() - 1);
@@ -357,6 +421,21 @@ impl Asset {
                 Values::Translation(v) => *t = v[a].lerp(v[b], mix),
                 Values::Rotation(v) => *r = v[a].slerp(v[b], mix),
                 Values::Scale(v) => *s = v[a].lerp(v[b], mix),
+            }
+        }
+        local
+    }
+
+    /// The triangles of every part as `model` is now, in model space.
+    pub fn pose(&self, model: &Model) -> Vec<Vec<Vertex>> {
+        let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
+        if let Some(fade) = &model.fade {
+            let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
+            let weight = (fade.elapsed / fade.seconds).clamp(0.0, 1.0);
+            for ((t, r, s), (ft, fr, fs)) in local.iter_mut().zip(from) {
+                *t = ft.lerp(*t, weight);
+                *r = fr.slerp(*r, weight);
+                *s = fs.lerp(*s, weight);
             }
         }
         let mut global = vec![Mat4::IDENTITY; local.len()];
@@ -391,5 +470,44 @@ impl Asset {
                     .collect()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_modes_wrap_time() {
+        assert_eq!(Playback::Once.time(1.75, 1.), 1.);
+        assert_eq!(Playback::Loop.time(1.75, 1.), 0.75);
+        assert_eq!(Playback::PingPong.time(1.75, 1.), 0.25);
+    }
+
+    #[test]
+    fn a_fade_starts_at_the_old_pose_and_ends_at_the_new_one() {
+        let asset = load(include_bytes!("../fixtures/clips.glb")).unwrap();
+        let points = |m: &Model| -> Vec<Vec3> {
+            asset.pose(m).iter().flatten().map(|v| v.position).collect()
+        };
+        let same = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).all(|(a, b)| a.abs_diff_eq(*b, 1e-4));
+        let mut old = Model::new(0).play("turn");
+        old.time = 0.3;
+        old.speed = 0.0;
+        let mut fading = old.clone().fade_to("reach", 0.5);
+        fading.time = 0.5;
+        let mut new = Model::new(0).play("reach");
+        new.time = 0.5;
+        assert!(!same(&points(&old), &points(&new)), "the clips differ");
+        assert!(same(&points(&fading), &points(&old)));
+        for _ in 0..15 {
+            fading.advance();
+        }
+        assert!(!same(&points(&fading), &points(&old)) && !same(&points(&fading), &points(&new)));
+        for _ in 0..16 {
+            fading.advance();
+        }
+        assert!(fading.fade.is_none() && same(&points(&fading), &points(&new)));
+        assert!(fading.fade_to("reach", 0.5).fade.is_none());
     }
 }
