@@ -4,7 +4,7 @@ use crate::{
     events::Event,
     game::Direction,
     physics,
-    runtime::State,
+    runtime::{Camera, State},
     scene::{Result, error},
 };
 
@@ -12,13 +12,20 @@ pub struct Systems {
     pub physics: physics::World,
     pub program: Option<actions::World>,
     triggers: Vec<physics::Trigger>,
+    /// The authored camera and where the actor started, when one follows.
+    follow: Option<(Camera, [f32; 3])>,
     contacts: Vec<physics::Record>,
     dropped: usize,
 }
 impl Systems {
     pub fn new(state: &State, config: &physics::Config) -> Result<Self> {
+        let physics = physics::World::new(state, config)?;
+        let follow = config
+            .camera_follow
+            .then(|| (state.camera, physics.position()));
         let mut systems = Self {
-            physics: physics::World::new(state, config)?,
+            physics,
+            follow,
             program: state
                 .program
                 .as_ref()
@@ -130,6 +137,26 @@ impl Systems {
             program.present(state);
         }
         self.physics.present(state);
+        if let Some((authored, start)) = self.follow {
+            // A program sets its camera above; without one, the state still
+            // holds the last followed pose, so shift the authored one.
+            let base = if self.program.is_some() {
+                state.camera
+            } else {
+                authored
+            };
+            let now = self.physics.position();
+            let shift = |v: [f32; 3]| std::array::from_fn(|i| v[i] + now[i] - start[i]);
+            let moved = Camera {
+                position: shift(base.position),
+                target: shift(base.target),
+                ..base
+            };
+            // Past the camera bounds it stays at the last pose.
+            if crate::runtime::valid_camera(moved) {
+                state.camera = moved;
+            }
+        }
     }
     pub fn report(&self, control: &str) -> serde_json::Value {
         let mut report = self.physics.report(control);
@@ -278,6 +305,41 @@ mod tests {
             program.actions.get_mut("take").unwrap().create = vec!["door".into()];
             assert!(walk(&state).physics.position()[0] < 4., "{crate_kind}");
         }
+    }
+
+    #[test]
+    fn the_camera_keeps_the_actor_where_it_was_framed() {
+        let mut state = corridor();
+        let offset = |s: &State| {
+            let actor = s.objects[0].transform.position;
+            std::array::from_fn::<_, 3, _>(|i| s.camera.target[i] - actor[i])
+        };
+        let start = offset(&state);
+        for (follow, programmed) in [(true, true), (true, false), (false, true)] {
+            let mut scene = state.clone();
+            scene.physics.as_mut().unwrap().camera_follow = follow;
+            if !programmed {
+                scene.program = None;
+                scene.physics.as_mut().unwrap().triggers.clear();
+            }
+            let mut world = Systems::new(&scene, scene.physics.as_ref().unwrap()).unwrap();
+            let mut shown = scene.clone();
+            for _ in 0..2 {
+                world.advance(Direction::D, 60, None).unwrap();
+                world.present(&mut shown);
+                let kept = offset(&shown)
+                    .iter()
+                    .zip(start)
+                    .all(|(a, b)| (a - b).abs() < 1e-4);
+                assert_eq!(kept, follow, "{follow} {programmed}");
+            }
+            world.reset();
+            world.present(&mut shown);
+            assert_eq!(shown.camera.target, scene.camera.target);
+        }
+        state.physics.as_mut().unwrap().camera_follow = false;
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved["physics"].get("camera_follow").is_none());
     }
 
     #[test]

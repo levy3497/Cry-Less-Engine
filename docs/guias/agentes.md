@@ -74,6 +74,8 @@ Cada `sensor` é um objeto com colisor `"kind":"sensor"`. Para pegar uma vez, a 
 
 Fases: `"actions":{"next":{"scene":"level2"}}` encerra a cena e abre `scene-level2.json`, do mesmo projeto. Contadores e objetos começam como a nova cena declara; o progresso salvo continua. R reinicia a fase atual. No MCP, a resposta já traz o novo `game_id`, `step` 0 e o novo `round_id`.
 
+Para a câmera seguir o ator: `"physics":{"camera_follow":true,...}`. Enquadre o ator em `camera` como ele deve aparecer; a câmera anda junto.
+
 Trocar de câmera e voltar são duas ações e duas teclas: `"actions":{"perto":{"camera":{"position":[0,4,5],"target":[0,0,0],"fov_y_degrees":45}},"longe":{"camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45}}}` e `"bindings":{"KeyE":"perto","KeyQ":"longe"}`. `duration` é opcional.
 
 Texto: `"texts":[{"text":"Olá","position":[0.5,0.08]}]`. `position` é o **centro** da linha, de 0 a 1, a partir do canto superior esquerdo. `size` é 2 (1 a 8), `color` é branco, `from` é 0 e sem `until` não some.
