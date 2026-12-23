@@ -44,7 +44,8 @@ try {
   check("empty project", project_id === "demo" && scenes.length === 0);
   const state = {
     id:"principal", camera:{position:[3,3,6], target:[0,0,0], fov_y_degrees:40},
-    objects:[{id:"alvo", transform:{position:[0,0,0], rotation_degrees:[0,0,0], scale:[1,1,1]}}],
+    // Replies omit default values (ADR 0042).
+    objects:[{id:"alvo"}],
   };
   const created = await call("scene_create", {project_id, state});
   const {scene_id} = created;

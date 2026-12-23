@@ -1,17 +1,23 @@
 # Cenas por JSON — esquema 1
 
+O campo opcional `state.physics` associa formas primitivas a IDs de entidades, independentemente das malhas. O projeto [kinematic](../../examples/projects/kinematic/README.md) e o [contrato de colisores](../decisoes/0017-entity-colliders.md) descrevem metros, offset local, escala uniforme, filtros, limites, controle a60Hz e eventos. Physics e program podem compor uma agenda conforme o [ADR0018](../decisoes/0018-composed-simulation.md); rules e o controlador de caminhada legado permanecem separados.
+
+`kind: "dynamic"` cria um corpo que o ator empurra, com gravidade e `mass_kg` opcional de 0,1 a 1000 (padrão 10). São no máximo 16, dentro dos 32 colisores. Veja o projeto [crates](../../examples/projects/crates/README.md) e o [ADR 0039](../decisoes/0039-dynamic-bodies.md).
+
 `cryless scene --stdin` recebe um documento JSON em UTF-8 até o fim da entrada. `--inspect` aplica e valida as operações sem abrir janela. A resposta é uma única linha JSON. Não existe sessão persistente entre processos. Para continuar uma edição, envie `data.state` como o próximo `state`.
 
 ## Editar a cena em sessão
 
-Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expected_revision` e a mesma lista `ops` da CLI. Obtenha a revisão em `scene.state`. A engine valida a sequência numa cópia e só instala o resultado ao final. Uma falha de operação informa `operation_index` (base zero). Uma falha ou conflito preserva estado, revisão e referências.
+Com a execução parada, envie `scene.edit` com `project_id`, `scene_id`, `expected_revision` e a mesma lista `ops` da CLI. Obtenha a revisão em `scene.page` ou `scene.state`. A engine valida a sequência numa cópia e só instala o resultado ao final. Uma falha de operação informa `operation_index` (base zero). Uma falha ou conflito preserva estado, revisão e referências.
+
+A resposta traz só a nova `revision`, os objetos em `changed`, os IDs em `removed` e `camera` se mudou ([ADR 0043](../decisoes/0043-read-and-edit-parts.md)). Para mudar um objeto, leia-o com `scene.page` e `ids`, e use a `revision` e o `scene_id` da resposta. Não é preciso `scene.state`.
 
 A edição mantém as definições das malhas ao remover a última referência. Ao iniciar novamente, o renderer prepara as malhas usadas. Para liberar todas as definições da cena parada, use `scene.release`. O [guia MCP](mcp.md) descreve como consultar uma edição após perder a resposta.
 
 
 ### Materiais de objeto
 
-O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos foram `panel` para o painel texturizado, `barrier` para a superfície azul e `goal` para o marcador verde sem sombra de contato. As cenas antigas preservaram o painel padrão. A partida de referência preservou os materiais associados ao jogador, à barreira e à meta.
+O campo opcional `material` foi acrescentado aos objetos da cena e à operação de adicionar objeto. Os valores aceitos são `panel` para o painel texturizado, `fur_shell` e `fur_cards`. Sem `material`, o objeto é cinza liso ([ADR 0033](../decisoes/0033-neutral-defaults.md)). Outras aparências usam `environment.palette`. Os nomes `barrier`, `goal`, `asphalt`, `sidewalk` e `facade` saíram ([ADR 0032](../decisoes/0032-remove-named-materials.md)).
 
 ## Executar
 
@@ -75,6 +81,24 @@ Falhas de entrada saem com código 2 e `error.stage` igual a `input`. Verifique 
 
 Em `state.meshes`, declare definições como `{"id":"face","triangles":[[[0,0,0],[1,0,0],[0,1,0]]]}`. Cada objeto pode usar `"mesh":"face"`, inclusive em `add`. Omitir o campo seleciona o cubo. O valor nulo é inválido. A lista de definições é fixa durante o lote.
 
+### Formas prontas
+
+Uma entrada pode trocar `triangles` por uma forma ([ADR 0040](../decisoes/0040-ready-shapes.md)). Salvar e `scene.state` devolvem a forma curta. `extend` sobre uma forma a converte em triângulos.
+
+| Campo | Valor | Resultado |
+| --- | --- | --- |
+| `box` | `[largura, altura, profundidade]` | 12 triângulos |
+| `plane` | `[largura, profundidade]` | 2 triângulos, virados para +Y |
+| `sphere` | raio | 224 triângulos com o padrão de 16 segmentos |
+| `segments` | 3 a 64, só em `sphere` | mais ou menos faces |
+| `center` | `[x, y, z]`, padrão na origem | desloca a forma dentro da malha |
+
+```json
+{"id":"wall","box":[8.4,0.4,0.2],"center":[0,0.2,0]}
+```
+
+Cada malha usa exatamente um entre `triangles`, `box`, `plane` e `sphere`. Tamanho zero, negativo ou acima de 2000 retorna `invalid_mesh`. Os vértices e o orçamento seguem as regras abaixo.
+
 - IDs únicos entre malhas seguem a sintaxe dos objetos. Cada triângulo usa três posições locais XYZ de −1000 a 1000. A frente segue a ordem anti-horária vista de fora. A engine calcula o produto vetorial em f64 a partir das posições f32, com a mesma origem para as três permutações cíclicas. O quadrado do comprimento deve ser pelo menos 1e−12. A normal plana é normalizada na CPU e enviada à GPU.
 - Exige-se pelo menos um triângulo por malha e a cena deve respeitar o orçamento do operador. O teto de 65.536 bytes continua valendo, inclusive ao reenviar o estado. A representação decimal da resposta pode ser maior que a entrada. Veja a [recuperação sem perda](#continuar-uma-edição-perto-do-limite).
 - `invalid_asset_id` sinaliza ID inválido ou duplicado, `asset_not_found` indica referência ausente, `invalid_mesh` sinaliza lista vazia ou face inválida e `asset_limit` indica excesso de definições ou faces. Quando aplicável, consulte `asset_id` e `triangle_index` a partir de zero. Tipos e dimensões incorretos seguem os erros de estrutura do transporte.
@@ -89,6 +113,36 @@ $doc | target/debug/cryless.exe scene --stdin --frames 3 --capture twins.ppm
 ```
 
 No Linux use `target/debug/cryless scene --stdin --inspect < examples/scenes/pyramids.json`. Para renderizar substitua `--inspect` por `--frames 3 --capture twins.ppm`.
+
+## Modelos reusáveis
+
+`state.models` declara uma vez o que várias instâncias usam ([ADR 0041](../decisoes/0041-reusable-models.md)). O objeto diz `"model"` e só repete o que é dele.
+
+```json
+"models": {"crate": {"mesh":"cube","finish":"wood","collider":{"kind":"dynamic","mass_kg":5,"shape":{"type":"box","half_extents_m":[0.5,0.5,0.5]}}}},
+"objects": [{"id":"a","model":"crate","transform":{"position":[2,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]
+```
+
+| Campo do modelo | Uso |
+| --- | --- |
+| `mesh` | ID de `meshes` ou de `resources`. Sem ele, o cubo |
+| `finish` | entrada de `environment.palette`. `environment.assignments` do objeto tem prioridade |
+| `collider` | `kind` (`static`, `dynamic` ou `sensor`), `shape` e, se preciso, `offset_m`, `group`, `mask` e `mass_kg`. Exige `physics` na cena |
+
+São até 64 modelos. Um objeto com `model` não aceita `mesh`. Nome inexistente retorna `invalid_model` com o campo em `field`; ao abrir um projeto, também `file`. Os colisores vindos de modelos contam nos limites de física. Salvar, `scene.state` e `scene.page` devolvem a forma curta.
+
+## Valores padrão
+
+Campos com o valor padrão podem ser omitidos e não são escritos de volta ([ADR 0042](../decisoes/0042-default-values.md)).
+
+| Campo | Padrão |
+| --- | --- |
+| `transform` e suas partes | `position` e `rotation_degrees` zero, `scale` um |
+| acabamento `cast`, `receive` | `true` |
+| acabamento `checker`, `unlit` | `false` |
+| colisor `offset_m`, `enabled`, `group`, `mask` | zero, `true`, 1, todos os bits |
+
+Na operação `transform`, só os campos informados mudam. Para voltar ao padrão, informe o valor.
 
 ## Continuar uma edição perto do limite
 
@@ -118,6 +172,28 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 
 O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o objeto preserva a iluminação original. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
 
+## Texto na tela
+
+`state.program.texts` declara até 32 linhas desenhadas sobre a cena, na janela, na captura e no pacote.
+
+```json
+{"text": "Você venceu!", "position": [0.5, 0.45], "size": 4, "color": [90, 230, 120], "outcome": "success"}
+```
+
+| Campo | Padrão | Regra |
+| --- | --- | --- |
+| `text` | obrigatório | 1 a 64 caracteres ASCII imprimíveis ou Latin-1 (inclui os acentos do português). Sem quebra de linha, travessão, aspas curvas ou emoji |
+| `position` | obrigatório | centro da linha em frações do quadro, de 0 a 1, a partir do canto superior esquerdo |
+| `size` | 2 | 1 a 8 |
+| `color` | branco | RGB de 0 a 255 |
+| `from` | 0 | primeiro tick em que aparece |
+| `until` | sem fim | primeiro tick em que já não aparece |
+| `signal` | nenhum | sinal de `program.sensors` que precisa estar ativo |
+| `outcome` | nenhum | `success`, `failure` ou `duration`. Sem ele a linha some quando a rodada termina |
+| `saved` | nenhum | Nome que uma ação guardou com `save`, nesta abertura ou em outra |
+
+Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe uma sombra preta. Ela encolhe para caber na largura da janela e encosta na borda em vez de sair do quadro. Erros usam `invalid_text` e indicam o campo, por exemplo `state.program.texts[1].text`. O texto só aparece durante uma execução. Veja o projeto [texts](../../examples/projects/texts/README.md) e o [ADR 0029](../decisoes/0029-screen-text.md).
+
 ## Orçamento de cena
 
 O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou o servidor MCP. Os clientes não ajustam essas variáveis por pedido. A configuração é lida uma vez pelo processo. Valores inválidos bloqueiam a admissão de cenas com `asset_limit`.
@@ -130,3 +206,16 @@ O operador pode definir duas variáveis de ambiente antes de iniciar a engine ou
 A estimativa soma 512 bytes por objeto ou definição de malha e 256 por face única. Por instância animada, acrescente 128 bytes por vértice e 64 por face ou nó da hierarquia. A segunda cota soma as faces das instâncias, com 12 por cubo. As estimativas não garantem consumo máximo de RAM ou VRAM. Os limites reais dos buffers gráficos e do importador continuam independentes. O orçamento de bytes também limita o tamanho do snapshot em disco.
 
 Divida cargas maiores em [lotes da sessão](mcp.md#cenas-em-lotes). No Windows, após `cargo build --release --locked`, execute `python tools/benchmarks/scene_scale.py target/release/cryless.exe dx12`. Repita com vulkan e com --shared para comparar cubos com instâncias de uma malha. O programa cria, salva, reabre e captura grades com 100, 1.000, 10.000 e 100.000 objetos. Mede a carga incluindo geração dos pedidos, memória residente do processo e quadros apresentados em uma janela curta. A sincronização vertical pode limitar a taxa. Execute sem outras cargas de GPU e repita antes de comparar máquinas.
+
+## Progresso salvo
+
+`"save": "nome"` numa ação guarda o nome. `"saved": "nome"` num texto mostra a linha enquanto ele estiver guardado. Só o jogo com teclado lê e grava o arquivo, na pasta de dados do usuário ([ADR 0036](../decisoes/0036-saved-progress.md)).
+
+## Ambiente e luzes
+
+```json
+"ambient": [0.06, 0.06, 0.1],
+"lights": [{"position": [2, 1, 0], "color": [1, 0.6, 0.2], "intensity": 2, "range": 6}]
+```
+
+Até 4 luzes pontuais, sem sombra. A sombra continua só em `sun`. Erros usam `invalid_light` ([ADR 0037](../decisoes/0037-ambient-and-point-lights.md)).

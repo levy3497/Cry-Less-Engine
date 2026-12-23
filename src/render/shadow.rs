@@ -2,6 +2,11 @@ use super::*;
 
 // Include a rotation-invariant sphere for each scaled mesh and its floor projection.
 pub(super) fn bounds(state: &State) -> [u8; 16] {
+    bounds_animated(state, &[])
+}
+
+pub(super) fn bounds_animated(state: &State, tracks: &[PoseTrack]) -> [u8; 16] {
+    let mut poses = tracks.iter().peekable();
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
     let direction = state.sun.as_ref().unwrap().direction;
@@ -12,16 +17,21 @@ pub(super) fn bounds(state: &State) -> [u8; 16] {
         .iter()
         .map(|m| (&m.id, m))
         .collect::<std::collections::HashMap<_, _>>();
-    for obj in &state.objects {
+    for (index, obj) in state.objects.iter().enumerate() {
         let t = &obj.transform;
-        let radius = match &obj.mesh {
-            None => length(t.scale),
-            Some(id) => slots[id]
-                .triangles
-                .iter()
-                .flatten()
-                .map(|v| length(std::array::from_fn(|i| v[i] * t.scale[i])))
-                .fold(0., f32::max),
+        let posed = poses.next_if(|track| track.object == index);
+        let radius = if let Some(track) = posed {
+            track.radius.get() * t.scale.into_iter().fold(0., f32::max)
+        } else {
+            match &obj.mesh {
+                None => length(t.scale),
+                Some(id) => slots[id]
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .map(|v| length(std::array::from_fn(|i| v[i] * t.scale[i])))
+                    .fold(0., f32::max),
+            }
         };
         let distance = if dir[1] < -0.001 {
             ((t.position[1] + 1. + radius) / -dir[1]).max(0.)
@@ -54,6 +64,7 @@ impl Shadow {
         module: &ShaderModule,
         uniform: &Buffer,
         positions: &Buffer,
+        materials: &Buffer,
         enabled: bool,
     ) -> Result<Self> {
         let size = if enabled { 1024 } else { 1 };
@@ -112,6 +123,10 @@ impl Shadow {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 BindGroupEntry {
+                    binding: 5,
+                    resource: materials.as_entire_binding(),
+                },
+                BindGroupEntry {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
                 },
@@ -166,5 +181,45 @@ impl Shadow {
                 geometry.draw(&mut pass, coat.indices.clone(), inst..inst + 1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shadow_volume_includes_current_skin_pose() {
+        let bytes = include_bytes!("../../examples/projects/clips/assets/triangles.glb");
+        let (mut state, _) =
+            crate::model::build("clips", crate::import::decode_fixture(bytes)).unwrap();
+        state.sun = Some(crate::runtime::Sun {
+            direction: [0., -1., 0.],
+            color: [1.; 3],
+            intensity: 1.,
+            shadows: true,
+        });
+        let mesh = state.meshes[0].primitive.as_ref().unwrap();
+        let vertices = mesh.pose(Some(1), 1.).unwrap();
+        let radius = vertices
+            .iter()
+            .map(|v| glam::Vec3::from_slice(v).length())
+            .fold(0., f32::max);
+        let track = PoseTrack {
+            object: 0,
+            id: "body".into(),
+            radius: radius.into(),
+            source: mesh.clone(),
+            offset: 0,
+            tag: 1.,
+            phase: 0,
+            rate: 1.,
+            clip: 1,
+            mode: crate::animation::PlaybackMode::Once,
+        };
+        let posed = bounds_animated(&state, &[track]);
+        let rest = bounds(&state);
+        let light_radius = |v: [u8; 16]| f32::from_le_bytes(v[12..].try_into().unwrap());
+        assert!(light_radius(posed) > light_radius(rest));
     }
 }

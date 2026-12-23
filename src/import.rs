@@ -13,7 +13,10 @@ const MODULE: &[u8] = include_bytes!(concat!(
     "/wasm32-unknown-unknown/release/cryless_importer.wasm"
 ));
 const INPUT: usize = 16 << 20;
-const OUTPUT: usize = 4 << 20;
+const JSON: usize = 4 << 20;
+/// One 1024x1024 RGBA8 texture, after a zero byte.
+const PIXELS: usize = 4 << 20;
+const OUTPUT: usize = JSON + 1 + PIXELS;
 
 fn decode(input: &[u8]) -> Option<Vec<u8>> {
     let mut config = Config::default();
@@ -30,7 +33,7 @@ fn decode(input: &[u8]) -> Option<Vec<u8>> {
         .build();
     let mut store = Store::new(&engine, limits);
     store.limiter(|limits| limits);
-    store.set_fuel(200_000_000).ok()?;
+    store.set_fuel(700_000_000).ok()?;
     let instance = Linker::new(&engine)
         .instantiate_and_start(&mut store, &module)
         .ok()?;
@@ -121,21 +124,49 @@ fn isolated(bytes: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-pub fn inspect(bytes: &[u8]) -> Result<Value> {
-    isolated(bytes)
-        .and_then(|out| serde_json::from_slice(&out).ok())
-        .ok_or_else(|| {
-            error(
-                "invalid_asset",
-                "Isolated decoder rejected the asset",
-                "Check format, size and integrity",
-            )
-        })
+/// What the worker described, plus the texture pixels of a textured model.
+pub struct Decoded {
+    pub output: Value,
+    pub pixels: Vec<u8>,
+}
+
+impl From<Value> for Decoded {
+    fn from(output: Value) -> Self {
+        Self {
+            output,
+            pixels: Vec::new(),
+        }
+    }
+}
+
+fn split(mut bytes: Vec<u8>) -> Option<Decoded> {
+    // JSON text never contains a zero byte.
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let pixels = bytes.split_off((end + 1).min(bytes.len()));
+    bytes.truncate(end);
+    if bytes.len() > JSON || pixels.len() > PIXELS {
+        return None;
+    }
+    Some(Decoded {
+        output: serde_json::from_slice(&bytes).ok()?,
+        pixels,
+    })
+}
+
+pub fn inspect(bytes: &[u8]) -> Result<Decoded> {
+    let failure = |cause: &str| error("invalid_asset", cause, "Check format, size and integrity");
+    let decoded = isolated(bytes)
+        .and_then(split)
+        .ok_or_else(|| failure("Isolated decoder rejected the asset"))?;
+    match decoded.output["rejected"].as_str() {
+        Some(reason) => Err(failure(reason)),
+        None => Ok(decoded),
+    }
 }
 
 #[cfg(test)]
-pub(crate) fn decode_fixture(bytes: &[u8]) -> Value {
-    serde_json::from_slice(&decode(bytes).unwrap()).unwrap()
+pub(crate) fn decode_fixture(bytes: &[u8]) -> Decoded {
+    split(decode(bytes).unwrap()).unwrap()
 }
 
 #[cfg(test)]

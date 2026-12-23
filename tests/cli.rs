@@ -69,7 +69,6 @@ fn invalid_scene_options_fail_before_opening_a_window() {
         &["scene", "--frames"],
         &["scene", "--inspect", "--fullscreen"],
         &["scene", "--fullscreen", "--fullscreen"],
-        &["game", "replay", "--fullscreen"],
     ] {
         let (response, out) = run(args, 2);
         assert_eq!(response["error"]["code"], "invalid_config");
@@ -98,10 +97,8 @@ fn invalid_resolution_is_rejected_before_display_setup() {
             );
         }
     }
-    for command in [&["scene", "--inspect"][..], &["game", "replay"]] {
-        let args = [command, &["--width", "641", "--height", "480"]].concat();
-        assert_eq!(run(&args, 2).0["error"]["code"], "invalid_config");
-    }
+    let args = ["scene", "--inspect", "--width", "641", "--height", "480"];
+    assert_eq!(run(&args, 2).0["error"]["code"], "invalid_config");
 }
 
 #[cfg(target_os = "linux")]
@@ -519,59 +516,156 @@ fn cyclic_thin_triangle_and_numeric_edges() {
 }
 
 #[test]
-fn game_replays_the_reference_twice_without_a_window() {
-    let run = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_cryless"))
-            .args(["game", "replay"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-        serde_json::from_slice::<Value>(&out.stdout).unwrap()
-    };
-    let first = run();
-    assert_eq!(first, run());
-    let reference: Value = serde_json::from_str(include_str!(
-        "../examples/games/it-was-right-there/roteiro-de-referencia.json"
-    ))
-    .unwrap();
-    assert_eq!(first["schema"], 1);
-    assert_eq!(first["ok"], true);
-    assert_eq!(first["data"]["game_id"], "it-was-right-there");
-    assert_eq!(
-        first["data"]["steps_per_second"],
-        reference["passos_por_segundo"]
-    );
-    let checkpoints = first["data"]["checkpoints"].as_array().unwrap();
-    assert_eq!(checkpoints.len(), 7);
-    for (actual, expected) in checkpoints.iter().zip(
-        std::iter::once(&reference["inicio"]).chain(
-            reference["sequencia"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| &e["esperado"]),
-        ),
-    ) {
-        assert_eq!(actual["xz"][0].as_f64(), expected["xz"][0].as_f64());
-        assert_eq!(actual["xz"][1].as_f64(), expected["xz"][1].as_f64());
-        assert_eq!(actual["step"], expected["passo"]);
-        assert_eq!(actual["status"], expected["status"]);
-    }
-    for (point, round) in checkpoints.iter().zip([1, 1, 1, 1, 1, 1, 2]) {
-        assert_eq!(point["round_id"], round);
-        assert_eq!(point["control"], "commanded");
-        assert_eq!(point["game_id"], first["data"]["game_id"]);
-    }
-}
-
-#[test]
 fn geometry_can_exceed_the_legacy_triangle_limit() {
     let mut request: Value = serde_json::from_slice(TWINS).unwrap();
     request["state"]["meshes"][0]["triangles"] =
         json!(vec![[[0, 0, 0], [1, 0, 0], [0, 1, 0]]; 1025]);
     assert_eq!(inspect(request.to_string().as_bytes(), 0)["ok"], true);
+}
+
+const WALK: &str = "examples/projects/werewolf-walk";
+
+#[test]
+fn autonomous_run_ends_at_the_duration_declared_by_data() {
+    let (value, out) = run(&["game", "auto", "--project", WALK, "--headless"], 0);
+    assert!(out.stderr.is_empty());
+    assert_eq!(value["data"]["duration"], 300);
+    assert_eq!(value["data"]["step"], 300);
+    assert_eq!(value["data"]["status"], "duration");
+
+    // Same binary, same scene, different data: the length follows the file.
+    let root = std::env::temp_dir().join(format!("cryless-auto-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    for file in ["cryless.json", "scene-stage.json", "assets/triangles.glb"] {
+        std::fs::copy(format!("{WALK}/{file}"), root.join(file)).unwrap();
+    }
+    let scene = root.join("scene-stage.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&scene).unwrap()).unwrap();
+    let project = root.to_str().unwrap();
+    doc["state"]["program"]["duration"] = json!(77);
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 1);
+    assert_eq!(value["ok"], false, "a mark past the duration");
+    doc["state"]["program"]
+        .as_object_mut()
+        .unwrap()
+        .remove("timeline");
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 0);
+    assert_eq!(value["data"]["step"], 77);
+
+    // Without a duration the run must be refused instead of never ending.
+    doc["state"]["program"]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration");
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", project, "--headless"], 1);
+    assert_eq!(value["error"]["code"], "invalid_project");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn invalid_autonomous_options_fail_before_opening_a_window() {
+    for args in [
+        &["game", "auto"][..],
+        &["game", "auto", "--project"],
+        &["game", "auto", "--project", WALK, "--project", WALK],
+        &["game", "auto", "--project", WALK, "--backend", "unknown"],
+        &[
+            "game",
+            "auto",
+            "--project",
+            WALK,
+            "--headless",
+            "--backend",
+            "vulkan",
+        ],
+    ] {
+        let (response, _) = run(args, 2);
+        assert_eq!(response["error"]["code"], "invalid_config");
+    }
+}
+
+#[test]
+fn a_broken_project_names_the_file_line_and_field() {
+    let root = std::env::temp_dir().join(format!("cryless-errors-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let manifest = std::fs::read_to_string(format!("{WALK}/cryless.json")).unwrap();
+    let scene = std::fs::read_to_string(format!("{WALK}/scene-stage.json")).unwrap();
+    std::fs::copy(
+        format!("{WALK}/assets/triangles.glb"),
+        root.join("assets/triangles.glb"),
+    )
+    .unwrap();
+    let open = |manifest: &str, scene: &str| {
+        std::fs::write(root.join("cryless.json"), manifest).unwrap();
+        std::fs::write(root.join("scene-stage.json"), scene).unwrap();
+        let project = root.to_str().unwrap();
+        run(&["game", "auto", "--project", project, "--headless"], 1).0["error"].take()
+    };
+
+    let error = open("{\n  \"schema\": 2,\n}", &scene);
+    assert_eq!(error["code"], "invalid_project");
+    assert_eq!(error["file"], "cryless.json");
+    assert_eq!(error["line"], 3);
+
+    let error = open(
+        &manifest,
+        &scene.replacen("\"fov_y_degrees\"", "\"fov\"", 1),
+    );
+    assert_eq!(error["file"], "scene-stage.json");
+    assert!(error["line"].as_u64().unwrap() > 1);
+    let detail = error["detail"].as_str().unwrap();
+    assert!(detail.contains("unknown field `fov`"), "{detail}");
+
+    let error = open(
+        &manifest.replace("assets/triangles.glb", "assets/gone.glb"),
+        &scene,
+    );
+    assert_eq!(error["file"], "assets/gone.glb");
+    assert_eq!(error["cause"], "Project file is missing");
+
+    let mut value: Value = serde_json::from_str(&scene).unwrap();
+    value["state"]["camera"]["fov_y_degrees"] = json!(500);
+    let error = open(&manifest, &value.to_string());
+    assert_eq!(error["code"], "invalid_camera");
+    assert_eq!(error["file"], "scene-stage.json");
+
+    let error = open(&format!("\u{feff}{manifest}"), &scene);
+    assert!(error["cause"].as_str().unwrap().contains("BOM"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_new_project_opens_and_never_replaces_files() {
+    let root = std::env::temp_dir().join(format!("cryless-new-{}", std::process::id()));
+    let target = root.join("First Game");
+    let path = target.to_str().unwrap();
+    let (value, _) = run(&["project", "new", path], 0);
+    assert_eq!(value["data"]["project_id"], "my-game");
+    // The template only needs a duration to be playable without a person.
+    let scene = target.join("scene-main.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&scene).unwrap()).unwrap();
+    doc["state"]["program"]["duration"] = json!(5);
+    std::fs::write(&scene, doc.to_string()).unwrap();
+    let (value, _) = run(&["game", "auto", "--project", path, "--headless"], 0);
+    assert_eq!(value["data"]["step"], 5);
+
+    let before = std::fs::read(&scene).unwrap();
+    let (value, _) = run(&["project", "new", path], 1);
+    assert_eq!(value["error"]["code"], "project_exists");
+    assert_eq!(std::fs::read(&scene).unwrap(), before);
+    let named = root.join("cave");
+    let (value, _) = run(&["project", "new", named.to_str().unwrap()], 0);
+    assert_eq!(value["data"]["project_id"], "cave");
+    for args in [
+        &["project"][..],
+        &["project", "new"],
+        &["project", "old", path],
+    ] {
+        let (value, _) = run(args, 2);
+        assert_eq!(value["error"]["code"], "invalid_config");
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

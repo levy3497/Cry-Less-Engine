@@ -1,4 +1,4 @@
-// A full-screen studio floor followed by six outward-facing quads.
+// A full-screen neutral floor followed by six outward-facing quads.
 struct ObjectData {
     position: vec4f,
     angles: vec4f,
@@ -8,7 +8,7 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
-    floor_light: vec4f,
+    reserved: vec4f,
     objects: array<ObjectData>,
 }
 @group(0) @binding(2) var<storage, read> scene: SceneData;
@@ -21,6 +21,27 @@ struct Lighting {
 fn lighting() -> Lighting {
     let tail = scene.objects[u32(scene.target_count.w)];
     return Lighting(tail.position, tail.angles, tail.size);
+}
+
+// The three records after the sun's hold ambient and point lights.
+fn extra(index: u32) -> vec4f {
+    let record = scene.objects[u32(scene.target_count.w) + 1u + index/3u];
+    if index % 3u == 0u { return record.position; }
+    if index % 3u == 1u { return record.angles; }
+    return record.size;
+}
+fn point_light(world: vec3f, normal: vec3f) -> vec3f {
+    var sum = vec3f(0.0);
+    let count = u32(max(extra(0u).w - 1.0, 0.0));
+    for (var i=0u; i<count; i++) {
+        let place = extra(1u + 2u*i);
+        let color = extra(2u + 2u*i);
+        let away = place.xyz - world;
+        let distance = max(length(away), 0.0001);
+        let fade = clamp(1.0 - distance/place.w, 0.0, 1.0);
+        sum += color.rgb * color.w * fade * fade * max(0.0, dot(normal, away/distance));
+    }
+    return sum;
 }
 
 fn rotate(p: vec3f, angles: vec3f) -> vec3f {
@@ -47,6 +68,24 @@ struct Vertex {
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
+// Four words per slot (offset, width, height, unused), then RGBA8 texels.
+@group(0) @binding(6) var<storage, read> texels: array<u32>;
+
+// Bilinear and repeating. Stored sRGB bytes reach the Unorm target unchanged,
+// so the lighting below works in the same space as the other colors.
+fn base_texture(slot: u32, uv: vec2f) -> vec3f {
+    let offset = texels[4u*slot];
+    let size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
+    let at = fract(uv)*vec2f(size) - 0.5;
+    let low = vec2i(floor(at));
+    let t = fract(at);
+    var samples: array<vec3f,4>;
+    for (var i=0; i<4; i++) {
+        let p = (low + vec2i(i&1, i>>1) + size) % size;
+        samples[i] = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb;
+    }
+    return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
+}
 
 fn light_clip(world: vec3f) -> vec4f {
     let dir = normalize(lighting().direction.xyz);
@@ -68,7 +107,7 @@ fn occluded(world: vec3f) -> f32 {
 @vertex fn depth_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Vertex {
     var v = vertex_data(i, instance);
     v.pos = light_clip(v.eye + v.ray);
-    if (v.finish & 0x02000000u) != 0u || v.style == 2.0 { v.pos = vec4f(0,0,2,1); }
+    if !material_casts(v.finish) { v.pos = vec4f(0,0,2,1); }
     return v;
 }
 
@@ -95,7 +134,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     let up = cross(right, forward);
     let extent = vec2f(scene.projection.x,1.0) * tan(radians(scene.eye_fov.w*0.5));
     if instance != 0u {
-        let stride = arrayLength(&scene.objects);
+        let stride = u32(scene.target_count.w) + 1u;
         let layer = instance / stride;
         let obj = scene.objects[instance % stride - 1u];
         let index = select(i, i/6u, layer == 4u);
@@ -117,6 +156,8 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             uv = array(vec2f(0,0),vec2f(1,0),vec2f(0.5,1))[i%3u];
         }
         let normal = normalize(n / obj.size.xyz);
+        // Coat layers replace the UV, so they keep only the tint.
+        if layer > 0u { base_color.w = min(base_color.w, 1.0); }
         var local = position * obj.size.xyz;
         var style = obj.angles.w;
         if layer > 0u {
@@ -159,7 +200,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
 
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
     if dot(in.normal,in.normal) < 0.5 {
-        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(0.045,0.074,0.12,1.0); }
+        if scene.projection.w > 0.0 || in.ray.y >= 0.0 || in.eye.y <= -1.0 { return vec4f(vec3f(0.08),1.0); }
         let distance_to_plane = (in.eye.y+1.0)/-in.ray.y;
         let p = (in.eye + in.ray*distance_to_plane).xz;
         let r = length(p);
@@ -174,7 +215,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             for (var j=0u; j<u32(scene.target_count.w); j++) {
                 let obj = scene.objects[j];
                 // The floor marker does not represent a solid obstacle.
-                if (bitcast<u32>(obj.size.w) & 0x02000000u) != 0u || obj.position.w == 0.0 || obj.angles.w == 2.0 { continue; }
+                if !material_casts(bitcast<u32>(obj.size.w)) || obj.position.w == 0.0 { continue; }
                 let d = p-obj.position.xz;
                 let gap = max(abs(d)-obj.size.xz,vec2f(0.0));
                 let footprint = max(abs(d-vec2f(0.46,-0.56)*obj.size.y)-obj.size.xz,vec2f(0.0));
@@ -182,80 +223,57 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
                 shadow = max(shadow, (0.52*exp(-5.0*length(gap)) + 0.48*exp(-6.0*dot(footprint,footprint)))/(1.0+lift));
             }
         }
-        let floor = vec3f(0.045,0.074,0.12) + light*vec3f(0.14,0.21,0.26);
+        let floor = vec3f(0.08) + light*vec3f(0.18);
         var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
-        if scene.projection.y > 0.0 {
-            let opening = (p - scene.floor_light.xy) / scene.floor_light.zw;
-            surface += 0.10 * exp(-dot(opening, opening)) * vec3f(0.80, 0.93, 1.0);
-            let side = max(abs(p.x), abs(p.y));
-            let boundary = 1.0-smoothstep(0.04,0.085,abs(side-scene.projection.y));
-            surface = surface * select(0.38,1.0,side <= scene.projection.y) + boundary*vec3f(0.22,0.36,0.46);
+        if extra(0u).w > 0.0 {
+            surface = surface*(extra(0u).rgb/0.18) + 0.35*point_light(vec3f(p.x,-1.0,p.y), vec3f(0,1,0));
         }
         return vec4f(surface,1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
     if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
-    var color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb;
+    var color = vec3f(0.7);
+    if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
+    let slot = u32(in.base_color.w + 0.5);
+    if slot >= 2u { color *= base_texture(slot-2u, in.uv); }
     if in.style >= 5.0 && in.style <= 8.0 {
         if !covered(in.style,in.uv) { discard; }
         color *= 1.13;
     }
     let margin = min(min(in.uv.x, 1.0-in.uv.x),min(in.uv.y,1.0-in.uv.y));
     let world = in.eye + in.ray;
-    switch u32(in.style) {
-        case 9u: {
-            color = vec3f(0.16,0.225,0.31);
-            if abs(abs(world.x)-1.96)<0.034 { color=vec3f(1.0,0.67,0.18); }
-            if abs(world.x)<1.78 && abs(world.z+2.4)<0.72 && fract(world.x*2.0)<0.58 {
-                color=vec3f(0.82,0.88,0.91);
-            }
-        }
-        case 10u: {
-            let seam = min(fract(world.z),fract(abs(world.x)*1.4));
-            color = select(vec3f(0.55,0.60,0.64),vec3f(0.27,0.34,0.39),seam<0.018);
-        }
-        case 11u: {
-            let column = select(world.x,world.z,abs(in.normal.x)>0.5);
-            let tile=fract(vec2f(column,world.y)*vec2f(1.0,0.8));
-            color = select(vec3f(0.37,0.64,0.68),vec3f(0.91,0.51,0.31),world.x>0.0);
-            if abs(in.normal.y)<0.5 && tile.x>0.16 && tile.x<0.84 && tile.y>0.25 && tile.y<0.85 {
-                color=vec3f(0.062,0.15,0.235);
-                if tile.y>0.3 && tile.y<0.8 && abs(tile.x-0.5)>0.022 {
-                    return vec4f(mix(vec3f(0.13,0.28,0.39),vec3f(0.45,0.71,0.78),tile.y),1.0);
-                }
-            }
-            if tile.y<0.055 || margin<0.025 { color*=0.65; }
-        }
-        case 1u: { color = vec3f(0.22,0.29,0.40); }
-        case 2u: { color = select(vec3f(0.29,0.94,0.28),vec3f(0.02,0.49,0.10),margin > 0.065); }
-        case 3u: {
-            // A bright diamond on the player reads separately from the green goal.
-            let diamond = abs(in.uv.x - 0.5) + abs(in.uv.y - 0.5);
-            if diamond < 0.31 {
-                return vec4f(1.0, 0.74, 0.96, 1.0);
-            }
-            color = vec3f(0.18, 0.09, 0.42);
-        }
-        default: {}
+    var emission=0.0;
+    if material_index(in.finish)!=0u {
+        let local=material_color(material_index(in.finish),in.uv,world,in.normal);
+        color=local.rgb;emission=local.a;
     }
-    if (in.finish & 0x01000000u) != 0u { color = unpack4x8unorm(in.finish).rgb; }
-    if (in.finish & 0x10000000u) != 0u {
-        let cell = vec2i(floor(in.uv * 8.0));
-        if ((cell.x ^ cell.y) & 1) != 0 { color *= 0.6; }
-    }
-    if lighting().direction.w > 0.0 {
-        let diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
+    let custom = extra(0u).w > 0.0;
+    if lighting().direction.w > 0.0 || custom {
+        var ambient = vec3f(0.18);
+        var points = vec3f(0.0);
+        if custom {
+            ambient = extra(0u).rgb;
+            points = point_light(world, normalize(in.normal));
+        }
+        var diffuse = 0.0;
+        if lighting().direction.w > 0.0 {
+            diffuse = max(0.0, dot(normalize(in.normal), -normalize(lighting().direction.xyz)));
+        }
         var visibility = 1.0;
-        if lighting().bounds.w > 0.0 && diffuse > 0.0 && (in.finish & 0x04000000u) == 0u {
+        if lighting().bounds.w > 0.0 && diffuse > 0.0 && material_receives(in.finish) {
             visibility -= 0.8 * occluded(in.eye + in.ray);
         }
-        let irradiance = lighting().color.rgb * lighting().color.w * diffuse * visibility;
-        return vec4f(color * (vec3f(0.18) + irradiance), 1.0);
+        var irradiance = points;
+        if lighting().direction.w > 0.0 {
+            irradiance += lighting().color.rgb * lighting().color.w * diffuse * visibility;
+        }
+        return vec4f(mix(color * (ambient + irradiance),color,emission), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);
     let edge = min(in.uv,1.0-in.uv);
-    let rim = 1.0-smoothstep(0.0,0.012,min(edge.x,edge.y));
-    return vec4f(color*shade + rim*0.24,1);
+    // The border highlight would paint over the edges of an image.
+    let rim = select(1.0-smoothstep(0.0,0.012,min(edge.x,edge.y)), 0.0, slot >= 2u);
+    return vec4f(mix(color*shade + rim*0.24,color,emission),1);
 }

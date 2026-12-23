@@ -55,7 +55,7 @@ const exchange = serialExchange(async (op, args) => {
     content: [{ type: "text", text: value }] };
 }, { onStall: () => engine.kill("SIGKILL") });
 const allowed = new Set(["project.open", "project.capabilities","game.action","scene.state", "scene.page", "run.start", "run.state", "run.stop",
-  "game.state", "game.step", "game.reset"]);
+  "game.state", "game.events", "game.step", "game.reset", "run.describe"]);
 if (role === "evaluator") {
   allowed.add("run.capture");
   allowed.add("diagnostics.list");
@@ -69,52 +69,16 @@ function tool(op, description, schema) {
     });
 }
 
-const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const vec = z.array(z.number()).length(3);
-const camera = z.strictObject({ position: vec, target: vec, fov_y_degrees: z.number() });
-const transform = z.strictObject({ position: vec, rotation_degrees: vec, scale: vec });
-const object = z.strictObject({
-  id, mesh: id.optional(), material: z.enum(["panel", "barrier", "goal","fur_shell","fur_cards","asphalt","sidewalk","facade"]).optional(), transform,
-});
-const rect=z.array(z.int()).length(4);
-const state = z.strictObject({
-  environment: z.strictObject({
-    floor: z.boolean(),
-    palette: z.record(id, z.strictObject({
-      checker:z.boolean().optional(), rgb: z.array(z.int().min(0).max(255)).length(3), cast:z.boolean(), receive:z.boolean()
-    })).optional(),
-    assignments: z.record(id, id).optional(),
-  }).optional(),
-  resources: z.array(z.strictObject({mesh:id,asset:id,primitive:z.int().nonnegative(),version:z.int().positive(),sha256:z.string().regex(/^[0-9a-f]{64}$/)})).optional(),
-  playback:z.record(id,z.strictObject({clip:z.literal(0),phase_ticks:z.int().nonnegative(),rate:z.number().min(0).max(16)})).optional(),
-  program: z.strictObject({
-    actions: z.record(id, z.strictObject({
-      cue:id.optional(), requires: id.optional(), signal: id.optional(), material:z.tuple([id,id]).optional(), move_to: z.tuple([id,vec]).optional(),
-      camera: camera.optional(), outcome: z.enum(["success","failure","duration"]).optional(),
-    })),
-    bindings: z.record(id,id).optional(), sensors:z.array(id).optional(),
-    title:z.string().max(128).optional(), duration:z.int().positive().optional(),
-  }).optional(),
- rules:z.strictObject({actor:id,start:z.array(z.int()).length(2),units:z.int().positive(),bounds:rect,blocks:z.array(rect),goal:rect,keys:z.array(z.string()).length(9),view:z.strictObject({highlight:id,materials:z.array(z.tuple([id,z.string()])),titles:z.array(z.string()).length(2),floor_light_mm:z.array(z.int()).length(5).nullable().optional(),completion_audio:z.boolean().optional()})}).optional(),
-  id,
-  camera,
-  sun: z.strictObject({ direction: vec, color: vec, intensity: z.number(), shadows: z.boolean().optional() }).optional(),
-  meshes: z.array(z.strictObject({
-    id, triangles: z.union([
-      z.array(z.array(vec).length(3)).min(1),
-      z.string().max(65536),
-    ]),
-  })).optional(),
-  objects: z.array(object),
-});
+import { id, vec, camera, transform, object, state } from "./schema.mjs";
 tool("project.open", "Open the configured project once and return its project ID.", {});
 tool("scene.import", "Install a static GLB scene by catalog ID.", {project_id: id, asset_id: id});
 tool("asset.inspect", "Inspect a catalog asset by ID in the isolated decoder.", {project_id: id, asset_id: id});
 tool("asset.list", "Inspect loaded meshes, reference counts, graphics preparation and optional project catalog.", { project_id: id });
 tool("scene.state", "Read the installed scene, status and revision, even if stopped.", { project_id: id });
 const offset = z.int().nonnegative();
-tool("scene.page", "Read a revision-pinned page of scene objects, mesh metadata (catalog=true), or triangles (mesh ID).", {
-  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset, limit: z.int().min(1).max(128),
+tool("scene.page", "Read scene objects by ids (cheapest), or a page (offset and limit) of objects, mesh metadata (catalog=true) or triangles (mesh ID). Returns revision and scene_id.", {
+  project_id: id, run_id:id.optional(), expected_revision: id.optional(), offset: offset.optional(), limit: z.int().min(1).max(128).optional(),
+  ids: z.array(id).min(1).max(128).optional(),
   mesh: id.optional(), catalog: z.boolean().optional(),
 });
 tool("scene.batch", "Atomically retain optional prefixes then append objects or meshes. extend=true appends triangles to existing meshes.", {
@@ -128,8 +92,8 @@ tool("scene.save", "Publish a new immutable snapshot of the stopped scene.", {
 tool("scene.release", "Unload a stopped scene if expected_revision matches scene_state.", {
   project_id: id, scene_id: id, expected_revision: id.optional(),
 });
-tool("scene.create", "Load triangle arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
-tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is lost, read scene_state before retrying.", {
+tool("scene.create", "Load a scene. A mesh is box:[w,h,d], plane:[w,d] or sphere:radius (optional center, segments), or triangles: arrays or f32le: + Base64 of little-endian XYZ float32 triples (9 floats per face).", { project_id: id, state });
+tool("scene.edit", "Apply an atomic batch to a stopped scene. transform changes only the fields given. Returns the new revision, changed objects and removed IDs, not the scene. If a response is lost, read scene_page before retrying.", {
   project_id: id, scene_id: id, expected_revision: id,
   ops: z.array(z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("add"), object }),
@@ -139,16 +103,22 @@ tool("scene.edit", "Apply an atomic batch to a stopped scene. If a response is l
   ])).max(128),
 });
 const dimension = z.int().min(1).max(4096).optional();
-tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded for the reference game.", {
-  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,walk_audio:z.boolean().optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
+tool("run.start", "Open a window and report the first rendered frame. Supply both dimensions in physical pixels (at most 2073600 pixels), or omit both for 768 x 512. Set fullscreen=true for borderless fullscreen or control=commanded to drive it by steps.", {
+  project_id: id, scene_id: id, control: z.enum(["commanded","hybrid"]).optional(), headless:z.boolean().optional(), ...(role === "author" ? {walk:z.strictObject({object:id,step_cue:id.optional(),speed_mm_s:z.int().min(1).max(60000),surfaces:z.array(z.strictObject({min:z.array(z.int()).length(2),max:z.array(z.int()).length(2),heights:z.array(z.int()).length(2)})).max(32).optional()}).optional()} : {}), width: dimension, height: dimension, fullscreen: z.boolean().optional(),
 });
 tool("run.state", "Inspect the full run or set summary=true for frame, IDs and mesh references without geometry.", { run_id: id, summary: z.boolean().optional() });
+tool("run.describe", "Read what is on screen as text: per object the pixel rect, color or material and whether it is out of frame; visible texts and ready warnings. Works headless and ignores occlusion. Prefer this to captures; capture only to judge looks. changes=true returns only objects that differ from the previous call.", {
+  run_id: id, offset: z.int().nonnegative().optional(), limit: z.int().min(1).max(128).optional(), changes: z.boolean().optional(),
+});
 tool("run.capture", "Save the next frame as PPM and return its relative filename.", { run_id: id });
 tool("run.stop", "Close the window and retain the scene for another run.", { run_id: id });
 const progress = { run_id: id, round_id: z.int().min(1), expected_step: z.int().min(0) };
 tool("project.capabilities", "Discover actions and control mode for the installed scene.", {project_id:id});
 tool("game.action", "Perform a declared action once and advance logical time.", {...progress,action:id,steps:z.int().min(1).max(120)});
 tool("game.state", "Read the commanded game without advancing it. Query here if a mutation response was lost.", { run_id: id });
+tool("game.events", "Read retained logical events without consuming them. Omit cursor to start at retained history; inspect dropped and reset errors.", {
+  run_id:id, cursor:z.strictObject({generation:z.int().min(1),seq:z.int().nonnegative(),run_id:id.optional()}).optional(), limit:z.int().min(1).max(128),
+});
 tool("game.step", "Advance at most 120 steps if the run, round and expected step match. Stops at victory.", {
   ...progress, direction: z.enum(["neutral", "W", "A", "S", "D"]), steps: z.int().min(1).max(120),
 });

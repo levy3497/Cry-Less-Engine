@@ -152,6 +152,14 @@ else
 fi
 next_phase sdk-tests
 EXPECT_DISPLAY="$display" timeout "${CRYLESS_SDK_TEST_TIMEOUT:-90}" node tools/mcp/test.mjs "$engine" --live
+next_phase portable-projects
+# Two external GLBs, independent rigs and inline geometry across the old slot
+# boundary, including capture/reset and pixel invariance after reordering.
+timeout 180 python3 -B tools/verify-projects.py "$engine" vulkan
+next_phase entity-colliders
+timeout 180 python3 -B tools/verify-physics.py "$engine" vulkan
+next_phase systems-resources
+timeout 180 python3 -B tools/verify-systems.py "$engine" vulkan
 next_phase sdk-demo
 EXPECT_DISPLAY="$display" timeout 90 node tools/mcp/demo.mjs "${CRYLESS_REVISION:-$(git rev-parse HEAD)}"
 check_display

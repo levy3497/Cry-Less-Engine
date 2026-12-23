@@ -1,5 +1,8 @@
+mod autonomous;
 mod batches;
+mod describe;
 mod live;
+mod player;
 use crate::{
     game::{Direction, MAX_BATCH},
     render::Resolution,
@@ -7,6 +10,8 @@ use crate::{
     scene::{Result, Snapshot, error, success},
     simulation::{Config, Simulation as Game},
 };
+pub use autonomous::run as autonomous;
+pub use player::run as play;
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 use serde_json::{Value, json};
 use std::{
@@ -43,6 +48,27 @@ fn explicit_dimension<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<u32>, D::Error> {
     u32::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventCursor {
+    generation: u64,
+    seq: u64,
+    #[serde(default, deserialize_with = "explicit_run_id")]
+    run_id: Option<String>,
+}
+
+fn explicit_run_id<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+fn explicit_cursor<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<EventCursor>, D::Error> {
+    named(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -97,7 +123,7 @@ enum Op {
     Create {
         project_id: String,
         #[serde(deserialize_with = "named")]
-        state: State,
+        state: Box<State>,
     },
     #[serde(rename = "diagnostics.list")]
     Diagnostics {
@@ -132,6 +158,13 @@ enum Op {
     },
     #[serde(rename = "game.state")]
     GameState { run_id: String },
+    #[serde(rename = "game.events")]
+    GameEvents {
+        run_id: String,
+        #[serde(default, deserialize_with = "explicit_cursor")]
+        cursor: Option<EventCursor>,
+        limit: u32,
+    },
     #[serde(rename = "game.step")]
     GameStep {
         run_id: String,
@@ -152,6 +185,16 @@ enum Op {
         run_id: String,
         #[serde(default)]
         summary: bool,
+    },
+    #[serde(rename = "run.describe")]
+    Describe {
+        run_id: String,
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        limit: Option<u32>,
+        #[serde(default)]
+        changes: bool,
     },
     #[serde(rename = "run.capture")]
     Capture { run_id: String },
@@ -267,9 +310,11 @@ impl Role {
                 | Op::Inspect { .. }
                 | Op::Start { walk: None, .. }
                 | Op::State { .. }
+                | Op::Describe { .. }
                 | Op::Capabilities { .. }
                 | Op::Action { .. }
                 | Op::GameState { .. }
+                | Op::GameEvents { .. }
                 | Op::GameStep { .. }
                 | Op::GameReset { .. }
                 | Op::Stop { .. } => true,
@@ -297,6 +342,7 @@ struct Session {
     revision: String,
     history: VecDeque<Value>,
     dropped: u64,
+    seen: Option<describe::Seen>,
 }
 fn invalid() -> Value {
     error(
@@ -383,8 +429,9 @@ impl Session {
                 project,
             ));
         }
-        let (id, catalog, source) = crate::project::open(&self.root)?;
+        let (id, catalog, mut source) = crate::project::open(&self.root)?;
         let initial = source.startup(&id, catalog.as_ref())?;
+        self.live.cue_bank = source.audio.clone();
         self.source = Some(source);
         self.project = Some(id);
         self.catalog = catalog;
@@ -437,7 +484,50 @@ impl Session {
     fn game_report(&mut self, run_id: &str) -> Result<Value> {
         let mode = self.live.control();
         let mut data = self.game(run_id)?.report(mode);
+        data["event_cursor"] = json!(self.game(run_id)?.history().cursor());
+        data["event_cursor"]["run_id"] = json!(run_id);
         data["run_id"] = json!(run_id);
+        // Every game reply agrees with a later game.state, texts included.
+        let state = self.live.rendered_state().unwrap();
+        data["game_id"] = json!(state.id);
+        data["texts"] = describe::texts(state, self.frame_size());
+        Ok(data)
+    }
+
+    /// Size of the drawn frame. A headless run reports the default window.
+    fn frame_size(&self) -> (u32, u32) {
+        self.live.renderer.as_ref().map_or_else(
+            || {
+                let size = Resolution::default().physical();
+                (size.width, size.height)
+            },
+            |r| r.dimensions(),
+        )
+    }
+
+    fn describe(&mut self, run_id: &str, offset: u32, limit: u32, changes: bool) -> Result<Value> {
+        self.check_run(run_id)?;
+        if !(1..=describe::MAX_PAGE).contains(&limit) {
+            return Err(error(
+                "invalid_limit",
+                "Expected a limit from 1 to 128",
+                "Page with offset and next_offset",
+            ));
+        }
+        let frame = self.frame_size();
+        let game = self.live.game.as_ref();
+        let request = describe::Request {
+            state: self.live.rendered_state().unwrap(),
+            actor: game.and_then(Game::actor),
+            frame,
+            offset,
+            limit,
+            changes,
+        };
+        let mut data = describe::describe(request, run_id, &mut self.seen);
+        if let Some(game) = game {
+            data["step"] = json!(game.tick());
+        }
         Ok(data)
     }
 
@@ -511,16 +601,22 @@ impl Session {
                             "Use an ID from asset.list",
                         )
                     })?;
-                let output = crate::import::inspect(&asset.bytes)?;
+                let decoded = crate::import::inspect(&asset.bytes)?;
+                let output = &decoded.output;
+                if output["format"] == "wav" {
+                    let samples = output["samples"].as_array().map_or(0, Vec::len);
+                    return Ok(json!({"format":"wav","sample_rate":output["rate"],
+                        "frames":samples,"channels":1,"version":asset.version}));
+                }
                 if output["format"] == "glb" {
-                    return crate::model::build(&asset_id, output).map(|(_, mut summary)| {
+                    return crate::model::build(&asset_id, decoded).map(|(_, mut summary)| {
                         use sha2::{Digest, Sha256};
                         summary["sha256"] = json!(format!("{:x}", Sha256::digest(&asset.bytes)));
                         summary["version"] = json!(asset.version);
                         summary
                     });
                 }
-                Ok(output)
+                Ok(decoded.output)
             }
             Op::Assets { project_id } => {
                 self.check(&project_id)?;
@@ -611,12 +707,12 @@ impl Session {
                         "Reuse the scene or call scene.release",
                     ));
                 }
-                self.source
-                    .as_ref()
-                    .unwrap()
-                    .resolve(&mut state, self.catalog.as_ref())?;
+                let source = self.source.as_ref().unwrap();
+                source.resolve(&mut state, self.catalog.as_ref())?;
+                state.expand()?;
                 state.validate()?;
-                Ok(self.install(state))
+                source.validate_cues(&state)?;
+                Ok(self.install(*state))
             }
             Op::Edit {
                 project_id,
@@ -626,8 +722,7 @@ impl Session {
             } => {
                 self.check_stopped(&project_id, &scene_id)?;
                 self.check_revision(&scene_id, &expected_revision)?;
-                let candidate = self.live.state.as_ref().unwrap().edited(ops)?;
-                Ok(self.install(candidate))
+                Ok(self.edit(ops)?)
             }
             Op::Start {
                 project_id,
@@ -653,8 +748,17 @@ impl Session {
                         "Use commanded control and omit display options for headless",
                     ));
                 }
+                if let Some(source) = &self.source {
+                    source.validate_cues(self.live.state.as_ref().unwrap())?;
+                }
                 let game = if control.is_some() {
                     let config = walk.or_else(|| self.source.as_ref()?.controller(&scene_id));
+                    if let Some(cue) = config.as_ref().and_then(|c| c.step_cue()) {
+                        match &self.source {
+                            Some(source) => source.validate_walk(config.as_ref().unwrap())?,
+                            None => return Err(crate::project::undeclared_cue(cue)),
+                        }
+                    }
                     Some(Game::new(self.live.state.as_ref().unwrap(), config)?)
                 } else {
                     None
@@ -664,6 +768,7 @@ impl Session {
                     self.live.frame = 0;
                     self.live.game = game;
                     self.live.presentation = self.live.state.clone();
+                    self.live.present_start();
                     self.serial += 1;
                     return Ok(self.report());
                 }
@@ -682,6 +787,7 @@ impl Session {
                 if control.is_some() {
                     self.live.game = game;
                     self.live.presentation = self.live.state.clone();
+                    self.live.present_start();
                 }
                 if let Err(e) = self.live.next(self.events.as_mut().unwrap(), None) {
                     self.live.stop();
@@ -701,7 +807,7 @@ impl Session {
                 let input = if program.is_some() {
                     Some("game.action")
                 } else if state.is_some_and(|s| {
-                    s.rules.is_some()
+                    s.physics.is_some()
                         || self
                             .source
                             .as_ref()
@@ -712,8 +818,13 @@ impl Session {
                 } else {
                     None
                 };
+                let audio_cues = self
+                    .live
+                    .cue_bank
+                    .as_ref()
+                    .map(|bank| bank.names().collect::<Vec<_>>());
                 Ok(
-                    json!({"schema":1,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","game.state","game.reset","run.stop"],"input":input}),
+                    json!({"schema":1,"audio_cues":audio_cues,"bindings":program.map(|p| &p.bindings),"hybrid":program.is_some(),"ticks_per_second":60,"max_steps":MAX_BATCH,"actions":actions,"author":self.role==Role::Author,"capture":self.role!=Role::Player,"scene_id":state.map(|s|&s.id),"operations":["run.start","run.describe","game.state","game.events","game.reset","run.stop"],"input":input,"inputs":if state.is_some_and(|s|s.physics.is_some()) && program.is_some() {vec!["game.action","game.step"]} else {input.into_iter().collect::<Vec<_>>()},"physics":{"schema":1,"active":state.is_some_and(|s|s.physics.is_some()),"backend":"rapier","motion":"kinematic","world_unit":"metre","max_colliders":crate::physics::MAX_COLLIDERS,"max_dynamic_bodies":crate::physics::MAX_DYNAMIC,"shapes":["box","sphere","capsule"],"non_uniform_scale":false},"events":{"operation":"game.events","capacity":crate::events::CAPACITY,"max_page":crate::events::MAX_PAGE,"non_destructive":true,"cursor":"generation+seq","scope":"run_id"},"limits":{"max_request_bytes":LIMIT,"max_scene_bytes":crate::runtime::budget::limits().bytes,"max_scene_triangles":crate::runtime::budget::limits().triangles,"max_posed_vertices":crate::runtime::budget::MAX_POSED_VERTICES}}),
                 )
             }
             Op::Action {
@@ -742,6 +853,50 @@ impl Session {
                 Ok(report)
             }
             Op::GameState { run_id } => self.game_report(&run_id),
+            Op::Describe {
+                run_id,
+                offset,
+                limit,
+                changes,
+            } => self.describe(
+                &run_id,
+                offset,
+                limit.unwrap_or(describe::DEFAULT_PAGE),
+                changes,
+            ),
+            Op::GameEvents {
+                run_id,
+                cursor,
+                limit,
+            } => {
+                let history = self.game(&run_id)?.history();
+                if cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.run_id.as_deref())
+                    .is_some_and(|scope| scope != run_id)
+                {
+                    return Err(error(
+                        "event_run",
+                        "Cursor belongs to another run",
+                        "Omit cursor to read the current run",
+                    ));
+                }
+                let cursor = cursor.map(|cursor| crate::events::Cursor {
+                    generation: cursor.generation,
+                    seq: cursor.seq,
+                });
+                let mut page = history.read(cursor, limit).map_err(|mut failure| {
+                    if let Some(earliest) = failure.get_mut("earliest") {
+                        earliest["run_id"] = json!(&run_id);
+                    }
+                    failure
+                })?;
+                for field in ["previous", "next", "earliest"] {
+                    page[field]["run_id"] = json!(&run_id);
+                }
+                page["run_id"] = json!(run_id);
+                Ok(page)
+            }
             Op::GameStep {
                 run_id,
                 round_id,
@@ -879,7 +1034,7 @@ impl Session {
         let Incoming { id, op, command } = incoming;
         let result = command.and_then(|command| {
             let snapshot = match command {
-                Op::Create { .. } | Op::Edit { .. } | Op::Inspect { .. } => Snapshot::Scene,
+                Op::Create { .. } | Op::Inspect { .. } => Snapshot::Scene,
                 Op::Start { .. } | Op::State { summary: false, .. } => Snapshot::Rendered,
                 _ => Snapshot::Omit,
             };

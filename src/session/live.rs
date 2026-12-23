@@ -13,22 +13,32 @@ use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
-    keyboard::{Key, NamedKey},
+    keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     platform::pump_events::EventLoopExtPumpEvents,
     window::{Fullscreen, Window, WindowId},
 };
 
+/// Raw keyboard of an interactive run. The player loop consumes it.
+#[derive(Default)]
+pub(super) struct Input {
+    pub held: std::collections::BTreeSet<KeyCode>,
+    pub pressed: Vec<KeyCode>,
+    pub closed: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Live {
+    /// Present only while a person drives the run.
+    pub input: Option<Input>,
     pub backend: Option<&'static str>,
     pub resolution: Resolution,
     pub fullscreen: bool,
     pub hybrid: bool,
     pub state: Option<State>,
     pub game: Option<Game>,
-    victory_audio: crate::audio::VictoryAudio,
-    walk_audio: crate::audio::WalkAudio,
     action_audio: crate::audio::ActionAudio,
+    pub(super) cue_bank: Option<Arc<crate::audio::resources::Bank>>,
+    cue_player: crate::audio::resources::Player,
     pub presentation: Option<State>,
     pub renderer: Option<Renderer>,
     pub frame: u32,
@@ -46,38 +56,42 @@ impl Live {
         self.presentation.as_ref().or(self.state.as_ref())
     }
 
+    /// The first frame already shows what tick zero declares. Nothing sounds yet.
+    pub fn present_start(&mut self) {
+        if let (Some(game), Some(state)) = (&self.game, &mut self.presentation) {
+            game.present(state);
+        }
+    }
+
     pub fn present_game(&mut self) {
-        self.game
-            .as_ref()
-            .unwrap()
-            .present(self.presentation.as_mut().unwrap());
+        let game = self.game.take().expect("active game");
+        self.present(&game);
+        self.game = Some(game);
+    }
+
+    /// Shows a game the caller currently holds outside this host.
+    pub fn present(&mut self, game: &Game) {
+        game.present(self.presentation.as_mut().unwrap());
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        let game = self.game.as_ref().unwrap();
-        renderer.pose(game.tick());
-        if renderer.suspended() || game.tick() == 0 {
+        renderer.pose(game.tick(), self.presentation.as_ref().unwrap());
+        if let Some(bank) = &self.cue_bank {
+            self.cue_player
+                .observe(bank, game.cue(), renderer.suspended(), game.tick() == 0);
+        } else if renderer.suspended() || game.tick() == 0 {
             self.action_audio = Default::default();
-        } else if matches!(game, Game::Actions(world) if world.cue.is_some()) {
+        } else if game.cue().is_some() {
             self.action_audio.trigger();
         }
-        if game.walk_audio() {
-            self.walk_audio
-                .play(game.footsteps(), renderer.suspended() || game.tick() == 0);
-        }
-        self.victory_audio.observe(
-            game.won() && game.view().is_some_and(|v| v.completion_audio),
-            renderer.suspended(),
-        );
         renderer.window.request_redraw();
     }
 
     pub fn stop(&mut self) {
         self.renderer = None;
         self.game = None;
-        self.victory_audio = Default::default();
-        self.walk_audio = Default::default();
         self.action_audio = Default::default();
+        self.cue_player = Default::default();
         self.presentation = None;
     }
 
@@ -94,8 +108,7 @@ impl Live {
             renderer.poll_minimized();
             if renderer.suspended() {
                 self.action_audio = Default::default();
-                self.victory_audio.pause();
-                self.walk_audio = Default::default();
+                self.cue_player.silence();
             }
             if was_suspended && !renderer.suspended() {
                 renderer.window.request_redraw();
@@ -182,13 +195,12 @@ impl ApplicationHandler for Live {
                     Arc::new(w),
                     self.backend,
                     self.rendered_state().unwrap(),
-                    self.game.as_ref().and_then(Game::view).cloned(),
                     self.resolution,
                     self.fullscreen,
                 )
             }) {
             Ok(r) => {
-                r.pose(0);
+                r.pose(0, self.rendered_state().unwrap());
                 r.window.request_redraw();
                 self.renderer = Some(r);
             }
@@ -199,6 +211,32 @@ impl ApplicationHandler for Live {
         let Some(r) = &mut self.renderer else { return };
         if r.window.id() != id {
             return;
+        }
+        if let Some(input) = &mut self.input {
+            match &event {
+                // Closing is how a player leaves, not a failed run.
+                WindowEvent::CloseRequested => {
+                    input.closed = true;
+                    return;
+                }
+                WindowEvent::Focused(false) => input.held.clear(),
+                WindowEvent::KeyboardInput {
+                    event,
+                    is_synthetic: false,
+                    ..
+                } if event.logical_key != Key::Named(NamedKey::F11) => {
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        if !event.state.is_pressed() {
+                            input.held.remove(&code);
+                        } else if !event.repeat {
+                            input.held.insert(code);
+                            input.pressed.push(code);
+                        }
+                    }
+                    return;
+                }
+                _ => (),
+            }
         }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
@@ -231,9 +269,9 @@ impl ApplicationHandler for Live {
                 && event.logical_key != Key::Named(NamedKey::F11)
                 && self.hybrid
                 && r.window.has_focus()
-                && matches!(self.game, Some(Game::Actions(_))) =>
+                && self.game.as_ref().is_some_and(|g| g.has_actions()) =>
             {
-                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
+                if let PhysicalKey::Code(code) = event.physical_key
                     && let Some(game) = self.game.as_mut()
                     && !game.finished()
                     && let Some(action) = game.binding(&format!("{code:?}"))
@@ -257,7 +295,6 @@ impl ApplicationHandler for Live {
                 match r.draw(
                     self.presentation.as_ref().or(self.state.as_ref()).unwrap(),
                     &mut self.frame,
-                    self.game.as_ref().is_some_and(Game::won),
                     self.capture
                         .as_ref()
                         .map(|(path, deadline)| (path.as_str(), *deadline)),

@@ -1,0 +1,364 @@
+{
+  "schema": 2,
+  "project_id": "systems",
+  "state": {
+    "id": "room",
+    "camera": {
+      "position": [
+        -3,
+        2.4,
+        6
+      ],
+      "target": [
+        0.5,
+        0.7,
+        0
+      ],
+      "fov_y_degrees": 40
+    },
+    "environment": {
+      "floor": true,
+      "palette": {
+        "rest": {
+          "rgb": [
+            200,
+            80,
+            40
+          ],
+          "cast": true,
+          "receive": true
+        },
+        "active": {
+          "rgb": [
+            40,
+            220,
+            120
+          ],
+          "cast": true,
+          "receive": true
+        }
+      },
+      "assignments": {
+        "visual-only": "rest"
+      }
+    },
+    "objects": [
+      {
+        "id": "actor",
+        "transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "rig-actor"
+      },
+      {
+        "id": "floor",
+        "transform": {
+          "position": [
+            0,
+            -0.1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "floor-visual"
+      },
+      {
+        "id": "wall",
+        "transform": {
+          "position": [
+            1.005,
+            1,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "wall-visual"
+      },
+      {
+        "id": "sensor",
+        "transform": {
+          "position": [
+            0.5,
+            0.95,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "marker"
+      },
+      {
+        "id": "visual-only",
+        "transform": {
+          "position": [
+            0.5,
+            0.95,
+            0
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "mesh": "marker"
+      }
+    ],
+    "physics": {
+      "actor": "actor",
+      "speed_m_s": 3,
+      "colliders": [
+        {
+          "entity": "actor",
+          "kind": "kinematic",
+          "shape": {
+            "type": "capsule",
+            "radius_m": 0.35,
+            "half_height_m": 0.6
+          },
+          "offset_m": [
+            0,
+            0.95,
+            0
+          ]
+        },
+        {
+          "entity": "floor",
+          "kind": "static",
+          "shape": {
+            "type": "box",
+            "half_extents_m": [
+              10,
+              0.1,
+              10
+            ]
+          }
+        },
+        {
+          "entity": "wall",
+          "kind": "static",
+          "shape": {
+            "type": "box",
+            "half_extents_m": [
+              0.005,
+              2,
+              5
+            ]
+          }
+        },
+        {
+          "entity": "sensor",
+          "kind": "sensor",
+          "shape": {
+            "type": "sphere",
+            "radius_m": 0.01
+          }
+        }
+      ],
+      "triggers": [
+        {
+          "sensor": "sensor",
+          "signal": "entered"
+        }
+      ]
+    },
+    "program": {
+      "actions": {
+        "wait": {},
+        "interact": {
+          "requires": "entered",
+          "material": [
+            "visual-only",
+            "active"
+          ],
+          "move_to": [
+            "visual-only",
+            [
+              2,
+              0.95,
+              0
+            ]
+          ],
+          "cue": "click"
+        },
+        "finish": {
+          "requires": "entered",
+          "outcome": "success",
+          "cue": "finish"
+        }
+      },
+      "bindings": {
+        "KeyE": "interact"
+      },
+      "sensors": [
+        "entered"
+      ],
+      "duration": 120,
+      "title": "Composed systems"
+    },
+    "resources": [
+      {
+        "mesh": "rig-actor",
+        "asset": "rig",
+        "version": 1,
+        "primitive": 0,
+        "sha256": "7a64d0252987c16a05d4d32ae12e87e71138f6d377898a8cb4d261ccd00e96e7"
+      }
+    ],
+    "playback": {
+      "actor": {
+        "clip": "turn",
+        "phase_ticks": 0,
+        "rate": 1,
+        "mode": "ping_pong"
+      }
+    },
+    "meshes": [
+      {
+        "id": "floor-visual",
+        "triangles": [
+          [
+            [
+              -3,
+              0.1,
+              -2
+            ],
+            [
+              3,
+              0.1,
+              2
+            ],
+            [
+              3,
+              0.1,
+              -2
+            ]
+          ],
+          [
+            [
+              -3,
+              0.1,
+              -2
+            ],
+            [
+              -3,
+              0.1,
+              2
+            ],
+            [
+              3,
+              0.1,
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "wall-visual",
+        "triangles": [
+          [
+            [
+              0,
+              -1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              1.5
+            ]
+          ],
+          [
+            [
+              0,
+              -1,
+              -1.5
+            ],
+            [
+              0,
+              1,
+              1.5
+            ],
+            [
+              0,
+              -1,
+              1.5
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "marker",
+        "triangles": [
+          [
+            [
+              -0.06,
+              -0.06,
+              0.3
+            ],
+            [
+              0.06,
+              -0.06,
+              0.3
+            ],
+            [
+              0,
+              0.06,
+              0.3
+            ]
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 # 0014 — Orçamento de cena e carregamento em lotes
 
-Proposta de 20/12/2026. Complementa 0011–0013 e substitui as cotas por origem das cenas e malhas.
+Decisão de 20/12/2026 implementada em #22. Complementa 0011–0013 e substitui as cotas por origem das cenas e malhas.
 
 ## Problema
 
@@ -10,7 +10,7 @@ O protocolo restringia a autoria a 32 objetos e 32 malhas e o renderizador confu
 
 O operador configura o orçamento estimado e o trabalho geométrico antes de iniciar o processo. A validação usa tabelas de IDs, contabiliza instâncias e cobra deformação separadamente. Um acréscimo de objetos reutiliza o índice validado. Mudanças de geometria e remoções por prefixo validam uma cópia antes da troca. Cada lote tem sua própria revisão. A carga pode ser interrompida entre lotes e retomada pela aplicação.
 
-A visibilidade usa esferas conservadoras e preserva a posição dos objetos no buffer. A câmera pode excluir objetos estáticos do passe de cor sem remover quem projeta sombras. As camadas usam blocos de 2²⁴ índices, acima da capacidade admitida pelos orçamentos. A paginação evita repetir toda a geometria nas respostas grandes.
+A visibilidade usa esferas conservadoras e preserva a posição dos objetos no buffer. A câmera pode excluir objetos estáticos do passe de cor sem remover quem projeta sombras. A codificação de camadas usa stride igual a count + 1, incluindo o slot reservado, e valida a capacidade máxima de 2²⁴ objetos antes de aplicar os orçamentos. A paginação evita repetir toda a geometria nas respostas grandes.
 
 ## Alternativas e riscos
 

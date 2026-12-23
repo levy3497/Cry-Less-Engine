@@ -3,10 +3,24 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 
 mod glb;
+mod texture;
+mod wav;
 
-pub fn inspect(bytes: &[u8]) -> Option<Value> {
+/// Description of the asset and, for a textured model, its RGBA8 pixels.
+pub fn decode(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
     if bytes.starts_with(b"glTF") {
         return glb::parse(bytes);
+    }
+    describe(bytes).map(|value| (value, Vec::new()))
+}
+
+pub fn inspect(bytes: &[u8]) -> Option<Value> {
+    decode(bytes).map(|(value, _)| value)
+}
+
+fn describe(bytes: &[u8]) -> Option<Value> {
+    if bytes.starts_with(b"RIFF") {
+        return wav::parse(bytes);
     }
     let mut lines = bytes.splitn(4, |&b| b == b'\n');
     if lines.next()? != b"P6" {
@@ -41,11 +55,16 @@ mod abi {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn decode() -> u64 {
+        // JSON, then a zero byte and the pixels when there is a texture.
         BUFFER.with_borrow_mut(|bytes| {
-            let Some(value) = inspect(bytes) else {
+            let Some((value, pixels)) = super::decode(bytes) else {
                 return 0;
             };
             *bytes = serde_json::to_vec(&value).unwrap();
+            if !pixels.is_empty() {
+                bytes.push(0);
+                bytes.extend(pixels);
+            }
             ((bytes.as_ptr() as u64) << 32) | bytes.len() as u64
         })
     }
@@ -102,5 +121,133 @@ mod static_tests {
         let mut short = sample(2);
         short.pop();
         assert!(inspect(&short).is_none());
+    }
+}
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+
+    fn png(width: u32, height: u32, depth: png::BitDepth) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(depth);
+        let mut writer = encoder.write_header().unwrap();
+        let samples = width as usize * height as usize * 3;
+        let per_sample = if depth == png::BitDepth::Sixteen {
+            2
+        } else {
+            1
+        };
+        writer
+            .write_image_data(&vec![200; samples * per_sample])
+            .unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    /// One triangle whose material samples `image`; `edit` breaks the document.
+    fn glb(image: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let mut bin = Vec::new();
+        for f in [0f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1.] {
+            bin.extend(f.to_le_bytes());
+        }
+        bin.extend(image);
+        let length = bin.len();
+        bin.resize(length.next_multiple_of(4), 0);
+        let mut doc = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+            "nodes":[{"mesh":0}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
+            "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+            "textures":[{"source":0}],"images":[{"bufferView":2,"mimeType":"image/png"}],
+            "buffers":[{"byteLength":length}],
+            "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24},
+                {"buffer":0,"byteOffset":60,"byteLength":image.len()}],
+            "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3},
+                {"bufferView":1,"componentType":5126,"type":"VEC2","count":3}]});
+        edit(&mut doc);
+        let mut text = doc.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = Vec::new();
+        for n in [
+            0x46546c67u32,
+            2,
+            (28 + text.len() + bin.len()) as u32,
+            text.len() as u32,
+            0x4e4f534a,
+        ] {
+            out.extend(n.to_le_bytes());
+        }
+        out.extend(text);
+        out.extend((bin.len() as u32).to_le_bytes());
+        out.extend(0x004e4942u32.to_le_bytes());
+        out.extend(bin);
+        out
+    }
+
+    #[test]
+    fn embedded_png_becomes_rgba_pixels() {
+        let image = png(2, 1, png::BitDepth::Eight);
+        let (model, pixels) = decode(&glb(&image, |_| ())).unwrap();
+        assert_eq!(model["texture"], json!({"width":2,"height":1}));
+        assert_eq!(model["primitives"][0]["textured"], true);
+        assert_eq!(pixels, [200, 200, 200, 255, 200, 200, 200, 255]);
+    }
+
+    #[test]
+    fn unsupported_textures_say_why_and_yield_no_model() {
+        let image = png(2, 2, png::BitDepth::Eight);
+        let refused = |bytes: Vec<u8>, expected: &str| {
+            let (model, pixels) = decode(&bytes).unwrap();
+            let reason = model["rejected"].as_str().unwrap_or_default();
+            assert!(reason.contains(expected), "{expected}: {model}");
+            assert!(model.get("primitives").is_none() && pixels.is_empty());
+        };
+        let plain = |edit: fn(&mut Value)| glb(&image, edit);
+        refused(glb(&image[..image.len() - 20], |_| ()), "Truncated");
+        refused(
+            glb(&png(1025, 1, png::BitDepth::Eight), |_| ()),
+            "1024x1024",
+        );
+        refused(
+            glb(&png(1, 1025, png::BitDepth::Eight), |_| ()),
+            "1024x1024",
+        );
+        refused(glb(&png(2, 2, png::BitDepth::Sixteen), |_| ()), "16-bit");
+        refused(glb(b"\xff\xd8\xff\xe0 jpeg", |_| ()), "not a PNG");
+        refused(
+            plain(|d| d["images"][0]["mimeType"] = json!("image/jpeg")),
+            "Only PNG",
+        );
+        refused(
+            plain(|d| d["bufferViews"][2]["byteLength"] = json!(1 << 20)),
+            "outside",
+        );
+        refused(
+            plain(|d| d["images"][0] = json!({"uri":"skin.png"})),
+            "External",
+        );
+        refused(plain(|d| d["samplers"] = json!([{"wrapS":33071}])), "wrap");
+        refused(plain(|d| d["cameras"] = json!([{}])), "Cameras");
+        refused(
+            plain(|d| d["materials"][0]["alphaMode"] = json!("BLEND")),
+            "alphaMode",
+        );
+        refused(
+            plain(|d| d["materials"][0]["normalTexture"] = json!({"index":0})),
+            "Normal",
+        );
+        refused(
+            plain(|d| {
+                d["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+                    json!({"index":0})
+            }),
+            "Metallic",
+        );
+        refused(
+            plain(|d| d["meshes"][0]["primitives"][0]["attributes"] = json!({"POSITION":0})),
+            "TEXCOORD_0",
+        );
     }
 }

@@ -14,8 +14,8 @@
       ]}
     ],
     "objects": [
-      {"id":"west","mesh":"pyramid","transform":{"position":[-1.4,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
-      {"id":"east","mesh":"pyramid","transform":{"position":[1.4,0,0],"rotation_degrees":[0,25,0],"scale":[1,1,1]}}
+      {"id":"west","material": "panel","mesh":"pyramid","transform":{"position":[-1.4,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}},
+      {"id":"east","material": "panel","mesh":"pyramid","transform":{"position":[1.4,0,0],"rotation_degrees":[0,25,0],"scale":[1,1,1]}}
     ]
   }
 }

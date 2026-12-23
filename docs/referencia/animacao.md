@@ -1,23 +1,33 @@
 # Animação
 
-**Estado:** proposta. A integração de animação não faz parte do runtime disponível.
+A `next` importa GLB com um skin e até 16 clipes. Cada clipe aceita até 64 canais LINEAR de rotação ou translação e até 4096 chaves por canal, dentro do teto de 8192 chaves por rig. O motor avalia a pose na CPU e envia os vértices deformados aos passes de cor e profundidade.
 
-## Necessidades pretendidas
+## Seleção por entidade
 
-O sistema poderá precisar de esqueletos, hierarquia de ossos, skinning, pesos, keyframes, curvas e interpolação, IK, blend trees, máquinas de estado, transições e sincronização com física.
+`asset_inspect` lista os clipes disponíveis em `animation.clips`. Em `state.playback`, cada entidade seleciona o clipe por índice iniciado em zero ou pelo nome exato. Este trecho configura a entrada de uma entidade com malha skinned.
 
-A interface deve permitir que agentes descrevam e alterem animações em dados estruturados, sem editar manualmente grandes volumes de código.
+```json
+{
+  "actor": {
+    "clip": "turn",
+    "phase_ticks": 0,
+    "rate": 1,
+    "mode": "once"
+  }
+}
+```
 
-## Validação
+| Modo | Comportamento |
+| --- | --- |
+| `once` | Avança uma vez e conserva a última pose. |
+| `loop` | Volta ao início a cada ciclo. |
+| `ping_pong` | Alterna o sentido. É o modo padrão. |
+| `rest` | Usa a pose de repouso sem amostrar o clipe. |
 
-Combinar inspeção visual com verificações objetivas, incluindo:
+O tempo vem dos ticks do run. A taxa zero conserva a fase inicial e o reset restaura essa fase. Uma execução de projeto que permanece no tick zero mostra a pose inicial. A ausência de uma entrada de playback seleciona o clipe zero, com taxa padrão zero para cenas compostas e um para modelos legados.
 
-- Deslizamento dos pés e contato com o chão.
-- Penetração em geometria.
-- Limites articulares e continuidade temporal.
-- Transições abruptas e estados inconsistentes.
-- Custo de avaliação por personagem e por frame.
+## Provas e limites
 
-## Tecnologias
+O [projeto Clips](../../examples/projects/clips/README.md) coloca duas entidades no mesmo rig. A esquerda mantém a última pose e a direita repete. A prova em Vulkan compara as duas poses e o reset.
 
-Ozz-animation foi citada como referência a estudar, não como dependência escolhida. Formatos de importação, runtime próprio ou biblioteca e ferramentas de autoria continuam pendentes.
+O importador rejeita canais de escala, interpolação não LINEAR, alvos de morfologia e mais de um skin. Mistura, transições durante a execução, IK e retargeting são capacidades futuras. O [ADR 0020](../decisoes/0020-animation-clips.md) registra o contrato e o orçamento. A [referência MCP](mcp.md) descreve o uso na sessão.

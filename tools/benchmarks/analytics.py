@@ -14,7 +14,7 @@ import time
 
 
 SCHEMA = 1
-SCENARIOS = ("orbit", "pair", "pyramids", "game")
+SCENARIOS = ("orbit", "pair", "pyramids")
 REPOSITORY = Path(__file__).resolve().parents[2]
 FRAME_STAGES = ("acquire", "prepare", "submit", "present")
 CAPTURE_STAGES = ("readback_wait", "convert", "publish")
@@ -144,7 +144,7 @@ def collect(args):
     with binary.open("rb") as stream:
         fingerprint = hashlib.file_digest(stream, "sha256").hexdigest()
     scene_input = None
-    action = ["game", "play"] if args.scenario == "game" else ["scene"]
+    action = ["scene"]
     if args.scenario in ("pair", "pyramids"):
         scene_input = (REPOSITORY / "examples" / "scenes" / f"{args.scenario}.json").read_bytes()
         config["input_sha256"] = hashlib.sha256(scene_input).hexdigest()

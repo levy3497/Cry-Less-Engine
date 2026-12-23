@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
   <h1>CRY LESS ENGINE</h1>
-  <p><a href="docs/referencia/rua.md">Street sample and packaging guide</a></p>
+  <p><a href="docs/referencia/rua.md">Street sample</a> · <a href="docs/guias/empacotar.md">Packaging a project</a></p>
   <p><strong>Less engine. More game.</strong></p>
   <p>A general-purpose Rust game engine with structured tools for developers and AI agents.</p>
 </div>
@@ -17,7 +17,7 @@
 
 Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/projeto/roadmap.md) for capabilities and proposals.
 
-Contributions follow a protected pull request workflow. The maintainer enables `next` for integration before promotion to `main`; until then, pull requests target `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
+Contributions follow a protected pull request workflow. Feature and fix pull requests target `next`. The maintainer promotes a validated series from `next` to `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
 
 ## Contributors
 
@@ -49,16 +49,17 @@ To capture a few frames:
 cargo run --locked -- scene --frames 3 --capture orbit.ppm
 ```
 
-## First validation game
+## Play an example
 
-Play [It Was Right There](docs/games/it-was-right-there/README.md) with WASD or the arrow keys and restart with R.
+[Reach](examples/projects/reach/README.md) is a small game made only of data: walk with WASD, press E on the goal and restart with R.
 
 ```sh
-cargo run --locked -- game play
-cargo run --locked -- game replay
+cargo run --locked -- game play --project examples/projects/reach
 ```
 
-To check the replay against its expected checkpoints, see the [external replay verifier](docs/validacao/ensaios-com-agentes.md#verificador-externo-de-it-was-right-there).
+## Try the current 3D systems
+
+On `next`, the [Systems example](examples/projects/systems/README.md) opens in a window and demonstrates a rigged actor, collision, a sensor, a material change, and an audio cue. Follow [the Systems walkthrough](docs/guias/testar-systems.md) to send the commands from the terminal.
 
 ## Repository structure
 
@@ -68,7 +69,7 @@ Cry-Less-Engine/
 ├── assets/             # Project branding
 ├── ci/                 # Automated platform and graphics checks
 ├── docs/               # Guides, reference, validation, and project history
-├── examples/           # Sample projects, scenes, and reference game data
+├── examples/           # Sample projects and scenes
 ├── src/                # Rust engine and runtime
 ├── tests/              # Automated tests
 ├── tools/              # Local MCP adapter and benchmarks

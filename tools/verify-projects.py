@@ -84,7 +84,10 @@ def check(binary, root, scene, role, batch, backend=None, invalid=False, pixels=
             expired = call("game.action", run_id=run, round_id=2, expected_step=0, action="wait", steps=120)
             assert expired["outcome"] == "duration"
         call("run.stop", run_id=run)
-        return {k: v for k, v in result.items() if k != "run_id"}
+        # Chunking game.action issues a different number of action edges. Compare
+        # logical state here; history/cursor equivalence needs identical inputs
+        # and is covered separately by the simulation history tests.
+        return {k: v for k, v in result.items() if k not in ("run_id", "event_cursor")}
 
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -66,7 +66,7 @@ Saída 2 indica opções inválidas. Saída 1 indica falha operacional. Consulte
 
 ## Integração contínua
 
-O [workflow](../../.github/workflows/ci.yml) responde a push, pull request e execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Exigir checks para merge depende das regras do repositório.
+O [workflow](../../.github/workflows/ci.yml) responde a pull request, push em `next` e `main` e execução manual. O cache de compilação usa `actions/cache`, a action do próprio GitHub (sem terceiros), fixada por SHA; a chave inclui o sistema, a versão do compilador e o `Cargo.lock`. Os estudos de `tools/physics-spike` só rodam quando essa pasta ou o workflow mudam, ou na execução manual. Cada combinação publica seu próprio resultado, sem cancelar as demais quando uma falha. No pull request, abra **Checks** e selecione o job para consultar o comando e os logs. Exigir checks para merge depende das regras do repositório.
 
 | Job | O que verifica |
 | --- | --- |
@@ -89,6 +89,8 @@ sh ci/display.sh x11
 O [script](../../ci/display.sh) seleciona lavapipe, verifica o backend e a conexão efetiva e exige uma captura nova. A CI executa a cena da engine e verifica o tamanho do arquivo e amostras de cor do painel e da marca clara. Também verifica os dois objetos e o vão entre eles na cena fornecida por stdin. A matriz de abertura testa 641 × 480, 1280 × 720 e 1920 × 1080 na CLI. Ela confere proporções de cubo e malha, dimensões do PPM e visibilidade do jogador e da meta. O hash das capturas padrão serve para diagnóstico. Os jobs gráficos usam CPU e uma janela de tamanho fixo. O job Windows não testa a GPU. A cobertura de hardware AMD e NVIDIA permanece separada.
 
 Os resultados atuais estão no [workflow de CI](../../.github/workflows/ci.yml). A cobertura gráfica em Linux usa renderização por software.
+
+Os jobs Rust executam `python -B tools/verify-projects.py target/debug/cryless` (com `.exe` no Windows), com timeout de três minutos. A prova copia o mesmo binário e os projetos Switches/Inspection para fora do checkout, verifica os três papéis, lotes de 1/2/60 ticks, revisão, reset, reabertura e rejeição de recurso alterado. Os jobs Vulkan também executam a opção `vulkan` desse script, com timeout de 180 segundos: dois rigs independentes, dois GLBs e geometria inline atravessam a antiga fronteira de slots, com comparação de capturas após reordenação. O stress de 100 mil instâncias permanece manual.
 
 ### Executar as rotas gráficas com testes já compilados
 

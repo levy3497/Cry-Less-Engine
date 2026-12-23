@@ -1,4 +1,5 @@
 use crate::{
+    import::Decoded,
     runtime::{Camera, Mesh, Object, State, Transform, face_normal},
     scene::{Result, error},
 };
@@ -20,6 +21,20 @@ pub struct Primitive {
     pub colors: Vec<[f32; 4]>,
     pub color: [f32; 4],
     pub flat: bool,
+    #[serde(default)]
+    textured: bool,
+    #[serde(default)]
+    double_sided: bool,
+    /// Base color image, shared by every primitive that samples it.
+    #[serde(skip)]
+    pub texture: Option<Arc<Texture>>,
+}
+
+#[derive(PartialEq)]
+pub struct Texture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 #[derive(Deserialize)]
 struct Model {
@@ -29,6 +44,12 @@ struct Model {
     primitives: Vec<Primitive>,
     meshes: usize,
     materials: usize,
+    texture: Option<Size>,
+}
+#[derive(Deserialize)]
+struct Size {
+    width: u32,
+    height: u32,
 }
 #[derive(Deserialize)]
 struct Node {
@@ -43,6 +64,27 @@ struct Node {
 }
 
 impl Primitive {
+    /// Adds the reverse side, so back-face culling keeps it visible.
+    fn mirror(&mut self) {
+        let count = self.vertices.len() as u32;
+        let back: Vec<_> = self
+            .vertices
+            .iter()
+            .map(|&[x, y, z, u, nx, ny, nz, v]| [x, y, z, u, -nx, -ny, -nz, v])
+            .collect();
+        self.vertices.extend(back);
+        self.colors.extend_from_within(..);
+        self.influences.extend_from_within(..);
+        let back: Vec<_> = self
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[a, b, c]| [a, c, b].map(|i| i.saturating_add(count)))
+            .collect();
+        self.indices.extend(back);
+    }
+
     pub fn tint(&self, i: usize) -> [f32; 4] {
         let [r, g, b, _] = self.colors.get(i).copied().unwrap_or([1.; 4]);
         [r * self.color[0], g * self.color[1], b * self.color[2], 1.]
@@ -95,8 +137,27 @@ fn transform(world: Mat4) -> Result<Transform> {
     })
 }
 
-pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
+pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
+    let Decoded { output, pixels } = decoded.into();
     let model: Model = serde_json::from_value(output).map_err(|_| invalid())?;
+    let size = model.texture.as_ref().map(|s| [s.width, s.height]);
+    let expected = match size {
+        Some([w, h]) if (1..=1024).contains(&w) && (1..=1024).contains(&h) => {
+            w as usize * h as usize * 4
+        }
+        Some(_) => return Err(invalid()),
+        None => 0,
+    };
+    if pixels.len() != expected {
+        return Err(invalid());
+    }
+    let texture = model.texture.map(|s| {
+        Arc::new(Texture {
+            width: s.width,
+            height: s.height,
+            rgba: pixels,
+        })
+    });
     if model.nodes.is_empty()
         || model.meshes > model.primitives.len()
         || model.roots.len() > model.nodes.len()
@@ -148,6 +209,12 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
     let mut meshes = Vec::new();
     let mut unique = 0;
     for (i, mut p) in model.primitives.into_iter().enumerate() {
+        if p.textured {
+            p.texture = Some(texture.clone().ok_or_else(invalid)?);
+        }
+        if p.double_sided {
+            p.mirror();
+        }
         if let Some(rig) = &rig {
             if p.influences.len() != p.vertices.len() {
                 return Err(invalid());
@@ -166,10 +233,17 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
                 }
             }
             p.rig = Some(rig.clone());
-            for time in [0., 0.5, 1.] {
-                let posed = p.pose(time).ok_or_else(invalid)?;
-                if i == 0 {
-                    samples.push(json!({"seconds":time,"positions":posed.iter().take(8).map(|v|&v[..3]).collect::<Vec<_>>()}));
+            p.pose(None, 0.).ok_or_else(invalid)?;
+            for (clip, definition) in rig.clips.iter().enumerate() {
+                for time in if clip == 0 {
+                    [0., 0.5, 1.]
+                } else {
+                    [0., definition.duration() * 0.5, definition.duration()]
+                } {
+                    let posed = p.pose(Some(clip), time).ok_or_else(invalid)?;
+                    if clip == 0 && i == 0 {
+                        samples.push(json!({"seconds":time,"positions":posed.iter().take(8).map(|v|&v[..3]).collect::<Vec<_>>()}));
+                    }
                 }
             }
         }
@@ -204,6 +278,7 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
             return Err(invalid());
         }
         meshes.push(Mesh {
+            shape: None,
             id: format!("primitive{i}"),
             triangles,
             primitive: Some(Arc::new(p)),
@@ -250,6 +325,8 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
                 max = max.max(point);
             }
             objects.push(Object {
+                model: None,
+                from_model: false,
                 id: format!("node{i}_part{j}"),
                 mesh: Some(mesh.id.clone()),
                 material: None,
@@ -271,23 +348,31 @@ pub fn build(id: &str, output: Value) -> Result<(State, Value)> {
         fov_y_degrees: 45.,
     };
     let mut summary = json!({"format":"glb","meshes":model.meshes,"primitives":meshes.len(),
-        "materials":model.materials,"mesh_nodes":mesh_nodes,"triangles_unique":unique,
+        "materials":model.materials,"mesh_nodes":mesh_nodes,"texture":size,"triangles_unique":unique,
         "triangles_instanced":total,"world_bounds":[min.to_array(),max.to_array()]});
     if let Some(rig) = rig {
-        summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples});
+        let clips: Vec<_> = rig.clips.iter().enumerate().map(|(index, clip)| {
+            json!({"index":index,"name":clip.name,"duration_s":clip.duration()})
+        }).collect();
+        summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples,"clips":clips});
     }
     let state = State {
+        physics: None,
         resources: vec![],
         playback: Default::default(),
         environment: None,
         program: None,
-        rules: None,
         id: id.into(),
         objects,
         meshes,
         camera,
         sun: None,
+        ambient: None,
+        models: Default::default(),
+        lights: vec![],
         source_asset: Some(id.into()),
+        shown: vec![],
+        layers: Default::default(),
     };
     state.validate()?;
     Ok((state, summary))

@@ -26,9 +26,29 @@ cap-std = "4.0.3"
 wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
 glam = { version = "0.34.3", default-features = false, features = ["std"] }
 sha2 = "0.10.9"
+rapier3d = { git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+font8x8 = "0.3.1"
+
+[patch.crates-io]
+parry3d = { git = "https://github.com/dimforge/parry.git", rev = "b3c3584ce9be9bf6edb821fd7548b817087131ff" }
 
 [profile.dev]
 debug = 0
 
 [target."cfg(windows)".dependencies]
 winapi-util = "0.1.11"
+
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
+# build.rs compiles the importer offline, so a plain `cargo build` on a clean
+# machine must already have downloaded the importer's dependencies.
+[build-dependencies]
+png = "0.18.1"
+
+[dev-dependencies]
+png = "0.18.1"
