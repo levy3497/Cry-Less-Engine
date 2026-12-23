@@ -33,6 +33,16 @@ struct Query {
     name: Option<String>,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Describe {
+    /// Only what differs from the previous description.
+    #[serde(default)]
+    changes: bool,
+    /// First object to list; take it from `next_offset`.
+    #[serde(default)]
+    offset: u64,
+}
+
 #[derive(Clone, Default)]
 struct Server(Arc<Mutex<Session>>);
 
@@ -66,6 +76,13 @@ impl Server {
     #[tool(description = "Set the keys held down")]
     fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "input", "held": p.held})))
+    }
+
+    #[tool(
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view and what changed. Prefer it to shot"
+    )]
+    fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "describe", "changes": p.changes, "offset": p.offset})))
     }
 
     #[tool(description = "See the current frame as an image")]

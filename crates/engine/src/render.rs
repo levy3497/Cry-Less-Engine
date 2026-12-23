@@ -14,7 +14,7 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
 const INSTANCE: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
-const VERTEX_FLOATS: usize = 12;
+pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 20;
 const SHADOW_SIZE: u32 = 2048;
 /// Half the width of the square around the camera target that casts shadows.
@@ -67,7 +67,7 @@ fn plain(out: &mut Vec<f32>, position: [f32; 3], normal: [f32; 3]) {
     out.extend([0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
 }
 
-fn cube() -> Vec<f32> {
+pub(crate) fn cube() -> Vec<f32> {
     let mut out = vec![];
     for axis in 0..3 {
         for side in [-0.5f32, 0.5] {
@@ -97,7 +97,7 @@ fn cube() -> Vec<f32> {
 }
 
 /// A sphere of diameter 1.
-fn sphere() -> Vec<f32> {
+pub(crate) fn sphere() -> Vec<f32> {
     const AROUND: usize = 24;
     const DOWN: usize = 16;
     let at = |i: usize, j: usize| {

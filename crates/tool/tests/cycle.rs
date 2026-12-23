@@ -48,8 +48,16 @@ fn edit_rebuild_and_return_to_the_same_point() {
     let mut session = Session::default();
     session.start(&project).unwrap();
     assert!(!gate_is_open(&mut session));
+    let see = json!({"op": "describe", "changes": true});
+    let before = session.call(see.clone()).unwrap();
+    let gate = &before["objects"][1];
+    assert_eq!(
+        (&gate["name"], &gate["view"]),
+        (&json!("gate"), &json!("inside"))
+    );
     walk_to_the_plate(&mut session);
     assert!(gate_is_open(&mut session));
+    assert_eq!(session.call(see).unwrap()["removed"], json!([gate["id"]]));
 
     // Planted defect: the plate no longer removes the gate.
     let broken = good.replace("w.despawn(plate.opens);", "let _ = plate.opens;");
@@ -110,7 +118,12 @@ fn mcp_lists_the_tools() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["input", "query", "reload", "shot", "start", "step"]);
+    assert_eq!(
+        names,
+        [
+            "describe", "input", "query", "reload", "shot", "start", "step"
+        ]
+    );
 }
 
 #[test]

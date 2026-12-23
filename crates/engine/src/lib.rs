@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
+mod describe;
 mod model;
 mod physics;
 mod render;
@@ -22,6 +23,8 @@ const MAX_STEPS: u64 = 36_000;
 /// Set by the tool: serve requests instead of opening a window.
 pub const AGENT: &str = "CLE_AGENT";
 const MAX_EDGE: u64 = 2048;
+/// Size in pixels of the frame that `describe` and `shot` use.
+const FRAME: (u32, u32) = (960, 540);
 
 /// Stable identity: numbered in creation order, so a replay gets the same ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -192,6 +195,7 @@ pub struct Game {
     types: Vec<(String, Reader)>,
     ticks: Vec<System>,
     image: Option<render::Camera2Image>,
+    seen: Option<describe::Seen>,
 }
 
 impl Game {
@@ -285,11 +289,13 @@ impl Game {
                     .collect();
                 json!({"tick": self.world.tick, "objects": objects, "models": models})
             }
+            Some("describe") => describe::describe(&self.world, request, FRAME, &mut self.seen)
+                .unwrap_or_else(|error| json!({"error": error})),
             Some("shot") => match self.shot(request) {
                 Ok(()) => json!({"tick": self.world.tick}),
                 Err(error) => json!({"error": error}),
             },
-            _ => json!({"error": "`op` must be step, input, query or shot"}),
+            _ => json!({"error": "`op` must be step, input, query, describe or shot"}),
         }
     }
 
@@ -309,7 +315,7 @@ impl Game {
             Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
             Some(_) => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
         };
-        let (width, height) = (edge("width", 960)?, edge("height", 540)?);
+        let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
         let path = request["path"].as_str().ok_or("`path` is required")?;
         let image = match &mut self.image {
             Some(image) => image,
