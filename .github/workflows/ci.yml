@@ -119,6 +119,10 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         timeout-minutes: 3
         run: python -B tools/verify-systems.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Replay finds the first divergence
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: bash
+        run: python -B tools/test_replay.py target/debug/cryless${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Security boundary tests
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo +stable test --locked --workspace security_
