@@ -27,6 +27,21 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 
 Pela linha de comando: `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
 
+## Avisos do `describe`
+
+A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
+
+| `code` | O que quer dizer |
+| --- | --- |
+| `left_world` | um `Body` saiu do mundo e foi desligado |
+| `walker_off_camera` | um `Walker` está fora do quadro ou atrás da câmera |
+| `overlap` | os dois objetos de `ids` estão um dentro do outro, `depth` metros. Um deles tem de ser `Body` ou `Walker`; `Sensor` não conta. Olhe antes do primeiro passo, quando mais de 1 cm já conta: depois a física separa os corpos, e só aparece o que passa de 20 cm |
+| `text_overlap`, `text_shrunk`, `text_not_drawable` | textos um sobre o outro, texto reduzido para caber, letra que a fonte não tem |
+| `model_ignored` | o arquivo do modelo tem recursos que a engine não mostra. Sai uma vez por modelo carregado; `model` é a posição dele em `models` de `query` |
+| `no_color` | o objeto não tem `Color` |
+
+Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `metalness`, `roughness`, `half_transparency` (recortada no meio), `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cubic_spline` (tocada em linha reta), `cameras` ou o nome de uma extensão glTF. Para brilho e luz própria, use o componente `Material`.
+
 ## Casos
 
 ```toml
