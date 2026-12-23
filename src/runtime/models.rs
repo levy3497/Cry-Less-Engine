@@ -42,6 +42,10 @@ pub struct Collider {
     pub mask: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mass_kg: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restitution: Option<f32>,
 }
 
 pub(super) fn models<'de, D: serde::Deserializer<'de>>(
@@ -128,7 +132,10 @@ impl State {
                 env.assignments.insert(object.id.clone(), finish.clone());
                 env.derived.insert(object.id.clone());
             }
-            if let (Some(c), Some(physics)) = (&model.collider, &mut self.physics) {
+            // A collider the scene declares for the object replaces the model's.
+            if let (Some(c), Some(physics)) = (&model.collider, &mut self.physics)
+                && !physics.colliders.iter().any(|b| b.entity == object.id)
+            {
                 physics.colliders.push(crate::physics::Body {
                     from_model: true,
                     entity: object.id.clone(),
@@ -139,6 +146,8 @@ impl State {
                     group: c.group.unwrap_or(1),
                     mask: c.mask.unwrap_or(u32::MAX),
                     mass_kg: c.mass_kg,
+                    friction: c.friction,
+                    restitution: c.restitution,
                 });
             }
         }
@@ -232,6 +241,37 @@ mod tests {
                 .assignments
                 .contains_key("b")
         );
+    }
+
+    #[test]
+    fn an_instance_override_changes_only_that_instance_and_survives_saving() {
+        let text = SCENE
+            .replace(
+                r#""palette":{"#,
+                r#""assignments":{"b":"iron"},"palette":{"iron":{"rgb":[4,5,6]},"#,
+            )
+            .replace(
+                r#""radius_m":0.4}}]"#,
+                r#""radius_m":0.4}},{"entity":"b","kind":"static","shape":{"type":"sphere","radius_m":0.3}}]"#,
+            );
+        let state = read(&text).unwrap();
+        let check = |state: &State| {
+            let colliders = &state.physics.as_ref().unwrap().colliders;
+            let kinds = |id| {
+                colliders
+                    .iter()
+                    .filter(|b| b.entity == id)
+                    .map(|b| b.kind)
+                    .collect::<Vec<_>>()
+            };
+            assert!(kinds("a") == [crate::physics::Kind::Dynamic]);
+            assert!(kinds("b") == [crate::physics::Kind::Static]);
+            let finish = &state.environment.as_ref().unwrap().assignments;
+            assert_eq!((&*finish["a"], &*finish["b"]), ("wood", "iron"));
+        };
+        check(&state);
+        let saved = json!({"schema":1,"state":state.stored()}).to_string();
+        check(&read(&saved).unwrap());
     }
 
     #[test]
