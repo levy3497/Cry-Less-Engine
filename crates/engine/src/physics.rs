@@ -201,6 +201,12 @@ impl Physics {
                         });
                     }
                     body.set_position(to, true);
+                    // A body that left the world comes back at rest where it is put.
+                    if !body.is_enabled() {
+                        body.set_linvel(Vector::ZERO, true);
+                        body.set_angvel(Vector::ZERO, true);
+                        body.set_enabled(true);
+                    }
                     (made.pos, made.turn) = (pos, turn);
                     fresh.push(made.collider);
                 }
@@ -454,6 +460,14 @@ impl Physics {
         }
     }
 
+    /// Bodies switched off for leaving the world, until the game moves them.
+    pub(crate) fn lost(&self) -> impl Iterator<Item = Id> {
+        self.made
+            .iter()
+            .filter(|(_, made)| !self.rapier.bodies[made.handle].is_enabled())
+            .map(|(id, _)| *id)
+    }
+
     pub(crate) fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
         match self.made.get(&id) {
             Some(made) if made.kind == Kind::Body => {
@@ -631,6 +645,31 @@ mod tests {
         run(&mut g, 110);
         let [x, y, _] = g.world.get::<Pos>(Id(2)).unwrap().0;
         assert!((x - 5.0).abs() < 0.1 && (y - 1.4).abs() < 0.05, "{x} {y}");
+    }
+
+    #[test]
+    fn a_body_that_left_the_world_comes_back_when_the_game_moves_it() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            w.spawn((Pos([0.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Body::default()));
+        });
+        let id = Id(2);
+        let warned = |g: &mut Game| {
+            let seen = g.handle(&json!({"op": "describe"}));
+            seen["warnings"].to_string().contains("left_world")
+        };
+        // Far beside the floor, just above the lower edge of the world.
+        g.world.set(id, Pos([50.0, -990.0, 0.0]));
+        run(&mut g, 120);
+        let stopped = g.world.get::<Pos>(id).unwrap().0;
+        assert!(warned(&mut g));
+        run(&mut g, 5);
+        assert_eq!(g.world.get::<Pos>(id).unwrap().0, stopped);
+        g.world.set(id, Pos([0.0, 3.0, 0.0]));
+        run(&mut g, 90);
+        let [x, y, _] = g.world.get::<Pos>(id).unwrap().0;
+        assert!(x.abs() < 0.01 && (y - 0.5).abs() < 0.05, "{x} {y}");
+        assert!(!warned(&mut g));
     }
 
     #[test]

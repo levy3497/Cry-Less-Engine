@@ -144,6 +144,8 @@ fn chase(w: &mut World) {
 
 fn main() {
     Game::new()
+        .title("Cry Less: demo")
+        .window_size(1280, 720)
         .register::<Player>()
         .register::<Plate>()
         .register::<Enemy>()

@@ -23,15 +23,15 @@ struct In {
     @location(10) pattern: vec4f,
     // Size, then line width.
     @location(11) measure: vec4f,
-    // 0 when the back of each face is not drawn.
-    @location(12) both_sides: f32,
+    // x: 0 when the back of each face is not drawn. y: alpha under this is not.
+    @location(12) sides: vec2f,
 }
 struct Out {
     @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f,
     @location(2) normal: vec3f, @location(3) shade: vec3f, @location(4) world: vec3f,
     @location(5) local: vec3f, @location(6) local_normal: vec3f,
     @location(7) @interpolate(flat) glow: vec4f, @location(8) @interpolate(flat) pattern: vec4f,
-    @location(9) @interpolate(flat) measure: vec4f, @location(10) @interpolate(flat) both_sides: f32,
+    @location(9) @interpolate(flat) measure: vec4f, @location(10) @interpolate(flat) sides: vec2f,
 }
 @vertex fn vs(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
@@ -42,10 +42,19 @@ struct Out {
     let shade = frame.shade * vec4f(world.xyz + normalize(normal) * 0.03, 1.0);
     let local = v.p * sqrt(size) + vec3f(0.0, v.color.w, 0.0);
     return Out(frame.view * world, vec4f(v.color.rgb, 1.0) * v.tint, v.uv, normal, shade.xyz,
-        world.xyz, local, v.n / sqrt(size), v.glow, v.pattern, v.measure, v.both_sides);
+        world.xyz, local, v.n / sqrt(size), v.glow, v.pattern, v.measure, v.sides);
 }
-@vertex fn shadow(v: In) -> @builtin(position) vec4f {
-    return frame.shade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
+struct Cast {
+    @builtin(position) position: vec4f, @location(0) uv: vec2f,
+    @location(1) alpha: f32, @location(2) @interpolate(flat) cutoff: f32,
+}
+@vertex fn shadow(v: In) -> Cast {
+    let position = frame.shade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
+    return Cast(position, v.uv, v.tint.a, v.sides.y);
+}
+// What is cut out of a surface is cut out of its shadow.
+@fragment fn cut(v: Cast) {
+    if textureSample(image, image_sampler, v.uv).a * v.alpha < v.cutoff { discard; }
 }
 fn patterned(v: Out, base: vec3f) -> vec3f {
     if v.pattern.w == 0.0 { return base; }
@@ -73,7 +82,7 @@ fn answer(base: vec3f, roughness: f32, normal: vec3f, to_eye: vec3f, to_light: v
 }
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv) * v.color;
-    if texel.a < 0.5 || (!front && v.both_sides == 0.0) { discard; }
+    if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
     let base = patterned(v, texel.rgb);
     let normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let to_eye = normalize(frame.eye.xyz - v.world);

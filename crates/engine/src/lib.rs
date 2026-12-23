@@ -265,6 +265,8 @@ pub struct Game {
     ticks: Vec<System>,
     image: Option<render::Camera2Image>,
     seen: Option<describe::Seen>,
+    title: Option<String>,
+    size: Option<(u32, u32)>,
 }
 
 impl Game {
@@ -300,6 +302,18 @@ impl Game {
             "two components are called `{name}`; rename one"
         );
         self.types.push((name, Box::new(read), codec));
+        self
+    }
+
+    /// The name on the window.
+    pub fn title(mut self, title: &str) -> Self {
+        self.title = Some(title.to_owned());
+        self
+    }
+
+    /// How large the window opens; the player may resize it.
+    pub fn window_size(mut self, width: u32, height: u32) -> Self {
+        self.size = Some((width, height));
         self
     }
 

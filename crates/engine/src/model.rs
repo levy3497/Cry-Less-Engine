@@ -1,7 +1,7 @@
 //! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
 
 use crate::textures::encode;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -145,6 +145,8 @@ pub(crate) struct Part {
     /// Index into `Asset::textures`.
     pub texture: Option<usize>,
     pub both_sides: bool,
+    /// Alpha under this is not drawn; 0 draws all of it.
+    pub cutoff: f32,
 }
 
 enum Values {
@@ -307,6 +309,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 indices,
                 texture: material.base_color_texture().map(|t| t.texture().index()),
                 both_sides: primitive.material().double_sided(),
+                cutoff: match primitive.material().alpha_mode() {
+                    gltf::material::AlphaMode::Opaque => 0.0,
+                    gltf::material::AlphaMode::Mask => {
+                        primitive.material().alpha_cutoff().unwrap_or(0.5)
+                    }
+                    // shortcut: no blending; half transparent is cut at the middle.
+                    gltf::material::AlphaMode::Blend => 0.5,
+                },
             });
         }
     }
@@ -480,14 +490,36 @@ impl Asset {
                     }),
                     None => global[part.node],
                 };
+                // Uneven scale tilts normals the other way than it moves points.
+                let tilt = |m: Mat4| Mat3::from_mat4(m).inverse().transpose();
+                let tilts: Option<Vec<Mat3>> = joints
+                    .as_ref()
+                    .map(|joints| joints.iter().map(|&m| tilt(m)).collect());
+                let rigid = tilt(global[part.node]);
+                let normal = |v: &Vertex| {
+                    let Some(tilts) = &tilts else {
+                        return (rigid * v.normal).normalize_or_zero();
+                    };
+                    // Unit length, or a shrunken joint would outweigh the others.
+                    let one =
+                        |i: usize| (tilts[v.joints[i] as usize] * v.normal).normalize_or_zero();
+                    let used = (0..4).filter(|&i| v.weights[i] > 0.0);
+                    let sum: Vec3 = used.map(|i| one(i) * v.weights[i]).sum();
+                    // Joints that cancel out: take the strongest one.
+                    sum.try_normalize().unwrap_or_else(|| {
+                        let strongest =
+                            (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b]));
+                        one(strongest.unwrap_or(0))
+                    })
+                };
                 let mut posed: Vec<Vertex> = part
                     .indices
                     .iter()
                     .map(|&i| {
                         let mut v = part.vertices[i as usize];
                         let matrix = matrix(&v);
+                        v.normal = normal(&v);
                         v.position = matrix.transform_point3(v.position);
-                        v.normal = matrix.transform_vector3(v.normal).normalize_or_zero();
                         v
                     })
                     .collect();
@@ -506,19 +538,22 @@ impl Asset {
 }
 
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
-/// twice.
+/// twice; the blue has an alpha of 64.
 #[cfg(test)]
 pub(crate) fn sheet(
     wrap: gltf::texture::WrappingMode,
     both_sides: bool,
     scale: [f32; 3],
+    cutout: Option<f32>,
 ) -> Vec<u8> {
     use serde_json::json;
     let mut image = vec![];
     let mut encoder = png::Encoder::new(&mut image, 2, 1);
-    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_color(png::ColorType::Rgba);
     let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+    writer
+        .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 64])
+        .unwrap();
     writer.finish().unwrap();
     let corners = [
         [-1.0f32, -1.0],
@@ -555,9 +590,12 @@ pub(crate) fn sheet(
             {"buffer": 0, "byteOffset": 120, "byteLength": image.len()}
         ],
         "buffers": [{"byteLength": data.len()}]
-    })
-    .to_string()
-    .into_bytes();
+    });
+    if let Some(cutoff) = cutout {
+        text["materials"][0]["alphaMode"] = json!("MASK");
+        text["materials"][0]["alphaCutoff"] = json!(cutoff);
+    }
+    let mut text = text.to_string().into_bytes();
     text.resize(text.len().next_multiple_of(4), b' ');
     let mut glb = b"glTF".to_vec();
     let word = |glb: &mut Vec<u8>, v: usize| glb.extend((v as u32).to_le_bytes());
@@ -588,7 +626,7 @@ mod tests {
             ),
         ] {
             for both_sides in [false, true] {
-                let asset = load(&sheet(mode, both_sides, [1.0; 3])).unwrap();
+                let asset = load(&sheet(mode, both_sides, [1.0; 3], None)).unwrap();
                 assert_eq!(asset.textures[0].wrap, [wrap; 2]);
                 assert_eq!(asset.parts[0].both_sides, both_sides);
             }
@@ -598,7 +636,12 @@ mod tests {
     #[test]
     fn a_mirrored_part_keeps_its_front() {
         for (node, scale) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-            let glb = sheet(gltf::texture::WrappingMode::Repeat, false, [node, 1.0, 1.0]);
+            let glb = sheet(
+                gltf::texture::WrappingMode::Repeat,
+                false,
+                [node, 1.0, 1.0],
+                None,
+            );
             let model = Model {
                 scale,
                 ..Model::new(0)
@@ -610,6 +653,52 @@ mod tests {
                 assert!(front.dot(a.normal * scale) > 0.0, "{node} {scale}");
             }
         }
+    }
+
+    #[test]
+    fn a_file_chooses_what_alpha_cuts() {
+        for (cutout, cutoff) in [(None, 0.0), (Some(0.2), 0.2)] {
+            let glb = sheet(gltf::texture::WrappingMode::Repeat, false, [1.0; 3], cutout);
+            assert_eq!(load(&glb).unwrap().parts[0].cutoff, cutoff);
+        }
+    }
+
+    #[test]
+    fn normals_follow_uneven_scale_and_survive_joints_that_cancel() {
+        let glb = sheet(
+            gltf::texture::WrappingMode::Repeat,
+            false,
+            [2.0, 1.0, 1.0],
+            None,
+        );
+        let mut asset = load(&glb).unwrap();
+        let slanted = Vec3::new(1.0, 0.0, 1.0).normalize();
+        let part = &mut Arc::get_mut(&mut asset).unwrap().parts[0];
+        for v in &mut part.vertices {
+            v.normal = slanted;
+        }
+        let seen = |asset: &Asset| asset.pose(&Model::new(0))[0][0].normal;
+        let tilted = Vec3::new(0.5, 0.0, 1.0).normalize();
+        assert!(seen(&asset).abs_diff_eq(tilted, 1e-5), "{}", seen(&asset));
+
+        // Two joints that turn opposite ways, half each.
+        let asset = Arc::get_mut(&mut asset).unwrap();
+        let back = Mat4::from_rotation_y(std::f32::consts::PI);
+        asset.skins = vec![vec![(0, Mat4::IDENTITY), (0, back)]];
+        asset.parts[0].skin = Some(0);
+        for v in &mut asset.parts[0].vertices {
+            (v.joints, v.weights) = ([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]);
+        }
+        assert!(seen(asset).length() > 0.99, "{}", seen(asset));
+
+        // A joint shrunk to hide its part barely counts at a small weight.
+        let turned = Mat4::from_rotation_y(1.5) * Mat4::from_scale(Vec3::splat(0.01));
+        asset.skins = vec![vec![(0, Mat4::IDENTITY), (0, turned)]];
+        asset.rest[0].2 = Vec3::ONE;
+        for v in &mut asset.parts[0].vertices {
+            v.weights = [0.9, 0.1, 0.0, 0.0];
+        }
+        assert!(seen(asset).dot(slanted) > 0.98, "{}", seen(asset));
     }
 
     #[test]

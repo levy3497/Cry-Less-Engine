@@ -18,9 +18,9 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
 const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
-    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32];
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x2];
 pub(crate) const VERTEX_FLOATS: usize = 12;
-const INSTANCE_FLOATS: usize = 33;
+const INSTANCE_FLOATS: usize = 34;
 /// Two matrices and four vectors.
 const FRAME_BYTES: u64 = 192;
 const LAMP_FLOATS: usize = 8;
@@ -167,7 +167,14 @@ fn reach(shape: Shape) -> f32 {
     }
 }
 
-fn instance(out: &mut Vec<f32>, place: Mat4, color: [f32; 4], finish: Material, both_sides: bool) {
+fn instance(
+    out: &mut Vec<f32>,
+    place: Mat4,
+    color: [f32; 4],
+    finish: Material,
+    both_sides: bool,
+    cutoff: f32,
+) {
     let (kind, tint, measure) = match finish.pattern {
         None => (0.0, [0.0; 3], [1.0, 1.0, 0.0, 0.0]),
         Some(Pattern::Checker { size, color }) => (1.0, color, [size, size, 0.0, 0.0]),
@@ -183,7 +190,7 @@ fn instance(out: &mut Vec<f32>, place: Mat4, color: [f32; 4], finish: Material, 
     out.push(kind);
     let [a, b, c, d] = measure;
     out.extend([a.max(0.001), b.max(0.001), c, d]);
-    out.push(f32::from(u8::from(both_sides)));
+    out.extend([f32::from(u8::from(both_sides)), cutoff]);
 }
 
 /// One part of a model as it is posed now.
@@ -236,7 +243,8 @@ impl Scene {
             count[hidden] += 1;
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
-                instance(&mut lists[mesh][hidden], place * piece, color, finish, true);
+                let out = &mut lists[mesh][hidden];
+                instance(out, place * piece, color, finish, true, 0.0);
             }
         }
         let shapes = [0, 1, 2].map(|i| {
@@ -276,7 +284,8 @@ impl Scene {
                     visible,
                 });
                 let white = [1.0, 1.0, 1.0, 0.0];
-                instance(&mut instances, place, white, finish, part.both_sides);
+                let (both, cutoff) = (part.both_sides, part.cutoff);
+                instance(&mut instances, place, white, finish, both, cutoff);
             }
         }
         let mut lands = vec![];
@@ -297,7 +306,7 @@ impl Scene {
             let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
             let finish = world.get(id).unwrap_or_default();
             let place = Mat4::from_translation(at.into());
-            instance(&mut instances, place, [r, g, b, 0.0], finish, true);
+            instance(&mut instances, place, [r, g, b, 0.0], finish, true, 0.0);
         }
         Self {
             instances,
@@ -309,6 +318,9 @@ impl Scene {
         }
     }
 }
+
+/// A texture as the camera pass and as the shadow pass bind it.
+type Skin = [wgpu::BindGroup; 2];
 
 pub(crate) struct Renderer {
     pub device: wgpu::Device,
@@ -323,9 +335,9 @@ pub(crate) struct Renderer {
     compare: wgpu::Sampler,
     caster_frame: wgpu::BindGroup,
     shadows: wgpu::TextureView,
-    white: wgpu::BindGroup,
+    white: Skin,
     /// Textures of each loaded model, uploaded on first use.
-    images: Vec<Vec<wgpu::BindGroup>>,
+    images: Vec<Vec<Skin>>,
     /// The mesh of each terrain and what it was made from.
     lands: BTreeMap<Id, (Terrain, wgpu::Buffer)>,
 }
@@ -352,38 +364,39 @@ impl Renderer {
                 attributes: &INSTANCE,
             }),
         ];
-        let pipeline = |entry, format: wgpu::TextureFormat, target: Option<wgpu::TextureFormat>| {
-            let targets = [target.map(Into::into)];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(entry),
-                    buffers: &buffers,
-                    compilation_options: Default::default(),
-                },
-                fragment: target.map(|_| wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs"),
-                    targets: &targets,
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let caster = pipeline("shadow", wgpu::TextureFormat::Depth32Float, None);
-        let pipeline = pipeline("vs", DEPTH, Some(format));
+        let pipeline =
+            |entry, fragment, format: wgpu::TextureFormat, target: Option<wgpu::TextureFormat>| {
+                let targets = [target.map(Into::into)];
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(entry),
+                        buffers: &buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(fragment),
+                        targets: if target.is_some() { &targets } else { &[] },
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let caster = pipeline("shadow", "cut", wgpu::TextureFormat::Depth32Float, None);
+        let pipeline = pipeline("vs", "fs", DEPTH, Some(format));
         let meshes = meshes();
         let sizes = [0, 1, 2].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -432,7 +445,8 @@ impl Renderer {
             rgba: vec![255; 4],
         };
         let repeat = [wgpu::AddressMode::Repeat; 2];
-        let white = texture_group(&device, &pipeline, &upload(&device, &queue, &blank), repeat);
+        let blank = upload(&device, &queue, &blank);
+        let white = [&pipeline, &caster].map(|p| texture_group(&device, p, &blank, repeat));
         let overlay = Overlay::new(&device, format);
         Ok(Self {
             device,
@@ -517,7 +531,10 @@ impl Renderer {
             let groups = asset
                 .textures
                 .iter()
-                .map(|t| texture_group(&self.device, &self.pipeline, &images[t.image], t.wrap))
+                .map(|t| {
+                    [&self.pipeline, &self.caster]
+                        .map(|p| texture_group(&self.device, p, &images[t.image], t.wrap))
+                })
                 .collect();
             self.images.push(groups);
         }
@@ -569,9 +586,8 @@ impl Renderer {
             let Some(placed) = &placed else { return };
             pass.set_vertex_buffer(1, placed.slice(..));
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            if camera {
-                pass.set_bind_group(1, &self.white, &[]);
-            }
+            let skin = usize::from(!camera);
+            pass.set_bind_group(1, &self.white[skin], &[]);
             let (mut vertex, mut instance) = (0, 0);
             for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
                 let count = if camera { visible } else { all };
@@ -582,18 +598,14 @@ impl Renderer {
                 if camera && !part.visible {
                     continue;
                 }
-                if camera {
-                    let texture = part.texture.map(|t| &self.images[part.asset][t]);
-                    pass.set_bind_group(1, texture.unwrap_or(&self.white), &[]);
-                }
+                let texture = part.texture.map(|t| &self.images[part.asset][t]);
+                pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 let count = (part.vertices.len() / VERTEX_FLOATS) as u32;
                 pass.draw(0..count, part.instance..part.instance + 1);
             }
             for land in scene.lands.iter().filter(|l| l.visible || !camera) {
-                if camera {
-                    pass.set_bind_group(1, &self.white, &[]);
-                }
+                pass.set_bind_group(1, &self.white[skin], &[]);
                 pass.set_vertex_buffer(0, self.lands[&land.id].1.slice(..));
                 let count = land.terrain.cells * land.terrain.cells * 6;
                 pass.draw(0..count, land.instance..land.instance + 1);
@@ -1007,7 +1019,7 @@ mod tests {
                 dark(w);
                 w.camera.eye = FRONT;
                 w.sky.ambient = [1.0; 3];
-                let model = w.load_model(&crate::model::sheet(mode, false, [1.0; 3]));
+                let model = w.load_model(&crate::model::sheet(mode, false, [1.0; 3], None));
                 w.spawn((Pos::default(), model));
             });
             // A quarter into the first copy, then a quarter and three into the second.
@@ -1029,8 +1041,8 @@ mod tests {
                 w.sky.sun = [0.0, 0.0, 1.0];
                 w.sky.sun_color = [1.0; 3];
                 w.sky.background = [0.0; 3];
-                let glb =
-                    crate::model::sheet(WrappingMode::ClampToEdge, both_sides, [mirror, 1.0, 1.0]);
+                let (edge, scale) = (WrappingMode::ClampToEdge, [mirror, 1.0, 1.0]);
+                let glb = crate::model::sheet(edge, both_sides, scale, None);
                 let model = w.load_model(&glb);
                 w.spawn((Pos::default(), Rotation([0.0, turn, 0.0]), model));
             });
@@ -1043,6 +1055,63 @@ mod tests {
         }
         assert_eq!(red(false, 180.0, 1.0), 0);
         assert!(red(true, 180.0, 1.0) > 240);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn alpha_cuts_the_surface_only_as_the_file_says() {
+        // Seen from above, in the middle of a stripe that is cut and of one that is not.
+        let floor = |cutout| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 8.0, -0.1];
+                w.sky.sun = [0.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                let glb = crate::model::sheet(WrappingMode::Repeat, true, [1.0; 3], cutout);
+                let model = w.load_model(&glb);
+                w.spawn((Pos([0.0, 2.0, 0.0]), Rotation([90.0, 0.0, 0.0]), model));
+            });
+            look(&world, [[46, 50], [54, 50]]).map(|c| c[1])
+        };
+        let open = {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 8.0, -0.1];
+                w.sky.sun = [0.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            });
+            look(&world, [[50, 50]])[0][1]
+        };
+        let (solid, cut) = (floor(None), floor(Some(0.5)));
+        // The stripes have no green, the floor does.
+        assert!(solid.iter().all(|&g| g + 30 < open), "{solid:?} {open}");
+        let holes = cut.iter().filter(|&&g| g.abs_diff(open) <= 2).count();
+        assert_eq!(holes, 1, "{cut:?} {open}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_cut_surface_casts_a_shadow_with_the_same_holes() {
+        // The sun is tilted, so the shadow falls beside the sheet, where the
+        // camera looks. The sheet has four stripes: red, blue, red, blue.
+        let stripes = |cutout| {
+            let world = world(|w| {
+                w.camera.eye = [-2.0, 8.0, -0.1];
+                w.camera.target = [-2.0, 0.0, 0.0];
+                w.sky.sun = [1.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                let glb = crate::model::sheet(WrappingMode::Repeat, true, [1.0; 3], cutout);
+                let model = w.load_model(&glb);
+                w.spawn((Pos([0.0, 2.0, 0.0]), Rotation([90.0, 0.0, 0.0]), model));
+            });
+            let [open, stripes @ ..] =
+                look(&world, [[50, 90], [40, 50], [47, 50], [53, 50], [60, 50]]);
+            stripes.map(|c| c[0] + 30 < open[0])
+        };
+        assert_eq!(stripes(None), [true; 4]);
+        let cut = stripes(Some(0.5));
+        assert!(
+            cut == [true, false, true, false] || cut == [false, true, false, true],
+            "{cut:?}"
+        );
     }
 
     #[test]
