@@ -18,4 +18,4 @@ Proibir a reutilização de IDs exigiria manter histórico de tombstones. Usar o
 
 ## Verificação
 
-Crie, libere e recrie com o mesmo ID. Repita a liberação antiga e verifique que a revisão e os assets da substituta continuam disponíveis. Libere usando a revisão atual. O teste de edição atômica com revisão esperada está em [tests/session.rs](../../tests/session.rs).
+Crie, libere e recrie com o mesmo ID. Repita a liberação antiga e verifique que a revisão e os assets da substituta continuam disponíveis. Libere usando a revisão atual. O teste de edição atômica com revisão esperada está em [tests/session.rs](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/tests/session.rs).

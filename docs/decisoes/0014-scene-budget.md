@@ -1,6 +1,6 @@
 # 0014 — Orçamento de cena e carregamento em lotes
 
-> **Estado da implementação:** Orçamentos efetivos em [cenas](../referencia/cenas.md#orçamento-de-cena); materiais, texturas e física adicionaram cobranças próprias.
+> **Estado da implementação:** Orçamentos efetivos em [cenas](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#orçamento-de-cena); materiais, texturas e física adicionaram cobranças próprias.
 
 Decisão de 20/12/2026 implementada em #22. Complementa 0011–0013 e substitui as cotas por origem das cenas e malhas.
 

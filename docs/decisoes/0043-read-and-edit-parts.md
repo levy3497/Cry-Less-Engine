@@ -1,6 +1,6 @@
 # ADR 0043 — Ler e editar um pedaço
 
-> **Estado da implementação:** Integrada; a interface vigente está no [guia MCP](../referencia/mcp.md).
+> **Estado da implementação:** Integrada; a interface vigente está no [guia MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md).
 
 - **Estado original** Proposta em 22/12/2026
 - Passo 4 do [ADR 0040](0040-ready-shapes.md). Estende o [ADR 0009](0009-scene-revision.md).

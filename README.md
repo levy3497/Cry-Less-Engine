@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
   <h1>CRY LESS ENGINE</h1>
   <p><strong>Less engine. More game.</strong></p>
-  <p>A general-purpose Rust game engine built for developers and AI agents.</p>
+  <p>A general-purpose Rust game engine for games programmed by AI agents.</p>
 </div>
 
 <p align="center">
@@ -12,65 +12,51 @@
   <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?branch=next&style=flat-square&label=next%20build&color=D94E28" alt="Development build status"></a>
 </p>
 
-[Get started](docs/guias/instalacao.md) · [Agent guide](docs/guias/agentes.md) · [Help test the engine](docs/guias/testadores.md)
+[Get started](docs/guias/instalacao.md) · [Guide for the agent](crates/tool/README.md) · [Roadmap](docs/projeto/roadmap.md)
 
 ## Why Cry Less?
 
-Changing a game should not mean rebuilding its engine. Cry Less Engine keeps game content in small, structured project files and provides a runtime that developers and agents can inspect, run and test. An agent can query a scene, change a single object or read events without loading the entire project into its context. Images are useful when judging appearance; structured state and events are better suited to checking game behavior.
+A game is a Rust program that uses the engine as a library. There is no scene file, script language or editor: an AI agent writes the code, and the compiler tells it what is wrong. The `cle` tool builds the game, runs it without a window and answers in text: where each object is on screen, what changed, what plays, which menus are open. Images are there for when appearance is the question. The same input always gives the same game, so a test can play it from start to end.
 
-The project is in early alpha. We are concentrating on making the foundation reliable and reusable before pursuing complex games, showcases or broader platform support.
+The project is in early alpha. Interfaces and saved games may break between versions.
 
 ## What works today?
 
-The development branch, `next`, includes:
+- **World:** entities and components, a fixed step of 60 per second, exact replay, saved games and repeatable random numbers.
+- **Physics:** solids, bodies, walkers that climb steps, sensors, collision groups, contacts with their impulse, rays and sweeps, on Rapier.
+- **Graphics:** GLB models with skeletal animation, textures and cutouts, materials, a sun with shadows, lamps, generated terrain with levels of detail, on wgpu.
+- **Menus and text:** egui widgets, listed as text for the agent.
+- **Enemies:** paths around obstacles, over stairs and terrain.
+- **Sound, keyboard and mouse,** pause, volume and full screen.
+- **The `cle` tool:** an MCP server and a command line that create, run, inspect, test and package a game.
 
-- A Rust 3D runtime with wgpu, desktop windows, headless simulation and frame capture.
-- Declarative projects with compact JSON scenes, reusable models, actions, counters, sensors, timers and scene transitions.
-- Rapier-based kinematic movement, primitive colliders and a limited set of dynamic rigid bodies.
-- Materials, directional shadows, ambient and point lights, GLB assets with a restricted texture and skeletal animation format.
-- Named animation clips and transitions, WAV cues, on-screen text and limited saved progress.
-- Local CLI and MCP interfaces for editing, running and observing projects, including selective reads, structured diagnostics and recoverable event history.
-- A portable project package that can be opened without the source checkout.
-
-These are working foundations with explicit limits, not claims of production readiness. Windows and Linux build and test coverage is automated; Linux graphical CI uses software Vulkan. Physical GPU and audio-device testing still matters.
+These foundations have explicit limits, listed in [ADR 0063](docs/decisoes/0063-rewrite-for-agents.md). CI builds and tests on Windows and Linux and opens a real window on Wayland and X11 with software Vulkan. Physical GPUs and audio devices still need testing by people.
 
 `next` tracks development; `main` holds versions promoted by the maintainer. Read the documentation from the branch you use.
 
-## Help test the engine
-
-**Testing on a different computer is one of the most useful things you can do for CLE right now.** Follow the [quick tester guide](docs/guias/testadores.md) to build, try a project and collect a short analytics report on Windows or Linux. The [analytics tutorial](docs/guias/analytics.md) explains longer comparisons.
-
-A reproducible bug or a simple note that a build and scene worked is valuable too. Send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?title=%5BTeste%5D%20), even for a successful run, or file a [bug report](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Keep raw analytics and any machine-specific details private.
-
 ## Getting started
 
-Install Rust stable, the native build dependencies in the [installation guide](docs/guias/instalacao.md) and the WASM target, then run:
+Install stable Rust and the native dependencies in the [installation guide](docs/guias/instalacao.md), then play the demo:
 
 ```sh
-git clone https://github.com/levy3497/Cry-Less-Engine.git
+git clone --branch next https://github.com/levy3497/Cry-Less-Engine.git
 cd Cry-Less-Engine
-rustup target add wasm32-unknown-unknown
-cargo build --locked
-cargo run --locked -- info
-cargo run --locked -- scene
+cargo run --locked -p cle-demo
 ```
 
-To try the development branch, clone with `--branch next`. To play a small example:
+WASD walks, space jumps and Esc leaves. To create a game of your own:
 
 ```sh
-cargo run --locked -- game play --project examples/projects/reach
+cargo run --locked -p cle -- new ../my-game
 ```
 
-[Reach](examples/projects/reach/README.md) is made of data. Use WASD or the arrow keys, press E near the goal and R to restart. [Systems](examples/projects/systems/README.md) and [Keys](examples/projects/keys/README.md) are small technical examples of composition and scene transitions. For creating your own project, packaging it or connecting an agent, see the guides below.
+Then connect your agent to `cle` and hand it the [guide](crates/tool/README.md).
+
+A reproducible bug, or a note that the build and the demo worked on your computer, is valuable: send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=test_feedback.md) or a [bug report](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Keep machine-specific details private.
 
 ## Documentation
 
-- [Installation](docs/guias/instalacao.md) · [Development](docs/guias/desenvolvimento.md) · [Packaging](docs/guias/empacotar.md)
-- [Agent guide](docs/guias/agentes.md) · [Scene format](docs/referencia/cenas.md) · [MCP](docs/referencia/mcp.md)
-- [Architecture](docs/projeto/arquitetura.md) · [Roadmap](docs/projeto/roadmap.md) · [Contributing](CONTRIBUTING.md)
-
-The [documentation index](docs/README.md) contains the complete reference.
-
+[Installation](docs/guias/instalacao.md) · [Development](docs/guias/desenvolvimento.md) · [Architecture](docs/projeto/arquitetura.md) · [Decisions](docs/decisoes/README.md) · [Contributing](CONTRIBUTING.md) · [Full index](docs/README.md)
 
 ## License
 

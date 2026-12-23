@@ -6,15 +6,15 @@ A branch principal inclui cenas JSON, sessões locais e a partida de referência
 
 ## Cenas e malhas
 
-O [esquema de cena](../referencia/cenas.md) aceita câmera, objetos e listas de triângulos incorporadas ao JSON. Objetos podem compartilhar uma malha. A sessão mantém a cena em memória e permite editar a cena parada com verificação de revisão. Não há importador geral de arquivos, persistência de projeto ou cache global de malhas.
+O [esquema de cena](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md) aceita câmera, objetos e listas de triângulos incorporadas ao JSON. Objetos podem compartilhar uma malha. A sessão mantém a cena em memória e permite editar a cena parada com verificação de revisão. Não há importador geral de arquivos, persistência de projeto ou cache global de malhas.
 
 ## Controle P0
 
-O formato compacto de triângulos preserva o reenvio da cena dentro dos limites documentados. A CLI, a sessão e o adaptador não substituem a validação da engine. Consulte o [ADR 0007](../decisoes/0007-scene-replay.md) e a [orientação para reenvio](../referencia/cenas.md#continuar-uma-edição-perto-do-limite).
+O formato compacto de triângulos preserva o reenvio da cena dentro dos limites documentados. A CLI, a sessão e o adaptador não substituem a validação da engine. Consulte o [ADR 0007](../decisoes/0007-scene-replay.md) e a [orientação para reenvio](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#continuar-uma-edição-perto-do-limite).
 
 ## Controle de consultas e diagnósticos
 
-A sessão oferece consulta resumida para acompanhar o quadro sem transportar toda a geometria. As operações malsucedidas publicam diagnósticos estruturados. Consulte o [contrato MCP](../referencia/mcp.md#consultas-frequentes-e-diagnósticos) e o [ADR 0008](../decisoes/0008-run-summary.md).
+A sessão oferece consulta resumida para acompanhar o quadro sem transportar toda a geometria. As operações malsucedidas publicam diagnósticos estruturados. Consulte o [contrato MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md#consultas-frequentes-e-diagnósticos) e o [ADR 0008](../decisoes/0008-run-summary.md).
 
 ## T5-08 · Falhas em desenho, captura e transporte
 

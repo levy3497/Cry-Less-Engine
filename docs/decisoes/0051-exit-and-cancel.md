@@ -1,6 +1,6 @@
 # ADR 0051 — Saída de sensor e cancelamento de temporizador
 
-> **Estado da implementação:** Proposta junto do código; regras na [referência de cenas](../referencia/cenas.md#gatilhos-condições-e-temporizador).
+> **Estado da implementação:** Proposta junto do código; regras na [referência de cenas](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#gatilhos-condições-e-temporizador).
 
 - Estende o [ADR 0049](0049-game-logic.md).
 

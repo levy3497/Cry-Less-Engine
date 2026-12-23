@@ -1,21 +1,21 @@
 # Projeto
 
-A Cry Less Engine busca ser uma engine generalista, predominantemente em Rust, que desenvolvedores e agentes de IA possam usar para criar e modificar projetos, executar jogos, inspecionar comportamento e repetir testes.
+A Cry Less Engine busca ser uma engine generalista em Rust para jogos programados por agentes de IA: eles criam o jogo, o executam, inspecionam o comportamento e repetem testes.
 
-A ideia é manter o runtime reutilizável. O jogo é conteúdo, não uma cópia modificada do motor. O código se concentra em capacidades que projetos diferentes compartilham; informações de autoria e de simulação têm contratos explícitos que agentes conseguem consumir com economia de contexto.
+A ideia é manter o runtime reutilizável. O jogo é um programa que usa a engine como biblioteca, não uma cópia modificada dela. A engine se concentra em capacidades que jogos diferentes compartilham e responde por texto, com economia de contexto.
 
 ## Princípios
 
 - **Operabilidade:** CLI, interfaces estruturadas, diagnóstico e observação por texto; imagens para avaliação visual.
 - **Eficiência mensurável:** medir RAM, VRAM, CPU, GPU e volume de mensagens antes de classificar um ganho.
-- **Generalidade:** sistemas compõem por dados, com limites e regressões claras.
+- **Generalidade:** sistemas se combinam no código do jogo, com limites e regressões claras.
 - **Manutenção pública:** decisões fundamentadas, testes reproduzíveis, integração por PR e licença [MIT](../../LICENSE).
 
 ## Escopo da fase atual
 
-Consolidar Windows e Linux e os sistemas básicos de cena, física, materiais, animação, áudio e gameplay declarativo. Evoluir o formato compacto e as interfaces existentes sem criar trabalho redundante. O [roadmap](roadmap.md) distingue capacidade integrada, limites e próximos marcos.
+Consolidar Windows e Linux e os sistemas básicos, usando bibliotecas mantidas antes de código próprio. O [roadmap](roadmap.md) traz os próximos passos.
 
-Demonstrações complexas, novas plataformas e um editor tradicional não são prioridades deste ciclo. A maturidade será julgada por contratos confiáveis e projetos independentes, não pela quantidade de funcionalidades anunciadas.
+Novas plataformas e um editor tradicional não são prioridades deste ciclo. A maturidade será julgada por contratos confiáveis e projetos independentes, não pela quantidade de funcionalidades anunciadas.
 
 ## Participação
 

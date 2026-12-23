@@ -1,6 +1,6 @@
 # 0038 — Troca de clipe com transição
 
-> **Estado da implementação:** Integrada. Consulte [animação](../referencia/animacao.md).
+> **Estado da implementação:** Integrada. Consulte [animação](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/animacao.md).
 
 Estado original: Proposta, 2026-12-22.
 
