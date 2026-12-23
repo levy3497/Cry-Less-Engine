@@ -600,3 +600,56 @@ pub(super) fn check_texture(gpu: &Offscreen) {
         assert!(seen.abs_diff(127) <= 2, "{seen} at {x},{y}");
     }
 }
+
+pub(super) fn check_linear(gpu: &Offscreen) {
+    let bytes = include_bytes!("../../examples/projects/textured/assets/quad.glb");
+    let (mut scene, _) = crate::model::build("quad", crate::import::decode_fixture(bytes)).unwrap();
+    scene.camera.position = [0., 0., 3.2];
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [0., 0., -1.],
+        color: [1.; 3],
+        intensity: 0.82,
+        shadows: false,
+    });
+    let red = |state: &State| {
+        let frame = gpu.render(state, Resolution::default());
+        let at = b"P6\n768 512\n255\n".len() + (196 * 768 + 324) * 3;
+        [frame[at], frame[at + 1], frame[at + 2]]
+    };
+    let near = |seen: [u8; 3], wanted: [u8; 3]| {
+        assert!(
+            seen.iter().zip(wanted).all(|(&a, b)| a.abs_diff(b) <= 1),
+            "{seen:?} instead of {wanted:?}"
+        );
+    };
+    // Under a total light of one the conversion cancels out.
+    scene.color_space = Some(crate::runtime::ColorSpace::Linear);
+    near(red(&scene), [220, 40, 40]);
+    // Under half the light the stored color is not halved: the light is.
+    scene.sun.as_mut().unwrap().intensity = 0.32;
+    near(red(&scene), [161, 27, 27]);
+    scene.color_space = None;
+    near(red(&scene), [110, 20, 20]);
+    // A black and white checker seen from afar: half the light, not half the bytes.
+    scene.sun.as_mut().unwrap().intensity = 0.82;
+    scene.camera.position = [0., 0., 70.];
+    let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
+    primitive.texture = Some(std::sync::Arc::new(crate::model::Texture {
+        width: 64,
+        height: 64,
+        wrap: [0; 2],
+        rgba: (0..64 * 64)
+            .flat_map(|i| {
+                let v = if (i + i / 64) % 2 == 0 { 0 } else { 255 };
+                [v, v, v, 255]
+            })
+            .collect(),
+    }));
+    let center = |state: &State| {
+        let frame = gpu.render(state, Resolution::default());
+        frame[b"P6\n768 512\n255\n".len() + (256 * 768 + 384) * 3]
+    };
+    assert!(center(&scene).abs_diff(128) <= 2, "{}", center(&scene));
+    scene.color_space = Some(crate::runtime::ColorSpace::Linear);
+    assert!(center(&scene).abs_diff(188) <= 2, "{}", center(&scene));
+}

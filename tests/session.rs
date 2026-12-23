@@ -2739,3 +2739,20 @@ fn an_impulse_pushes_only_a_dynamic_body_and_replays() {
     }
     assert_eq!(ends[0], ends[1]);
 }
+
+#[test]
+fn the_color_space_is_saved_only_when_declared_and_unknown_is_refused() {
+    let mut c = Client::new("color-space");
+    c.open();
+    let mut create = |space: Value| {
+        let mut state = json!({"id":"a","camera":{"position":[0,1,3],"target":[0,0,0],"fov_y_degrees":60},"objects":[]});
+        if !space.is_null() {
+            state["color_space"] = space;
+        }
+        c.call(json!({"op":"scene.create","project_id":"demo","state":state}))
+    };
+    assert_eq!(create(json!("gamma"))["ok"], false);
+    assert_eq!(create(json!("linear"))["ok"], true);
+    let state = c.call(json!({"op":"scene.state","project_id":"demo"}));
+    assert_eq!(state["data"]["state"]["color_space"], "linear", "{state}");
+}

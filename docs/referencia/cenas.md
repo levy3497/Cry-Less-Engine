@@ -185,6 +185,10 @@ O [ADR 0007](../decisoes/0007-scene-replay.md) delimita a garantia para estado s
 
 O exemplo [solar.json](../../examples/scenes/solar.json) usa `state.sun`. O vetor `direction` aponta no sentido de propagação da luz, com Y para cima. Seu comprimento deve ficar entre 1e-6 e 1e6. A direção é normalizada para o cálculo difuso. `color` contém RGB linear em [0, 1] e `intensity` aceita de 0 a 10000. Os três campos são obrigatórios quando o sol está presente. Valores fora dos limites geram invalid_sun. Omitir o sol conserva a iluminação padrão quando ambiente e luzes também estão ausentes. Para trocar o sol, recrie a cena parada com os novos valores. O campo opcional `shadows` ativa a sombra geométrica no piso com valor `true`. O valor padrão `false` é omitido ao serializar. Com sol explícito, a sombra de contato antiga fica desativada.
 
+### Espaço de cor
+
+`state.color_space` aceita `"srgb"` (padrão) ou `"linear"` ([ADR 0057](../decisoes/0057-color-space.md)). Em `"linear"`, texturas, paleta, acabamentos e cores padrão são decodificados de sRGB, a luz é calculada em valores lineares e o resultado volta codificado. `sun.color`, `ambient`, as cores das luzes, o fator de cor e as cores de vértice do GLB já são lineares. Os meios-tons ficam mais claros que em `"srgb"`: reveja `ambient` e `intensity` ao ativar. O texto na tela não muda.
+
 ## Texto na tela
 
 `state.program.texts` declara até 32 linhas desenhadas sobre a cena, na janela, na captura e no pacote.

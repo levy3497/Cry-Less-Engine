@@ -113,6 +113,9 @@ pub struct State {
     pub id: String,
     #[serde(deserialize_with = "named")]
     pub camera: Camera,
+    /// Space the lighting is computed in; absent means sRGB, as always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_space: Option<ColorSpace>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -150,6 +153,13 @@ pub struct Sun {
     pub intensity: f32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shadows: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorSpace {
+    Srgb,
+    Linear,
 }
 
 pub const MAX_LIGHTS: usize = 4;
@@ -448,6 +458,10 @@ pub struct Playback {
     pub rate: f32,
 }
 impl State {
+    pub fn linear(&self) -> bool {
+        self.color_space == Some(ColorSpace::Linear)
+    }
+
     pub fn large(&self) -> bool {
         self.objects.len() > 512 || self.meshes.len() > 512 || self.faces() > 4096
     }
@@ -750,6 +764,7 @@ impl Runtime {
         let mut runtime = Self {
             orbit: true,
             state: State {
+                color_space: None,
                 physics: None,
                 resources: vec![],
                 playback: Default::default(),

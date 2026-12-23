@@ -420,8 +420,8 @@ impl Uniforms {
             initial.extend(eye);
             initial.extend(target);
             initial.extend(projection);
-            // Reserved.
-            initial.extend([0; 16]);
+            // The color space flag, then reserved.
+            initial.extend(vector([f32::from(state.linear()), 0., 0.], 0.));
             for (i, obj) in state.objects.iter().enumerate() {
                 initial.extend(encode_object(
                     state,
@@ -694,7 +694,12 @@ impl ScenePass {
                 height: 128,
                 depth_or_array_layers: 1,
             },
-            TextureFormat::Rgba8Unorm,
+            // The sampler then decodes before filtering.
+            if state.linear() {
+                TextureFormat::Rgba8UnormSrgb
+            } else {
+                TextureFormat::Rgba8Unorm
+            },
             TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         );
         q.write_texture(
@@ -1863,6 +1868,7 @@ mod tests {
         super::offscreen::check_contact_shadow_limit(&gpu);
         super::offscreen::check_material_precedence(&gpu);
         super::offscreen::check_texture(&gpu);
+        super::offscreen::check_linear(&gpu);
         super::offscreen::check_text(&gpu);
         super::offscreen::check_local_material_coordinates_and_receiving(&gpu);
         super::offscreen::check_slots(&gpu);

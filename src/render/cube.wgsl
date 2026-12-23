@@ -8,10 +8,22 @@ struct SceneData {
     eye_fov: vec4f,
     target_count: vec4f,
     projection: vec4f,
-    reserved: vec4f,
+    space: vec4f,
     objects: array<ObjectData>,
 }
 @group(0) @binding(2) var<storage, read> scene: SceneData;
+
+// In a linear scene, authored sRGB colors are decoded before any math and the
+// result is encoded back, since the target stays Unorm. Otherwise both do nothing.
+fn authored(c: vec3f) -> vec3f {
+    if scene.space.x == 0.0 { return c; }
+    return select(pow((c+0.055)/1.055, vec3f(2.4)), c/12.92, c <= vec3f(0.04045));
+}
+fn shown(c: vec3f) -> vec3f {
+    if scene.space.x == 0.0 { return c; }
+    let v = max(c, vec3f(0.0));
+    return select(1.055*pow(v, vec3f(1.0/2.4))-0.055, v*12.92, v <= vec3f(0.0031308));
+}
 
 struct Lighting {
     direction: vec4f,
@@ -84,8 +96,7 @@ fn neighbor(p: i32, size: i32, wrap: u32) -> i32 {
     return clamp(p, 0, size - 1);
 }
 
-// Trilinear. Stored sRGB bytes reach the Unorm target unchanged,
-// so the lighting below works in the same space as the other colors.
+// Trilinear, in the space the lighting below works in.
 fn mip(offset: u32, size: vec2i, uv: vec2f, wrap: vec2u) -> vec3f {
     let at = vec2f(wrapped(uv.x, wrap.x), wrapped(uv.y, wrap.y))*vec2f(size) - 0.5;
     let low = vec2i(floor(at));
@@ -94,7 +105,7 @@ fn mip(offset: u32, size: vec2i, uv: vec2f, wrap: vec2u) -> vec3f {
     for (var i=0; i<4; i++) {
         let corner = low + vec2i(i&1, i>>1);
         let p = vec2i(neighbor(corner.x, size.x, wrap.x), neighbor(corner.y, size.y, wrap.y));
-        samples[i] = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb;
+        samples[i] = authored(unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb);
     }
     return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
 }
@@ -256,15 +267,15 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
             }
         }
         let floor = vec3f(0.08) + light*vec3f(0.18);
-        var surface = (floor + grid*light*0.08)*(1.0-0.9*shadow);
+        var surface = authored(floor + grid*light*0.08)*(1.0-0.9*shadow);
         if extra(0u).w > 0.0 {
             surface = surface*(extra(0u).rgb/0.18) + 0.35*point_light(vec3f(p.x,-1.0,p.y), vec3f(0,1,0));
         }
-        return vec4f(surface,1);
+        return vec4f(shown(surface),1);
     }
     // The floor is opaque from above. ray is the interpolated world delta.
     if scene.projection.w == 0.0 && in.eye.y > -1.0 && in.eye.y + in.ray.y < -1.0 { discard; }
-    var color = vec3f(0.7);
+    var color = authored(vec3f(0.7));
     if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let slot = u32(in.base_color.w + 0.5);
@@ -278,7 +289,7 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     var emission=0.0;
     if material_index(in.finish)!=0u {
         let local=material_color(material_index(in.finish),in.uv,world,in.normal);
-        color=local.rgb;emission=local.a;
+        color=authored(local.rgb);emission=local.a;
     }
     let custom = extra(0u).w > 0.0;
     if lighting().direction.w > 0.0 || custom {
@@ -300,12 +311,12 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
         if lighting().direction.w > 0.0 {
             irradiance += lighting().color.rgb * lighting().color.w * diffuse * visibility;
         }
-        return vec4f(mix(color * (ambient + irradiance),color,emission), 1.0);
+        return vec4f(shown(mix(color * (ambient + irradiance),color,emission)), 1.0);
     }
     let key = normalize(vec3f(-0.5,1.0,0.65));
     let shade = 0.66 + 0.46*dot(in.normal,key);
     let edge = min(in.uv,1.0-in.uv);
     // The border highlight would paint over the edges of an image.
     let rim = select(1.0-smoothstep(0.0,0.012,min(edge.x,edge.y)), 0.0, slot >= 2u);
-    return vec4f(mix(color*shade + rim*0.24,color,emission),1);
+    return vec4f(shown(mix(color*shade + rim*0.24,color,emission)),1);
 }

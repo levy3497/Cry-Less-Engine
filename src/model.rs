@@ -374,6 +374,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         summary["animation"] = json!({"joints":rig.joints.len(),"samples":samples,"clips":clips});
     }
     let state = State {
+        color_space: None,
         physics: None,
         resources: vec![],
         playback: Default::default(),
