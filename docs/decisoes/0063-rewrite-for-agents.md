@@ -25,9 +25,10 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
+| `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8` e `kira` entram no executável do jogo.
 
 ## Alternativas consideradas
 
@@ -37,9 +38,10 @@ Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf` e `font8x8` e
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
 - `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine antiga serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
 - O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
+- O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base, com o modo de repetição e as faces de dois lados do arquivo. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
