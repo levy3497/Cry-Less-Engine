@@ -85,7 +85,17 @@ fn solids(w: &World) -> Solids {
         .filter(|(id, _)| kind(w, *id) == Some(Kind::Solid))
         .filter_map(|(id, shape)| {
             let turn = w.get::<Rotation>(id).unwrap_or_default();
-            Some((id, shape, w.get::<Pos>(id)?.0, turn))
+            let pos = w.get::<Pos>(id)?.0;
+            let size = match shape {
+                Shape::Box(size) => size,
+                Shape::Sphere(radius) => [radius; 3],
+                Shape::Capsule { radius, height } => [radius, height, radius],
+            };
+            // It is nowhere, and NaN never equals itself: the floor would be made
+            // again in every step.
+            let known = [pos, size, turn.0];
+            let known = known.as_flattened().iter().all(|v| v.is_finite());
+            known.then_some((id, shape, pos, turn))
         })
         .collect()
 }
@@ -657,6 +667,11 @@ mod tests {
         w.set(ball, Pos([4.0; 3]));
         assert_eq!(look(&mut w), way);
         assert!(marked(&w), "a body is not part of the map");
+        for (pos, shape) in [(f32::NAN, 1.0), (0.0, f32::NAN)] {
+            w.spawn((Pos([pos; 3]), Shape::Sphere(shape), Solid));
+        }
+        assert_eq!(look(&mut w), way);
+        assert!(marked(&w), "a solid with NaN does not change the map");
         w.set(Id(2), Pos([-3.0, 1.0, 0.0]));
         assert_ne!(look(&mut w), way);
         assert!(!marked(&w));
