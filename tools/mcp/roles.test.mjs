@@ -17,6 +17,7 @@ for (const project of ["minimal", "switches", "systems"]) for (const role of ["p
     const names = new Set((await client.listTools()).tools.map(t => t.name));
     assert.ok(names.has("game_step"));
     assert.ok(names.has("game_events"));
+    assert.ok(names.has("game_ray"));
     for (const name of ["scene_batch", "scene_create", "scene_import", "scene_save", "scene_load", "scene_release", "scene_edit", "asset_inspect", "asset_list"]) {
       assert.equal(names.has(name), role === "author");
     }

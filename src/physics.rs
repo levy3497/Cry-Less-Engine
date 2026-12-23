@@ -510,6 +510,13 @@ fn overlapping(source: &[(Body, Transform)], actor: &str) -> Result<bool> {
     Ok(false)
 }
 
+#[derive(Serialize)]
+pub struct RayHit {
+    pub entity: String,
+    pub distance_m: f32,
+    pub point_m: [f32; 3],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
@@ -1048,6 +1055,37 @@ impl World {
                 });
             }
         }
+    }
+    /// The first solid body on the segment, as it stands now. Sensors and absent
+    /// objects do not block; a segment that starts inside a body hits it at 0.
+    pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<&str>) -> Option<RayHit> {
+        let origin = Vector::new(from[0], from[1], from[2]);
+        let delta = Vector::new(to[0], to[1], to[2]) - origin;
+        let length = delta.length();
+        let ray = Ray::new(origin, delta / length);
+        self.handles
+            .iter()
+            .filter(|(id, _)| ignore != Some(id.as_str()) && !self.absent.contains(*id))
+            .filter_map(|(id, handle)| {
+                let collider = &self.world.colliders[*handle];
+                if collider.is_sensor() || !collider.is_enabled() {
+                    return None;
+                }
+                // The actor's collider only follows it when the solver runs.
+                let pose = if *handle == self.actor_handle {
+                    &self.current
+                } else {
+                    collider.position()
+                };
+                let distance = collider.shape().cast_ray(pose, &ray, length, true)?;
+                Some((id, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, distance_m)| RayHit {
+                entity: id.clone(),
+                distance_m,
+                point_m: array(ray.point_at(distance_m)),
+            })
     }
     pub fn actor(&self) -> &str {
         &self.actor
