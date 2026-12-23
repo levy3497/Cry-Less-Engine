@@ -21,8 +21,9 @@ pub struct Primitive {
     pub colors: Vec<[f32; 4]>,
     pub color: [f32; 4],
     pub flat: bool,
-    #[serde(default)]
-    textured: bool,
+    /// Index into the textures of the model that decoded it.
+    #[serde(default, rename = "texture")]
+    image: Option<usize>,
     #[serde(default)]
     double_sided: bool,
     /// Base color image, shared by every primitive that samples it.
@@ -44,7 +45,8 @@ struct Model {
     primitives: Vec<Primitive>,
     meshes: usize,
     materials: usize,
-    texture: Option<Size>,
+    #[serde(default)]
+    textures: Vec<Size>,
 }
 #[derive(Deserialize)]
 struct Size {
@@ -140,24 +142,26 @@ fn transform(world: Mat4) -> Result<Transform> {
 pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
     let Decoded { output, pixels } = decoded.into();
     let model: Model = serde_json::from_value(output).map_err(|_| invalid())?;
-    let size = model.texture.as_ref().map(|s| [s.width, s.height]);
-    let expected = match size {
-        Some([w, h]) if (1..=1024).contains(&w) && (1..=1024).contains(&h) => {
-            w as usize * h as usize * 4
+    let sizes: Vec<_> = model.textures.iter().map(|s| [s.width, s.height]).collect();
+    let mut rest = pixels.as_slice();
+    let mut textures = Vec::with_capacity(sizes.len());
+    for &[width, height] in &sizes {
+        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+            return Err(invalid());
         }
-        Some(_) => return Err(invalid()),
-        None => 0,
-    };
-    if pixels.len() != expected {
+        let (rgba, after) = rest
+            .split_at_checked(width as usize * height as usize * 4)
+            .ok_or_else(invalid)?;
+        textures.push(Arc::new(Texture {
+            width,
+            height,
+            rgba: rgba.to_vec(),
+        }));
+        rest = after;
+    }
+    if !rest.is_empty() {
         return Err(invalid());
     }
-    let texture = model.texture.map(|s| {
-        Arc::new(Texture {
-            width: s.width,
-            height: s.height,
-            rgba: pixels,
-        })
-    });
     if model.nodes.is_empty()
         || model.meshes > model.primitives.len()
         || model.roots.len() > model.nodes.len()
@@ -209,8 +213,8 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
     let mut meshes = Vec::new();
     let mut unique = 0;
     for (i, mut p) in model.primitives.into_iter().enumerate() {
-        if p.textured {
-            p.texture = Some(texture.clone().ok_or_else(invalid)?);
+        if let Some(index) = p.image {
+            p.texture = Some(textures.get(index).ok_or_else(invalid)?.clone());
         }
         if p.double_sided {
             p.mirror();
@@ -348,7 +352,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         fov_y_degrees: 45.,
     };
     let mut summary = json!({"format":"glb","meshes":model.meshes,"primitives":meshes.len(),
-        "materials":model.materials,"mesh_nodes":mesh_nodes,"texture":size,"triangles_unique":unique,
+        "materials":model.materials,"mesh_nodes":mesh_nodes,"texture":sizes.first(),"triangles_unique":unique,
         "triangles_instanced":total,"world_bounds":[min.to_array(),max.to_array()]});
     if let Some(rig) = rig {
         let clips: Vec<_> = rig.clips.iter().enumerate().map(|(index, clip)| {
@@ -377,4 +381,34 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
     };
     state.validate()?;
     Ok((state, summary))
+}
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+
+    #[test]
+    fn each_primitive_gets_its_own_texture_and_pixels_must_match() {
+        let primitive = |image: usize| {
+            json!({"mesh":0,"vertices":[[0,0,0,0,0,0,0,0],[1,0,0,0,0,0,0,0],[0,1,0,0,0,0,0,0]],
+                "indices":[0,1,2],"color":[1,1,1,1],"flat":true,"texture":image})
+        };
+        let decoded = |second: usize, pixels: usize| crate::import::Decoded {
+            output: json!({"rig":null,"nodes":[{"mesh":0}],"roots":[0],"meshes":1,"materials":2,
+                "textures":[{"width":1,"height":1},{"width":2,"height":1}],
+                "primitives":[primitive(1),primitive(second)]}),
+            pixels: (0..pixels as u8).collect(),
+        };
+        let (state, _) = build("two", decoded(0, 12)).unwrap();
+        let seen: Vec<_> = state
+            .meshes
+            .iter()
+            .map(|m| m.primitive.as_ref().unwrap().texture.as_ref().unwrap())
+            .map(|t| (t.width, t.rgba[0]))
+            .collect();
+        assert_eq!(seen, [(2, 4), (1, 0)]);
+        for (second, pixels) in [(2, 12), (0, 11), (0, 13)] {
+            assert!(build("two", decoded(second, pixels)).is_err());
+        }
+    }
 }
