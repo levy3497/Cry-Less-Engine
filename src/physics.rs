@@ -1631,7 +1631,7 @@ mod tests {
         assert_eq!(settle(&reversed, 2), expected);
     }
     #[test]
-    fn friction_and_restitution_change_only_what_declares_them() {
+    fn friction_and_restitution_affect_bounce_and_sliding() {
         use crate::game::Direction;
         let surface = |state: &mut State, friction, restitution| {
             for body in &mut state.physics.as_mut().unwrap().colliders {
