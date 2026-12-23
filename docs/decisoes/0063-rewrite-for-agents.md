@@ -68,7 +68,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 - Ao carregar, as teclas e o cursor ficam como o jogador está. Os sons que tocavam param; as músicas em repetição do jogo salvo voltam do começo, com o mesmo `Voice`. Um som sem repetição não volta.
 - A pausa, o volume geral e a tela cheia são do jogador, não da partida: o jogo salvo não os guarda, carregar não os muda e eles voltam ao padrão quando o jogo é aberto de novo.
 - `World::pause` para física, rotas, animação e sons, e o passo continua contando. Um som iniciado na pausa só toca depois dela, então um menu de pausa fica sem som.
-- Esc não fecha mais o jogo: é uma tecla comum, que também solta o cursor. Um jogo feito antes disso precisa chamar `World::quit` para sair pelo teclado. O fechamento em si só existe com janela e não tem teste automático.
+- Esc não fecha mais o jogo: é uma tecla comum, que também solta o cursor. Um jogo feito antes disso precisa chamar `World::quit` para sair pelo teclado. O fechamento em si só existe com janela; a CI o prova no Linux com `examples/window.rs`, mas a tecla Esc e a tela cheia na janela não têm teste automático.
 - Um arquivo salvo danificado, grande demais, de outro jogo ou de outra versão é recusado com erro e nunca é sobrescrito. Não há migração: mudar um componente invalida os arquivos salvos, e a troca de dois campos do mesmo tipo não é percebida.
 - Com a ferramenta e nos testes, os jogos salvos ficam só em memória.
 - Janela e ferramenta `input` alimentam o mesmo código de teclas e mouse. Movimento, roda e `just_pressed` valem um passo. Prender o cursor e a tela cheia de verdade só existem com janela; sem ela, a consulta mostra só o que foi pedido.

@@ -1,7 +1,11 @@
 #!/bin/sh
 # Run from the repository root on an isolated Linux runner.
+# `display.sh DISPLAY` tests the old engine; `display.sh DISPLAY window` opens a
+# real window with the new one and needs no build of the old.
 set -eu
 display=${1:?expected wayland or x11}
+only=${2:-all}
+case "$only" in all|window) ;; *) echo "Expected window or nothing" >&2; exit 2 ;; esac
 repo="$PWD"
 engine="$PWD/target/debug/cryless"
 pair="$PWD/examples/scenes/pair.json"
@@ -34,7 +38,7 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-if [ -z "${CRYLESS_SESSION_TEST:-}" ]; then
+if [ "$only" = all ] && [ -z "${CRYLESS_SESSION_TEST:-}" ]; then
     timeout 120 cargo +stable test --locked --bin cryless render::tests::offscreen_pixels -- --ignored --exact --nocapture
 fi
 
@@ -93,6 +97,19 @@ next_phase() {
         phase=$1
     fi
 }
+
+if [ "$only" = window ]; then
+    cargo +stable build --locked --workspace --exclude cryless --exclude cryless-importer --example window
+    window="$repo/target/debug/examples/window"
+    # Negative control: with no display server the test has to fail.
+    status=0
+    timeout 60 "$window" || status=$?
+    [ "$status" -eq 1 ] || { echo "Expected failure 1 without a display, got $status" >&2; exit 1; }
+    start_display window
+    timeout 60 "$window"
+    check_display
+    exit 0
+fi
 
 cd "$dir"
 start_display scenes
