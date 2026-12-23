@@ -69,6 +69,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0055 — Mipmaps nas texturas de cor base](0055-mipmaps.md)
 - [0056 — Modos de borda das texturas](0056-texture-wrap.md)
 - [0058 — Consulta de raio](0058-ray-query.md)
+- [0059 — Ação de impulso](0059-impulse-action.md)
 
 ## Modelo
 

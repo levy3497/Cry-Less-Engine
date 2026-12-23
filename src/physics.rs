@@ -1056,6 +1056,14 @@ impl World {
             }
         }
     }
+    /// Pushes a dynamic body through its centre of mass. Absent ones ignore it.
+    pub fn impulse(&mut self, id: &str, [x, y, z]: [f32; 3]) {
+        if let Some(dynamic) = self.dynamic.get(id)
+            && dynamic.active
+        {
+            self.world.bodies[dynamic.handle].apply_impulse(Vector::new(x, y, z), true);
+        }
+    }
     /// The first solid body on the segment, as it stands now. Sensors and absent
     /// objects do not block; a segment that starts inside a body hits it at 0.
     pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<&str>) -> Option<RayHit> {

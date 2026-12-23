@@ -434,6 +434,20 @@
           "minItems": 2,
           "maxItems": 2
          },
+         "impulse": {
+          "type": "array",
+          "prefixItems": [
+           {
+            "$ref": "#/$defs/__schema0"
+           },
+           {
+            "$ref": "#/$defs/__schema2"
+           }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+         },
          "camera": {
           "$ref": "#/$defs/__schema16"
          },

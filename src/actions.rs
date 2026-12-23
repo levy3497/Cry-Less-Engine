@@ -93,6 +93,9 @@ pub struct Action {
     pub material: Option<(String, String)>,
     #[serde(default)]
     pub move_to: Option<(String, [f32; 3])>,
+    /// Pushes a dynamic body once, in newton seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impulse: Option<(String, [f32; 3])>,
     #[serde(default)]
     pub camera: Option<Camera>,
     #[serde(default)]
@@ -259,6 +262,13 @@ impl Program {
                         ids.contains(id.as_str())
                             && pos.iter().all(|v| (-1000.0..=1000.0).contains(v))
                     })
+                    && a.impulse.as_ref().is_none_or(|(id, push)| {
+                        state.physics.as_ref().is_some_and(|p| {
+                            p.colliders.iter().any(|b| {
+                                b.entity == *id && b.kind == crate::physics::Kind::Dynamic
+                            })
+                        }) && push.iter().all(|v| (-10000.0..=10000.0).contains(v))
+                    })
                     && a.play.as_ref().is_none_or(|p| p.valid(state))
                     && a.camera.is_none_or(crate::runtime::valid_camera)
                     && a.camera_blend.is_none_or(|ticks| {
@@ -320,6 +330,8 @@ pub struct World {
     /// Progress: it outlives a reset.
     pub saved: BTreeSet<String>,
     events: Vec<Value>,
+    /// Pushes asked for this tick, which only the physics can apply.
+    pub(crate) impulses: Vec<(String, [f32; 3])>,
     pub cue: Option<(String, u64)>,
 }
 impl World {
@@ -385,6 +397,7 @@ impl World {
             signals: BTreeSet::new(),
             saved: BTreeSet::new(),
             events: vec![],
+            impulses: vec![],
             cue: None,
         }
     }
@@ -600,6 +613,7 @@ impl World {
         for id in &action.create {
             self.absent.remove(id);
         }
+        self.impulses.extend(action.impulse.clone());
         if let Some((counter, value)) = &action.add
             && let Some(count) = self.counters.get_mut(counter)
         {
