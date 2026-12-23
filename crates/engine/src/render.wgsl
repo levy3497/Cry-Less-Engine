@@ -50,7 +50,7 @@ struct Cast {
 }
 @vertex fn shadow(v: In) -> Cast {
     let position = frame.shade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
-    return Cast(position, v.uv, v.color.a * v.tint.a, v.sides.y);
+    return Cast(position, v.uv, v.tint.a, v.sides.y);
 }
 // What is cut out of a surface is cut out of its shadow.
 @fragment fn cut(v: Cast) {

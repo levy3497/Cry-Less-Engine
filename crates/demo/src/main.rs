@@ -1,5 +1,5 @@
 //! Demo: WASD walks a bear, space jumps; stepping on the plate removes the gate
-//! with a sound, and the enemy behind it comes for the bear.
+//! with a sound, and the enemy behind it comes for the bear. Esc leaves.
 
 use cryless::{
     Body, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text,
@@ -153,5 +153,10 @@ fn main() {
         .tick(walk)
         .tick(plates)
         .tick(chase)
+        .tick(|w| {
+            if w.just_pressed("escape") {
+                w.quit();
+            }
+        })
         .run();
 }

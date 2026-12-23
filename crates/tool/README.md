@@ -42,6 +42,14 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 
 Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `metalness`, `roughness`, `half_transparency` (recortada no meio), `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cubic_spline` (tocada em linha reta), `cameras` ou o nome de uma extensão glTF. Para brilho e luz própria, use o componente `Material`.
 
+## Pausa, saída e opções
+
+- `World::pause(true)` para a física, as rotas, a animação e os sons. As funções do jogo continuam, para o menu funcionar; as que movem coisas devem perguntar `paused()` antes.
+- Esc é uma tecla comum, que também solta o cursor preso. Quem fecha o jogo é `World::quit()` ou o botão da janela: dê sempre ao jogador um jeito de sair.
+- `set_master_volume` e `set_fullscreen` servem à tela de opções; `master_volume` e `fullscreen` leem.
+- `query` mostra `paused`, `quit`, `volume` e `window.fullscreen`. Sem janela, `quit` só aparece ali e os passos continuam.
+- Um jogo salvo não guarda nada disso. Ao carregar pelo menu de pausa, chame também `pause(false)`.
+
 ## Casos
 
 ```toml
