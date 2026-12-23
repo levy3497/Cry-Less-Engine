@@ -457,6 +457,12 @@ impl Game {
         }
     }
 
+    /// For `examples/window.rs`: plays in a window and counts the frames shown.
+    #[doc(hidden)]
+    pub fn play_in_window(self) -> Result<u64, String> {
+        window::play(self)
+    }
+
     fn serve(mut self) {
         let mut out = std::io::stdout();
         for line in std::io::stdin().lock().lines() {
