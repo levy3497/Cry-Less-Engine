@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["importer"]
+members = ["importer", "crates/engine", "crates/tool", "crates/demo"]
 default-members = ["."]
 exclude = ["docs/historico/prototipos/wgpu-window"]
 
