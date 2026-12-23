@@ -35,6 +35,8 @@ pub struct Primitive {
 pub struct Texture {
     pub width: u32,
     pub height: u32,
+    /// Per axis: 0 repeats, 1 clamps to the edge, 2 mirrors.
+    pub wrap: [u8; 2],
     pub rgba: Vec<u8>,
 }
 #[derive(Deserialize)]
@@ -52,6 +54,8 @@ struct Model {
 struct Size {
     width: u32,
     height: u32,
+    #[serde(default)]
+    wrap: [u8; 2],
 }
 #[derive(Deserialize)]
 struct Node {
@@ -145,8 +149,16 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
     let sizes: Vec<_> = model.textures.iter().map(|s| [s.width, s.height]).collect();
     let mut rest = pixels.as_slice();
     let mut textures = Vec::with_capacity(sizes.len());
-    for &[width, height] in &sizes {
-        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+    for &Size {
+        width,
+        height,
+        wrap,
+    } in &model.textures
+    {
+        if !(1..=1024).contains(&width)
+            || !(1..=1024).contains(&height)
+            || wrap.iter().any(|&w| w > 2)
+        {
             return Err(invalid());
         }
         let (rgba, after) = rest
@@ -155,6 +167,7 @@ pub fn build(id: &str, decoded: impl Into<Decoded>) -> Result<(State, Value)> {
         textures.push(Arc::new(Texture {
             width,
             height,
+            wrap,
             rgba: rgba.to_vec(),
         }));
         rest = after;

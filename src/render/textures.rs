@@ -49,7 +49,8 @@ impl Textures {
         let mut texels = Vec::new();
         for t in &self.0 {
             let (levels, chain) = mips(t);
-            words.extend([offset, t.width, t.height, levels]);
+            let [s, t_axis] = t.wrap.map(u32::from);
+            words.extend([offset, t.width, t.height, levels | s << 8 | t_axis << 16]);
             offset += chain.len() as u32 / 4;
             texels.extend(chain);
         }
@@ -124,6 +125,7 @@ mod tests {
         let texture = Texture {
             width: 4,
             height: 2,
+            wrap: [0; 2],
             rgba: [[0u8; 4], [200; 4]].repeat(4).concat(),
         };
         let (levels, chain) = mips(&texture);

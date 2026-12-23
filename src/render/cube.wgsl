@@ -68,18 +68,32 @@ struct Vertex {
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
-// Four words per slot (offset, width, height, mip levels), then RGBA8 texels.
+// Four words per slot (offset, width, height, mip levels and wrap), then RGBA8 texels.
 @group(0) @binding(6) var<storage, read> texels: array<u32>;
 
-// Trilinear and repeating. Stored sRGB bytes reach the Unorm target unchanged,
+// Wrap 0 repeats, 1 clamps to the edge, 2 mirrors.
+fn wrapped(at: f32, wrap: u32) -> f32 {
+    if wrap == 1u { return clamp(at, 0.0, 1.0); }
+    if wrap == 2u { return 1.0 - abs(fract(at*0.5)*2.0 - 1.0); }
+    return fract(at);
+}
+
+// A clamped or mirrored edge repeats its own texel; a repeated one wraps around.
+fn neighbor(p: i32, size: i32, wrap: u32) -> i32 {
+    if wrap == 0u { return (p + size) % size; }
+    return clamp(p, 0, size - 1);
+}
+
+// Trilinear. Stored sRGB bytes reach the Unorm target unchanged,
 // so the lighting below works in the same space as the other colors.
-fn mip(offset: u32, size: vec2i, uv: vec2f) -> vec3f {
-    let at = fract(uv)*vec2f(size) - 0.5;
+fn mip(offset: u32, size: vec2i, uv: vec2f, wrap: vec2u) -> vec3f {
+    let at = vec2f(wrapped(uv.x, wrap.x), wrapped(uv.y, wrap.y))*vec2f(size) - 0.5;
     let low = vec2i(floor(at));
     let t = fract(at);
     var samples: array<vec3f,4>;
     for (var i=0; i<4; i++) {
-        let p = (low + vec2i(i&1, i>>1) + size) % size;
+        let corner = low + vec2i(i&1, i>>1);
+        let p = vec2i(neighbor(corner.x, size.x, wrap.x), neighbor(corner.y, size.y, wrap.y));
         samples[i] = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb;
     }
     return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
@@ -90,14 +104,16 @@ fn base_texture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
     var offset = texels[4u*slot];
     var size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
     let texels_per_pixel = max(length(dx*vec2f(size)), length(dy*vec2f(size)));
-    let lod = clamp(log2(max(texels_per_pixel, 1.0)), 0.0, f32(texels[4u*slot+3u] - 1u));
+    let info = texels[4u*slot+3u];
+    let wrap = vec2u(info >> 8u, info >> 16u) & vec2u(3u);
+    let lod = clamp(log2(max(texels_per_pixel, 1.0)), 0.0, f32((info & 255u) - 1u));
     for (var level = 0u; level < u32(lod); level++) {
         offset += u32(size.x*size.y);
         size = max(size/2, vec2i(1));
     }
-    let near = mip(offset, size, uv);
+    let near = mip(offset, size, uv, wrap);
     if fract(lod) == 0.0 { return near; }
-    let far = mip(offset + u32(size.x*size.y), max(size/2, vec2i(1)), uv);
+    let far = mip(offset + u32(size.x*size.y), max(size/2, vec2i(1)), uv, wrap);
     return mix(near, far, fract(lod));
 }
 
