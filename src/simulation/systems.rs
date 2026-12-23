@@ -133,6 +133,10 @@ impl Systems {
                         self.physics.history.push(self.physics.tick(), event);
                     }
                 }
+                // The next solver step moves what was pushed.
+                for (id, push) in program.impulses.drain(..) {
+                    self.physics.impulse(&id, push);
+                }
             }
             applied += 1;
             if self.finished() {

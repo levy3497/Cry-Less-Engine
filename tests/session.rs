@@ -2659,3 +2659,68 @@ fn a_ray_names_the_first_solid_body_without_advancing() {
     let other = c.call(json!({"op":"game.ray","run_id":"other","from":[0,0,0],"to":[1,0,0]}));
     assert_eq!(other["error"]["code"], "run_not_found", "{other}");
 }
+
+#[test]
+fn an_impulse_pushes_only_a_dynamic_body_and_replays() {
+    let scene = |target: &str| {
+        let collider = |id: &str, kind: &str| json!({"entity":id,"kind":kind,"shape":{"type":"box","half_extents_m":[0.5,0.5,0.5]}});
+        let ground = json!({"entity":"ground","kind":"static",
+            "shape":{"type":"box","half_extents_m":[50,0.1,50]},"offset_m":[0,-0.6,0]});
+        json!({"op":"scene.create","project_id":"demo","state":{
+            "id":"yard","camera":{"position":[0,8,9],"target":[0,0,0],"fov_y_degrees":45},
+            "objects":[{"id":"actor","transform":{"position":[0,0,5]}},{"id":"ground"},
+                {"id":"box","transform":{"position":[2,0,0]}}],
+            "physics":{"actor":"actor","speed_m_s":3,"colliders":[
+                collider("actor","kinematic"),ground,collider("box","dynamic")]},
+            "program":{"actions":{"kick":{"impulse":[target,[50,0,0]]}}}}})
+    };
+    let mut c = Client::new("impulse");
+    c.open();
+    for target in ["actor", "ground", "missing"] {
+        let refused = c.call(scene(target));
+        assert_eq!(refused["ok"], false, "{target}: {refused}");
+    }
+    let created = c.call(scene("box"));
+    assert_eq!(created["ok"], true, "{created}");
+    let start = c.call(
+        json!({"op":"run.start","project_id":"demo","scene_id":"yard",
+        "control":"commanded","headless":true}),
+    );
+    let run = start["data"]["run_id"].clone();
+    let mut ends = vec![];
+    for (round, batch) in [(1, 1), (2, 60)] {
+        let send = |c: &mut Client, op: &str, extra: Value| {
+            let now = c.call(json!({"op":"game.state","run_id":run}))["data"].clone();
+            assert_eq!(now["round_id"], round, "{now}");
+            let mut call =
+                json!({"op":op,"run_id":run,"round_id":round,"expected_step":now["step"]});
+            call.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let reply = c.call(call);
+            assert_eq!(reply["ok"], true, "{reply}");
+            reply["data"].clone()
+        };
+        let x = |data: &Value| data["bodies"][0]["position_m"][0].as_f64().unwrap();
+        // Untouched until the action.
+        let still = send(
+            &mut c,
+            "game.step",
+            json!({"direction":"neutral","steps":30}),
+        );
+        assert!((x(&still) - 2.).abs() < 1e-3, "{still}");
+        send(&mut c, "game.action", json!({"action":"kick","steps":1}));
+        let mut last = Value::Null;
+        for _ in 0..60 / batch {
+            last = send(
+                &mut c,
+                "game.step",
+                json!({"direction":"neutral","steps":batch}),
+            );
+        }
+        assert!(x(&last) > 3., "{last}");
+        ends.push(last["bodies"].clone());
+        send(&mut c, "game.reset", json!({}));
+    }
+    assert_eq!(ends[0], ends[1]);
+}
