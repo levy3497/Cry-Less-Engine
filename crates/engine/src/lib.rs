@@ -13,7 +13,9 @@ mod input;
 mod model;
 mod overlay;
 mod physics;
+mod random;
 mod render;
+mod save;
 mod text;
 mod textures;
 mod window;
@@ -101,6 +103,9 @@ pub struct World {
     input: input::Input,
     physics: physics::Physics,
     models: Vec<std::sync::Arc<model::Asset>>,
+    random: random::Random,
+    requests: Vec<save::Request>,
+    save_error: Option<String>,
     audio: audio::Audio,
     pub camera: Camera,
 }
@@ -231,7 +236,8 @@ type System = Box<dyn FnMut(&mut World)>;
 #[derive(Default)]
 pub struct Game {
     world: World,
-    types: Vec<(String, Reader)>,
+    types: Vec<(String, Reader, save::Codec)>,
+    store: save::Store,
     ticks: Vec<System>,
     image: Option<render::Camera2Image>,
     seen: Option<describe::Seen>,
@@ -253,12 +259,19 @@ impl Game {
             .register::<Text>()
     }
 
-    /// Makes a component visible to `query`, under its type name.
+    /// Makes a component visible to `query` and part of a save, under its type name.
+    #[track_caller]
     pub fn register<T: Component + Clone + Serialize + DeserializeOwned>(mut self) -> Self {
         let full = std::any::type_name::<T>();
         let name = full.rsplit("::").next().unwrap_or(full).to_owned();
         let read = |w: &World, id| w.get::<T>(id).and_then(|c| serde_json::to_value(c).ok());
-        self.types.push((name, Box::new(read)));
+        let codec = save::Codec::of::<T>();
+        let taken = |t: &(String, Reader, save::Codec)| t.0 == name && t.2.id != codec.id;
+        assert!(
+            !self.types.iter().any(taken),
+            "two components are called `{name}`; rename one"
+        );
+        self.types.push((name, Box::new(read), codec));
         self
     }
 
@@ -280,7 +293,11 @@ impl Game {
                     for _ in 0..n {
                         self.step();
                     }
-                    json!({"tick": self.world.tick})
+                    let mut reply = json!({"tick": self.world.tick});
+                    if let Some(error) = self.world.save_error() {
+                        reply["save_error"] = json!(error);
+                    }
+                    reply
                 }
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
@@ -300,7 +317,7 @@ impl Game {
                             return None;
                         }
                         let mut object = json!({"id": id});
-                        for (key, read) in &self.types {
+                        for (key, read, _) in &self.types {
                             if let Some(value) = read(&self.world, id) {
                                 object[key] = value;
                             }
@@ -349,6 +366,7 @@ impl Game {
         self.world.animate();
         self.world.audio.step(self.world.tick);
         self.world.input.end_step();
+        save::serve(self);
     }
 
     /// Writes the current frame as a PNG file at `path`.
@@ -369,10 +387,12 @@ impl Game {
     }
 
     /// Plays in a window, or serves the tool until stdin closes.
-    pub fn run(self) {
+    pub fn run(mut self) {
         if std::env::var_os(AGENT).is_some() {
-            self.serve();
-        } else if let Err(error) = window::play(self) {
+            return self.serve();
+        }
+        self.store.use_data_folder();
+        if let Err(error) = window::play(self) {
             eprintln!("{error}");
             std::process::exit(1);
         }

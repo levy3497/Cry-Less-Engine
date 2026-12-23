@@ -44,7 +44,7 @@ expect = [
 - `moved`, `cursor` e `wheel` mexem o mouse, como em `input`. `moved` e `wheel` valem só no primeiro passo do item.
 - `object` é o `Name`. `field` é o componente e o que há dentro dele, como em `query`. Vale para todos os objetos com esse nome.
 - Compare com `is`, `above` ou `below`, ou conte os objetos com `count`.
-- Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio, o sorteio sem semente e a ordem de `HashMap`.
+- Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`, que repete os mesmos números.
 
 ## Pacote
 
