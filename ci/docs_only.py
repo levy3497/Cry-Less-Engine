@@ -2,6 +2,7 @@
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
+import tomllib
 
 
 # The MCP schema test of the old engine reads these.
@@ -32,7 +33,7 @@ def is_doc(path):
 def is_new_engine(path):
     if path.casefold() in OLD_ENGINE_DOCS:
         return False
-    return is_doc(path) or path == "Cargo.lock" or path.startswith(("crates/", "docs/"))
+    return is_doc(path) or path in ("Cargo.lock", "Cargo.toml") or path.startswith(("crates/", "docs/"))
 
 
 def markdown_paths(raw, accept=is_doc):
@@ -89,11 +90,27 @@ def detect(accept=is_doc):
     return None
 
 
+def only_adds_profiles(base):
+    """The root manifest is shared: it may only gain `profile.dev.package` entries."""
+    try:
+        old, new = (tomllib.loads(git("show", f"{r}:Cargo.toml").decode()) for r in (base, "HEAD"))
+        before, after = (m["profile"]["dev"].pop("package", {}) for m in (old, new))
+    except (KeyError, ValueError, subprocess.CalledProcessError):
+        return False
+    return old == new and all(after.get(name) == value for name, value in before.items())
+
+
 def new_engine_only():
     """Only next may skip the old engine; main always runs everything."""
     # GITHUB_BASE_REF is the target of a pull request and empty on a push.
     target = os.getenv("GITHUB_BASE_REF") or os.getenv("GITHUB_REF_NAME")
-    return target == "next" and detect(is_new_engine) is not None
+    if target != "next":
+        return False
+    found = detect(is_new_engine)
+    if not found:
+        return False
+    base, changes = found
+    return all(path != "Cargo.toml" for path, _ in changes) or only_adds_profiles(base)
 
 
 def main():

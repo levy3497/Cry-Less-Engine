@@ -11,6 +11,7 @@ fn enemy(session: &mut Session) -> Value {
 
 #[test]
 fn the_enemy_passes_the_gate_only_when_it_opens() {
+    crate::share_build();
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo");
     let mut session = Session::default();
     session.start(&demo).unwrap();

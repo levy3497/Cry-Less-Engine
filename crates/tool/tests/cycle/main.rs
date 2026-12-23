@@ -8,14 +8,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Once;
 
-/// A new project. All of them share one build of the engine.
-fn new_game(name: &str) -> PathBuf {
+mod enemy;
+
+/// Every game that these tests build shares one build of the engine. Call it first.
+fn share_build() -> &'static Path {
     static SHARED: Once = Once::new();
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     SHARED.call_once(|| {
         // SAFETY: the tests touch the environment only through `std`, which locks it.
         unsafe { std::env::set_var("CARGO_TARGET_DIR", folder.join("games")) };
     });
+    folder
+}
+
+/// A new project.
+fn new_game(name: &str) -> PathBuf {
+    let folder = share_build();
     let project = folder.join(name);
     let _ = std::fs::remove_dir_all(&project);
     cle::create(&project).unwrap();
@@ -292,6 +300,7 @@ fn mcp_lists_the_tools() {
 #[test]
 #[ignore = "needs a GPU or a software Vulkan driver"]
 fn the_image_shows_the_gate_leaving() {
+    share_build();
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo");
     let mut session = Session::default();
     session.start(&demo).unwrap();
