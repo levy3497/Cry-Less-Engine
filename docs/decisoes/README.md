@@ -59,6 +59,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0046 — Trocar de cena](0046-scene-change.md)
 - [0047 — Câmera que segue o ator](0047-camera-follow.md)
 - [0048 — Patrulha](0048-patrol.md)
+- [0050 — Queda, pulo e diagonal do ator](0050-actor-movement.md)
 
 ## Modelo
 

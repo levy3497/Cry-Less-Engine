@@ -128,6 +128,11 @@ impl Systems {
         }
         Ok(applied)
     }
+    /// Whether the scene lets the actor jump; the next tick tries to.
+    pub fn jump(&mut self) -> bool {
+        self.physics.request_jump();
+        self.physics.can_jump()
+    }
     pub fn reset(&mut self) {
         self.physics.reset();
         if let Some(program) = &mut self.program {

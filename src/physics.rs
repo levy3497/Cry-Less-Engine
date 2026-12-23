@@ -19,6 +19,7 @@ const ACTOR_MASS_KG: f32 = 80.;
 const DEFAULT_MASS_KG: f32 = 10.;
 pub const DT: f32 = 1. / 60.;
 const GROUND_PROBE_M: f32 = 0.003;
+const MAX_FALL_M_S: f32 = 100.;
 const EPS: f32 = 0.002;
 fn centered(v: &[f32; 3]) -> bool {
     v.iter().all(|x| x.to_bits() == 0)
@@ -41,6 +42,16 @@ fn all() -> u32 {
 pub struct Config {
     pub actor: String,
     pub speed_m_s: f32,
+    /// The actor falls with this acceleration. Without it, it keeps to the
+    /// ground probe of older scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gravity_m_s2: Option<f32>,
+    /// Upward speed of a jump from the ground. Needs `gravity_m_s2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_m_s: Option<f32>,
+    /// Two held directions move the actor diagonally, at the same speed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diagonal: bool,
     /// The camera moves with the actor, keeping the framing it was given.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub camera_follow: bool,
@@ -185,6 +196,12 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
 pub fn validate(state: &State, config: &Config) -> Result<()> {
     if !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
+        || config
+            .gravity_m_s2
+            .is_some_and(|g| !(0.1..=100.).contains(&g))
+        || config
+            .jump_m_s
+            .is_some_and(|v| config.gravity_m_s2.is_none() || !(0.1..=MAX_FALL_M_S).contains(&v))
         || config.colliders.is_empty()
         || config.colliders.len() > MAX_COLLIDERS
     {
@@ -361,6 +378,18 @@ pub struct World {
     dynamic: BTreeMap<String, Dynamic>,
     absent: BTreeSet<String>,
     routes: Vec<Route>,
+    gravity: Option<f32>,
+    jump: Option<f32>,
+    diagonal: bool,
+    /// Vertical state, only used with gravity.
+    fall: Fall,
+}
+#[derive(Clone, Copy, Default)]
+struct Fall {
+    speed: f32,
+    grounded: bool,
+    /// A jump asked for and not yet taken by a tick.
+    requested: bool,
 }
 struct Dynamic {
     handle: RigidBodyHandle,
@@ -579,6 +608,10 @@ impl World {
             dynamic,
             absent: BTreeSet::new(),
             routes,
+            gravity: config.gravity_m_s2,
+            jump: config.jump_m_s,
+            diagonal: config.diagonal,
+            fall: Fall::default(),
         })
     }
     pub fn tick(&self) -> u64 {
@@ -596,6 +629,7 @@ impl World {
         self.contacts.clear();
         self.dropped = 0;
         self.absent.clear();
+        self.fall = Fall::default();
         // A new world carries no solver caches into the next round. The source was
         // accepted when the world was first built.
         let built = build(&self.source).expect("validated colliders");
@@ -615,6 +649,14 @@ impl World {
                 )
             })
             .collect();
+    }
+    pub fn can_jump(&self) -> bool {
+        self.jump.is_some()
+    }
+    /// The next tick jumps if the actor is standing then; otherwise the
+    /// request is dropped.
+    pub fn request_jump(&mut self) {
+        self.fall.requested = self.can_jump();
     }
     /// Switches off the bodies of absent objects and restores the others.
     pub fn set_absent(&mut self, absent: &BTreeSet<String>) {
@@ -656,24 +698,52 @@ impl World {
         }
         self.contacts.clear();
         self.dropped = 0;
+        let direction = if self.diagonal {
+            direction
+        } else {
+            direction.straight()
+        };
         let [dx, dz] = direction.axes();
+        let length = if dx != 0 && dz != 0 {
+            std::f32::consts::FRAC_1_SQRT_2
+        } else {
+            1.
+        };
+        let speed = self.speed * length;
         for _ in 0..n {
             let mut tick_events = vec![];
             let before = self.current;
-            let mut displacement = Vector::new(
-                dx as f32 * self.speed * DT,
-                -GROUND_PROBE_M,
-                dz as f32 * self.speed * DT,
-            );
-            let origin = before.translation - self.offset;
-            let target = (origin + displacement).clamp(Vector::splat(-1000.), Vector::splat(1000.));
-            displacement = target - origin;
-            let mut hits = vec![];
             let controller = KinematicCharacterController {
                 offset: CharacterLength::Absolute(0.001),
                 snap_to_ground: None,
                 ..Default::default()
             };
+            let rise = match self.gravity {
+                None => -GROUND_PROBE_M,
+                Some(gravity) => {
+                    let jump = std::mem::take(&mut self.fall.requested)
+                        && self.fall.speed <= 0.
+                        && self.standing(&controller);
+                    if jump {
+                        self.fall.speed = self.jump.unwrap_or_default();
+                        self.fall.grounded = false;
+                    }
+                    if self.fall.grounded {
+                        // At rest the probe keeps contact, as without gravity.
+                        self.fall.speed = 0.;
+                        -GROUND_PROBE_M
+                    } else {
+                        self.fall.speed = (self.fall.speed - gravity * DT).max(-MAX_FALL_M_S);
+                        self.fall.speed * DT
+                    }
+                }
+            };
+            let mut displacement =
+                Vector::new(dx as f32 * speed * DT, rise, dz as f32 * speed * DT);
+            let origin = before.translation - self.offset;
+            let target = (origin + displacement).clamp(Vector::splat(-1000.), Vector::splat(1000.));
+            displacement = target - origin;
+            let mut hits = vec![];
             let queries = self.world.query_pipeline_with_filter(
                 QueryFilter::default()
                     .exclude_collider(self.actor_handle)
@@ -713,6 +783,14 @@ impl World {
                 });
             }
             self.current.translation += movement.translation;
+            if self.gravity.is_some() {
+                let rising = self.fall.speed > 0.;
+                // A ceiling or the world edge ends the rise or the fall.
+                if movement.translation.y.abs() < rise.abs() * 0.5 {
+                    self.fall.speed = 0.;
+                }
+                self.fall.grounded = !rising && movement.grounded;
+            }
             self.tick += 1;
             for route in &self.routes {
                 if let Some(body) = &route.body {
@@ -842,6 +920,24 @@ impl World {
         }
         Ok(())
     }
+    fn standing(&self, controller: &KinematicCharacterController) -> bool {
+        let queries = self.world.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_collider(self.actor_handle)
+                .exclude_sensors()
+                .groups(self.actor_groups),
+        );
+        controller
+            .move_shape(
+                DT,
+                &queries,
+                &*self.actor_shape,
+                &self.current,
+                Vector::new(0., -GROUND_PROBE_M, 0.),
+                |_| {},
+            )
+            .grounded
+    }
     /// Entries and exits of the other objects that triggers ask about.
     fn watch(&mut self, events: &mut Vec<Record>) {
         use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
@@ -969,6 +1065,10 @@ impl World {
                 .iter()
                 .map(|r| serde_json::json!({"entity":r.patrol.entity,"position_m":r.at(self.tick)}))
                 .collect();
+        }
+        if self.gravity.is_some() {
+            report["grounded"] = serde_json::json!(self.fall.grounded);
+            report["vertical_speed_m_s"] = serde_json::json!(self.fall.speed);
         }
         // Absent without dynamic bodies, so older reports do not change.
         if !self.dynamic.is_empty() {
@@ -1218,6 +1318,141 @@ mod tests {
                 .any(|r| matches!(r, Record::WorldBoundary { .. }))
         );
     }
+    /// The floor is a ledge ending at x = 1; the actor has nothing below it.
+    fn ledge(extra: serde_json::Value) -> State {
+        let mut state = fixture();
+        let physics = state.physics.as_mut().unwrap();
+        physics.colliders.truncate(2);
+        physics.colliders[1].shape = Shape::Box {
+            half_extents_m: [1., 0.1, 10.],
+        };
+        let mut json = serde_json::to_value(&**physics).unwrap();
+        for (key, value) in extra.as_object().unwrap() {
+            json[key] = value.clone();
+        }
+        *physics = serde_json::from_value(json).unwrap();
+        state
+    }
+    fn open(state: &State) -> World {
+        World::new(state, state.physics.as_ref().unwrap()).unwrap()
+    }
+    #[test]
+    fn gravity_drops_the_actor_off_a_ledge_only_when_declared() {
+        use crate::game::Direction;
+        let mut world = open(&ledge(serde_json::json!({"gravity_m_s2":9.8})));
+        world.advance(Direction::Neutral, 60).unwrap();
+        assert!(world.position()[1].abs() < EPS, "{:?}", world.position());
+        assert_eq!(world.report("x")["grounded"], true);
+        world.advance(Direction::D, 90).unwrap();
+        assert!(world.position()[1] < -1., "{:?}", world.position());
+        assert_eq!(world.report("x")["grounded"], false);
+
+        // Negative: the same scene without gravity only sinks by the probe.
+        let mut world = open(&ledge(serde_json::json!({})));
+        world.advance(Direction::D, 90).unwrap();
+        assert!(world.position()[1] > -0.3, "{:?}", world.position());
+        assert!(world.report("x").get("grounded").is_none());
+        world.request_jump();
+        let before = world.position()[1];
+        world.advance(Direction::Neutral, 1).unwrap();
+        assert!(world.position()[1] <= before);
+    }
+    #[test]
+    fn a_jump_starts_from_the_ground_lands_and_replays() {
+        use crate::game::Direction;
+        let state = ledge(serde_json::json!({"gravity_m_s2":9.8,"jump_m_s":4.}));
+        let run = |world: &mut World, batch: u32| {
+            world.request_jump();
+            (0..120 / batch)
+                .map(|_| {
+                    world.advance(Direction::Neutral, batch).unwrap();
+                    world.position()[1]
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut world = open(&state);
+        let heights = run(&mut world, 1);
+        let top = heights.iter().copied().fold(0., f32::max);
+        // v²/2g = 0.82 m, less half a tick of discrete gravity.
+        assert!((0.75..0.83).contains(&top), "{top}");
+        assert!(heights[119].abs() < EPS * 2., "{}", heights[119]);
+        world.reset();
+        assert_eq!(run(&mut world, 1), heights);
+        assert_eq!(run(&mut open(&state), 1), heights);
+        assert_eq!(run(&mut open(&state), 120), [heights[119]]);
+
+        // Negative: asking again in the air does nothing, then or on landing.
+        let mut world = open(&state);
+        world.request_jump();
+        world.advance(Direction::Neutral, 10).unwrap();
+        world.request_jump();
+        world.advance(Direction::Neutral, 110).unwrap();
+        assert_eq!(world.position()[1], heights[119]);
+    }
+    #[test]
+    fn a_ceiling_ends_the_rise() {
+        let mut state = ledge(serde_json::json!({"gravity_m_s2":9.8,"jump_m_s":10.}));
+        let mut ceiling = state.objects[1].clone();
+        ceiling.id = "ceiling".into();
+        ceiling.transform.position = [0., 2.3, 0.];
+        state.objects.push(ceiling);
+        let physics = state.physics.as_mut().unwrap();
+        let mut body = physics.colliders[1].clone();
+        body.entity = "ceiling".into();
+        physics.colliders.push(body);
+        let mut world = open(&state);
+        world.request_jump();
+        world.advance(crate::game::Direction::Neutral, 30).unwrap();
+        // Without the ceiling it would still be above 3 m.
+        assert!(world.position()[1] < 0.1, "{:?}", world.position());
+    }
+    #[test]
+    fn diagonal_movement_is_declared_and_no_faster() {
+        use crate::game::Direction;
+        let walk = |extra, direction| {
+            let mut state = ledge(extra);
+            state.physics.as_mut().unwrap().colliders.truncate(2);
+            state.objects[0].transform.position = [-0.9, 0., 0.];
+            let mut world = open(&state);
+            world.advance(direction, 30).unwrap();
+            world.position()
+        };
+        let on = serde_json::json!({"diagonal":true});
+        let [x, y, z] = walk(on.clone(), Direction::WD);
+        let straight = walk(on.clone(), Direction::D)[0] + 0.9;
+        let diagonal = (x + 0.9).hypot(z);
+        assert!((x + 0.9 + z).abs() < EPS && z < -0.9, "{x} {z}");
+        // Contact with the floor costs a little, the same in any direction.
+        assert!((diagonal - straight).abs() < 0.06, "{diagonal} {straight}");
+        assert_eq!(walk(on, Direction::WD), [x, y, z]);
+        // Negative: without the option the horizontal axis wins, as before.
+        let off = serde_json::json!({});
+        assert_eq!(
+            walk(off.clone(), Direction::WD),
+            walk(off.clone(), Direction::D)
+        );
+        assert_eq!(walk(off.clone(), Direction::SA), walk(off, Direction::A));
+    }
+    #[test]
+    fn jump_and_gravity_values_are_validated_and_defaults_are_not_saved() {
+        for bad in [
+            serde_json::json!({"jump_m_s":4}),
+            serde_json::json!({"gravity_m_s2":0}),
+            serde_json::json!({"gravity_m_s2":101}),
+            serde_json::json!({"gravity_m_s2":9.8,"jump_m_s":0}),
+        ] {
+            let state = ledge(bad.clone());
+            assert!(
+                World::new(&state, state.physics.as_ref().unwrap()).is_err(),
+                "{bad}"
+            );
+        }
+        let saved = serde_json::to_value(ledge(serde_json::json!({}))).unwrap();
+        for key in ["gravity_m_s2", "jump_m_s", "diagonal"] {
+            assert!(saved["physics"].get(key).is_none());
+        }
+    }
+
     #[test]
     fn invalid_geometry_rejects_and_invalid_steps_leave_state_intact() {
         let state = fixture();

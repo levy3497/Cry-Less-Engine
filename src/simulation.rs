@@ -55,7 +55,7 @@ impl Walk {
     fn tick(&mut self, direction: Direction) {
         self.tick += 1;
         let before = self.offset;
-        for (axis, delta) in direction.axes().into_iter().enumerate() {
+        for (axis, delta) in direction.straight().axes().into_iter().enumerate() {
             let base = self.base[axis];
             self.offset[axis] = (self.offset[axis] + i64::from(delta) * self.config.speed_mm_s)
                 .clamp(-60000000 - base, 60000000 - base);
@@ -196,6 +196,13 @@ impl Simulation {
     /// Whether a direction moves something. Action-only scenes have no actor.
     pub fn steerable(&self) -> bool {
         !matches!(self, Self::Actions(_))
+    }
+    /// Asks for a jump on the next tick. False when the scene has none.
+    pub fn jump(&mut self) -> bool {
+        match self {
+            Self::Systems(w) => w.jump(),
+            _ => false,
+        }
     }
     /// Lets time pass with no input. Only scheduled scenes support it.
     pub fn elapse(&mut self, steps: u32) -> Result<u32> {

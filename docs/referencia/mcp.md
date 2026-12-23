@@ -88,7 +88,7 @@ Instale uma cena com `physics` ou `program`, como a do [exemplo Reach](../../exa
 | Ferramenta | Argumentos | Efeito |
 | --- | --- | --- |
 | `game_state` | `run_id` | Devolve `run_id`, `game_id`, `round_id`, `step`, posição, `status`, `control` e `texts`. |
-| `game_step` | `run_id`, `round_id`, `expected_step`, `direction` e `steps` | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D` ou `neutral`. Devolve o novo estado e `applied_steps`. |
+| `game_step` | `run_id`, `round_id`, `expected_step`, `direction`, `steps` e `jump` opcional | Aplica de 1 a 120 passos de `W`, `A`, `S`, `D`, `WA`, `WD`, `SA`, `SD` ou `neutral`; diagonais exigem `physics.diagonal`, senão vale o eixo horizontal. `jump` pede um pulo no primeiro passo e exige `physics.jump_m_s`. Devolve o novo estado e `applied_steps`. |
 | `game_reset` | `run_id`, `round_id` e `expected_step` | Inicia uma nova rodada com passo 0 e a posição inicial. |
 
 `game_id` é o ID da cena. Movimento simples responde `status: "playing"`; uma cena com programa responde `outcome`, com `success`, `failure` ou `duration` ao encerrar. Um lote para no pulso que encerra a rodada. Novos passos nela retornam `game_finished`. Uma execução antiga retorna `run_not_found`. Uma rodada ou um passo divergente retorna `game_conflict`. Se perder a resposta, consulte primeiro `game_state`. Use a rodada e o passo consultados para decidir se ainda há trabalho a fazer.

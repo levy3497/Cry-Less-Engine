@@ -50,14 +50,15 @@ Um projeto é uma pasta com `cryless.json`, `scene-<nome>.json` e, se precisar, 
 - **`floor`:** `true` desenha um chão decorativo em y = -1, sem colisão. Para pisar ou apoiar caixas, declare um objeto e um colisor.
 - **Padrões (pode omitir):** `position` e `rotation_degrees` zero, `scale` um, `cast` e `receive` verdadeiros, `offset_m` zero, `enabled` verdadeiro.
 - **Física:** um só colisor `kinematic`, o do `actor`. Ele não vem de modelo. `half_extents_m` é a metade do tamanho da caixa. A escala de um objeto com colisor é igual nos três eixos. Caixas `dynamic` não começam sobrepostas. São até 32 colisores e 16 dinâmicos.
-- **Ator:** `speed_m_s` é obrigatório. Não há pulo nem queda livre do ator. Ele desliza nos obstáculos e sobe rampas suaves.
+- **Ator:** `speed_m_s` é obrigatório. Ele desliza nos obstáculos e sobe rampas suaves. Sem as opções abaixo, não há pulo, queda nem diagonal.
+- **Queda, pulo e diagonal:** em `physics`, `"gravity_m_s2":9.8` faz o ator cair; `"jump_m_s":4` (exige a gravidade) faz Espaço pular, só do chão; `"diagonal":true` combina duas direções sem andar mais rápido. Uma ação ligada a `Space` em `bindings` tem prioridade. Em `game.step`, use `"jump":true` e as direções `WA`, `WD`, `SA`, `SD`. A altura do pulo é cerca de `jump_m_s² / (2 × gravity_m_s2)`. Sem chão, o ator para em y = -1000: para perder ao cair, ponha um `sensor` com gatilho lá embaixo.
 - **Luzes:** `sun` é a única com sombra. `ambient` e até 4 `lights` são opcionais.
 - **Luz pontual:** `{"position":[0,3,0],"color":[0.2,0.4,1],"intensity":4,"range":8}`. Cores de luz vão de 0 a 1; `rgb` de cor de objeto vai de 0 a 255. `sun` é opcional e `shadows` é falso por padrão. `ambient` é 0,18 por padrão.
 - **`cryless.json`:** `assets` pode ser omitido.
 
 ## Lógica
 
-`program` declara `actions` (`move_to`, `camera`, `material`, `signal`, `requires`, `outcome`, `save`, `play`, `cue`), `bindings` de tecla para ação (`"KeyE":"abrir"`), `sensors`, `timeline`, `texts` e `duration`, em passos de 1/60 s. WASD e setas movem o ator. R reinicia. Veja [cenas](../referencia/cenas.md) e os [exemplos](../../examples/projects).
+`program` declara `actions` (`move_to`, `camera`, `material`, `signal`, `requires`, `outcome`, `save`, `play`, `cue`), `bindings` de tecla para ação (`"KeyE":"abrir"`), `sensors`, `timeline`, `texts` e `duration`, em passos de 1/60 s. WASD e setas movem o ator; Espaço pula, se a cena declarar. R reinicia. Veja [cenas](../referencia/cenas.md) e os [exemplos](../../examples/projects).
 
 Contar: `"counters":{"keys":0}`, ação `"add":["keys",1]` e condição `"at_least":["keys",3]`. Um gatilho executa uma ação quando o ator entra no sensor:
 
