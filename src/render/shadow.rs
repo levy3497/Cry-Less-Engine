@@ -65,6 +65,7 @@ impl Shadow {
         uniform: &Buffer,
         positions: &Buffer,
         materials: &Buffer,
+        texels: &Buffer,
         enabled: bool,
     ) -> Result<Self> {
         let size = if enabled { 1024 } else { 1 };
@@ -122,6 +123,10 @@ impl Shadow {
             label: Some("sun depth"),
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                BindGroupEntry {
+                    binding: 6,
+                    resource: texels.as_entire_binding(),
+                },
                 BindGroupEntry {
                     binding: 5,
                     resource: materials.as_entire_binding(),

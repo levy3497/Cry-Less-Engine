@@ -80,7 +80,8 @@ struct Vertex {
 @group(0) @binding(3) var<storage, read> positions: array<vec4f>;
 
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
-// Four words per slot (offset, width, height, mip levels and wrap), then RGBA8 texels.
+// Four words per slot (offset, width, height, then mip levels, wrap and cutoff),
+// then RGBA8 texels.
 @group(0) @binding(6) var<storage, read> texels: array<u32>;
 
 // Wrap 0 repeats, 1 clamps to the edge, 2 mirrors.
@@ -97,21 +98,22 @@ fn neighbor(p: i32, size: i32, wrap: u32) -> i32 {
 }
 
 // Trilinear, in the space the lighting below works in.
-fn mip(offset: u32, size: vec2i, uv: vec2f, wrap: vec2u) -> vec3f {
+fn mip(offset: u32, size: vec2i, uv: vec2f, wrap: vec2u) -> vec4f {
     let at = vec2f(wrapped(uv.x, wrap.x), wrapped(uv.y, wrap.y))*vec2f(size) - 0.5;
     let low = vec2i(floor(at));
     let t = fract(at);
-    var samples: array<vec3f,4>;
+    var samples: array<vec4f,4>;
     for (var i=0; i<4; i++) {
         let corner = low + vec2i(i&1, i>>1);
         let p = vec2i(neighbor(corner.x, size.x, wrap.x), neighbor(corner.y, size.y, wrap.y));
-        samples[i] = authored(unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]).rgb);
+        let texel = unpack4x8unorm(texels[offset + u32(p.y*size.x + p.x)]);
+        samples[i] = vec4f(authored(texel.rgb), texel.a);
     }
     return mix(mix(samples[0],samples[1],t.x), mix(samples[2],samples[3],t.x), t.y);
 }
 
 // dx and dy are the screen derivatives of uv, taken before any branch.
-fn base_texture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
+fn base_texture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
     var offset = texels[4u*slot];
     var size = vec2i(i32(texels[4u*slot+1u]), i32(texels[4u*slot+2u]));
     let texels_per_pixel = max(length(dx*vec2f(size)), length(dy*vec2f(size)));
@@ -126,6 +128,11 @@ fn base_texture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
     if fract(lod) == 0.0 { return near; }
     let far = mip(offset + u32(size.x*size.y), max(size/2, vec2i(1)), uv, wrap);
     return mix(near, far, fract(lod));
+}
+
+// A cutout slot leaves out the texels under its threshold.
+fn cut_out(slot: u32, alpha: f32) -> bool {
+    return alpha*255.0 < f32(texels[4u*slot+3u] >> 24u);
 }
 
 fn light_clip(world: vec3f) -> vec4f {
@@ -153,6 +160,10 @@ fn occluded(world: vec3f) -> f32 {
 }
 
 @fragment fn depth_fs(in: Vertex) {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let slot = u32(in.base_color.w + 0.5);
+    if slot >= 2u && cut_out(slot-2u, base_texture(slot-2u, in.uv, uv_dx, uv_dy).a) { discard; }
     if !covered(in.style,in.uv) { discard; }
 }
 
@@ -279,7 +290,11 @@ fn vertex_data(i: u32, instance: u32) -> Vertex {
     if in.style > 0.0 { color = textureSampleLevel(panel,linear_sampler,in.uv,0.0).rgb; }
     if in.base_color.w > 0.0 { color = in.base_color.xyz; }
     let slot = u32(in.base_color.w + 0.5);
-    if slot >= 2u { color *= base_texture(slot-2u, in.uv, uv_dx, uv_dy); }
+    if slot >= 2u {
+        let texel = base_texture(slot-2u, in.uv, uv_dx, uv_dy);
+        if cut_out(slot-2u, texel.a) { discard; }
+        color *= texel.rgb;
+    }
     if in.style >= 5.0 && in.style <= 8.0 {
         if !covered(in.style,in.uv) { discard; }
         color *= 1.13;

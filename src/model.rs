@@ -26,6 +26,9 @@ pub struct Primitive {
     image: Option<usize>,
     #[serde(default)]
     double_sided: bool,
+    /// Texel alpha below this is not drawn; 0 draws everything.
+    #[serde(default)]
+    pub cutoff: u8,
     /// Base color image, shared by every primitive that samples it.
     #[serde(skip)]
     pub texture: Option<Arc<Texture>>,

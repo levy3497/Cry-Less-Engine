@@ -599,6 +599,42 @@ pub(super) fn check_texture(gpu: &Offscreen) {
         let seen = frame[header + (y * 768 + x) * 3];
         assert!(seen.abs_diff(127) <= 2, "{seen} at {x},{y}");
     }
+    check_cutout(gpu, scene);
+}
+
+/// Texels under the threshold vanish from the color pass and cast no shadow.
+fn check_cutout(gpu: &Offscreen, mut scene: State) {
+    scene.camera.position = [0., 0., 3.2];
+    scene.sun = Some(crate::runtime::Sun {
+        direction: [0., -1., -1.],
+        color: [1.; 3],
+        intensity: 1.,
+        shadows: true,
+    });
+    let empty = {
+        let mut empty = scene.clone();
+        empty.objects[0].transform.position = [1000., 0., 0.];
+        gpu.render(&empty, Resolution::default())
+    };
+    let frame = |scene: &mut State, alpha: u8, cutoff: u8| {
+        let primitive = std::sync::Arc::make_mut(scene.meshes[0].primitive.as_mut().unwrap());
+        primitive.cutoff = cutoff;
+        primitive.texture = Some(std::sync::Arc::new(crate::model::Texture {
+            width: 1,
+            height: 1,
+            wrap: [0; 2],
+            rgba: vec![200, 200, 200, alpha],
+        }));
+        gpu.render(scene, Resolution::default())
+    };
+    let opaque = frame(&mut scene, 0, 0);
+    assert_ne!(opaque, empty, "an opaque material ignores texel alpha");
+    assert_eq!(frame(&mut scene, 128, 128), opaque);
+    assert_eq!(
+        frame(&mut scene, 127, 128),
+        empty,
+        "a cut texel left pixels or shadow"
+    );
 }
 
 pub(super) fn check_linear(gpu: &Offscreen) {
