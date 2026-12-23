@@ -3,7 +3,7 @@
 //! the game's systems.
 
 use crate::{Id, Pos, Rotation, Shape, Terrain, World};
-use rapier3d::control::{CharacterLength, KinematicCharacterController};
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, intersection_test};
 use rapier3d::parry::shape::HeightFieldFlags;
 use rapier3d::parry::utils::Array2;
@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 const MAX_FALL: f32 = 100.0;
+/// The highest step a `Walker` goes up without jumping.
+pub(crate) const STEP: f32 = 0.3;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
 pub(crate) const EDGE: f32 = 1000.0;
 
@@ -42,7 +44,8 @@ impl Default for Body {
 }
 
 /// A character: the game sets `velocity` in units per second; the engine adds
-/// gravity, stops it at walls, pushes bodies and reports `grounded`. To jump,
+/// gravity, stops it at walls, goes up steps of up to 0.3, pushes bodies and
+/// reports `grounded`. To jump,
 /// set a positive `velocity[1]` while grounded.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Walker {
@@ -315,6 +318,12 @@ impl Physics {
         let controller = KinematicCharacterController {
             offset: CharacterLength::Absolute(0.001),
             snap_to_ground: None,
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(STEP),
+                min_width: CharacterLength::Absolute(0.1),
+                // Those are pushed instead.
+                include_dynamic_bodies: false,
+            }),
             ..Default::default()
         };
         for (id, made) in &self.made {
@@ -570,6 +579,38 @@ mod tests {
         assert!(open.0 > 2.0 && open.1 > 50, "{open:?}");
         // The rise ends at the ceiling instead of holding the walker against it.
         assert!(under.0 < 1.11 && under.1 < 20, "{under:?}");
+    }
+
+    #[test]
+    fn a_walker_climbs_stairs_and_small_edges_but_not_a_tall_one() {
+        // Steps of this height, each 0.5 deep, then back down on the other side.
+        let walk = |rise: f32, count: usize| {
+            let mut g = Game::new().setup(move |w| {
+                floor(w);
+                for i in 1..=count {
+                    let (top, half) = (rise * i as f32, 1.0 + (count - i) as f32 * 0.5);
+                    let size = [4.0, top, half * 2.0];
+                    w.spawn((Pos([0.0, top / 2.0, 5.0]), Shape::Box(size), Solid));
+                }
+                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+            });
+            let id = Id(count as u64 + 2);
+            let mut top = 0.0f32;
+            for _ in 0..240 {
+                run(&mut g, 1);
+                top = top.max(g.world.get::<Pos>(id).unwrap().0[1] - 0.9);
+            }
+            let [_, y, z] = g.world.get::<Pos>(id).unwrap().0;
+            (top, y - 0.9, z)
+        };
+        for (rise, count) in [(0.04, 1), (0.2, 5), (0.29, 4)] {
+            let (top, end, z) = walk(rise, count);
+            let height = rise * count as f32;
+            assert!((top - height).abs() < 0.05, "{rise}: reached {top}");
+            assert!(z > 10.0 && end.abs() < 0.02, "{rise}: ended at {end} {z}");
+        }
+        let (top, _, z) = walk(0.4, 1);
+        assert!(top < 0.05 && z < 4.0, "{top} {z}");
     }
 
     #[test]

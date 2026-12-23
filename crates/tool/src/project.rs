@@ -50,6 +50,10 @@ serde = {{ version = "1", features = ["derive"] }}
 [profile.dev]
 debug = 0
 
+# Finding ways stalls the game without it.
+[profile.dev.package.rerecast]
+opt-level = 3
+
 {workspace}"#
     );
     let files = [

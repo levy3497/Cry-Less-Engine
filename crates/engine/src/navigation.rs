@@ -3,7 +3,7 @@
 //! and stays behind this module; the search over it is ours. No threads and no hash order here: the
 //! same solids and points give the same path.
 
-use crate::physics::{EDGE, Form, Kind, kind};
+use crate::physics::{EDGE, Form, Kind, STEP, kind};
 use crate::{Id, Pos, Rotation, Shape, Terrain, Walker, World};
 use glam::{Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
@@ -167,8 +167,9 @@ fn build(
     }
     let rise = cell / 2.0;
     let headroom = (height / rise).ceil() as u16;
-    // Two rises for each cell: the steepest slope passes and a step does not.
-    let climb = 2;
+    // The steps a walker goes up, and at least two rises for each cell, so that the
+    // steepest slope passes.
+    let climb = ((STEP / rise) as u16).max(2);
     let mut field = HeightfieldBuilder {
         aabb,
         cell_size: cell,
@@ -998,6 +999,31 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    #[test]
+    fn a_follower_takes_the_stairs_and_not_a_tall_edge() {
+        // A platform 1.2 high; the stairs are far from the straight way.
+        let play = |rise: f32| {
+            let mut g = Game::new().setup(move |w| {
+                block(w, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
+                block(w, [0.0, 0.6, 5.0], [20.0, 1.2, 6.0]);
+                let count = (1.2 / rise).round() as usize;
+                for i in 1..count {
+                    let top = rise * i as f32;
+                    let z = 2.0 - (count - i) as f32 * 0.6 + 0.3;
+                    block(w, [7.0, top / 2.0, z], [3.0, top, 0.6]);
+                }
+                walker(w, [-6.0, 0.9, -3.0], [-6.0, 2.1, 5.0]);
+            });
+            let id = g.world.each::<Follow>()[0].0;
+            step(&mut g, 1200);
+            (g.world.get::<Follow>(id).unwrap().arrived, at(&g, id))
+        };
+        let (arrived, end) = play(0.24);
+        assert!(arrived && (end[1] - 2.1).abs() < 0.05, "{end:?}");
+        let (arrived, end) = play(0.6);
+        assert!(!arrived && end[1] < 1.0, "{end:?}");
     }
 
     #[test]
