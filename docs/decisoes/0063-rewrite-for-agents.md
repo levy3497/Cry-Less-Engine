@@ -26,21 +26,23 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `font8x8` | letras do texto na tela, já usada pela engine antiga | MIT | baixo: só em `text.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
+| `kira` | mistura e toca os sons, lê WAV e OGG (via `cpal` e `symphonia`) | MIT ou Apache-2.0; `symphonia` e `triple_buffer` são MPL-2.0 | baixo: só em `audio.rs` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
 
-Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8` e `rerecast` entram no executável do jogo.
+Todas são mantidas e rodam em Windows e Linux. Só `hecs`, `gltf`, `font8x8`, `rerecast` e `kira` entram no executável do jogo.
 
 ## Alternativas consideradas
 
 - Construir sobre o Bevy: recusado pelo mantenedor.
-- `polyanya` para achar o caminho: recusado depois de testado em centenas de mapas aleatórios. Algumas rotas saíam da malha e ida e volta davam comprimentos diferentes; traz cerca de 20 pacotes e só aceita uma versão antiga do `rerecast`. A busca exata pelas quinas visíveis, escrita em `navigation.rs`, passou nos mesmos mapas.
+- `polyanya` para achar o caminho: recusado depois de testado em centenas de mapas aleatórios. Algumas rotas saíam da malha e ida e volta davam comprimentos diferentes; traz cerca de 20 pacotes e a integração pronta só aceita uma versão antiga do `rerecast`. A busca exata pelas quinas visíveis, escrita em `navigation.rs`, passou nos mesmos mapas.
 - A* entre polígonos com funil: recusado; o caminho nem sempre é o mais curto, e quem refaz a rota a cada passo às vezes ficava indo e voltando.
 - WASM ou script por jogo: mais uma fronteira e menos verificação do compilador.
 - Manter o JSON só como mapa: recusado; o agente escreve Rust.
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há áudio nem menus na engine nova.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol e sombra numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8; ainda não há menus na engine nova.
+- O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`.
 - A repetição é a mesma entre execuções do mesmo binário; entre sistemas diferentes ainda não foi comparada.
