@@ -73,6 +73,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0059 — Ação de impulso](0059-impulse-action.md)
 - [0060 — Recorte por alpha](0060-alpha-cutout.md)
 - [0061 — Patrulha sólida](0061-kinematic-patrols.md)
+- [0062 — Controle alternado](0062-switched-control.md)
 
 ## Modelo
 

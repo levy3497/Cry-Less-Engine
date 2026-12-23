@@ -448,6 +448,9 @@
           "minItems": 2,
           "maxItems": 2
          },
+         "control": {
+          "$ref": "#/$defs/__schema0"
+         },
          "camera": {
           "$ref": "#/$defs/__schema16"
          },

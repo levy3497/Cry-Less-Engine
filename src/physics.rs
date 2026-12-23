@@ -201,6 +201,16 @@ fn pose(t: &Transform, offset: [f32; 3]) -> Pose {
     )
 }
 
+/// The first actor and every body that an action hands the input to.
+fn controllable<'a>(state: &'a State, config: &'a Config) -> BTreeSet<&'a str> {
+    state
+        .program
+        .iter()
+        .flat_map(|p| p.actions.values().filter_map(|a| a.control.as_deref()))
+        .chain([config.actor.as_str()])
+        .collect()
+}
+
 pub fn validate(state: &State, config: &Config) -> Result<()> {
     if !crate::runtime::valid_id(&config.actor)
         || !(0.001..=600.).contains(&config.speed_m_s)
@@ -216,7 +226,8 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         return Err(bad());
     }
     let mut ids = BTreeSet::new();
-    let mut actor = false;
+    let controls = controllable(state, config);
+    let mut actors = 0;
     for body in &config.colliders {
         let object = state
             .objects
@@ -242,10 +253,10 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                 .any(|v| !v.is_finite() || (*v - t.scale[0]).abs() > 1.0e-6)
             || shape(&body.shape, t.scale[0]).is_none()
             || !pose(t, body.offset_m).translation.is_finite()
-            // Besides the actor, only a patrol moves a kinematic body.
+            // A kinematic body is an actor or walks a patrol.
             || body.kind == Kind::Kinematic
                 && (!body.enabled
-                    || body.entity != config.actor
+                    || !controls.contains(body.entity.as_str())
                         && !config.patrols.iter().any(|p| p.entity == body.entity))
             || body.kind == Kind::Dynamic && !body.enabled
             || body
@@ -260,14 +271,16 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
         {
             return Err(bad());
         }
-        actor |= body.entity == config.actor && body.kind == Kind::Kinematic;
+        actors +=
+            usize::from(controls.contains(body.entity.as_str()) && body.kind == Kind::Kinematic);
     }
     let dynamic = config.colliders.iter().filter(|b| b.kind == Kind::Dynamic);
     let takes_actor = state.program.as_ref().is_some_and(|p| {
-        p.absent.contains(&config.actor)
-            || p.actions.values().any(|a| a.remove.contains(&config.actor))
+        controls.iter().any(|id| {
+            p.absent.contains(*id) || p.actions.values().any(|a| a.remove.iter().any(|r| r == id))
+        })
     });
-    if !actor || takes_actor || dynamic.count() > MAX_DYNAMIC {
+    if actors != controls.len() || takes_actor || dynamic.count() > MAX_DYNAMIC {
         return Err(bad());
     }
     if state.program.as_ref().is_some_and(|p| {
@@ -282,7 +295,7 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
     if config.patrols.len() > MAX_PATROLS
         || config.patrols.iter().any(|p| {
             !walkers.insert(&p.entity)
-                || p.entity == config.actor
+                || controls.contains(p.entity.as_str())
                 || !state.objects.iter().any(|o| o.id == p.entity)
                 // A sensor only reports; a kinematic body carries and pushes.
                 || config.colliders.iter().any(|b| {
@@ -368,7 +381,48 @@ impl Route {
     }
 }
 
+/// What changes with the actor. The controlled one lives in the fields of
+/// `World`; the others wait here, where they stopped, as solid obstacles.
+// shortcut: a waiting actor neither falls nor rides a moving platform; step
+// every actor when a game needs them to keep living.
+struct Actor {
+    handle: ColliderHandle,
+    shape: SharedShape,
+    groups: InteractionGroups,
+    offset: Vector,
+    start: Pose,
+    current: Pose,
+    fall: Fall,
+    sensors: BTreeSet<String>,
+}
+fn waiting(
+    source: &[(Body, Transform)],
+    built: &PhysicsWorld,
+    handle: ColliderHandle,
+    id: &str,
+) -> Result<Actor> {
+    let (body, transform) = source
+        .iter()
+        .find(|(b, _)| b.entity == id)
+        .ok_or_else(bad)?;
+    let collider = &built.colliders[handle];
+    let start = *collider.position();
+    Ok(Actor {
+        handle,
+        shape: collider.shared_shape().clone(),
+        groups: groups(body),
+        offset: start.rotation * vector(body.offset_m) * transform.scale[0],
+        start,
+        current: start,
+        fall: Fall::default(),
+        sensors: BTreeSet::new(),
+    })
+}
+
 pub struct World {
+    /// The actor a reset gives the input back to.
+    first: String,
+    parked: BTreeMap<String, Actor>,
     pub history: crate::events::History,
     world: PhysicsWorld,
     ids: HashMap<ColliderHandle, String>,
@@ -489,9 +543,9 @@ fn degrees(rotation: Rotation) -> [f32; 3] {
     [x, y, z].map(f32::to_degrees)
 }
 /// Initial solid penetration is rejected rather than silently moving author content.
-fn overlapping(source: &[(Body, Transform)], actor: &str) -> Result<bool> {
+fn overlapping(source: &[(Body, Transform)], actors: &BTreeSet<&str>) -> Result<bool> {
     let solid = |b: &Body| b.enabled && b.kind != Kind::Sensor;
-    let moves = |b: &Body| b.entity == actor || b.kind == Kind::Dynamic;
+    let moves = |b: &Body| actors.contains(b.entity.as_str()) || b.kind == Kind::Dynamic;
     for (i, (a, at)) in source.iter().enumerate() {
         for (b, bt) in &source[i + 1..] {
             if !(moves(a) || moves(b)) || !solid(a) || !solid(b) || !groups(a).test(groups(b)) {
@@ -570,7 +624,8 @@ impl World {
             .filter(|(b, _)| !absent(&b.entity))
             .cloned()
             .collect();
-        if overlapping(&present, &config.actor)? {
+        let controls = controllable(state, config);
+        if overlapping(&present, &controls)? {
             return Err(bad());
         }
         let Built {
@@ -594,21 +649,17 @@ impl World {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let actor_handle = handles[&config.actor];
-        let actor = &world.colliders[actor_handle];
-        let start = *actor.position();
-        let actor_shape = actor.shared_shape().clone();
-        let (actor_body, actor_transform) = source
+        let actor = waiting(&source, &world, handles[&config.actor], &config.actor)?;
+        let parked = controls
             .iter()
-            .find(|(b, _)| b.entity == config.actor)
-            .ok_or_else(bad)?;
-        let actor_groups = groups(actor_body);
-        let offset = start.rotation * vector(actor_body.offset_m) * actor_transform.scale[0];
+            .filter(|id| **id != config.actor)
+            .map(|id| Ok((id.to_string(), waiting(&source, &world, handles[*id], id)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let watched: BTreeSet<(String, String)> = config
             .triggers
             .iter()
             .flat_map(|t| t.by.iter().map(|id| (t.sensor.clone(), id.clone())))
-            .filter(|(_, id)| *id != config.actor)
+            .filter(|(_, id)| !controls.contains(id.as_str()))
             .collect();
         let previous = watched
             .iter()
@@ -624,12 +675,14 @@ impl World {
             ids,
             handles,
             actor: config.actor.clone(),
-            actor_handle,
-            actor_shape,
-            actor_groups,
-            offset,
-            start,
-            current: start,
+            first: config.actor.clone(),
+            parked,
+            actor_handle: actor.handle,
+            actor_shape: actor.shape,
+            actor_groups: actor.groups,
+            offset: actor.offset,
+            start: actor.start,
+            current: actor.current,
             speed: config.speed_m_s,
             tick: 0,
             round: 1,
@@ -652,7 +705,27 @@ impl World {
     pub fn position(&self) -> [f32; 3] {
         array(self.current.translation - self.offset)
     }
+    /// Hands the input to another actor from the next tick on.
+    pub fn control(&mut self, id: &str) {
+        let Some(mut next) = self.parked.remove(id) else {
+            return;
+        };
+        use std::mem::swap;
+        swap(&mut self.actor_handle, &mut next.handle);
+        swap(&mut self.actor_shape, &mut next.shape);
+        swap(&mut self.actor_groups, &mut next.groups);
+        swap(&mut self.offset, &mut next.offset);
+        swap(&mut self.start, &mut next.start);
+        swap(&mut self.current, &mut next.current);
+        swap(&mut self.fall, &mut next.fall);
+        swap(&mut self.sensors, &mut next.sensors);
+        next.fall.requested = false;
+        self.parked
+            .insert(std::mem::replace(&mut self.actor, id.to_string()), next);
+    }
     pub fn reset(&mut self) {
+        let first = self.first.clone();
+        self.control(&first);
         self.history.reset();
         self.round += 1;
         self.current = self.start;
@@ -670,6 +743,12 @@ impl World {
         self.handles = built.handles;
         self.dynamic = built.dynamic;
         self.actor_handle = self.handles[&self.actor];
+        for (id, actor) in &mut self.parked {
+            actor.handle = self.handles[id];
+            actor.current = actor.start;
+            actor.fall = Fall::default();
+            actor.sensors.clear();
+        }
         self.inside.clear();
         self.previous = self
             .watched
@@ -1196,6 +1275,11 @@ impl World {
     pub fn present(&self, state: &mut State) {
         if let Some(object) = state.objects.iter_mut().find(|o| o.id == self.actor) {
             object.transform.position = self.position();
+        }
+        for (id, actor) in &self.parked {
+            if let Some(object) = state.objects.iter_mut().find(|o| o.id == *id) {
+                object.transform.position = array(actor.current.translation - actor.offset);
+            }
         }
         for route in &self.routes {
             if let Some(object) = state

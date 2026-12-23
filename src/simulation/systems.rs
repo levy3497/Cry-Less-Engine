@@ -133,6 +133,9 @@ impl Systems {
                         self.physics.history.push(self.physics.tick(), event);
                     }
                 }
+                if let Some(id) = program.control.take() {
+                    self.physics.control(&id);
+                }
                 // The next solver step moves what was pushed.
                 for (id, push) in program.impulses.drain(..) {
                     self.physics.impulse(&id, push);
@@ -292,6 +295,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_action_hands_the_input_to_another_actor() {
+        let state: State = serde_json::from_value(serde_json::json!({
+            "id":"two","camera":{"position":[0,5,9],"target":[0,0,0],"fov_y_degrees":50},"meshes":[],
+            "objects":[{"id":"a","transform":{"position":[0,0,0]}},
+                {"id":"b","transform":{"position":[0,0,3]}},
+                {"id":"plate","transform":{"position":[2,0,3]}}],
+            "physics":{"actor":"a","speed_m_s":3,"camera_follow":true,
+                "colliders":[{"entity":"a","kind":"kinematic","shape":{"type":"sphere","radius_m":0.4}},
+                    {"entity":"b","kind":"kinematic","shape":{"type":"sphere","radius_m":0.4}},
+                    {"entity":"plate","kind":"sensor","shape":{"type":"sphere","radius_m":0.4}}],
+                "triggers":[{"sensor":"plate","action":"win"}]},
+            "program":{"actions":{"swap":{"control":"b"},"back":{"control":"a"},
+                "win":{"outcome":"success"}},"sensors":[]}
+        }))
+        .unwrap();
+        let config = state.physics.as_ref().unwrap();
+        let mut systems = Systems::new(&state, config).unwrap();
+        let go = |s: &mut Systems, action, direction, steps| {
+            s.advance(direction, steps, action).unwrap();
+        };
+        go(&mut systems, None, Direction::D, 10);
+        go(&mut systems, Some("swap"), Direction::Neutral, 1);
+        assert_eq!(systems.physics.actor(), "b");
+        // The swap applies after the first actor has had that tick.
+        let mut shown = state.clone();
+        systems.physics.present(&mut shown);
+        let parked = shown.objects[0].transform.position;
+        go(&mut systems, None, Direction::D, 60);
+        assert!(systems.finished(), "the new actor fires the plate");
+        systems.physics.present(&mut shown);
+        assert_eq!(shown.objects[0].transform.position, parked);
+        assert!(shown.objects[1].transform.position[0] > 1.0);
+        systems.physics.reset();
+        assert_eq!(systems.physics.actor(), "a");
+        systems.physics.present(&mut shown);
+        assert_eq!(shown.objects[1].transform.position, [0., 0., 3.]);
+        // Only a kinematic body can take the input.
+        let mut wrong = state.clone();
+        wrong
+            .program
+            .as_mut()
+            .unwrap()
+            .actions
+            .get_mut("swap")
+            .unwrap()
+            .control = Some("plate".into());
+        assert!(Systems::new(&wrong, config).is_err());
+    }
     #[test]
     fn a_removed_wall_lets_the_actor_pass_and_returns_on_reset() {
         for crate_kind in ["static", "dynamic"] {
