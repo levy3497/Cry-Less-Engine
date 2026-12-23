@@ -107,4 +107,4 @@ Texto: `"texts":[{"text":"Olá","position":[0.5,0.08]}]`. `position` é o **cent
 4. `run_start` e `run_describe` conferem o resultado em texto, sem captura.
 5. `run_stop` e `scene_save` guardam. O nome novo do snapshot vem na resposta.
 
-Use `scene_state` só quando precisar da cena inteira. Em erro, leia `code`, `cause`, `field` e `action`.
+Use `scene_state` só quando precisar da cena inteira. A descrição textual é útil para verificar comportamento e enquadramento aproximado, não iluminação, oclusão ou pose deformada. Em erro, leia `code`, `cause`, `field` e `action`.

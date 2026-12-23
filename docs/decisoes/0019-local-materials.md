@@ -1,5 +1,7 @@
 # 0019 — Materiais locais resolvidos antes dos passes
 
+> **Estado da implementação:** Integrada. A compatibilidade com nomes de materiais dos jogos foi removida pelo [0032](0032-remove-named-materials.md); defaults ficaram neutros no [0033](0033-neutral-defaults.md).
+
 Decisão de 2026-12-21. Complementa os ADRs 0014 e 0015.
 
 ## Decisao e precedencia

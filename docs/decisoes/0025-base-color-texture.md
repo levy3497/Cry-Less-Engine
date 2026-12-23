@@ -1,6 +1,8 @@
 # 0025 — Textura de cor base em GLB
 
-- **Estado:** Proposta
+> **Estado da implementação:** Integrada no subconjunto de PNG e GLB descrito; o limite é de formato e orçamento do importador, não uma meta de desempenho.
+
+- **Estado original:** Proposta
 - **Data:** 2026-12-22
 
 ## Contexto e problema
@@ -25,7 +27,7 @@ Arte exportada de ferramentas comuns era recusada: o importador não aceitava im
 | Memória do worker | 96 MiB | 96 MiB |
 | Prazo | 8 s | 8 s |
 
-Um PNG RGBA de 1024×1024 gastou até cerca de 400 milhões de combustível e 13 MiB. Com 16 bits, gastou cerca de 870 milhões, por isso foi recusado. Em build de debug sem otimizar o interpretador, a decodificação levou até 16 s; o perfil `dev` passa a otimizar `wasmi`.
+O teto do interpretador foi ampliado para aceitar PNG RGBA8 dentro dos limites. PNG de 16 bits é recusado. O perfil `dev` otimiza `wasmi` para manter a decodificação dentro do prazo. Medições locais ficam fora do repositório.
 
 ## Alternativas consideradas
 

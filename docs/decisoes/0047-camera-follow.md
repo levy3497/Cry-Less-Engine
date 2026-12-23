@@ -1,6 +1,8 @@
 # ADR 0047 — Câmera que segue o ator
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; câmera de acompanhamento é opt-in.
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0026](0026-timeline-camera.md).
 
 ## Contexto

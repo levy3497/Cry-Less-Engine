@@ -1,6 +1,8 @@
 # 0030 — Observar a execução por texto
 
-Estado: Proposta, 2026-12-22. Complementa 0012 e 0029.
+> **Estado da implementação:** Integrada. A consulta textual seletiva é o caminho de observação de estado; aparência visual requer captura.
+
+Estado original: Proposta, 2026-12-22. Complementa 0012 e 0029.
 
 ## Contexto
 

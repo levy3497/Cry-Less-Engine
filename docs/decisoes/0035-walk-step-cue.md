@@ -1,5 +1,7 @@
 # 0035 — Som de passo declarado pelo projeto
 
+> **Estado da implementação:** Integrada. A referência de áudio por recurso permanece [0021](0021-audio-resources.md).
+
 Estado: Aceita, 2026-12-22.
 
 ## Contexto

@@ -1,6 +1,8 @@
 # 0011 — Capacidade de instâncias independente do transporte
 
-Proposta em 20/12/2026.
+> **Estado da implementação:** Integrada no escopo inicial. O layout e os limites abaixo são históricos; os ADRs [0014](0014-scene-budget.md), [0019](0019-local-materials.md) e [0037](0037-ambient-and-point-lights.md) ampliaram o buffer e os orçamentos.
+
+Proposta original de 20/12/2026.
 
 O esquema 1 limita a cena a 32 objetos e o shader antigo repetia esse limite. Aumentar o array manteria uma reserva fixa e não resolveria os limites de mensagens ou de geometria.
 

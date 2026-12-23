@@ -1,29 +1,26 @@
 # Memória e recursos
 
-## Princípio
+A engine usa orçamentos de admissão, geometria compartilhada, instâncias, paginação e descarte por câmera. Os orçamentos limitam entradas e estimativas de trabalho; não equivalem a limites de RAM ou VRAM do processo.
 
-RAM e VRAM são recursos arquiteturais. Reduzir consumo sem considerar custo de CPU, latência e qualidade pode piorar o resultado. Otimizações devem partir de medições.
+## Limites de entrada
 
-## Estratégias propostas
+| Recurso | Capacidade |
+| --- | --- |
+| Pedido JSON | 65.536 bytes por pedido; a leitura paginada evita respostas integrais |
+| Cena | 128 MiB estimados (operador pode configurar até 512 MiB) e 4 milhões de faces instanciadas (até 32 milhões) |
+| Pose | até 250.000 vértices animados |
+| Texturas de cena | até 32 MiB; um PNG base color GLB até 1024 × 1024 |
+| Importador | 16 MiB de entrada, 96 MiB de memória linear e limite de trabalho e tempo |
+| Física | até 32 colisores, incluindo até 16 dinâmicos |
+| Abertura | até 4.096 pixels por lado, 2.073.600 pixels em janela ou 8.294.400 em tela cheia |
 
-- Carregar sob demanda e descarregar recursos que não são mais necessários.
-- Reutilizar buffers e limitar caches.
-- Evitar cópias e alocações excessivas.
-- Usar estruturas compactas e processamento em lote quando apropriado.
-- Fazer culling antes de trabalho dispendioso.
-- Aplicar streaming, mipmaps, compressão e LOD conforme suporte e qualidade.
-- Manter ferramentas de desenvolvimento fora do runtime mínimo.
+A estimativa inclui dados de cena, geometria, pose, materiais e física calculada segundo as regras do [orçamento](../referencia/cenas.md#orçamento-de-cena). Os limites de buffers e dispositivos permanecem independentes. RAM real inclui drivers, cópias, alocações e serialização.
 
 ## Medição
 
-Reportar, por subsistema e cenário:
+- RAM de processo, pico e crescimento após reabrir e reiniciar.
+- VRAM e buffers quando observáveis, sem confundir bytes transferidos com residência.
+- Tempo de carregamento, simulação, pose, culling, apresentação e captura.
+- Desenho de geometria simples compartilhada e carga com conteúdo distinto, sem extrapolar de uma para a outra.
 
-- RAM de processo, pico e crescimento ao longo da sessão.
-- VRAM quando disponível, incluindo buffers e texturas.
-- Número e tamanho de alocações quando instrumentação permitir.
-- Tempo de carregamento, geração e descarregamento.
-- Impacto correspondente em CPU, GPU e frame time.
-
-## Orçamentos numéricos
-
-A resolução de abertura é limitada a 2.073.600 pixels, com até 4.096 por lado. No limite de área, uma textura de cor RGBA8 ou BGRA8 ocupa até cerca de 7,9 MiB de dados lógicos. Uma leitura de captura usa menos de 9 MiB incluindo alinhamento de linhas. O PPM RGB8 contém até cerca de 5,9 MiB de pixels. A superfície e a profundidade são recursos adicionais cujo custo depende do dispositivo. O limite da captura e os [limites de entrada da cena](../decisoes/0006-scene-meshes.md) cobrem alocações específicas.
+Use o [tutorial de analytics](../guias/analytics.md) e preserve o mesmo cenário, backend, resolução e revisão. Relatórios locais ficam privados. Decisões de otimização e novos limites devem ter controle funcional e medida antes/depois.

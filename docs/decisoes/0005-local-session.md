@@ -1,5 +1,7 @@
 # ADR 0005 — Sessão local de projetos e execuções
 
+> **Estado da implementação:** O protocolo atual inclui papéis, catálogo, eventos e consultas seletivas. Consulte [MCP](../referencia/mcp.md) antes de usar as operações originais.
+
 - **Estado:** Aceito
 - **Data:** 2026-12-18
 

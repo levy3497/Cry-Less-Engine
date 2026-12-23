@@ -1,5 +1,7 @@
 # ADR 0008 — Consulta resumida e histórico de erros
 
+> **Estado da implementação:** Para observação textual seletiva da execução, veja também [0030](0030-describe-run.md); para eventos de simulação, [0016](0016-simulation-events.md).
+
 **Aceita em 18/12/2026.** Complementa [0005](0005-local-session.md) e [0007](0007-scene-replay.md).
 
 ## Contexto

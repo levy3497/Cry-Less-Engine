@@ -1,6 +1,6 @@
 # Requisitos
 
-Os requisitos abaixo descrevem o alvo do projeto, não funcionalidades já implementadas.
+Os requisitos abaixo são objetivos permanentes. O [roadmap](roadmap.md) indica a cobertura atual; a implementação e seus limites constam das referências e ADRs.
 
 ## Funcionais
 
@@ -12,7 +12,7 @@ Os requisitos abaixo descrevem o alvo do projeto, não funcionalidades já imple
 | FR-04 | Agentes devem conseguir configurar materiais, shaders, câmeras e iluminação. |
 | FR-05 | Deve ser possível executar jogos e coletar logs, erros e métricas legíveis por máquina. |
 | FR-06 | Ferramentas de validação devem permitir testes automatizados e execução headless quando aplicável. |
-| FR-07 | O sistema deve permitir capturar imagens ou sequências para inspeção visual. |
+| FR-07 | O sistema deve permitir capturas para inspeção de aparência, além de observação textual para comportamento. |
 | FR-08 | O runtime deve poder ser distribuído sem carregar ferramentas de desenvolvimento desnecessárias. |
 
 ## Não funcionais

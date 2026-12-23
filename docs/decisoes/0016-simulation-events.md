@@ -1,5 +1,7 @@
 # 0016 — Historico logico com cursor
 
+> **Estado da implementação:** O cursor atual traz escopo de run além de geração e sequência. Eventos de grade saíram pelo [0031](0031-remove-grid-game.md); física e gatilhos foram ampliados por [0017](0017-entity-colliders.md), [0046](0046-scene-change.md) e [0049](0049-game-logic.md).
+
 Histórico integrado em #35. Complementa o ADR 0015.
 
 ## Problema e decisao

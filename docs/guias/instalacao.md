@@ -32,7 +32,7 @@ npm ci --prefix tools/mcp --ignore-scripts
 node --version
 ```
 
-A primeira compilação baixa as dependências. O comando `info` deve imprimir JSON com `"ok":true`. Se preferir **Code → Download ZIP**, extraia o arquivo e abra o terminal na pasta que contém `Cargo.toml`. Comece em `rustup update stable`.
+O clone sem opção de branch usa `main`, a linha de marcos. Para contribuir ou testar as capacidades mais recentes, clone com `git clone --branch next https://github.com/levy3497/Cry-Less-Engine.git`. A primeira compilação baixa as dependências. O comando `info` deve imprimir JSON com `"ok":true`. Se preferir **Code → Download ZIP**, extraia o arquivo e abra o terminal na pasta que contém `Cargo.toml`. Comece em `rustup update stable`.
 
 ## 3. Testar antes de conectar o agente
 
@@ -73,17 +73,17 @@ O comando imprime a configuração **local** com os caminhos absolutos já preen
 
 Em uma conexão nova, envie esta mensagem ao agente:
 
-> Use o servidor cryless. Abra o projeto com project_open e use o ID retornado em scene_create. Para state, use o JSON abaixo. Inicie a cena com run_start, consulte run_state, faça uma captura com run_capture e consulte diagnostics_list. Informe o quadro e o nome do arquivo. Termine com run_stop.
+> Use o servidor cryless. Abra o projeto com project_open e use o ID retornado em scene_create. Para state, use o JSON abaixo. Inicie com run_start, consulte run_describe e informe a posição e o enquadramento do objeto. Faça uma captura com run_capture apenas para verificar a aparência. Termine com run_stop.
 
 ```json
-{"id":"principal","camera":{"position":[3,3,6],"target":[0,0,0],"fov_y_degrees":40},"objects":[{"id":"alvo","transform":{"position":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1]}}]}
+{"id":"principal","camera":{"position":[3,3,6],"target":[0,0,0],"fov_y_degrees":40},"objects":[{"id":"alvo","transform":{"position":[0,0,0]}}]}
 ```
 
-A imagem fica em `target/captures/`. Abra o arquivo PPM em um visualizador compatível, como o GIMP. Você deve ver um cubo texturizado no centro. O agente recebe o nome do arquivo e os metadados. A cena fica em memória até a desconexão.
+A imagem fica em `target/captures/`. Abra o arquivo PPM em um visualizador compatível, como o GIMP. Você deve ver um cubo cinza no centro. O agente recebe o nome do arquivo e os metadados. A cena fica em memória até a desconexão.
 
 ## 6. Repetir a demonstração completa
 
-No clone Git, execute `node tools/mcp/demo.mjs`. Em um ZIP, use `node tools/mcp/demo.mjs SHA_DA_REVISAO` com o SHA completo do commit compilado. O resultado esperado é `T4.2 OK`. Não publique as saídas brutas. Veja o [roteiro de validação](../historico/prova-de-conceito.md).
+No clone Git, execute `node tools/mcp/demo.mjs`. Em um ZIP, use `node tools/mcp/demo.mjs SHA_DA_REVISAO` com o SHA completo do commit compilado. O verificador ainda imprime o marcador histórico `T4.2 OK` quando passa. Não publique as saídas brutas. Veja o [roteiro de validação](../historico/prova-de-conceito.md).
 
 ## Se algo der errado
 
@@ -96,4 +96,4 @@ No clone Git, execute `node tools/mcp/demo.mjs`. Em um ZIP, use `node tools/mcp/
 | `already_open` ou `scene_exists` | Reutilize os IDs ou reconecte o servidor para iniciar outra sessão. |
 | Falha na captura | Confira permissão de escrita e espaço em disco no diretório de destino. |
 
-Para atualizar uma cópia limpa clonada com Git, feche o servidor, execute `git pull --ff-only`, repita a compilação e a instalação pelo npm e reconecte o cliente.
+Para atualizar uma cópia limpa na mesma branch, feche o servidor, execute `git pull --ff-only`, repita a compilação e a instalação pelo npm e reconecte o cliente.

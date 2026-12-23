@@ -1,5 +1,7 @@
 # 0034 — Nomes neutros no estado da partida
 
+> **Estado da implementação:** Integrada. O ID da cena e o estado são contratos atuais; troca de cena muda a rodada conforme [0046](0046-scene-change.md).
+
 Estado: Aceita, 2026-12-22.
 
 ## Decisão

@@ -1,6 +1,8 @@
 # ADR 0046 — Trocar de cena
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; o projeto Keys prova as duas fases e o pacote inclui destinos alcançáveis.
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0015](0015-project-runtime.md) e o [ADR 0044](0044-counters-and-conditions.md).
 
 ## Contexto

@@ -1,5 +1,7 @@
 # ADR 0002 — Plataforma, renderização e fronteiras do MVP
 
+> **Estado da implementação:** A implementação atual de CLI e MCP, catálogo, simulação e importação está descrita em [arquitetura](../projeto/arquitetura.md). As fronteiras de plataforma continuam válidas; questões da decisão original já resolvidas não são backlog.
+
 - **Estado:** Aceita
 - **Data:** 2026-12-18
 - **Autoridade:** o mantenedor delegou as decisões técnicas ao agente. Para essas decisões, o registro fundamentado em ADR substitui a etapa de aprovação humana do item 9 do [ADR 0001](0001-project-principles.md). A delegação não autoriza commits ou publicação.

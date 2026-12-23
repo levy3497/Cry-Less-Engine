@@ -19,4 +19,4 @@ A [CI](../../.github/workflows/ci.yml) verifica build e testes em Windows e Linu
 - Versões mínimas de Windows e toolchain.
 - Distribuições e bibliotecas de sistema Linux.
 - Versões de drivers e recuperação de falhas de backend.
-- Formato de empacotamento e estratégia de distribuição.
+- Distribuição em ambientes independentes e validação física do [pacote atual](../guias/empacotar.md).

@@ -1,5 +1,7 @@
 # 0031 — Remover o jogo de grade embutido
 
+> **Estado da implementação:** Integrada; substitui somente as partes descritas dos ADRs anteriores.
+
 Estado: Aceita, 2026-12-22. Substitui a parte de grade de 0018 e 0023.
 
 ## Contexto

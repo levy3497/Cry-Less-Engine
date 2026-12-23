@@ -1,6 +1,6 @@
 # Contribuindo
 
-A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar enquanto os primeiros jogos validam a engine. Ao alterar um contrato, descreva o impacto nos consumidores e como migrar.
+A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar enquanto as provas técnicas validam a engine. Ao alterar um contrato, descreva o impacto nos consumidores e como migrar.
 
 ## Antes de propor uma mudança
 
@@ -39,8 +39,8 @@ Não publique configurações pessoais, relatórios de coleta, testes de desempe
 
 ## Branches
 
-- `main` é a referência integrada e protegida: dela saem as versões destinadas aos projetos.
-- `next` integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
+- `main` é a linha de marcos promovidos pelo mantenedor, não a base de desenvolvimento.
+- `next` é a linha contínua de desenvolvimento e integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
 - Apenas a `next` deste repositório pode promover uma série para `main` por PR. Depois da promoção, sincronize `main` com `next` por PR antes de iniciar outra série.
 - Use `subsistema/tipo/assunto` em minúsculas, por exemplo `physics/feat/colisao`, `render/fix/sombras` ou `infra/ci/promocao-next`. Consulte os tipos em [manutenção](docs/projeto/manutencao.md).
 - Se a base avançar, atualize a branch antes do merge. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.

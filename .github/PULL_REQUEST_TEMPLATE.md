@@ -20,4 +20,4 @@ Vincule a CI quando aplicável. Não inclua logs brutos, inventários de hardwar
 
 ## Revisão e integração
 
-Indique a base do PR, dependências de outras mudanças e a revisão independente, quando disponível. A decisão de integração cabe ao mantenedor, conforme [manutenção](https://github.com/levy3497/Cry-Less-Engine/blob/main/docs/projeto/manutencao.md). Uma mudança no head exige reavaliar as evidências afetadas.
+Indique `next` como base de desenvolvimento (ou `next` → `main` apenas na promoção), dependências de outras mudanças e a revisão independente, quando disponível. A decisão de integração cabe ao mantenedor, conforme [manutenção](https://github.com/levy3497/Cry-Less-Engine/blob/next/docs/projeto/manutencao.md). Uma mudança no head exige reavaliar as evidências afetadas.

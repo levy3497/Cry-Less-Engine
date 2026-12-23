@@ -1,5 +1,7 @@
 # ADR 0006 — Malhas locais à cena
 
+> **Estado da implementação:** Os limites fixos originais de objetos/malhas foram substituídos pelo orçamento do [0014](0014-scene-budget.md); formas prontas e modelos estão em [0040](0040-ready-shapes.md) e [0041](0041-reusable-models.md).
+
 - **Estado** Aceita para a T5 inicial em 18/12/2026
 - Complementa os ADRs [0004](0004-scene-state.md) e [0005](0005-local-session.md) sob a autoridade do [0002](0002-mvp-platform.md).
 

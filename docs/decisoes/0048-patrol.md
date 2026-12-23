@@ -1,6 +1,8 @@
 # ADR 0048 — Patrulha
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; patrulha por pontos não equivale a navegação ou busca de caminho.
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0017](0017-entity-colliders.md) e o [ADR 0044](0044-counters-and-conditions.md).
 
 ## Contexto

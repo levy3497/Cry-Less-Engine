@@ -1,6 +1,8 @@
 # ADR 0040 — Formato curto: formas prontas
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; segue-se a reutilização de modelos e defaults nos ADRs [0041](0041-reusable-models.md) e [0042](0042-default-values.md).
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0006](0006-scene-meshes.md).
 
 ## Contexto
@@ -17,7 +19,7 @@ O formato curto chega em três passos, cada um em um PR:
 
 Este ADR fixa o passo 1:
 
-```json
+```jsonl
 {"id":"wall","box":[8.4,0.4,0.2]}
 {"id":"ground","plane":[8,6],"center":[0,0.1,0]}
 {"id":"ball","sphere":0.5,"segments":16}

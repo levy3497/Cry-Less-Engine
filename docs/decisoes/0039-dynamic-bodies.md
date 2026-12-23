@@ -1,6 +1,8 @@
 # 0039 — Corpos dinâmicos
 
-Estado: Proposta, 2026-12-22. Primeira fatia implementada.
+> **Estado da implementação:** Primeira fatia integrada. A gravidade e o pulo opcionais do ator são tratados no [0050](0050-actor-movement.md).
+
+Estado original: Proposta, 2026-12-22. Primeira fatia implementada.
 
 ## Contexto
 
@@ -8,7 +10,7 @@ Estado: Proposta, 2026-12-22. Primeira fatia implementada.
 
 ## Spike
 
-Um teste descartável, fora do repositório, pôs quatro caixas, um piso e um ator que empurra, por 900 ticks, com o Rapier fixado no lockfile (Windows).
+O estudo inicial usou quatro caixas, um piso e um ator que empurra, em uma sequência fixa de ticks com Rapier. As provas versionadas de Crates e de física são a referência reproduzível atual.
 
 - Mesmo resultado, bit a bit, em dois processos, em lotes de 1 e 60 ticks e em build debug e release.
 - Inserir os corpos em outra ordem muda o resultado.

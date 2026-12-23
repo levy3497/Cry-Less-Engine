@@ -1,6 +1,8 @@
 # ADR 0045 — Criar e remover objetos no jogo
 
-- **Estado** Proposta em 22/12/2026
+> **Estado da implementação:** Integrada; criação e remoção referem-se a entidades predeclaradas na cena.
+
+- **Estado original** Proposta em 22/12/2026
 - Estende o [ADR 0044](0044-counters-and-conditions.md).
 
 ## Contexto

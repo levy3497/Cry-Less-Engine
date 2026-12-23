@@ -1,6 +1,8 @@
 # 0038 — Troca de clipe com transição
 
-Estado: Proposta, 2026-12-22.
+> **Estado da implementação:** Integrada. Consulte [animação](../referencia/animacao.md).
+
+Estado original: Proposta, 2026-12-22.
 
 ## Contexto
 

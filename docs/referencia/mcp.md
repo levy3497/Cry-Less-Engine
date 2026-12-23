@@ -9,6 +9,7 @@ Cada conexão inicia o adaptador MCP em Node.js e um processo Rust `cryless sess
 Na raiz do repositório, com Rust estável e Node.js 22 ou superior com npm, execute uma vez após baixar o código ou alterar o lockfile:
 
 ```sh
+rustup target add wasm32-unknown-unknown
 cargo build --locked
 npm ci --prefix tools/mcp --ignore-scripts
 ```
@@ -35,7 +36,7 @@ No Windows use caminhos como `C:/repo/target/debug/cryless.exe`. Se o cliente n�
 
 No Linux, alguns clientes filtram o ambiente ao criar o processo. Configure o cliente para repassar `XDG_RUNTIME_DIR` e `WAYLAND_DISPLAY` da sessão atual no Wayland, ou `DISPLAY` e, se usado, `XAUTHORITY` no X11. Sem isso as operações de projeto funcionam, mas `run_start` pode retornar `display`. Evite repassar o ambiente inteiro, que pode conter credenciais.
 
-Use somente diretórios locais confiáveis. O projeto precisa de um arquivo regular `cryless.json` como [este manifesto](../../examples/projects/minimal/cryless.json). O agente não fornece caminhos. O processo tem as permissões do operador, sem sandbox. Capturas podem consumir disco e não são removidas automaticamente.
+Use somente diretórios locais confiáveis. O projeto precisa de um arquivo regular `cryless.json` como [este manifesto](../../examples/projects/minimal/cryless.json). O agente não fornece caminhos. O processo nativo tem as permissões do operador. O importador de assets é isolado em WASM; os papéis limitam operações da sessão, não o acesso de uma pessoa com shell ao sistema. Capturas podem consumir disco e não são removidas automaticamente.
 
 ## Uma sessão de exemplo
 
@@ -47,7 +48,7 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 | `scene_create` | `project_id` e `state` | Usa apenas o campo `state` do [exemplo](../../examples/scenes/pair.json), sem aplicar `ops`. Devolve o estado e a revisão da cena instalada. |
 | `asset_list` | `project_id` | Lista metadados das malhas da cena, inclusive sem execução. Sem cena retorna `assets: []`. |
 | `scene_state` | `project_id` | Consulta a cena instalada, a revisão e os assets. Com janela aberta, inclui o ID da execução. O status é `empty`, `stopped` ou `running`. |
-| `scene_edit` | `project_id`, `scene_id`, `expected_revision` e `ops` | Aplica até 128 operações à cena parada em uma transação. Devolve estado, referências e nova revisão. |
+| `scene_edit` | `project_id`, `scene_id`, `expected_revision` e `ops` | Aplica até 128 operações à cena parada em uma transação. Devolve nova revisão, objetos alterados, IDs removidos e câmera se mudou. |
 | `scene_release` | `project_id`, `scene_id` e `expected_revision` | Descarta cena e malhas em memória. Retorna `released`. Durante execução falha com `already_running`. |
 | `run_start` | `project_id`, `scene_id` e o par opcional `width` e `height` | Aguarda o primeiro quadro e devolve `run_id` e dimensões efetivas. |
 | `run_state` | `run_id` e `summary` booleano opcional | Consulta completa por padrão. Com `true`, retorna quadro, status, IDs, objetos e referências sem geometria. |
@@ -59,17 +60,17 @@ Faça uma chamada por vez. Use os IDs devolvidos em `structuredContent.data`. O 
 
 O histórico de simulação retém até 1024 registros por execução, separados dos diagnósticos. Consulte `game_events` novamente com o mesmo cursor para reconciliar uma resposta perdida; use `next` para avançar. `dropped` informa registros sobrescritos antes do cursor. Reset invalida a geração antiga com `event_generation` e `reset:true`; cursor adiantado retorna `event_cursor`. Um cursor com `run_id` de outra execução retorna `event_run`. A forma legada sem `run_id` no cursor continua aceita. `game_state.event_cursor` aponta para a cauda atual. Os envelopes antigos de ação e passo continuam mostrando o último lote, e `expected_step` continua obrigatório para mutações. Consulte o [contrato de eventos](../decisoes/0016-simulation-events.md) para tipos, ordem e limites.
 
-Um projeto, uma cena em memória e uma execução por vez. Para trocar a cena, pare a execução e chame `scene_release` com a revisão que você pretende liberar. Em seguida, crie outra cena. O salvamento e a edição exigem uma cena parada. Consulte a operação `scene_save` nesta referência. A [CLI em lote](cenas.md) continua disponível. A sessão Rust aceita até 65.536 bytes por linha JSON, excluindo LF ou CRLF. Esse limite se aplica ao pedido interno, após o SDK receber a mensagem MCP. O manifesto tem o mesmo limite em bytes.
+Um projeto, uma cena de autoria em memória e uma execução por vez. Um programa pode trocar a cena da execução por ação, conforme ADR 0046; a cena de autoria permanece independente. Para trocar a cena, pare a execução e chame `scene_release` com a revisão que você pretende liberar. Em seguida, crie outra cena. O salvamento e a edição exigem uma cena parada. Consulte a operação `scene_save` nesta referência. A [CLI em lote](cenas.md) continua disponível. A sessão Rust aceita até 65.536 bytes por linha JSON, excluindo LF ou CRLF. Esse limite se aplica ao pedido interno, após o SDK receber a mensagem MCP. O manifesto tem o mesmo limite em bytes.
 
 ### Resolução de abertura
 
 Envie `width` e `height` junto de `project_id` e `scene_id` em `run_start` no MCP ou `run.start` no JSON por linha. Cada dimensão é um inteiro em pixels físicos de 1 a 4.096. A área pode ter até 2.073.600 pixels. Omitir o par usa 768 × 512.
 
-O início e a consulta completa da execução passaram a retornar `width` e `height` do último quadro apresentado. A janela passou a aceitar redimensionamento; superfície, projeção e captura passaram a acompanhar a área física válida. Durante a suspensão detectada, a captura passou a terminar com erro recuperável ao esgotar o prazo, preservando a execução. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
+O início e a consulta completa da execução retornam `width` e `height` do último quadro apresentado. A janela aceita redimensionamento; superfície, projeção e captura acompanham a área física válida. Durante a suspensão detectada, a captura termina com erro recuperável ao esgotar o prazo, preservando a execução. Se o sistema alterar o pedido, o relatório inclui `requested_width` e `requested_height`. O SDK rejeita campos de tipo inválido ou fora do intervalo individual. A sessão responde com `invalid_request` a tipos inválidos e com `invalid_config` a pares incompletos ou fora do orçamento. Se a área inicial concedida estiver vazia ou exceder os limites, o início retorna `surface_size`. A cena permanece instalada e parada após um início inválido.
 
 ### Tela cheia
 
-O campo booleano opcional `fullscreen` foi acrescentado a `run_start` no MCP e a `run.start` no JSON por linha. O valor `true` solicitou abertura em tela cheia sem bordas. O atalho **F11** passou a alternar os modos na própria janela de visualização, preservando a partida e o ID da execução. O relatório completo passou a incluir `fullscreen`, `width` e `height` do último quadro apresentado.
+O campo booleano opcional `fullscreen` está disponível em `run_start` no MCP e a `run.start` no JSON por linha. O valor `true` solicita abertura em tela cheia sem bordas. O atalho **F11** alterna os modos na própria janela de visualização, preservando a partida e o ID da execução. O relatório completo inclui `fullscreen`, `width` e `height` do último quadro apresentado.
 
 ## Malhas pela sessão
 
@@ -148,13 +149,13 @@ Acrescente `--role player`, `--role evaluator` ou `--role author` ao fim dos arg
 | evaluator | Capacidades de player mais captura e histórico de diagnósticos |
 | author | Todas as operações, inclusive edição, liberação, catálogo e inspeção |
 
-A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id` e `asset_id`. A primeira versão informa formato, largura e altura para PPM P6 com cabeçalho de três linhas, máximo 255 e comprimento exato. Consulte a [decisão de isolamento](../decisoes/0013-import-isolation.md).
+A operação `asset.inspect` no Rust ou `asset_inspect` no MCP exige `project_id` e `asset_id`. A inspeção informa formato e metadados do subconjunto suportado: PPM P6, GLB e WAV. Para formato ou arquivo não aceito, retorna erro com causa. Consulte a [decisão de isolamento](../decisoes/0013-import-isolation.md).
 
 ### Salvamento exclusivo
 
 `scene.save` ou `scene_save` recebe `project_id`, `scene_id` e `expected_revision`. Exige uma cena parada e perfil author. A sessão verifica o manifesto e o conteúdo dos assets novamente antes de publicar. O nome relativo devolvido em `file` é escolhido pela engine. A chamada não sobrescreve um destino existente. Uma edição atrasada resulta em `revision_conflict`, uma alteração observada nos arquivos em `project_changed` e um conflito de publicação em `save_conflict`. Se a resposta se perder, confira o resultado antes de repetir. Reserve a pasta de projeto para autores confiáveis.
 
-### GLB estático
+### GLB estático e animado
 
 O catálogo aceita um GLB 2 autocontido como asset. Use `asset_inspect` para obter contagens e limites mundiais. Use `scene_import` com `project_id` e `asset_id` para instalar o modelo quando a sessão estiver vazia. O ID da cena é o do asset. O sistema preserva uma malha por primitiva, cria objetos por nó e primitiva e compõe as transformações dos pais em Y vertical. O carregamento valida todo o candidato antes da instalação.
 
@@ -212,9 +213,9 @@ Em Inspection, `resources` associa cada malha a um ativo, versão, SHA-256 e ín
 
 `playback` configura uma entidade com `clip` (índice iniciado em zero ou nome exato), `phase_ticks`, `rate` (0 a 16) e `mode`. `once` mantém o último quadro, `loop` volta ao primeiro ciclo, `ping_pong` alterna o sentido e `rest` usa a pose sem animação. Se omitido, `mode` assume `ping_pong`. A taxa zero congela a fase. O tempo acompanha o tick fixo de simulação e reset restaura o quadro inicial. Sem entrada em `playback`, a entidade usa o clip 0 com taxa zero em cenas compostas e taxa um para modelos legados.
 
-O campo `environment` controla o piso. `palette` define materiais por ID com RGB de 0 a 255, `cast`, `receive` e um xadrez UV opcional em `checker`. `assignments` relaciona IDs de objetos e materiais. Uma ação pode trocar uma atribuição existente com `material` igual a um par de IDs. Os presets da rua permanecem disponíveis. A luz de piso da grade usa `floor_light_mm` com centro X/Z, raios X/Z e meia largura do perímetro em milímetros. `completion_audio` ativa o som de término da grade.
+O campo `environment` controla o piso. `palette` define materiais por ID com RGB de 0 a 255, `cast`, `receive` e um xadrez UV opcional em `checker`. `assignments` relaciona IDs de objetos e materiais. Uma ação pode trocar uma atribuição existente com `material` igual a um par de IDs. Os nomes de materiais e as opções do antigo jogo de grade foram retirados pelos ADRs 0031 e 0032. Declare aparência e iluminação pelos dados.
 
-Cada definição admite `unlit` (falso por padrão), que conserva a cor frente à iluminação, e até quatro camadas ordenadas em `layers`. O atalho `checker: true` ocupa a primeira camada, com escala UV 8 e fator 0,6. A atribuição explícita precede a cor e as flags de sombra do preset. `cast` controla projeção e `receive` controla recepção. Ambos são booleanos obrigatórios.
+Cada definição admite `unlit` (falso por padrão), que conserva a cor frente à iluminação, e até quatro camadas ordenadas em `layers`. O atalho `checker: true` ocupa a primeira camada, com escala UV 8 e fator 0,6. A atribuição explícita define a cor e as flags de sombra. `cast` controla projeção e `receive` controla recepção. Ambos são opcionais e assumem true.
 
 | Tipo | Parâmetros |
 | --- | --- |
