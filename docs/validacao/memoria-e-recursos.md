@@ -9,7 +9,7 @@ A engine usa orçamentos de admissão, geometria compartilhada, instâncias, pag
 | Pedido JSON | 65.536 bytes por pedido; a leitura paginada evita respostas integrais |
 | Cena | 128 MiB estimados (operador pode configurar até 512 MiB) e 4 milhões de faces instanciadas (até 32 milhões) |
 | Pose | até 250.000 vértices animados |
-| Texturas de cena | até 32 MiB; um PNG base color GLB até 1024 × 1024 |
+| Texturas de cena | até 32 MiB; até 8 PNG base color por GLB, somando no máximo 4 MiB de pixels (um 1024 × 1024) |
 | Importador | 16 MiB de entrada, 96 MiB de memória linear e limite de trabalho e tempo |
 | Física | até 32 colisores, incluindo até 16 dinâmicos |
 | Abertura | até 4.096 pixels por lado, 2.073.600 pixels em janela ou 8.294.400 em tela cheia |

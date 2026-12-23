@@ -190,9 +190,30 @@ mod texture_tests {
     fn embedded_png_becomes_rgba_pixels() {
         let image = png(2, 1, png::BitDepth::Eight);
         let (model, pixels) = decode(&glb(&image, |_| ())).unwrap();
-        assert_eq!(model["texture"], json!({"width":2,"height":1}));
-        assert_eq!(model["primitives"][0]["textured"], true);
+        assert_eq!(model["textures"], json!([{"width":2,"height":1}]));
+        assert_eq!(model["primitives"][0]["texture"], 0);
         assert_eq!(pixels, [200, 200, 200, 255, 200, 200, 200, 255]);
+    }
+
+    #[test]
+    fn several_textures_keep_their_order_and_share_one_budget() {
+        let image = png(2, 1, png::BitDepth::Eight);
+        let second = |d: &mut Value| {
+            d["textures"] = json!([{"source":0},{"source":0}]);
+            d["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"] = json!(1);
+        };
+        let (model, pixels) = decode(&glb(&image, second)).unwrap();
+        assert_eq!(model["textures"].as_array().unwrap().len(), 2);
+        assert_eq!(model["primitives"][0]["texture"], 1);
+        assert_eq!(pixels.len(), 2 * 8);
+
+        let large = png(1024, 1024, png::BitDepth::Eight);
+        let (model, pixels) = decode(&glb(&large, second)).unwrap();
+        let reason = model["rejected"].as_str().unwrap();
+        assert!(reason.contains("4 MiB") && pixels.is_empty(), "{model}");
+        let nine = |d: &mut Value| d["textures"] = json!(vec![json!({"source":0}); 9]);
+        let (model, _) = decode(&glb(&image, nine)).unwrap();
+        assert!(model["rejected"].as_str().unwrap().contains("At most 8"));
     }
 
     #[test]

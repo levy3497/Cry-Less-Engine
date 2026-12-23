@@ -16,10 +16,10 @@ fn unsupported(doc: &Value) -> Option<&'static str> {
         return Some("glTF extensions are not supported");
     }
     let (images, textures) = (array(doc, "images")?, array(doc, "textures")?);
-    if images.len() > 1 || textures.len() > 1 {
-        return Some("Only one texture per model is supported");
+    if images.len() > texture::MAX_COUNT || textures.len() > texture::MAX_COUNT {
+        return Some("At most 8 textures per model are supported");
     }
-    if let Some(image) = images.first() {
+    for image in images {
         if image.get("uri").is_some() {
             return Some("External texture URIs are not supported; embed the PNG in the GLB");
         }
@@ -58,25 +58,32 @@ fn unsupported(doc: &Value) -> Option<&'static str> {
     None
 }
 
-/// The image referenced by `textures[0]`, if the model has one.
-fn image(doc: &Value, bin: &[u8]) -> Result<Option<texture::Image>, &'static str> {
+/// The image of every entry of `textures`, sharing one pixel budget.
+fn images(doc: &Value, bin: &[u8]) -> Result<Vec<texture::Image>, &'static str> {
     const OUTSIDE: &str = "Texture data lies outside the buffer";
-    let Some(entry) = doc["textures"].get(0) else {
-        return Ok(None);
-    };
-    let source = number(&entry["source"])
-        .and_then(|i| doc["images"].get(i))
-        .ok_or("Texture has no image")?;
-    let bytes = number(&source["bufferView"])
-        .and_then(|i| doc["bufferViews"].get(i))
-        .filter(|view| view["buffer"] == 0)
-        .and_then(|view| {
-            let start = field(view, "byteOffset", 0)?;
-            let length = number(&view["byteLength"])?;
-            bin.get(start..start.checked_add(length)?)
-        })
-        .ok_or(OUTSIDE)?;
-    texture::png(bytes).map(Some)
+    let mut decoded = Vec::new();
+    let mut total = 0;
+    for entry in array(doc, "textures").unwrap_or_default() {
+        let source = number(&entry["source"])
+            .and_then(|i| doc["images"].get(i))
+            .ok_or("Texture has no image")?;
+        let bytes = number(&source["bufferView"])
+            .and_then(|i| doc["bufferViews"].get(i))
+            .filter(|view| view["buffer"] == 0)
+            .and_then(|view| {
+                let start = field(view, "byteOffset", 0)?;
+                let length = number(&view["byteLength"])?;
+                bin.get(start..start.checked_add(length)?)
+            })
+            .ok_or(OUTSIDE)?;
+        let image = texture::png(bytes)?;
+        total += image.rgba.len();
+        if total > texture::MAX_BYTES {
+            return Err("Textures of a model exceed 4 MiB of pixels, one 1024x1024 image");
+        }
+        decoded.push(image);
+    }
+    Ok(decoded)
 }
 
 fn word(data: &[u8], offset: usize) -> Option<u32> {
@@ -303,8 +310,8 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
         }
         _ => return None,
     };
-    let image = match image(&doc, data.bin) {
-        Ok(image) => image,
+    let images = match images(&doc, data.bin) {
+        Ok(images) => images,
         Err(reason) => return reject(reason),
     };
     let nodes = array(&doc, "nodes")?;
@@ -395,7 +402,7 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                 vertices.push([x, y, z, u, nx, ny, nz, v]);
             }
             let mut color = json!([1, 1, 1, 1]);
-            let (mut textured, mut double_sided) = (false, false);
+            let (mut texture, mut double_sided) = (None, false);
             if let Some(id) = p.get("material") {
                 let material = materials.get(number(id)?)?;
                 if !material.is_object() {
@@ -407,13 +414,14 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                 };
                 let pbr = &material["pbrMetallicRoughness"];
                 if let Some(info) = pbr.get("baseColorTexture") {
-                    if field(info, "index", usize::MAX)? != 0 || image.is_none() {
+                    let index = field(info, "index", usize::MAX)?;
+                    if index >= images.len() {
                         return None;
                     }
                     if field(info, "texCoord", 0)? != 0 || uv.is_none() {
                         return reject("Textured primitives need TEXCOORD_0");
                     }
-                    textured = true;
+                    texture = Some(index);
                 }
                 if let Some(c) = pbr.get("baseColorFactor") {
                     color = c.clone();
@@ -443,8 +451,8 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
                 }
             }
             let mut primitive = json!({"colors":colors,"influences":influences,"mesh":mesh,"vertices":vertices,"indices":indices,"color":color,"flat":normal.is_none()});
-            if textured {
-                primitive["textured"] = json!(true);
+            if let Some(index) = texture {
+                primitive["texture"] = json!(index);
             }
             if double_sided {
                 primitive["double_sided"] = json!(true);
@@ -455,9 +463,14 @@ pub fn parse(bytes: &[u8]) -> Option<(Value, Vec<u8>)> {
     let mut model = json!({"rig":rig,"format":"glb","nodes":nodes,"roots":roots,"primitives":primitives,
         "meshes":meshes.len(),"materials":materials.len()});
     let mut pixels = Vec::new();
-    if let Some(image) = image {
-        model["texture"] = json!({"width":image.width,"height":image.height});
-        pixels = image.rgba;
+    if !images.is_empty() {
+        model["textures"] = images
+            .iter()
+            .map(|i| json!({"width":i.width,"height":i.height}))
+            .collect();
+        for image in images {
+            pixels.extend(image.rgba);
+        }
     }
     Some((model, pixels))
 }

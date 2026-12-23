@@ -3,6 +3,9 @@ use std::io::Cursor;
 
 /// Largest width or height. 1024x1024 RGBA is the 4 MiB pixel budget.
 pub const MAX_SIZE: u32 = 1024;
+/// Textures of one model, all sharing the pixel budget of the largest one.
+pub const MAX_COUNT: usize = 8;
+pub const MAX_BYTES: usize = 4 << 20;
 const BAD: &str = "Truncated or corrupt PNG texture";
 
 pub struct Image {
