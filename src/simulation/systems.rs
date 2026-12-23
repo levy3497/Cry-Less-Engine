@@ -91,13 +91,26 @@ impl Systems {
             self.physics.advance(direction, 1)?;
             let mut triggered = vec![];
             for contact in &self.physics.contacts {
-                if let physics::Record::SensorEnter { entity, other, .. } = contact {
+                let touch = match contact {
+                    physics::Record::SensorEnter { entity, other, .. } => {
+                        Some((entity, other, true))
+                    }
+                    physics::Record::SensorExit { entity, other, .. } => {
+                        Some((entity, other, false))
+                    }
+                    _ => None,
+                };
+                if let Some((entity, other, entered)) = touch {
                     let actor = self.physics.actor().to_string();
                     for trigger in self
                         .triggers
                         .iter()
                         .filter(|t| t.sensor == *other && t.fired_by(entity, &actor))
                     {
+                        if !entered {
+                            triggered.extend(trigger.exit.clone());
+                            continue;
+                        }
                         if let Some(event) = trigger
                             .signal
                             .as_ref()
@@ -474,6 +487,69 @@ mod tests {
             let state = scene(by, "dynamic");
             assert!(Systems::new(&state, state.physics.as_ref().unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn leaving_a_plate_runs_its_exit_and_cancels_the_timer() {
+        let mut scene = corridor();
+        scene.physics.as_mut().unwrap().triggers = vec![
+            serde_json::from_value(
+                serde_json::json!({"sensor":"k1","action":"arm","exit":"disarm"}),
+            )
+            .unwrap(),
+        ];
+        let program = scene.program.as_mut().unwrap();
+        for (id, action) in [
+            ("arm", serde_json::json!({"after":[120,"boom"]})),
+            (
+                "disarm",
+                serde_json::json!({"cancel":"boom","signal":"open"}),
+            ),
+            ("boom", serde_json::json!({"outcome":"failure"})),
+        ] {
+            program
+                .actions
+                .insert(id.into(), serde_json::from_value(action).unwrap());
+        }
+        program.sensors.insert("open".into());
+
+        // The actor crosses the plate well before the two seconds are over.
+        let mut histories = vec![];
+        for batch in [1, 2, 60] {
+            let mut world = walk(&scene);
+            for _ in 0..240 / batch {
+                world.advance(Direction::D, batch, None).unwrap();
+            }
+            let report = world.report("x");
+            assert!(report["timers"].is_null(), "{report}");
+            assert!(
+                report.get("outcome").is_none_or(|o| o.is_null()),
+                "{report}"
+            );
+            histories.push(world.physics.history.read(None, 128).unwrap().to_string());
+        }
+        assert!(histories[0].contains("disarm"), "{}", histories[0]);
+        assert!(!histories[0].contains("timer_action"), "{}", histories[0]);
+        assert!(histories.windows(2).all(|h| h[0] == h[1]));
+
+        // Without an exit the timer is left running and fires.
+        scene.physics.as_mut().unwrap().triggers[0].exit = None;
+        let mut world = walk(&scene);
+        for _ in 0..4 {
+            world.advance(Direction::D, 60, None).unwrap();
+            if world.finished() {
+                break;
+            }
+        }
+        assert_eq!(world.report("x")["outcome"], "failure");
+
+        // A missing name is refused in either place.
+        let trigger = &mut scene.physics.as_mut().unwrap().triggers[0];
+        trigger.exit = Some("none".into());
+        assert!(physics::World::new(&scene, scene.physics.as_ref().unwrap()).is_err());
+        let bad: actions::Program =
+            serde_json::from_value(serde_json::json!({"actions":{"a":{"cancel":"none"}}})).unwrap();
+        assert!(!bad.valid(&state()));
     }
 
     #[test]

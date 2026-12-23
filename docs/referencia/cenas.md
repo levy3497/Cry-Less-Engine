@@ -207,11 +207,11 @@ Todas as condições presentes precisam valer ao mesmo tempo. Cada linha recebe 
 
 ## Gatilhos, condições e temporizador
 
-Um gatilho em `state.physics.triggers` tem `sensor`, `action` ou `signal`, e `by` opcional: até 32 objetos com colisor que o disparam. Sem `by`, só o ator. O gatilho dispara na entrada, uma vez por objeto, e de novo depois que ele sai e volta. O sensor não pode estar em `by`, e cada par sensor e objeto aparece num só gatilho. Os filtros `group` e `mask` dos colisores valem.
+Um gatilho em `state.physics.triggers` tem `sensor`, `action` ou `signal`, e `exit` e `by` opcionais (`exit` sozinho também vale). `by` lista até 32 objetos com colisor que o disparam; sem `by`, só o ator. `action` e `signal` valem na entrada; `exit` nomeia a ação rodada na saída. Cada um dispara uma vez por objeto, e de novo na próxima travessia. Tirar de cena o objeto ou o sensor (`remove`) não conta como saída. Com vários objetos, cada saída dispara `exit`, mesmo que outro continue no sensor; conte com `add` se a regra for “vazio”. O sensor não pode estar em `by`, e cada par sensor e objeto aparece num só gatilho. Os filtros `group` e `mask` dos colisores valem.
 
 Uma ação aceita as condições `requires`, `at_least`, `equals` e `below`; todas precisam valer. Se uma falhar, roda a ação de `otherwise`, que pode ter a sua própria cadeia, sem ciclos. Sem `otherwise`, uma tecla é recusada e um gatilho, marco ou temporizador é ignorado.
 
-`after: [ticks, ação]` agenda outra ação, de 1 a 216000 ticks. Há um temporizador por ação agendada: pedir de novo reinicia a espera, e uma ação que se agenda se repete. As condições são conferidas na hora de rodar. No mesmo tick a ordem é tecla, gatilhos, temporizadores (por nome) e `timeline`. O relatório mostra `timers` com os ticks que faltam, o histórico registra `timer_action` e reiniciar zera tudo. Veja o [ADR 0049](../decisoes/0049-game-logic.md).
+`after: [ticks, ação]` agenda outra ação, de 1 a 216000 ticks. Há um temporizador por ação agendada: pedir de novo reinicia a espera, e uma ação que se agenda se repete. `cancel: "ação"` desarma o temporizador dela, se houver, antes do `after` da mesma ação. As condições são conferidas na hora de rodar. No mesmo tick a ordem é tecla, gatilhos (entradas e saídas na ordem da física), temporizadores (por nome) e `timeline`; assim uma saída cancela um temporizador que venceria no mesmo tick. O relatório mostra `timers` com os ticks que faltam, o histórico registra `timer_action` e reiniciar zera tudo. Veja o [ADR 0049](../decisoes/0049-game-logic.md) e o [ADR 0051](../decisoes/0051-exit-and-cancel.md).
 
 ## Orçamento de cena
 

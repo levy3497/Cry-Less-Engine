@@ -93,6 +93,9 @@ pub struct Trigger {
     /// Run on entry, if its conditions hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// Run when one of those objects leaves, if its conditions hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<String>,
 }
 impl Trigger {
     pub(crate) fn fired_by(&self, entity: &str, actor: &str) -> bool {
@@ -302,11 +305,13 @@ pub fn validate(state: &State, config: &Config) -> Result<()> {
                     .iter()
                     .any(|b| b.entity == t.sensor && b.kind == Kind::Sensor)
                 || state.program.as_ref().is_none_or(|p| {
-                    t.signal.is_some() == t.action.is_some()
+                    t.signal.is_some() && t.action.is_some()
+                        || t.signal.is_none() && t.action.is_none() && t.exit.is_none()
                         || t.signal.as_ref().is_some_and(|s| !p.sensors.contains(s))
-                        || t.action
-                            .as_ref()
-                            .is_some_and(|a| !p.actions.contains_key(a))
+                        || [&t.action, &t.exit]
+                            .into_iter()
+                            .flatten()
+                            .any(|a| !p.actions.contains_key(a))
                 })
         })
     {

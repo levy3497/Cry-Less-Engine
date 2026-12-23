@@ -344,6 +344,9 @@
          "otherwise": {
           "$ref": "#/$defs/__schema0"
          },
+         "cancel": {
+          "$ref": "#/$defs/__schema0"
+         },
          "after": {
           "type": "array",
           "prefixItems": [
@@ -817,6 +820,9 @@
      "$ref": "#/$defs/__schema0"
     },
     "action": {
+     "$ref": "#/$defs/__schema0"
+    },
+    "exit": {
      "$ref": "#/$defs/__schema0"
     }
    },
