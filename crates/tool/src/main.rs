@@ -1,0 +1,80 @@
+//! MCP server over stdio. It stays up while the game is rebuilt underneath.
+
+use cle::Session;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Start {
+    /// Folder of the game, the one with its Cargo.toml.
+    project: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Step {
+    /// Fixed steps to advance; 60 are one second.
+    n: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Input {
+    /// Keys held from now on; an empty list releases all.
+    held: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Query {
+    /// Only objects with this name.
+    name: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Server(Arc<Mutex<Session>>);
+
+impl Server {
+    fn with(&self, f: impl FnOnce(&mut Session) -> Result<Value, String>) -> CallToolResult {
+        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match f(&mut session) {
+            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
+        }
+    }
+}
+
+#[tool_router(server_handler)]
+impl Server {
+    #[tool(description = "Build a game and run it from the start, without a window")]
+    fn start(&self, Parameters(p): Parameters<Start>) -> CallToolResult {
+        self.with(|s| s.start(p.project.as_ref()))
+    }
+
+    #[tool(description = "Rebuild after a code change and replay input up to the same point")]
+    fn reload(&self) -> CallToolResult {
+        self.with(Session::reload)
+    }
+
+    #[tool(description = "Advance the game by fixed steps")]
+    fn step(&self, Parameters(p): Parameters<Step>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "step", "n": p.n})))
+    }
+
+    #[tool(description = "Set the keys held down")]
+    fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "input", "held": p.held})))
+    }
+
+    #[tool(description = "Read objects and their registered components")]
+    fn query(&self, Parameters(p): Parameters<Query>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "query", "name": p.name})))
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    Server::default().serve(stdio()).await?.waiting().await?;
+    Ok(())
+}

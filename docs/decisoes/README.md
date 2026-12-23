@@ -74,6 +74,7 @@ ADRs registram decisões relevantes, contexto, alternativas, consequências e es
 - [0060 — Recorte por alpha](0060-alpha-cutout.md)
 - [0061 — Patrulha sólida](0061-kinematic-patrols.md)
 - [0062 — Controle alternado](0062-switched-control.md)
+- [0063 — Jogo em Rust, programado por agentes](0063-rewrite-for-agents.md)
 
 ## Modelo
 

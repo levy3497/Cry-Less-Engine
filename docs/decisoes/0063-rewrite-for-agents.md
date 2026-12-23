@@ -1,0 +1,44 @@
+# ADR 0063 — Jogo em Rust, programado por agentes
+
+> **Estado da implementação:** Primeira fatia da reescrita; direção escolhida pelo mantenedor em 2026-12-23.
+
+- Substitui, à medida que as fatias chegarem, o [ADR 0024](0024-project-package.md), o [ADR 0049](0049-game-logic.md) e os demais contratos de cena em JSON.
+
+## Contexto
+
+Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em JSON cresceram até virar uma linguagem sem compilador e sem erros úteis.
+
+## Decisão
+
+- O jogo é um programa Rust que usa a engine como biblioteca. Não há JSON de cena, script nem editor.
+- A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
+- O julgamento de um teste fica fora do jogo.
+- Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
+- O código novo nasce ao lado do antigo, em `crates/`. O antigo sai quando uma fatia o substituir. `cle` passa a se chamar `cryless` quando o binário antigo sair.
+
+## Dependências novas
+
+| Crate | Papel | Licença | Custo de substituir |
+| --- | --- | --- | --- |
+| `hecs` | entidades e componentes, sem agenda nem framework | MIT ou Apache-2.0 | baixo: fica atrás de `World` |
+| `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
+| `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
+
+As três são mantidas e rodam em Windows e Linux. Só `hecs` entra no executável do jogo.
+
+## Alternativas consideradas
+
+- Construir sobre o Bevy: recusado pelo mantenedor.
+- WASM ou script por jogo: mais uma fronteira e menos verificação do compilador.
+- Manter o JSON só como mapa: recusado; o agente escreve Rust.
+
+## Limites conhecidos
+
+- Ainda não há física, render, assets, áudio nem interface na engine nova.
+- Só componentes registrados aparecem na consulta.
+- A repetição refaz a entrada desde o início; não há ponto de salvamento.
+- Toda mudança compila. O tempo do ciclo com a engine completa não está provado.
+
+## Reavaliar
+
+Se, com física e render, uma mudança de uma linha demorar demais para o ciclo do agente.
