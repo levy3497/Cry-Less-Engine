@@ -478,6 +478,8 @@ fn game() -> Game {
 
 Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
 
+O arquivo antigo continua carregando quando o jogo muda: campo removido é ignorado, e campo novo entra em 0 (ou vazio) se tiver `#[serde(default)]` ou for `Option`. Sem isso, `save_error` diz o componente e o campo. Componente removido ou renomeado recusa o arquivo; para renomear um campo, use `#[serde(alias = "nome_antigo")]`.
+
 ## Pausa e menus
 
 ```rust

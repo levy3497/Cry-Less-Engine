@@ -27,7 +27,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
 | `meshopt` | faz as versões dos modelos com menos triângulos, com o meshoptimizer | MIT ou Apache-2.0; o código C++ embutido é MIT | baixo: só em `lod.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
-| `postcard` | grava o estado salvo em bytes, a partir do `serde` | MIT ou Apache-2.0 | baixo: só em `save.rs`; trocar invalida os arquivos salvos |
+| `ciborium` | grava o estado salvo em CBOR, com nome de campo, para o arquivo antigo carregar no jogo novo | MIT ou Apache-2.0 | baixo: só em `save.rs`; trocar invalida os arquivos salvos |
 | `crc32fast` | acusa arquivo salvo danificado; já vinha com `png` | MIT ou Apache-2.0 | baixo: só em `save.rs` |
 | `rand_chacha` | gerador do sorteio, com estado que pode ser salvo | MIT ou Apache-2.0 | baixo: só em `random.rs`; trocar muda as sequências |
 | `rand` | faixas, chance e escolha sobre o gerador, sem os recursos padrão | MIT ou Apache-2.0 | junto com `rand_chacha` |
