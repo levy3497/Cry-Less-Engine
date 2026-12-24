@@ -56,6 +56,9 @@ pub(super) fn gather(
 ) -> Vec<Land> {
     let mut lands = vec![];
     for (id, terrain) in world.each::<Terrain>() {
+        if world.hides(id) {
+            continue;
+        }
         let Some(Pos(at)) = world.get(id) else {
             continue;
         };
@@ -182,7 +185,7 @@ mod tests {
         });
         let mut camera = Camera2Image::new().unwrap();
         let mut draw = |w: &World| {
-            let png = camera.png(w, 64, 64).unwrap();
+            let png = camera.png(w, 64, 64, &[]).unwrap();
             let buffers = camera.0.lands.made.values().map(|l| l.1.clone());
             (png, buffers.collect::<Vec<_>>())
         };

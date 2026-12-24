@@ -15,6 +15,7 @@ mod describe;
 mod events;
 mod input;
 mod light;
+mod lines;
 mod lod;
 mod model;
 pub mod modules;
@@ -34,6 +35,7 @@ mod window;
 pub use attach::Attach;
 pub use audio::{Sound, Voice};
 pub use egui;
+pub use events::Level;
 pub use hecs::Component;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
@@ -146,6 +148,10 @@ pub struct World {
     events: events::Events,
     paused: bool,
     quit: bool,
+    /// Help lines of this step.
+    lines: Vec<lines::Line>,
+    /// The only object drawn, while `shot` shows one.
+    only: Option<Id>,
     pub camera: Camera,
     pub sky: Sky,
     /// How far from the eye the sun casts shadows, in metres. None at zero.
@@ -158,6 +164,10 @@ pub struct World {
 }
 
 impl World {
+    pub(crate) fn hides(&self, id: Id) -> bool {
+        self.only.is_some_and(|only| only != id)
+    }
+
     pub fn spawn(&mut self, components: impl hecs::DynamicBundle) -> Id {
         self.next += 1;
         let id = Id(self.next);
@@ -480,10 +490,13 @@ impl Game {
                 }
                 reply
             }
+            Some("set") => self
+                .change(request)
+                .unwrap_or_else(|error| json!({"error": error})),
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names = vec!["step", "input", "query"];
+                    let mut names = vec!["step", "input", "query", "set"];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");
@@ -493,8 +506,58 @@ impl Game {
         }
     }
 
+    /// The `set` of the tool: one field of one component, in every object asked for.
+    fn change(&mut self, request: &Value) -> Result<Value, String> {
+        let field = request["field"].as_str().ok_or("`field` is required")?;
+        let mut path = field.split('.');
+        let kind = path.next().unwrap_or_default();
+        let inside: String = path.map(|part| format!("/{part}")).collect();
+        let found = self.types.iter().find(|(name, ..)| name == kind);
+        let (_, read, codec) = found.ok_or_else(|| format!("no registered component `{kind}`"))?;
+        let w = &mut self.world;
+        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
+        if wanted.is_none() && id.is_none() {
+            return Err("`name` or `id` is required".into());
+        }
+        let mut changes = vec![];
+        for (&object, &entity) in &w.ids {
+            let name = w.ecs.get::<&Name>(entity).ok();
+            if id.is_some_and(|id| id != object.0)
+                || wanted.is_some_and(|n| name.is_none_or(|name| name.0 != n))
+            {
+                continue;
+            }
+            let old = read(&w.ecs, entity);
+            let new = old.is_none();
+            let value = if inside.is_empty() {
+                request["value"].clone()
+            } else {
+                let mut value =
+                    old.ok_or_else(|| format!("object {} has no `{kind}`", object.0))?;
+                let slot = value.pointer_mut(&inside);
+                *slot.ok_or_else(|| format!("`{field}` does not exist"))? =
+                    request["value"].clone();
+                value
+            };
+            changes.push((object, entity, new, value));
+        }
+        if changes.is_empty() {
+            return Err("no such object".into());
+        }
+        let mut objects = vec![];
+        for (object, entity, new, value) in changes {
+            (codec.set)(&mut w.ecs, entity, value).map_err(|e| format!("`{field}`: {e}"))?;
+            w.changes.wrote(codec.id, object, new);
+            let mut now = json!({"id": object});
+            now[kind] = read(&w.ecs, entity).unwrap_or_default();
+            objects.push(now);
+        }
+        Ok(json!({"tick": w.tick, "objects": objects}))
+    }
+
     fn step(&mut self) {
         self.world.tick += 1;
+        self.world.lines.clear();
         self.world.changes.turn();
         for (_, when, run) in &mut self.systems {
             if when.is_none_or(|when| when(&self.world)) {

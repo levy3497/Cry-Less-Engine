@@ -22,11 +22,16 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
-| `shot` | devolve a imagem atual |
+| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Casos não usam |
+| `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto |
 | `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
 Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
+
+## Registro e linhas de ajuda
+
+`w.log(Level::Warn, "sem chave")` anota com a origem (arquivo e linha): sai no stderr e em `events` de `step`, como `{"log":"warn","at":"src/main.rs:12","text":"sem chave"}`. `w.line(de, ate, cor)` desenha um raio por um passo, só no `shot` com `lines`.
 
 ## Avisos do `describe`
 

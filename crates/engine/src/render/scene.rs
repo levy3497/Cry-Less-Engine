@@ -311,7 +311,10 @@ impl Scene {
             })
         };
         for (id, shape) in world.each::<Shape>() {
-            if world.get::<Model>(id).is_some() || world.get::<Terrain>(id).is_some() {
+            if world.hides(id)
+                || world.get::<Model>(id).is_some()
+                || world.get::<Terrain>(id).is_some()
+            {
                 continue;
             }
             let Some(Pos(at)) = world.get(id) else {
@@ -343,7 +346,7 @@ impl Scene {
         let mut groups: Vec<Group> = vec![];
         let mut found = HashMap::new();
         for (id, model) in world.each::<Model>() {
-            let Some(asset) = world.asset(&model) else {
+            let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
                 continue;
             };
             let key = Key::new(asset, &model);

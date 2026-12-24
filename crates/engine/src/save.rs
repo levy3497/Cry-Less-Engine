@@ -86,6 +86,8 @@ pub(crate) struct Codec {
     pub id: TypeId,
     write: fn(&hecs::World, hecs::Entity) -> Option<postcard::Result<Vec<u8>>>,
     read: fn(&mut hecs::World, hecs::Entity, &[u8]) -> bool,
+    /// From the JSON of the tool.
+    pub set: fn(&mut hecs::World, hecs::Entity, serde_json::Value) -> Result<(), String>,
 }
 
 impl Codec {
@@ -103,6 +105,10 @@ impl Codec {
                 postcard::take_from_bytes::<T>(bytes).is_ok_and(|(value, rest)| {
                     rest.is_empty() && ecs.insert_one(entity, value).is_ok()
                 })
+            },
+            set: |ecs, entity, value| {
+                let value: T = serde_json::from_value(value).map_err(|e| e.to_string())?;
+                ecs.insert_one(entity, value).map_err(|e| e.to_string())
             },
         }
     }

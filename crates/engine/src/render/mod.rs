@@ -227,7 +227,12 @@ impl Renderer {
             frame.push(w);
         }
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
-        let texts: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
+        let texts: Vec<Text> = world
+            .each()
+            .into_iter()
+            .filter(|_| world.only.is_none())
+            .map(|(_, text)| text)
+            .collect();
         self.overlay
             .update(&self.device, &self.queue, &texts, (width, height));
         for asset in world.parts.models.iter().skip(self.images.len()) {
@@ -346,7 +351,9 @@ impl Renderer {
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
         self.overlay.draw(&mut pass);
-        self.menus.draw(pass, &menus);
+        if world.only.is_none() {
+            self.menus.draw(pass, &menus);
+        }
     }
 }
 
@@ -440,7 +447,13 @@ impl Camera2Image {
             .map_err(|e| format!("no GPU device: {e}"))
     }
 
-    pub fn png(&mut self, world: &World, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    pub fn png(
+        &mut self,
+        world: &World,
+        width: u32,
+        height: u32,
+        lines: &[([[f32; 2]; 2], [f32; 3])],
+    ) -> Result<Vec<u8>, String> {
         let r = &mut self.0;
         let color = r.texture(
             width,
@@ -486,11 +499,14 @@ impl Camera2Image {
             .slice(..)
             .get_mapped_range()
             .map_err(|e| failed(e.to_string()))?;
-        let pixels: Vec<u8> = mapped
+        let mut pixels: Vec<u8> = mapped
             .chunks(row as usize)
             .flat_map(|line| &line[..width as usize * 4])
             .copied()
             .collect();
+        for &(ends, color) in lines {
+            crate::lines::draw(&mut pixels, (width, height), ends, color);
+        }
         let mut out = vec![];
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
@@ -531,7 +547,10 @@ mod tests {
 
     /// Red, green and blue of some pixels of a square frame.
     pub(super) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
-        let png = Camera2Image::new().unwrap().png(world, EDGE, EDGE).unwrap();
+        let png = Camera2Image::new()
+            .unwrap()
+            .png(world, EDGE, EDGE, &[])
+            .unwrap();
         let pixels = decode(png);
         at.map(|[x, y]| {
             let i = (y * EDGE as usize + x) * 4;
