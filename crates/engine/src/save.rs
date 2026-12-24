@@ -11,7 +11,8 @@
 //! Music that repeats starts again from its beginning.
 
 use crate::{
-    Camera, Component, Game, Id, Model, Sky, World, audio::Started, physics, random::Random,
+    Camera, Component, Game, Id, Model, Sky, World, audio::Started, changes::Marks, physics,
+    random::Random,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 16 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x02";
+const HEAD: [u8; 4] = *b"CLE\x03";
 
 type Values = Vec<(Id, Vec<u8>)>;
 
@@ -38,6 +39,10 @@ struct File {
     objects: Vec<Id>,
     /// By type name; each value is encoded on its own.
     components: Vec<(String, Values)>,
+    globals: Vec<(String, Vec<u8>)>,
+    /// What the next step will read with `World::added` and the like.
+    changes: Vec<(String, Marks)>,
+    despawned: Vec<Id>,
 }
 
 pub(crate) enum Request {
@@ -77,24 +82,25 @@ impl Game {
 /// Reads and writes one component type.
 pub(crate) struct Codec {
     pub id: TypeId,
-    write: fn(&World, Id) -> Option<postcard::Result<Vec<u8>>>,
-    read: fn(&mut World, Id, &[u8]) -> bool,
+    write: fn(&hecs::World, hecs::Entity) -> Option<postcard::Result<Vec<u8>>>,
+    read: fn(&mut hecs::World, hecs::Entity, &[u8]) -> bool,
 }
 
 impl Codec {
     pub fn of<T: Component + Clone + Serialize + DeserializeOwned>() -> Self {
         Self {
             id: TypeId::of::<T>(),
-            write: |w, id| {
-                let bytes = postcard::to_stdvec(&w.get::<T>(id)?);
+            write: |ecs, entity| {
+                let bytes = postcard::to_stdvec(&*ecs.get::<&T>(entity).ok()?);
                 // Some serde attributes write what cannot be read back: refuse now.
                 Some(bytes.and_then(|b| postcard::from_bytes::<T>(&b).map(|_| b)))
             },
             // shortcut: a changed type that still fits the old bytes, such as two
             // swapped numbers, is not noticed; save field names if it happens.
-            read: |w, id, bytes| {
-                postcard::take_from_bytes::<T>(bytes)
-                    .is_ok_and(|(value, rest)| rest.is_empty() && w.set(id, value))
+            read: |ecs, entity, bytes| {
+                postcard::take_from_bytes::<T>(bytes).is_ok_and(|(value, rest)| {
+                    rest.is_empty() && ecs.insert_one(entity, value).is_ok()
+                })
             },
         }
     }
@@ -256,9 +262,9 @@ fn unpack(bytes: &[u8], game: &str) -> Result<File, &'static str> {
 fn save(game: &mut Game, name: &str) -> Result<(), String> {
     let id = game.store.game(name)?.to_owned();
     let w = &mut game.world;
+    let known = |t: TypeId| game.types.iter().any(|(.., codec)| codec.id == t);
     for (id, entity) in &w.ids {
         let object = w.ecs.entity(*entity).map_err(|e| e.to_string())?;
-        let known = |t: TypeId| game.types.iter().any(|(.., codec)| codec.id == t);
         if !object.component_types().all(known) {
             return Err(format!(
                 "object {} has a component that was not registered; call `Game::register`",
@@ -266,16 +272,32 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
             ));
         }
     }
+    if let Some(entity) = w.global {
+        let global = w.ecs.entity(entity).map_err(|e| e.to_string())?;
+        if !global.component_types().all(known) {
+            return Err("a global was not registered; call `Game::register`".into());
+        }
+    }
     let mut components = vec![];
     for (kind, _, codec) in &game.types {
         let mut values = vec![];
-        for id in w.ids.keys() {
-            if let Some(bytes) = (codec.write)(w, *id) {
+        for (id, entity) in &w.ids {
+            if let Some(bytes) = (codec.write)(&w.ecs, *entity) {
                 values.push((*id, bytes.map_err(|e| format!("`{kind}`: {e}"))?));
             }
         }
         if !values.is_empty() {
             components.push((kind.clone(), values));
+        }
+    }
+    let mut globals = vec![];
+    let mut changes = vec![];
+    for (kind, _, codec) in &game.types {
+        if let Some(bytes) = w.global.and_then(|e| (codec.write)(&w.ecs, e)) {
+            globals.push((kind.clone(), bytes.map_err(|e| format!("`{kind}`: {e}"))?));
+        }
+        if let Some(marks) = w.changes.now.marks.get(&codec.id) {
+            changes.push((kind.clone(), marks.clone()));
         }
     }
     let file = File {
@@ -288,6 +310,9 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         audio: w.audio.saved(),
         objects: w.ids.keys().copied().collect(),
         components,
+        globals,
+        changes,
+        despawned: w.changes.now.despawned.iter().copied().collect(),
     };
     let bytes = pack(&file);
     w.random = file.random;
@@ -307,10 +332,28 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let (.., codec) =
             codec.ok_or_else(|| format!("this version of the game has no component `{kind}`"))?;
         for (id, bytes) in values {
-            if !(codec.read)(&mut fresh, id, &bytes) {
+            let entity = fresh.ids.get(&id);
+            if !entity.is_some_and(|e| (codec.read)(&mut fresh.ecs, *e, &bytes)) {
                 return Err(format!("`{kind}` changed since this game was saved"));
             }
         }
+    }
+    let find = |kind: &str| {
+        let found = game.types.iter().find(|(known, ..)| known == kind);
+        let missing = || format!("this version of the game has no component `{kind}`");
+        found.map(|(.., codec)| codec).ok_or_else(missing)
+    };
+    for (kind, bytes) in file.globals {
+        let codec = find(&kind)?;
+        let ecs = &mut fresh.ecs;
+        let entity = *fresh.global.get_or_insert_with(|| ecs.spawn(()));
+        if !(codec.read)(ecs, entity, &bytes) {
+            return Err(format!("`{kind}` changed since this game was saved"));
+        }
+    }
+    let mut marks = BTreeMap::new();
+    for (kind, kind_marks) in file.changes {
+        marks.insert(find(&kind)?.id, kind_marks);
     }
     let w = &mut game.world;
     for (_, model) in fresh.each::<Model>() {
@@ -322,7 +365,9 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     if !w.audio.has(&file.audio.1) {
         return Err("it uses a sound that this version of the game has not".into());
     }
-    (w.ecs, w.ids) = (fresh.ecs, fresh.ids);
+    (w.ecs, w.ids, w.global) = (fresh.ecs, fresh.ids, fresh.global);
+    w.changes.now.marks = marks;
+    w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
     w.audio.restore(file.audio);
