@@ -8,6 +8,7 @@ use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
+mod attach;
 mod audio;
 mod changes;
 mod describe;
@@ -30,6 +31,7 @@ mod textures;
 mod ui;
 mod window;
 
+pub use attach::Attach;
 pub use audio::{Sound, Voice};
 pub use egui;
 pub use hecs::Component;
@@ -37,7 +39,9 @@ pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 pub use navigation::Follow;
-pub use physics::{Body, Contact, Groups, Hit, Sensor, Solid, Walker};
+pub use physics::{
+    Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
+};
 pub use terrain::Terrain;
 pub use text::Text;
 
@@ -144,6 +148,8 @@ pub struct World {
     quit: bool,
     pub camera: Camera,
     pub sky: Sky,
+    /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
+    pub gravity: [f32; 3],
 }
 
 impl World {

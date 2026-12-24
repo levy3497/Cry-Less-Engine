@@ -1,7 +1,7 @@
 //! WASD walks the player over the floor. Esc leaves.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use cryless::{Color, Game, Name, Pos, Shape, Solid, Walker, World};
+use cryless::{Collider, Color, Game, Name, Pos, Shape, Solid, Walker, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -10,11 +10,12 @@ struct Player {
 }
 
 fn setup(w: &mut World) {
+    w.gravity = [0.0, -9.81, 0.0];
     w.camera.eye = [0.0, 8.0, -10.0];
     w.spawn((
         Name("floor".into()),
         Pos([0.0, -0.1, 0.0]),
-        Shape::Box([20.0, 0.2, 20.0]),
+        Shape::Box([20.0, 0.2, 20.0]), Collider::from(Shape::Box([20.0, 0.2, 20.0])),
         Color([0.35, 0.4, 0.45]),
         Solid,
     ));
@@ -25,9 +26,16 @@ fn setup(w: &mut World) {
         Shape::Capsule {
             radius: 0.4,
             height: 1.8,
-        },
+        }, Collider::from(Shape::Capsule {
+            radius: 0.4,
+            height: 1.8,
+        }),
         Color([0.95, 0.8, 0.2]),
-        Walker::default(),
+        Walker {
+    step: 0.3,
+    slope: 45.0,
+    ..Walker::new(80.0)
+},
     ));
 }
 

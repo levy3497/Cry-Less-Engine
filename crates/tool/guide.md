@@ -7,7 +7,7 @@ Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e v
 ## Jogo e mundo
 
 ```rust,no_run
-use cryless::{Color, Game, Id, Name, Pos, Rotation, Shape, Solid, World};
+use cryless::{Collider, Color, Game, Id, Name, Pos, Rotation, Shape, Solid, World};
 use serde::{Deserialize, Serialize};
 
 /// Um componente do jogo: qualquer tipo com estes quatro `derive`.
@@ -19,8 +19,9 @@ struct Coin {
 fn setup(w: &mut World) {
     w.camera.eye = [0.0, 8.0, -10.0];
     w.camera.target = [0.0, 0.0, 0.0];
+    w.gravity = [0.0, -9.8, 0.0]; // sem esta linha nada cai
     let floor = Shape::Box([20.0, 1.0, 20.0]); // medidas inteiras, em volta de `Pos`
-    w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Color([0.4; 3]), Solid));
+    w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Color([0.4; 3]), Solid));
     let shape = Shape::Sphere(0.3);
     w.spawn((Name("coin".into()), Coin { value: 5 }, Pos([2.0, 0.3, 0.0]), shape, Color([1.0, 0.8, 0.1])));
 }
@@ -57,7 +58,7 @@ fn main() {
 
 ### Módulos e etapas
 
-Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar.
+Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar.
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
@@ -147,17 +148,24 @@ fn clicked(w: &World) -> Option<Id> {
 
 ## Física
 
-A forma vem de `Shape`; um destes componentes diz como ela colide:
+`Shape` só desenha. Quem colide tem `Collider` (e `Pos`) mais um destes componentes, que diz como:
 
 | Componente | O que é |
 | --- | --- |
-| `Solid` | parado ou movido pelo jogo; leva junto quem está em cima |
+| `Solid` | parado ou movido pelo jogo; empurra personagens do caminho |
 | `Body` | cai, gira e é empurrado |
-| `Walker` | personagem: o jogo dá `velocity`; a engine cuida da gravidade, das paredes e de degraus de até 0,3 m |
-| `Sensor` | não bloqueia; `touching` diz quem está dentro |
+| `Walker` | personagem: o jogo dá `velocity`; a engine cuida das paredes, e da gravidade se o mundo tiver |
+| `Sensor` | não bloqueia; `touching` diz quem está dentro, inclusive paredes e portas (menos o terreno) |
+
+- `Collider::Box(medidas)`, `Collider::Sphere(raio)`, `Collider::capsule(raio, altura)` ou `Collider::from(shape)`. De um modelo: `Collider::mesh(&modelo)` (cenário; só `Solid` e `Sensor`) ou `Collider::hull(&modelo)` (casca justa; serve a todos).
+- Tudo nasce desligado: `w.gravity` é zero; `Body::new(massa)` não tem atrito nem quique; `Walker::new(massa)` não sobe degrau (`step`) nem ladeira (`slope`, em graus).
+- `Walker` sem gravidade anda nos três eixos de `velocity`: voar e nadar.
+- `Carry`, junto de `Solid`, leva personagens e corpos em cima, andando ou girando.
+- `Fall(x)` multiplica a gravidade num objeto: 0 flutua, negativo sobe.
+- `Attach { offset, turn, ..Attach::to(dono) }` prende um objeto a outro; ele não pode ser `Body` nem `Walker`.
 
 ```rust
-use cryless::{Body, Groups, Id, Pos, Sensor, Shape, Walker, World};
+use cryless::{Body, Collider, Groups, Id, Pos, Sensor, Shape, Walker, World};
 use serde::{Deserialize, Serialize};
 
 const HERO: u32 = 1 << 1;
@@ -169,15 +177,16 @@ struct Life(f32);
 fn setup(w: &mut World) {
     let shape = Shape::Capsule { radius: 0.4, height: 1.8 }; // `Pos` é o centro, não os pés
     let hero = Groups { group: HERO, ..Groups::default() };
-    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::default(), hero, Life(100.0)));
-    w.spawn((Pos([0.0, 1.0, 9.0]), Shape::Box([2.0; 3]), Sensor));
+    let walker = Walker { step: 0.3, slope: 45.0, ..Walker::new(80.0) };
+    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Collider::from(shape), walker, hero, Life(100.0)));
+    w.spawn((Pos([0.0, 1.0, 9.0]), Collider::Box([2.0; 3]), Sensor));
 }
 
 /// O tiro passa pelo herói. O impulso só vale depois do primeiro passo do corpo.
 fn shoot(w: &mut World, at: [f32; 3]) -> Id {
-    let body = Body { mass: 0.5, restitution: 0.3, ..Body::default() };
+    let body = Body { restitution: 0.3, ..Body::new(0.5) };
     let groups = Groups { group: SHOT, mask: !HERO };
-    w.spawn((Pos(at), Shape::Sphere(0.1), body, groups))
+    w.spawn((Pos(at), Shape::Sphere(0.1), Collider::Sphere(0.1), body, groups))
 }
 
 fn push(w: &mut World, shot: Id) {
@@ -211,12 +220,13 @@ fn inside(w: &World, area: Id) -> bool {
 ## Caminhos
 
 ```rust
-use cryless::{Follow, Id, Pos, Shape, Walker, World};
+use cryless::{Collider, Follow, Id, Pos, Walker, World};
 
 fn enemy(w: &mut World) -> Id {
-    let shape = Shape::Capsule { radius: 0.4, height: 1.6 };
+    let shape = Collider::capsule(0.4, 1.6);
     let at = [6.0, 0.8, 6.0];
-    w.spawn((Pos(at), shape, Walker::default(), Follow::new(at, 2.0)))
+    let walker = Walker { step: 0.3, slope: 45.0, ..Walker::new(80.0) };
+    w.spawn((Pos(at), shape, walker, Follow::new(at, 2.0)))
 }
 
 fn chase(w: &mut World, enemy: Id, player: Id) {
@@ -237,28 +247,28 @@ fn reachable(w: &mut World, from: [f32; 3], to: [f32; 3]) -> bool {
 ## Terreno
 
 ```rust
-use cryless::{Pos, Shape, Solid, Terrain, World};
+use cryless::{Collider, Pos, Shape, Solid, Terrain, World};
 
 fn land(w: &mut World) {
     let hills = Terrain { seed: 7, size: 200.0, cells: 128, height: 12.0, ..Terrain::default() };
     w.spawn((Pos::default(), hills)); // já é sólido
     let y = w.ground(10.0, 5.0).unwrap_or_default(); // altura do chão ali
-    w.spawn((Pos([10.0, y + 1.0, 5.0]), Shape::Box([2.0; 3]), Solid));
+    w.spawn((Pos([10.0, y + 1.0, 5.0]), Shape::Box([2.0; 3]), Collider::Box([2.0; 3]), Solid));
 }
 ```
 
 ## Modelos
 
 ```rust
-use cryless::{Id, Model, Playback, Pos, Shape, Walker, World};
+use cryless::{Collider, Id, Model, Playback, Pos, Walker, World};
 
 /// `glb` é `include_bytes!("../assets/hero.glb")`, em `src/main.rs`.
 fn hero(w: &mut World, glb: &[u8]) -> Id {
     let model = w.load_model(glb); // uma vez, no `setup`; clone para usar em vários objetos
     let model = Model { offset: [0.0, -0.9, 0.0], scale: 1.0, ..model.play("idle") };
-    // A forma continua valendo para a colisão; o modelo é o que aparece.
-    let shape = Shape::Capsule { radius: 0.4, height: 1.8 };
-    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::default(), model))
+    // O modelo é o que aparece; o `Collider` é o que colide.
+    let shape = Collider::capsule(0.4, 1.8);
+    w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::new(80.0), model))
 }
 
 fn animate(w: &mut World, hero: Id) {
@@ -340,7 +350,7 @@ fn game() -> Game {
 }
 ```
 
-Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
+Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
 
 ## Pausa e menus
 

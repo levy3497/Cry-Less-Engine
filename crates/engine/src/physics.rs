@@ -1,8 +1,9 @@
-//! Physics is derived from the objects: `Shape` and `Pos` plus one of `Solid`,
-//! `Body`, `Walker` or `Sensor` make a collider, and so does `Terrain`. Run after
-//! the game's systems.
+//! Physics is derived from the objects: `Collider` and `Pos` plus one of `Solid`,
+//! `Body`, `Walker` or `Sensor`, and so does `Terrain`. `Shape` only draws. Run
+//! after the game's systems.
 
-use crate::{Id, Pos, Rotation, Shape, Terrain, World};
+use crate::model::Geometry;
+use crate::{Id, Model, Pos, Rotation, Shape, Terrain, World};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::query::{
     DefaultQueryDispatcher, PersistentQueryDispatcher, ShapeCastOptions, cast_shapes, contact,
@@ -16,7 +17,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const WALKER_MASS: f32 = 80.0;
 const GROUND_PROBE: f32 = 0.003;
 /// A walker touches what is this close: Rapier says `grounded` at this distance.
 const WALKER_REACH: f32 = 0.051;
@@ -30,7 +30,80 @@ pub(crate) const STEP: f32 = 0.3;
 /// Bodies and walkers stop at this distance from the origin, on each axis.
 pub(crate) const EDGE: f32 = 1000.0;
 
-/// Others collide with it. The game may move it, and walkers on top go along.
+/// What an object collides as; it draws nothing. `Mesh` is for `Solid` and
+/// `Sensor`; `Hull`, the model wrapped tight, serves any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Collider {
+    /// Full width, height and depth.
+    Box([f32; 3]),
+    Sphere(f32),
+    /// Upright; `height` is the total, caps included.
+    Capsule {
+        radius: f32,
+        height: f32,
+    },
+    Mesh(MeshOf),
+    Hull(MeshOf),
+}
+
+/// The triangles of a model at rest, as it was scaled and offset.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeshOf {
+    pub asset: usize,
+    pub scale: f32,
+    pub offset: [f32; 3],
+}
+
+impl Collider {
+    pub fn capsule(radius: f32, height: f32) -> Self {
+        Self::Capsule { radius, height }
+    }
+
+    pub fn mesh(model: &Model) -> Self {
+        Self::Mesh(MeshOf::of(model))
+    }
+
+    pub fn hull(model: &Model) -> Self {
+        Self::Hull(MeshOf::of(model))
+    }
+}
+
+impl MeshOf {
+    fn of(model: &Model) -> Self {
+        let &Model {
+            asset,
+            scale,
+            offset,
+            ..
+        } = model;
+        Self {
+            asset,
+            scale,
+            offset,
+        }
+    }
+}
+
+/// The same as what is drawn, without repeating the numbers.
+impl From<Shape> for Collider {
+    fn from(shape: Shape) -> Self {
+        match shape {
+            Shape::Box(size) => Self::Box(size),
+            Shape::Sphere(radius) => Self::Sphere(radius),
+            Shape::Capsule { radius, height } => Self::Capsule { radius, height },
+        }
+    }
+}
+
+/// Takes along the walkers and bodies on it, as it moves or turns. For a `Solid`.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Carry;
+
+/// Times the world's gravity on this `Body` or `Walker`: 0 floats, negative rises.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fall(pub f32);
+
+/// Others collide with it. The game may move it; it pushes walkers out of the way.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Solid;
 
@@ -43,24 +116,43 @@ pub struct Body {
     pub restitution: f32,
 }
 
-impl Default for Body {
-    fn default() -> Self {
+impl Body {
+    /// No friction and no bounce until the game sets them.
+    pub fn new(mass: f32) -> Self {
         Self {
-            mass: 10.0,
-            friction: 0.5,
+            mass,
+            friction: 0.0,
             restitution: 0.0,
         }
     }
 }
 
-/// A character: the game sets `velocity` in units per second; the engine adds
-/// gravity, stops it at walls, goes up steps of up to 0.3, pushes bodies and
-/// reports `grounded`. To jump,
-/// set a positive `velocity[1]` while grounded.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A character: the game sets `velocity` in units per second; the engine stops it
+/// at walls, pushes bodies and reports `grounded`. The world's gravity, if any,
+/// pulls it; without it, `velocity` moves it in all directions, to fly or swim.
+/// To jump, set a positive `velocity[1]` while grounded.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Walker {
     pub velocity: [f32; 3],
     pub grounded: bool,
+    /// In kilograms, to push bodies.
+    pub mass: f32,
+    /// The highest step it goes up without jumping; 0 goes up none.
+    pub step: f32,
+    /// The steepest slope it climbs, in degrees; 0 climbs none.
+    pub slope: f32,
+}
+
+impl Walker {
+    pub fn new(mass: f32) -> Self {
+        Self {
+            velocity: [0.0; 3],
+            grounded: false,
+            mass,
+            step: 0.0,
+            slope: 0.0,
+        }
+    }
 }
 
 /// Blocks nothing; `World::touching` says who is inside it.
@@ -103,8 +195,7 @@ pub struct Contact {
     /// The other object.
     pub id: Id,
     /// How hard, in kilogram metres per second: the speed at which they met times the
-    /// mass, or times `m1 * m2 / (m1 + m2)` when both can move. A `Walker` weighs
-    /// 80 kg. Bounce and spin do not count.
+    /// mass, or times `m1 * m2 / (m1 + m2)` when both can move. Bounce and spin do not count.
     pub impulse: f32,
 }
 
@@ -125,10 +216,94 @@ pub(crate) enum Kind {
 }
 
 /// What an object collides as.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Form {
-    Shape(Shape),
+    /// Never `Mesh` or `Hull`.
+    Collider(Collider),
+    Model {
+        triangles: Geometry,
+        scale: f32,
+        offset: [f32; 3],
+        hull: bool,
+    },
     Terrain(Terrain),
+}
+
+/// The collider of an object; none when its numbers are bad or its model is empty.
+pub(crate) fn form(w: &World, collider: Collider) -> Option<Form> {
+    let size = |v: f32| v.is_finite() && v > 0.0;
+    let (of, hull) = match collider {
+        Collider::Box(sides) => {
+            return sides
+                .into_iter()
+                .all(size)
+                .then_some(Form::Collider(collider));
+        }
+        Collider::Sphere(radius) => return size(radius).then_some(Form::Collider(collider)),
+        Collider::Capsule { radius, height } => {
+            return (size(radius) && size(height)).then_some(Form::Collider(collider));
+        }
+        Collider::Mesh(of) => (of, false),
+        Collider::Hull(of) => (of, true),
+    };
+    if !size(of.scale) || !of.offset.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let triangles = w.parts.models.get(of.asset)?.geometry();
+    (!triangles.0.is_empty()).then_some(Form::Model {
+        triangles,
+        scale: of.scale,
+        offset: of.offset,
+        hull,
+    })
+}
+
+impl Form {
+    /// The corners of a `Model`, from `Pos`.
+    pub(crate) fn corners(triangles: &Geometry, scale: f32, offset: [f32; 3]) -> Vec<Vector> {
+        let offset = vector(offset);
+        let corners = triangles.0.iter().flatten();
+        corners
+            .map(|p| vector(p.to_array()) * scale + offset)
+            .collect()
+    }
+
+    fn rapier(&self) -> Option<ColliderBuilder> {
+        Some(match self {
+            Form::Terrain(terrain) => {
+                let heights = terrain.heights();
+                ColliderBuilder::heightfield_with_flags(
+                    Array2::new(heights.side, heights.side, heights.values),
+                    Vector::new(terrain.size, 1.0, terrain.size),
+                    // A rolling body must not bump on the edges between triangles.
+                    HeightFieldFlags::FIX_INTERNAL_EDGES,
+                )
+            }
+            &Form::Collider(Collider::Box([x, y, z])) => {
+                ColliderBuilder::cuboid(x / 2.0, y / 2.0, z / 2.0)
+            }
+            &Form::Collider(Collider::Sphere(r)) => ColliderBuilder::ball(r),
+            &Form::Collider(Collider::Capsule { radius, height }) => {
+                ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
+            }
+            Form::Collider(_) => return None,
+            &Form::Model {
+                ref triangles,
+                scale,
+                offset,
+                hull,
+            } => {
+                let points = Self::corners(triangles, scale, offset);
+                if hull {
+                    ColliderBuilder::convex_hull(&points)?
+                } else {
+                    let faces = (0..points.len() as u32 / 3).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]);
+                    let faces = faces.collect();
+                    ColliderBuilder::trimesh(points, faces).ok()?
+                }
+            }
+        })
+    }
 }
 
 struct Made {
@@ -142,6 +317,8 @@ struct Made {
     /// Where the last step started, and how fast.
     before: Pose,
     speed: Vector,
+    /// Its `Walker::mass`; 0 for the others.
+    mass: f32,
 }
 
 /// A solid that the game moved in this step.
@@ -149,6 +326,7 @@ struct Mover {
     collider: ColliderHandle,
     from: Pose,
     to: Pose,
+    carry: bool,
 }
 
 #[derive(Default)]
@@ -204,21 +382,23 @@ fn pose(pos: [f32; 3], turn: [f32; 3]) -> Pose {
 fn sane(w: &World, id: Id) -> bool {
     let finite = |v: [f32; 3]| v.iter().all(|v| v.is_finite());
     let size = |v: f32| v.is_finite() && v > 0.0;
-    let shape = w.get::<Shape>(id).is_none_or(|shape| match shape {
-        Shape::Box(sides) => sides.into_iter().all(size),
-        Shape::Sphere(radius) => size(radius),
-        Shape::Capsule { radius, height } => size(radius) && size(height),
-    });
+    let zero_up = |v: f32| v.is_finite() && v >= 0.0;
     let body = w
         .get::<Body>(id)
         .is_none_or(|b| size(b.mass) && b.friction.is_finite() && b.restitution.is_finite());
-    shape
-        && body
+    let walker = w
+        .get::<Walker>(id)
+        .is_none_or(|k| size(k.mass) && zero_up(k.step) && zero_up(k.slope));
+    body && walker
+        && w.get::<Fall>(id).is_none_or(|f| f.0.is_finite())
         && finite(w.get::<Pos>(id).unwrap_or_default().0)
         && finite(w.get::<Rotation>(id).unwrap_or_default().0)
 }
 
 pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
+    if !w.gravity.iter().all(|v| v.is_finite()) {
+        out.push(json!({"code": "bad_gravity"}));
+    }
     for &id in w.ids.keys() {
         let parts = [
             ("Walker", w.has::<Walker>(id)),
@@ -227,7 +407,14 @@ pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
             ("Solid", w.has::<Solid>(id)),
         ];
         let parts: Vec<&str> = parts.iter().filter(|p| p.1).map(|p| p.0).collect();
+        let collider = w.get::<Collider>(id);
+        if w.has::<Carry>(id) && !w.has::<Solid>(id) {
+            out.push(json!({"code": "no_solid", "id": id}));
+        }
         let Some(used) = parts.first() else {
+            if collider.is_some() {
+                out.push(json!({"code": "no_role", "id": id}));
+            }
             continue;
         };
         if parts.len() > 1 {
@@ -236,11 +423,17 @@ pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
         if !w.has::<Pos>(id) {
             out.push(json!({"code": "no_position", "id": id}));
         }
-        if !w.has::<Shape>(id) && !w.has::<Terrain>(id) {
-            out.push(json!({"code": "no_shape", "id": id}));
+        if collider.is_none() && !w.has::<Terrain>(id) {
+            out.push(json!({"code": "no_collider", "id": id}));
         }
         let walker = w.get::<Walker>(id);
-        if !sane(w, id) || walker.is_some_and(|k| !k.velocity.iter().all(|v| v.is_finite())) {
+        if matches!(collider, Some(Collider::Mesh(_))) && (walker.is_some() || w.has::<Body>(id)) {
+            out.push(json!({"code": "mesh_body", "id": id}));
+        }
+        if !sane(w, id)
+            || collider.is_some_and(|c| form(w, c).is_none())
+            || walker.is_some_and(|k| !k.velocity.iter().all(|v| v.is_finite()))
+        {
             out.push(json!({"code": "bad_value", "id": id}));
         }
         let turn = w.get::<Rotation>(id).unwrap_or_default().0;
@@ -252,6 +445,12 @@ pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
 
 pub(crate) fn step(w: &mut World) {
     let mut p = std::mem::take(&mut w.parts.physics);
+    let gravity = vector(w.gravity);
+    p.rapier.gravity = if gravity.is_finite() {
+        gravity
+    } else {
+        Vector::ZERO
+    };
     let movers = p.sync(w);
     for made in p.made.values_mut() {
         let body = &mut p.rapier.bodies[made.handle];
@@ -269,6 +468,7 @@ pub(crate) fn step(w: &mut World) {
             made.speed = (mover.to.translation - mover.from.translation) / dt;
         }
     }
+    p.ride(&movers);
     let pairs = p.walk(w, &movers);
     p.rapier.step();
     p.meet(pairs);
@@ -292,14 +492,21 @@ impl Physics {
     /// Makes the rapier world match the objects, in creation order.
     fn sync(&mut self, w: &World) -> Vec<Mover> {
         let wanted: BTreeMap<Id, (Kind, Form, [f32; 3], [f32; 3])> = w
-            .each::<Shape>()
+            .each::<Collider>()
             .into_iter()
-            .filter_map(|(id, shape)| {
+            .filter_map(|(id, collider)| {
+                let kind = kind(w, id)?;
+                // A hollow mesh cannot move by itself.
+                if matches!(collider, Collider::Mesh(_))
+                    && matches!(kind, Kind::Walker | Kind::Body)
+                {
+                    return None;
+                }
                 let turn = w.get::<Rotation>(id).unwrap_or_default().0;
-                let form = Form::Shape(shape);
-                Some((id, (kind(w, id)?, form, w.get::<Pos>(id)?.0, turn)))
+                let pos = w.get::<Pos>(id)?.0;
+                Some((id, (kind, form(w, collider)?, pos, turn)))
             })
-            // After the shapes, so that a terrain replaces its object's shape.
+            // After the colliders, so that a terrain replaces its object's.
             .chain(w.each().into_iter().filter_map(|(id, terrain)| {
                 let form = Form::Terrain(terrain);
                 Some((id, (Kind::Solid, form, w.get::<Pos>(id)?.0, [0.0; 3])))
@@ -326,7 +533,14 @@ impl Physics {
         for (id, (kind, form, pos, turn)) in wanted {
             let to = pose(pos, turn);
             let groups = w.get::<Groups>(id).unwrap_or_default().rapier();
+            let mass = w.get::<Walker>(id).map_or(0.0, |k| k.mass);
+            let fall = w.get::<Fall>(id).map_or(1.0, |f| f.0);
             if let Some(made) = self.made.get_mut(&id) {
+                made.mass = mass;
+                let body = &mut self.rapier.bodies[made.handle];
+                if body.gravity_scale() != fall {
+                    body.set_gravity_scale(fall, true);
+                }
                 if self.rapier.colliders[made.collider].collision_groups() != groups {
                     self.rapier.colliders[made.collider].set_collision_groups(groups);
                 }
@@ -337,6 +551,7 @@ impl Physics {
                             collider: made.collider,
                             from: *body.position(),
                             to,
+                            carry: w.has::<Carry>(id),
                         });
                     }
                     body.set_position(to, true);
@@ -358,34 +573,23 @@ impl Physics {
                     .ccd_enabled(true),
                 Kind::Sensor | Kind::Solid => RigidBodyBuilder::fixed(),
             };
-            let mut collider = match form {
-                Form::Terrain(terrain) => {
-                    let heights = terrain.heights();
-                    ColliderBuilder::heightfield_with_flags(
-                        Array2::new(heights.side, heights.side, heights.values),
-                        Vector::new(terrain.size, 1.0, terrain.size),
-                        // A rolling body must not bump on the edges between triangles.
-                        HeightFieldFlags::FIX_INTERNAL_EDGES,
-                    )
-                }
-                Form::Shape(Shape::Box([x, y, z])) => {
-                    ColliderBuilder::cuboid(x / 2.0, y / 2.0, z / 2.0)
-                }
-                Form::Shape(Shape::Sphere(r)) => ColliderBuilder::ball(r),
-                Form::Shape(Shape::Capsule { radius, height }) => {
-                    ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
-                }
-            }
-            .sensor(kind == Kind::Sensor)
-            .collision_groups(groups)
-            .user_data(id.0.into());
+            // A flat or degenerate model has no hull; `describe` does not see that yet.
+            let Some(shape) = form.rapier() else {
+                continue;
+            };
+            let mut collider = shape
+                .sensor(kind == Kind::Sensor)
+                .collision_groups(groups)
+                .user_data(id.0.into());
             if let Some(body) = w.get::<Body>(id) {
                 collider = collider
                     .mass(body.mass)
                     .friction(body.friction)
                     .restitution(body.restitution);
             }
-            let (handle, collider) = self.rapier.insert(rigid.pose(to), collider);
+            let (handle, collider) = self
+                .rapier
+                .insert(rigid.pose(to).gravity_scale(fall), collider);
             fresh.push(collider);
             let made = Made {
                 handle,
@@ -396,6 +600,7 @@ impl Physics {
                 turn,
                 before: to,
                 speed: Vector::ZERO,
+                mass,
             };
             self.made.insert(id, made);
         }
@@ -411,8 +616,35 @@ impl Physics {
         movers
     }
 
-    /// How far solids that moved take a walker: along when it stands on one, out
-    /// of the way when it is now inside one, as far as the others allow.
+    /// Takes the bodies along with what carries them.
+    fn ride(&mut self, movers: &[Mover]) {
+        if movers.iter().all(|m| !m.carry) {
+            return;
+        }
+        let controller = KinematicCharacterController::default();
+        let moved: Vec<_> = self
+            .made
+            .values()
+            .filter(|m| m.kind == Kind::Body)
+            .map(|m| (m.handle, self.carry(&controller, m, movers)))
+            .collect();
+        for (handle, (shift, turn)) in moved {
+            let body = &mut self.rapier.bodies[handle];
+            if shift != Vector::ZERO || turn != Default::default() {
+                let mut at = *body.position();
+                at.translation += shift;
+                at.rotation = turn * at.rotation;
+                body.set_position(at, true);
+            }
+        }
+        let r = &mut self.rapier;
+        r.bodies
+            .propagate_modified_body_positions_to_colliders(&mut r.colliders);
+    }
+
+    /// How far and how much solids that moved take an object: along when it stands
+    /// on one with `Carry`, out of the way when a walker is now inside one, as far as
+    /// the others allow.
     // shortcut: a walker squeezed against a wall overlaps; add a crush rule when
     // a game needs it.
     fn carry(
@@ -420,34 +652,40 @@ impl Physics {
         controller: &KinematicCharacterController,
         made: &Made,
         movers: &[Mover],
-    ) -> Vector {
+    ) -> (Vector, rapier3d::math::Rotation) {
         let dt = self.rapier.integration_parameters.dt;
         let shape = self.rapier.colliders[made.collider].shape();
         let groups = self.rapier.colliders[made.collider].collision_groups();
         let start = self.rapier.bodies[made.handle].position();
         let mut current = *start;
+        let mut turned = rapier3d::math::Rotation::default();
+        let up = controller.up;
         for mover in movers {
             let solid = &self.rapier.colliders[mover.collider];
             if !groups.test(solid.collision_groups()) {
                 continue;
             }
             let solid = solid.shape();
-            let rides = cast_shapes(
-                &current,
-                Vector::new(0.0, -2.0 * GROUND_PROBE, 0.0),
-                shape,
-                &mover.from,
-                Vector::ZERO,
-                solid,
-                ShapeCastOptions::with_max_time_of_impact(1.0),
-            )
-            .is_ok_and(|hit| hit.is_some_and(|h| h.normal2.y > 0.5));
-            let pushes = intersection_test(&current, shape, &mover.to, solid)
-                .is_ok_and(|hit| hit.intersecting);
+            let rides = mover.carry
+                && cast_shapes(
+                    &current,
+                    up * (-2.0 * GROUND_PROBE),
+                    shape,
+                    &mover.from,
+                    Vector::ZERO,
+                    solid,
+                    ShapeCastOptions::with_max_time_of_impact(1.0),
+                )
+                .is_ok_and(|hit| hit.is_some_and(|h| h.normal2.dot(up) > 0.5));
+            // The solver pushes the bodies.
+            let pushes = made.kind == Kind::Walker
+                && intersection_test(&current, shape, &mover.to, solid)
+                    .is_ok_and(|hit| hit.intersecting);
             if !(rides || pushes) {
                 continue;
             }
-            let others = |handle: ColliderHandle, _: &Collider| handle != mover.collider;
+            let others =
+                |handle: ColliderHandle, _: &rapier3d::geometry::Collider| handle != mover.collider;
             let filter = QueryFilter::default()
                 .exclude_rigid_body(made.handle)
                 .exclude_sensors()
@@ -458,29 +696,29 @@ impl Physics {
                 &self.rapier.query_pipeline_with_filter(filter),
                 shape,
                 &current,
-                mover.to.translation - mover.from.translation,
+                // Where the same point of the solid is now.
+                (mover.to * mover.from.inverse()).transform_point(current.translation)
+                    - current.translation,
                 |_| {},
             );
             current.translation += moved.translation;
+            if rides {
+                turned = mover.to.rotation * mover.from.rotation.inverse() * turned;
+            }
         }
-        current.translation - start.translation
+        (current.translation - start.translation, turned)
     }
 
     /// Says what the walkers ran into.
     fn walk(&mut self, w: &mut World, movers: &[Mover]) -> BTreeMap<(Id, Id), Touch> {
         let mut pairs = BTreeMap::new();
         let dt = self.rapier.integration_parameters.dt;
-        let gravity = self.rapier.gravity.y;
-        let controller = KinematicCharacterController {
-            offset: CharacterLength::Absolute(0.001),
-            snap_to_ground: None,
-            autostep: Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(STEP),
-                min_width: CharacterLength::Absolute(0.1),
-                // Those are pushed instead.
-                include_dynamic_bodies: false,
-            }),
-            ..Default::default()
+        let gravity = self.rapier.gravity;
+        let strength = gravity.length();
+        let up = if strength > 0.0 {
+            -gravity / strength
+        } else {
+            Vector::Y
         };
         for (id, made) in &self.made {
             let Some(mut walker) = w.get::<Walker>(*id) else {
@@ -489,16 +727,34 @@ impl Physics {
             if !walker.velocity.iter().all(|v| v.is_finite()) {
                 continue;
             }
+            let controller = KinematicCharacterController {
+                offset: CharacterLength::Absolute(0.001),
+                snap_to_ground: None,
+                autostep: (walker.step > 0.0).then_some(CharacterAutostep {
+                    max_height: CharacterLength::Absolute(walker.step),
+                    min_width: CharacterLength::Absolute(0.1),
+                    // Those are pushed instead.
+                    include_dynamic_bodies: false,
+                }),
+                max_slope_climb_angle: walker.slope.min(90.0).to_radians(),
+                up,
+                ..Default::default()
+            };
             let mut start = *self.rapier.bodies[made.handle].position();
-            start.translation += self.carry(&controller, made, movers);
-            let [x, fall, z] = &mut walker.velocity;
-            let resting = walker.grounded && *fall <= 0.0;
+            start.translation += self.carry(&controller, made, movers).0;
+            let pull = strength * w.get::<Fall>(*id).map_or(1.0, |f| f.0);
+            // Split in how fast it goes up, and the rest; with no pull it is all the rest.
+            let velocity = vector(walker.velocity);
+            let mut along = if pull == 0.0 { 0.0 } else { velocity.dot(up) };
+            let side = velocity - up * along;
+            let fall = &mut along;
+            let resting = walker.grounded && *fall <= 0.0 && pull > 0.0;
             let rise = if resting {
                 // At rest a probe keeps contact with the ground.
                 *fall = 0.0;
                 -GROUND_PROBE
             } else {
-                *fall = (*fall + gravity * dt).max(-MAX_FALL);
+                *fall = (*fall - pull * dt).max(-MAX_FALL);
                 *fall * dt
             };
             let filter = QueryFilter::default()
@@ -513,16 +769,16 @@ impl Physics {
                 &queries,
                 &*shape,
                 &start,
-                Vector::new(*x * dt, rise, *z * dt),
+                side * dt + up * rise,
                 |hit| hits.push(hit),
             );
             // Sweeps can miss an almost tangent contact. Rapier resolves residual
             // penetration when called at the candidate pose with zero movement.
             // A step that met no ground goes downhill: follow it, on any slope that
             // can be climbed, instead of hopping.
-            let downhill = resting && moved.translation.y < -0.9 * GROUND_PROBE;
-            let follow = if downhill { x.hypot(*z) * dt } else { 0.0 };
-            let down = Vector::new(0.0, -follow, 0.0);
+            let downhill = resting && moved.translation.dot(up) < -0.9 * GROUND_PROBE;
+            let follow = if downhill { side.length() * dt } else { 0.0 };
+            let down = up * -follow;
             let mut candidate = start;
             candidate.translation += moved.translation;
             moved.translation += controller
@@ -530,7 +786,7 @@ impl Physics {
                 .translation;
             // The solver leaves out walkers against solids and each other, and the
             // sweeps above miss some landings.
-            let velocity = Vector::new(*x, *fall, *z);
+            let velocity = side + up * *fall;
             let mut end = start;
             end.translation += moved.translation;
             let near = shape.compute_aabb(&end).loosened(WALKER_REACH);
@@ -558,10 +814,13 @@ impl Physics {
             }
             let rising = *fall > 0.0;
             // A ceiling ends the rise, and the ground the fall.
-            if moved.translation.y.abs() < rise.abs() * 0.5 {
+            if moved.translation.dot(up).abs() < rise.abs() * 0.5 {
                 *fall = 0.0;
             }
-            walker.grounded = !rising && moved.grounded;
+            walker.grounded = pull > 0.0 && !rising && moved.grounded;
+            if pull != 0.0 {
+                walker.velocity = array(side + up * *fall);
+            }
             let next = start.translation + moved.translation;
             let r = &mut self.rapier;
             let mut queries = r.broad_phase.as_query_pipeline_mut(
@@ -574,7 +833,7 @@ impl Physics {
                 dt,
                 &mut queries,
                 &*shape,
-                WALKER_MASS,
+                walker.mass,
                 &hits,
             );
             // The next walkers must see this one where it is now, or two that push each
@@ -605,7 +864,7 @@ impl Physics {
     /// The impulse that stops two objects closing in at this speed.
     fn blow(&self, a: &Made, b: &Made, closing: f32) -> f32 {
         let lightness = |made: &Made| match made.kind {
-            Kind::Walker => 1.0 / WALKER_MASS,
+            Kind::Walker => 1.0 / made.mass,
             Kind::Body => 1.0 / self.rapier.bodies[made.handle].mass(),
             Kind::Sensor | Kind::Solid => 0.0,
         };
@@ -698,7 +957,7 @@ impl Physics {
             let inside = self
                 .made
                 .iter()
-                .filter(|(_, m)| matches!(m.kind, Kind::Walker | Kind::Body))
+                .filter(|(_, m)| m.kind != Kind::Sensor && !matches!(m.form, Form::Terrain(_)))
                 .filter(|(_, m)| {
                     let mover = &self.rapier.colliders[m.collider];
                     if !area.collision_groups().test(mover.collision_groups()) {
@@ -898,7 +1157,12 @@ mod tests {
     }
 
     fn floor(w: &mut World) {
-        w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([40.0, 1.0, 40.0]), Solid));
+        w.spawn((
+            Pos([0.0, -0.5, 0.0]),
+            Shape::Box([40.0, 1.0, 40.0]),
+            Collider::from(Shape::Box([40.0, 1.0, 40.0])),
+            Solid,
+        ));
     }
 
     fn person(w: &mut World, at: [f32; 3], velocity: [f32; 3]) -> Id {
@@ -909,17 +1173,36 @@ mod tests {
         let walker = Walker {
             velocity,
             grounded: false,
+            step: 0.3,
+            slope: 45.0,
+            mass: 80.0,
         };
-        w.spawn((Name("person".into()), Pos(at), shape, walker))
+        w.spawn((
+            Name("person".into()),
+            Pos(at),
+            shape,
+            Collider::from(shape),
+            walker,
+        ))
     }
 
     #[test]
     fn a_walker_pushes_a_body_and_a_blow_turns_it() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 2.0]);
-            w.spawn((Pos([0.0, 0.5, 2.0]), Shape::Box([1.0; 3]), Body::default()));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 2.0]);
+                w.spawn((
+                    Pos([0.0, 0.5, 2.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                ));
+            });
         let id = Id(3);
         run(&mut g, 90);
         let pushed = g.world.get::<Pos>(id).unwrap().0;
@@ -934,13 +1217,20 @@ mod tests {
     #[test]
     fn a_jump_leaves_the_ground_ends_at_a_ceiling_and_lands() {
         let top = |ceiling: bool| {
-            let mut g = Game::new().setup(move |w| {
-                floor(w);
-                person(w, [0.0, 0.9, 0.0], [0.0; 3]);
-                if ceiling {
-                    w.spawn((Pos([0.0, 2.5, 0.0]), Shape::Box([4.0, 1.0, 4.0]), Solid));
-                }
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    floor(w);
+                    person(w, [0.0, 0.9, 0.0], [0.0; 3]);
+                    if ceiling {
+                        w.spawn((
+                            Pos([0.0, 2.5, 0.0]),
+                            Shape::Box([4.0, 1.0, 4.0]),
+                            Collider::from(Shape::Box([4.0, 1.0, 4.0])),
+                            Solid,
+                        ));
+                    }
+                });
             run(&mut g, 5);
             let mut walker = g.world.get::<Walker>(Id(2)).unwrap();
             assert!(walker.grounded);
@@ -965,15 +1255,22 @@ mod tests {
     fn a_walker_climbs_stairs_and_small_edges_but_not_a_tall_one() {
         // Steps of this height, each 0.5 deep, then back down on the other side.
         let walk = |rise: f32, count: usize| {
-            let mut g = Game::new().setup(move |w| {
-                floor(w);
-                for i in 1..=count {
-                    let (top, half) = (rise * i as f32, 1.0 + (count - i) as f32 * 0.5);
-                    let size = [4.0, top, half * 2.0];
-                    w.spawn((Pos([0.0, top / 2.0, 5.0]), Shape::Box(size), Solid));
-                }
-                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    floor(w);
+                    for i in 1..=count {
+                        let (top, half) = (rise * i as f32, 1.0 + (count - i) as f32 * 0.5);
+                        let size = [4.0, top, half * 2.0];
+                        w.spawn((
+                            Pos([0.0, top / 2.0, 5.0]),
+                            Shape::Box(size),
+                            Collider::from(Shape::Box(size)),
+                            Solid,
+                        ));
+                    }
+                    person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+                });
             let id = Id(count as u64 + 2);
             let mut top = 0.0f32;
             for _ in 0..240 {
@@ -996,8 +1293,15 @@ mod tests {
     #[test]
     fn a_moving_solid_carries_who_stands_on_it() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
-                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([2.0, 1.0, 2.0]), Solid));
+                w.spawn((
+                    Pos([0.0, -0.5, 0.0]),
+                    Shape::Box([2.0, 1.0, 2.0]),
+                    Collider::from(Shape::Box([2.0, 1.0, 2.0])),
+                    Solid,
+                    Carry,
+                ));
                 person(w, [0.0, 0.9, 0.0], [0.0; 3]);
             })
             .tick(|w| {
@@ -1015,10 +1319,20 @@ mod tests {
 
     #[test]
     fn a_body_that_left_the_world_comes_back_when_the_game_moves_it() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            w.spawn((Pos([0.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Body::default()));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                ));
+            });
         let id = Id(2);
         let warned = |g: &mut Game| {
             let seen = g.handle(&json!({"op": "describe"}));
@@ -1040,12 +1354,32 @@ mod tests {
 
     #[test]
     fn a_fast_body_does_not_skip_a_thin_sensor_and_rays_find_the_nearest() {
-        let mut g = Game::new().setup(|w| {
-            let bullet = (Pos([0.0, 5.0, 0.0]), Shape::Sphere(0.1), Body::default());
-            w.spawn(bullet);
-            w.spawn((Pos([0.0, 5.0, 3.0]), Shape::Box([2.0, 2.0, 0.01]), Sensor));
-            w.spawn((Pos([0.0, 5.0, 50.0]), Shape::Box([4.0, 4.0, 1.0]), Solid));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let bullet = (
+                    Pos([0.0, 5.0, 0.0]),
+                    Shape::Sphere(0.1),
+                    Collider::from(Shape::Sphere(0.1)),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                );
+                w.spawn(bullet);
+                w.spawn((
+                    Pos([0.0, 5.0, 3.0]),
+                    Shape::Box([2.0, 2.0, 0.01]),
+                    Collider::from(Shape::Box([2.0, 2.0, 0.01])),
+                    Sensor,
+                ));
+                w.spawn((
+                    Pos([0.0, 5.0, 50.0]),
+                    Shape::Box([4.0, 4.0, 1.0]),
+                    Collider::from(Shape::Box([4.0, 4.0, 1.0])),
+                    Solid,
+                ));
+            });
         run(&mut g, 1);
         let see = |g: &Game, ignore| g.world.ray([0.0, 5.0, -5.0], [0.0, 5.0, 60.0], ignore);
         assert_eq!(see(&g, None).unwrap().id, Id(1));
@@ -1064,8 +1398,18 @@ mod tests {
     const RED: u32 = 2;
     const SHOT: u32 = 4;
 
-    fn block(at: [f32; 3], size: [f32; 3], groups: Groups) -> (Pos, Shape, Solid, Groups) {
-        (Pos(at), Shape::Box(size), Solid, groups)
+    fn block(
+        at: [f32; 3],
+        size: [f32; 3],
+        groups: Groups,
+    ) -> (Pos, Shape, Collider, Solid, Groups) {
+        (
+            Pos(at),
+            Shape::Box(size),
+            Collider::from(Shape::Box(size)),
+            Solid,
+            groups,
+        )
     }
 
     /// Everyone except these groups.
@@ -1075,20 +1419,26 @@ mod tests {
 
     #[test]
     fn a_shot_goes_through_its_team_and_hits_the_others() {
-        let mut g = Game::new().setup(|w| {
-            let shape = Shape::Sphere(0.1);
-            w.spawn((
-                Pos([0.0, 1.0, 0.0]),
-                shape,
-                Body::default(),
-                except(SHOT, RED),
-            ));
-            // A mate and a stranger, both in the way.
-            let mate = person(w, [0.0, 1.0, 2.0], [0.0; 3]);
-            w.set(mate, except(RED, 0));
-            person(w, [0.0, 1.0, 4.0], [0.0; 3]);
-            floor(w);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let shape = Shape::Sphere(0.1);
+                w.spawn((
+                    Pos([0.0, 1.0, 0.0]),
+                    shape,
+                    Collider::from(shape),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                    except(SHOT, RED),
+                ));
+                // A mate and a stranger, both in the way.
+                let mate = person(w, [0.0, 1.0, 2.0], [0.0; 3]);
+                w.set(mate, except(RED, 0));
+                person(w, [0.0, 1.0, 4.0], [0.0; 3]);
+                floor(w);
+            });
         run(&mut g, 1);
         let from = [0.0, 1.0, 0.0];
         let to = [0.0, 1.0, 9.0];
@@ -1127,13 +1477,20 @@ mod tests {
         // Where the walker ends, and who the sensor saw.
         let play = |not: u32| {
             let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(move |w| {
                     floor(w);
                     let id = person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
                     w.set(id, except(RED, 0));
                     w.spawn(block([0.0, 1.0, 3.0], [4.0, 2.0, 0.2], except(1, not)));
                     let area = Shape::Box([4.0; 3]);
-                    w.spawn((Pos([0.0; 3]), area, Sensor, except(1, not)));
+                    w.spawn((
+                        Pos([0.0; 3]),
+                        area,
+                        Collider::from(area),
+                        Sensor,
+                        except(1, not),
+                    ));
                     // Rises through the feet of another one, who stands still.
                     let id = person(w, [9.0, 0.9, 0.0], [0.0; 3]);
                     w.set(id, except(RED, 0));
@@ -1151,16 +1508,18 @@ mod tests {
         };
         let (z, y, inside) = play(0);
         assert!(z < 2.7 && (y - 1.8).abs() < 0.05, "{z} {y}");
-        assert_eq!(inside, [Id(2)]);
+        // Solids are seen too: the floor.
+        assert_eq!(inside, [Id(1), Id(2)]);
         let (z, y, inside) = play(RED);
         assert!(z > 4.5 && (y - 0.9).abs() < 0.05, "{z} {y}");
-        assert_eq!(inside, []);
+        assert_eq!(inside, [Id(1)]);
     }
 
     #[test]
     fn a_lift_takes_a_walker_through_what_it_does_not_collide_with() {
         let rise = |not: u32| {
             let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(move |w| {
                     w.spawn(block([0.0, -0.5, 0.0], [2.0, 1.0, 2.0], except(1, 0)));
                     let id = person(w, [0.0, 0.9, 0.0], [0.0; 3]);
@@ -1181,6 +1540,7 @@ mod tests {
     #[test]
     fn groups_can_be_queried_and_saved() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .saves("groups")
             .setup(|w| {
                 w.spawn(block([0.0; 3], [1.0; 3], except(RED, SHOT)));
@@ -1202,19 +1562,27 @@ mod tests {
 
     #[test]
     fn contacts_tell_once_who_was_hit_and_how_hard() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            // Falls 2 m: 6.3 m/s.
-            person(w, [0.0, 2.9, 0.0], [0.0; 3]);
-            let mass = Body {
-                mass: 2.0,
-                ..Body::default()
-            };
-            w.spawn((Pos([5.0, 2.5, 0.0]), Shape::Box([1.0; 3]), mass));
-            // Two that walk into each other.
-            person(w, [-5.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
-            person(w, [-5.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                // Falls 2 m: 6.3 m/s.
+                person(w, [0.0, 2.9, 0.0], [0.0; 3]);
+                let mass = Body {
+                    mass: 2.0,
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                };
+                w.spawn((
+                    Pos([5.0, 2.5, 0.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::Box([1.0; 3]),
+                    mass,
+                ));
+                // Two that walk into each other.
+                person(w, [-5.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
+                person(w, [-5.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
+            });
         let mut seen = vec![];
         for _ in 0..60 {
             run(&mut g, 1);
@@ -1271,24 +1639,33 @@ mod tests {
 
     #[test]
     fn walkers_that_push_each_other_touch_once_and_do_not_shake() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
-            person(w, [0.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
+                person(w, [0.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
+            });
         let (started, nearest, _) = meet(&mut g, 2, 300);
         assert_eq!(started, [((2, 3), 1)].into());
         assert!(nearest > 0.59, "{nearest}");
 
         // Three push a wall, whoever was made first.
         for order in [[0.0, 1.0, 2.0], [2.0, 1.0, 0.0]] {
-            let mut g = Game::new().setup(move |w| {
-                floor(w);
-                for z in order {
-                    person(w, [0.0, 0.9, z], [0.0, 0.0, 2.0]);
-                }
-                w.spawn((Pos([0.0, 1.0, 4.0]), Shape::Box([9.0, 2.0, 0.2]), Solid));
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    floor(w);
+                    for z in order {
+                        person(w, [0.0, 0.9, z], [0.0, 0.0, 2.0]);
+                    }
+                    w.spawn((
+                        Pos([0.0, 1.0, 4.0]),
+                        Shape::Box([9.0, 2.0, 0.2]),
+                        Collider::from(Shape::Box([9.0, 2.0, 0.2])),
+                        Solid,
+                    ));
+                });
             let (started, nearest, paths) = meet(&mut g, 3, 400);
             assert!(started.values().all(|n| *n == 1), "{started:?}");
             assert!(nearest > 0.59, "{nearest}");
@@ -1298,15 +1675,22 @@ mod tests {
 
     #[test]
     fn who_walks_away_is_not_held_by_who_follows() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
-            person(w, [0.0, 0.9, 1.0], [0.0, 0.0, 1.0]);
-            // Too narrow to pass.
-            for x in [-0.85, 0.85] {
-                w.spawn((Pos([x, 1.0, 5.0]), Shape::Box([1.0, 2.0, 14.0]), Solid));
-            }
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+                person(w, [0.0, 0.9, 1.0], [0.0, 0.0, 1.0]);
+                // Too narrow to pass.
+                for x in [-0.85, 0.85] {
+                    w.spawn((
+                        Pos([x, 1.0, 5.0]),
+                        Shape::Box([1.0, 2.0, 14.0]),
+                        Collider::from(Shape::Box([1.0, 2.0, 14.0])),
+                        Solid,
+                    ));
+                }
+            });
         let (started, nearest, _) = meet(&mut g, 2, 300);
         assert_eq!(started[&(2, 3)], 1);
         assert!(nearest > 0.59, "{nearest}");
@@ -1319,6 +1703,7 @@ mod tests {
     fn a_crowd_around_one_point_keeps_apart_and_repeats_exactly() {
         let play = || {
             let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(|w| {
                     floor(w);
                     for i in 0..12 {
@@ -1347,10 +1732,16 @@ mod tests {
     #[test]
     fn a_solid_that_the_game_moves_hits_with_its_speed() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 floor(w);
                 person(w, [0.0, 0.9, 0.0], [0.0; 3]);
-                w.spawn((Pos([0.0, 1.0, 2.0]), Shape::Box([1.0, 2.0, 1.0]), Solid));
+                w.spawn((
+                    Pos([0.0, 1.0, 2.0]),
+                    Shape::Box([1.0, 2.0, 1.0]),
+                    Collider::from(Shape::Box([1.0, 2.0, 1.0])),
+                    Solid,
+                ));
             })
             .tick(|w| {
                 let Pos([x, y, z]) = w.get(Id(3)).unwrap();
@@ -1369,10 +1760,20 @@ mod tests {
 
     #[test]
     fn a_pause_does_not_repeat_a_hit() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            w.spawn((Pos([0.0, 0.6, 0.0]), Shape::Box([1.0; 3]), Body::default()));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                w.spawn((
+                    Pos([0.0, 0.6, 0.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                ));
+            });
         while g.world.contacts(Id(2)).is_empty() {
             assert!(g.world.tick() < 60, "it never landed");
             run(&mut g, 1);
@@ -1390,14 +1791,22 @@ mod tests {
         for speed in [5.0, 20.0, 60.0] {
             for part in 0..5 {
                 let z = 1.0 + speed / 60.0 * part as f32 / 5.0;
-                let mut g = Game::new().setup(|w| {
-                    person(w, [0.0, 1.0, z], [0.0; 3]);
-                    let body = Body {
-                        mass: 1.0,
-                        ..Body::default()
-                    };
-                    w.spawn((Pos([0.0, 1.0, 0.0]), Shape::Sphere(0.1), body));
-                });
+                let mut g = Game::new()
+                    .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                    .setup(|w| {
+                        person(w, [0.0, 1.0, z], [0.0; 3]);
+                        let body = Body {
+                            mass: 1.0,
+                            friction: 0.5,
+                            ..Body::new(10.0)
+                        };
+                        w.spawn((
+                            Pos([0.0, 1.0, 0.0]),
+                            Shape::Sphere(0.1),
+                            Collider::from(Shape::Sphere(0.1)),
+                            body,
+                        ));
+                    });
                 run(&mut g, 1);
                 g.world.impulse(Id(2), [0.0, 0.0, speed]);
                 let mut hits = vec![];
@@ -1406,7 +1815,7 @@ mod tests {
                     hits.extend(g.world.contacts(Id(2)));
                 }
                 let hit = hits.first().expect("a hit").impulse;
-                let wanted = speed / (1.0 + 1.0 / WALKER_MASS);
+                let wanted = speed / (1.0 + 1.0 / 80.0);
                 assert!(
                     (hit / wanted - 1.0).abs() < 0.05,
                     "{speed} {part}: {hits:?}"
@@ -1418,11 +1827,19 @@ mod tests {
     #[test]
     fn a_walker_on_the_ground_does_not_land_again_and_again() {
         for tilt in [0.0, 20.0, -20.0] {
-            let mut g = Game::new().setup(move |w| {
-                let turn = Rotation([tilt, 0.0, 0.0]);
-                w.spawn((Pos([0.0; 3]), turn, Shape::Box([9.0, 1.0, 60.0]), Solid));
-                person(w, [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]);
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    let turn = Rotation([tilt, 0.0, 0.0]);
+                    w.spawn((
+                        Pos([0.0; 3]),
+                        turn,
+                        Shape::Box([9.0, 1.0, 60.0]),
+                        Collider::from(Shape::Box([9.0, 1.0, 60.0])),
+                        Solid,
+                    ));
+                    person(w, [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]);
+                });
             let mut landed = vec![];
             for _ in 0..200 {
                 run(&mut g, 1);
@@ -1436,32 +1853,54 @@ mod tests {
     #[test]
     fn friction_and_restitution_change_only_what_declares_them() {
         // On a slope of 20 degrees, only the one without friction slides.
-        let mut g = Game::new().setup(|w| {
-            let turn = Rotation([0.0, 0.0, 20.0]);
-            w.spawn((Pos([0.0; 3]), turn, Shape::Box([20.0, 0.2, 9.0]), Solid));
-            for (z, friction) in [(-1.0, 0.0), (1.0, 0.5)] {
-                let body = Body {
-                    friction,
-                    ..Body::default()
-                };
-                w.spawn((Pos([0.0, 0.66, z]), turn, Shape::Box([1.0; 3]), body));
-            }
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let turn = Rotation([0.0, 0.0, 20.0]);
+                w.spawn((
+                    Pos([0.0; 3]),
+                    turn,
+                    Shape::Box([20.0, 0.2, 9.0]),
+                    Collider::from(Shape::Box([20.0, 0.2, 9.0])),
+                    Solid,
+                ));
+                for (z, friction) in [(-1.0, 0.0), (1.0, 0.5)] {
+                    let body = Body {
+                        friction,
+                        ..Body::new(10.0)
+                    };
+                    w.spawn((
+                        Pos([0.0, 0.66, z]),
+                        turn,
+                        Shape::Box([1.0; 3]),
+                        Collider::from(Shape::Box([1.0; 3])),
+                        body,
+                    ));
+                }
+            });
         run(&mut g, 60);
         let x = [2, 3].map(|id| g.world.get::<Pos>(Id(id)).unwrap().0[0]);
         assert!(x[0] < -0.4 && x[1] > -0.1, "{x:?}");
 
         // How high each gets after it first reaches the floor.
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            for (x, restitution) in [(-2.0, 0.9), (2.0, 0.0)] {
-                let body = Body {
-                    restitution,
-                    ..Body::default()
-                };
-                w.spawn((Pos([x, 2.5, 0.0]), Shape::Sphere(0.5), body));
-            }
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                for (x, restitution) in [(-2.0, 0.9), (2.0, 0.0)] {
+                    let body = Body {
+                        restitution,
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    };
+                    w.spawn((
+                        Pos([x, 2.5, 0.0]),
+                        Shape::Sphere(0.5),
+                        Collider::from(Shape::Sphere(0.5)),
+                        body,
+                    ));
+                }
+            });
         let (mut landed, mut top) = ([false; 2], [0.0f32; 2]);
         for _ in 0..180 {
             run(&mut g, 1);
@@ -1478,13 +1917,23 @@ mod tests {
 
     #[test]
     fn dropped_boxes_stack_and_stay() {
-        let mut g = Game::new().setup(|w| {
-            floor(w);
-            for i in 0..4 {
-                let at = Pos([0.0, 0.5 + 1.2 * i as f32, 0.0]);
-                w.spawn((at, Shape::Box([1.0; 3]), Body::default()));
-            }
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                floor(w);
+                for i in 0..4 {
+                    let at = Pos([0.0, 0.5 + 1.2 * i as f32, 0.0]);
+                    w.spawn((
+                        at,
+                        Shape::Box([1.0; 3]),
+                        Collider::from(Shape::Box([1.0; 3])),
+                        Body {
+                            friction: 0.5,
+                            ..Body::new(10.0)
+                        },
+                    ));
+                }
+            });
         for steps in [180, 300] {
             run(&mut g, steps);
             for i in 0..4 {
@@ -1498,10 +1947,19 @@ mod tests {
     #[test]
     fn the_rotation_of_a_body_survives_the_round_trip() {
         for turn in [[30.0, 40.0, 50.0], [-120.0, 5.0, 170.0], [10.0, 90.0, 0.0]] {
-            let mut g = Game::new().setup(move |w| {
-                let body = (Shape::Box([1.0; 3]), Body::default());
-                w.spawn((Pos([0.0; 3]), Rotation(turn), body.0, body.1));
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    let body = (
+                        Shape::Box([1.0; 3]),
+                        Collider::from(Shape::Box([1.0; 3])),
+                        Body {
+                            friction: 0.5,
+                            ..Body::new(10.0)
+                        },
+                    );
+                    w.spawn((Pos([0.0; 3]), Rotation(turn), body.0, body.1, body.2));
+                });
             // A spin too small to see makes the engine write the rotation back.
             run(&mut g, 1);
             let made = &g.world.parts.physics.made[&Id(1)];
@@ -1512,6 +1970,121 @@ mod tests {
             assert_ne!(now.0, turn, "it was not written back");
             let apart = now.quat().dot(Rotation(turn).quat()).abs();
             assert!(apart > 0.99999, "{turn:?} {now:?}");
+        }
+    }
+
+    /// A 2 m square in XY, from a GLB, `scale` times as large.
+    fn panel(w: &mut World, scale: f32) -> Collider {
+        let wrap = gltf::texture::WrappingMode::ClampToEdge;
+        let mut model = w.load_model(&crate::model::sheet(wrap, false, [1.0; 3], None));
+        model.scale = scale;
+        Collider::mesh(&model)
+    }
+
+    #[test]
+    fn glb_scenery_holds_a_walker_and_its_wall_stops_it() {
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let floor = panel(w, 20.0);
+                w.spawn((Pos([0.0; 3]), Rotation([-90.0, 0.0, 0.0]), floor, Solid));
+                let wall = panel(w, 3.0);
+                w.spawn((Pos([0.0, 0.0, 3.0]), wall, Solid));
+                person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+            });
+        run(&mut g, 120);
+        let [_, y, z] = g.world.get::<Pos>(Id(3)).unwrap().0;
+        assert!(
+            (y - 0.9).abs() < 0.05 && (2.5..2.75).contains(&z),
+            "{y} {z}"
+        );
+    }
+
+    #[test]
+    fn a_walker_flies_without_gravity_and_swims_with_fall_zero() {
+        for (gravity, fall) in [(0.0, 1.0), (-9.81, 0.0)] {
+            let mut g = Game::new().setup(move |w| {
+                w.gravity = [0.0, gravity, 0.0];
+                let id = person(w, [0.0, 5.0, 0.0], [1.0, 1.0, 0.0]);
+                assert!(w.set(id, Fall(fall)));
+            });
+            run(&mut g, 60);
+            let [x, y, _] = g.world.get::<Pos>(Id(1)).unwrap().0;
+            assert!((x - 1.0).abs() < 0.05 && (y - 6.0).abs() < 0.05, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_turning_platform_takes_a_walker_and_a_body_around() {
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let size = Collider::Box([10.0, 1.0, 10.0]);
+                w.spawn((
+                    Pos([0.0, -0.5, 0.0]),
+                    Rotation::default(),
+                    size,
+                    Solid,
+                    Carry,
+                ));
+                person(w, [3.0, 0.9, 0.0], [0.0; 3]);
+                let body = Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                };
+                w.spawn((Pos([-3.0, 0.5, 0.0]), Collider::Box([1.0; 3]), body));
+            })
+            .tick(|w| {
+                if w.tick() > 30 && w.tick() <= 120 {
+                    let turned = w.tick() as f32 - 30.0;
+                    w.set(Id(1), Rotation([0.0, turned, 0.0]));
+                }
+            });
+        run(&mut g, 150);
+        // A quarter turn around Y takes +X to -Z.
+        for (id, z) in [(Id(2), -3.0), (Id(3), 3.0)] {
+            let at = g.world.get::<Pos>(id).unwrap().0;
+            assert!(at[0].abs() < 0.3 && (at[2] - z).abs() < 0.3, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_hull_holds_what_falls_on_it_and_fall_floats() {
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let bear = w.load_model(include_bytes!("../../demo/assets/bear.glb"));
+                w.spawn((Pos([0.0; 3]), Collider::hull(&bear), Solid));
+                let body = Body {
+                    friction: 0.5,
+                    ..Body::new(1.0)
+                };
+                w.spawn((Pos([0.0, 6.0, 0.0]), Collider::Sphere(0.2), body));
+                w.spawn((Pos([9.0, 6.0, 0.0]), Collider::Sphere(0.2), body, Fall(0.0)));
+            });
+        run(&mut g, 45);
+        let held = g.world.get::<Pos>(Id(2)).unwrap().0;
+        let floating = g.world.get::<Pos>(Id(3)).unwrap().0;
+        assert!(held[1] > 0.2, "{held:?}");
+        assert_eq!(floating, [9.0, 6.0, 0.0]);
+    }
+
+    #[test]
+    fn attached_objects_follow_their_owner_in_a_chain() {
+        let mut g = Game::new().setup(|w| {
+            let held = w.spawn((Pos::default(),));
+            let hand = w.spawn((Pos::default(),));
+            let owner = w.spawn((Pos([2.0, 0.0, 0.0]), Rotation([0.0, 90.0, 0.0])));
+            let mut link = crate::Attach::to(owner);
+            link.offset = [0.0, 0.0, 1.0];
+            w.set(hand, link);
+            link.to = hand;
+            w.set(held, link);
+        });
+        run(&mut g, 1);
+        for (id, x) in [(Id(2), 3.0), (Id(1), 4.0)] {
+            let at = g.world.get::<Pos>(id).unwrap().0;
+            assert!((at[0] - x).abs() < 1e-4 && at[2].abs() < 1e-4, "{at:?}");
         }
     }
 }

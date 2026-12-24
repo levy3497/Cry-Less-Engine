@@ -32,6 +32,7 @@ struct File {
     tick: u64,
     camera: Camera,
     sky: Sky,
+    gravity: [f32; 3],
     random: Random,
     /// The last voice number and the loops playing.
     audio: (u64, Vec<Started>),
@@ -305,6 +306,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         tick: w.tick,
         camera: w.camera,
         sky: w.sky,
+        gravity: w.gravity,
         random: std::mem::take(&mut w.random),
         audio: w.parts.audio.saved(),
         objects: w.ids.keys().copied().collect(),
@@ -369,6 +371,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
+    w.gravity = file.gravity;
     w.parts.audio.restore(file.audio);
     for loaded in &game.loaded {
         loaded(&mut game.world);
@@ -411,10 +414,18 @@ mod tests {
     /// Every kind of state at once. "s" saves and "l" loads.
     fn game() -> Game {
         Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .saves("test")
             .register::<Score>()
             .setup(|w| {
-                let still = |at, size| (Pos(at), Shape::Box(size), Solid);
+                let still = |at, size| {
+                    (
+                        Pos(at),
+                        Shape::Box(size),
+                        Collider::from(Shape::Box(size)),
+                        Solid,
+                    )
+                };
                 w.spawn(still([0.0, -0.5, 0.0], [40.0, 1.0, 40.0]));
                 let lift = w.spawn(still([0.0, 0.1, 0.0], [2.0, 0.2, 2.0]));
                 let gone = w.spawn((Pos::default(),));
@@ -428,7 +439,12 @@ mod tests {
                     Name("rider".into()),
                     Pos([0.0, 1.1, 0.0]),
                     shape,
-                    Walker::default(),
+                    Collider::from(shape),
+                    Walker {
+                        step: 0.3,
+                        slope: 45.0,
+                        ..Walker::new(80.0)
+                    },
                     model.play("reach"),
                 ));
                 let score = Score {
@@ -436,7 +452,13 @@ mod tests {
                     best: Some("ana".into()),
                     lifts: vec![lift],
                 };
-                w.spawn((score, Pos([0.0, 1.0, 0.0]), Shape::Box([1.0; 3]), Sensor));
+                w.spawn((
+                    score,
+                    Pos([0.0, 1.0, 0.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Sensor,
+                ));
                 w.spawn((
                     Text::new("olá", [0.5, 0.1]),
                     Color([0.1, 0.2, 0.3]),
@@ -518,9 +540,10 @@ mod tests {
         let root = folder("equal");
         let mut g = game_in(&root);
         run(&mut g, 30);
-        assert_eq!(press(&mut g, "s"), json!({"tick": 31}));
+        assert_eq!(press(&mut g, "s")["tick"], 31);
         let saved = state(&mut g);
-        assert_eq!(saved["touching"], json!([4]));
+        // The lift that rose into the sensor, and the walker.
+        assert_eq!(saved["touching"], json!([2, 4]));
         run(&mut g, 60);
         let later = state(&mut g);
         assert_ne!(saved, later);
@@ -542,13 +565,22 @@ mod tests {
 
     #[test]
     fn a_body_comes_back_in_place_and_at_rest() {
-        let mut g = Game::new().saves("test").setup(|w| {
-            let body = Body {
-                mass: 3.0,
-                ..Body::default()
-            };
-            w.spawn((Pos([0.0, 50.0, 0.0]), Shape::Sphere(0.5), body));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test")
+            .setup(|w| {
+                let body = Body {
+                    mass: 3.0,
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                };
+                w.spawn((
+                    Pos([0.0, 50.0, 0.0]),
+                    Shape::Sphere(0.5),
+                    Collider::from(Shape::Sphere(0.5)),
+                    body,
+                ));
+            });
         run(&mut g, 30);
         g.world.save("a");
         run(&mut g, 1);
@@ -569,6 +601,7 @@ mod tests {
 
     fn music(sounds: usize) -> Game {
         Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .saves("test")
             .register::<Radio>()
             .setup(move |w| {
@@ -624,7 +657,9 @@ mod tests {
 
     #[test]
     fn keys_and_cursor_stay_with_the_player() {
-        let mut g = Game::new().saves("test");
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test");
         g.world.save("a");
         run(&mut g, 1);
         g.world.capture_cursor(true);
@@ -707,14 +742,16 @@ mod tests {
     #[test]
     fn names_cannot_leave_the_folder() {
         for name in ["", "../a", "a/b", "a\\b", "a.b", "C:", "Slot", "é"] {
-            let mut g = Game::new().saves("test");
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .saves("test");
             g.world.save(name);
             run(&mut g, 1);
             let error = g.world.save_error().unwrap();
             assert!(error.contains("invalid name"), "{error}");
         }
         assert!(!valid(&"a".repeat(65)) && valid("slot-1_a"));
-        let mut g = Game::new();
+        let mut g = Game::new().setup(|w| w.gravity = [0.0, -9.81, 0.0]);
         g.world.save("a");
         run(&mut g, 1);
         assert!(g.world.save_error().unwrap().contains("Game::saves"));
@@ -730,14 +767,19 @@ mod tests {
             #[derive(Clone, serde::Serialize, serde::Deserialize)]
             pub struct Life(pub u32, pub u32);
         }
-        let mut g = Game::new().saves("test").register::<old::Life>();
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test")
+            .register::<old::Life>();
         g.world.spawn((old::Life(3),));
         g.world.save("a");
         run(&mut g, 1);
         assert_eq!(g.world.save_error(), None);
         let store = std::mem::take(&mut g.store);
 
-        let mut changed = Game::new().register::<new::Life>();
+        let mut changed = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .register::<new::Life>();
         changed.store = store;
         changed.world.load("a");
         run(&mut changed, 1);
@@ -745,7 +787,7 @@ mod tests {
         assert!(error.contains("`Life` changed"), "{error}");
         assert!(changed.world.ids.is_empty(), "nothing was half loaded");
 
-        let mut without = Game::new();
+        let mut without = Game::new().setup(|w| w.gravity = [0.0, -9.81, 0.0]);
         without.store = changed.store;
         without.world.load("a");
         run(&mut without, 1);
@@ -761,7 +803,9 @@ mod tests {
         // The model of the save is not loaded in this game.
         let mut g = game();
         press(&mut g, "s");
-        let mut bare = Game::new().register::<Score>();
+        let mut bare = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .register::<Score>();
         bare.store = g.store;
         bare.world.load("slot");
         run(&mut bare, 1);

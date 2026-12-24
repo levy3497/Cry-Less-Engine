@@ -284,6 +284,7 @@ mod tests {
     /// With the menu already laid out.
     fn game() -> Game {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .register::<Menu>()
             .saves("menus")
             .setup(|w| {
@@ -375,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_game_without_menus_keeps_the_pointer() {
-        let mut g = Game::new();
+        let mut g = Game::new().setup(|w| w.gravity = [0.0, -9.81, 0.0]);
         input(&mut g, json!({"cursor": [0.5, 0.5]}));
         step(&mut g, 2);
         assert!(!g.world.ui().is_pointer_over_egui());
@@ -489,8 +490,17 @@ mod tests {
     #[test]
     fn a_menu_works_while_the_game_is_paused() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
-                let ball = (Pos([0.0, 50.0, 0.0]), Shape::Sphere(0.5), Body::default());
+                let ball = (
+                    Pos([0.0, 50.0, 0.0]),
+                    Shape::Sphere(0.5),
+                    Collider::from(Shape::Sphere(0.5)),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                );
                 w.spawn(ball);
             })
             .tick(|w| {

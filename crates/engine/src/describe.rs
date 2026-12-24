@@ -377,7 +377,7 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Game, Sensor, Solid};
+    use crate::{Body, Collider, Game, Sensor, Solid};
 
     const FRAME: (u32, u32) = (768, 512);
 
@@ -386,7 +386,17 @@ mod tests {
         let mut w = World::default();
         w.camera.eye = [0.0, 0.0, 10.0];
         let cube = (Pos(at), Shape::Box([2.0; 3]), Color([1.0; 3]));
-        w.spawn((cube.0, cube.1, cube.2, Walker::default()));
+        w.spawn((
+            cube.0,
+            cube.1,
+            Collider::from(cube.1),
+            cube.2,
+            Walker {
+                step: 0.3,
+                slope: 45.0,
+                ..Walker::new(80.0)
+            },
+        ));
         w
     }
 
@@ -571,40 +581,96 @@ mod tests {
             w.spawn((
                 Pos([0.0, -0.5, 0.0]),
                 Shape::Box([9.0, 1.0, 9.0]),
+                Collider::from(Shape::Box([9.0, 1.0, 9.0])),
                 white,
                 Solid,
             ));
             other(&mut w);
             run(&w, &mut None, json!({}))["warnings"].clone()
         };
-        let body = Body::default();
+        let body = Body {
+            friction: 0.5,
+            ..Body::new(10.0)
+        };
         let quiet: [&dyn Fn(&mut World); 6] = [
             // At rest, side by side and stacked.
             &|w| {
                 for at in [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.0, 1.5, 0.0]] {
-                    w.spawn((Pos(at), CUBE, white, body));
+                    w.spawn((Pos(at), CUBE, Collider::from(CUBE), white, body));
                 }
             },
             &|w| {
-                w.spawn((Pos([0.0, 0.9, 0.0]), PERSON, white, Walker::default()));
-                w.spawn((Pos([0.8, 0.9, 0.0]), PERSON, white, Walker::default()));
+                w.spawn((
+                    Pos([0.0, 0.9, 0.0]),
+                    PERSON,
+                    Collider::from(PERSON),
+                    white,
+                    Walker {
+                        step: 0.3,
+                        slope: 45.0,
+                        ..Walker::new(80.0)
+                    },
+                ));
+                w.spawn((
+                    Pos([0.8, 0.9, 0.0]),
+                    PERSON,
+                    Collider::from(PERSON),
+                    white,
+                    Walker {
+                        step: 0.3,
+                        slope: 45.0,
+                        ..Walker::new(80.0)
+                    },
+                ));
             },
             &|w| {
-                w.spawn((Pos([0.0, 0.5, 0.0]), Shape::Sphere(0.5), white, body));
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    Shape::Sphere(0.5),
+                    Collider::from(Shape::Sphere(0.5)),
+                    white,
+                    body,
+                ));
             },
             // Walls may cross the floor, and anything may be in a sensor.
             &|w| {
-                w.spawn((Pos::default(), CUBE, white, Solid));
+                w.spawn((Pos::default(), CUBE, Collider::from(CUBE), white, Solid));
             },
             &|w| {
-                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
-                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, Sensor));
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    CUBE,
+                    Collider::from(CUBE),
+                    white,
+                    body,
+                ));
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    CUBE,
+                    Collider::from(CUBE),
+                    white,
+                    Sensor,
+                ));
             },
             // So may what does not collide.
             &|w| {
                 let mate = crate::Groups { group: 2, mask: !2 };
-                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
-                w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body, mate));
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    CUBE,
+                    Collider::from(CUBE),
+                    white,
+                    body,
+                    mate,
+                ));
+                w.spawn((
+                    Pos([0.0, 0.5, 0.0]),
+                    CUBE,
+                    Collider::from(CUBE),
+                    white,
+                    body,
+                    mate,
+                ));
             },
         ];
         for (i, other) in quiet.into_iter().enumerate() {
@@ -618,25 +684,60 @@ mod tests {
             (PERSON, 0.0, 0.9),
         ] {
             let sunk = start(&|w| {
-                w.spawn((Pos([0.0, y, 0.0]), shape, white, body));
+                w.spawn((
+                    Pos([0.0, y, 0.0]),
+                    shape,
+                    Collider::from(shape),
+                    white,
+                    body,
+                ));
             });
             assert_eq!(sunk, told([1, 2], depth));
         }
         // Two at the very same place.
         let twice = start(&|w| {
-            w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
-            w.spawn((Pos([0.0, 0.5, 0.0]), CUBE, white, body));
+            w.spawn((
+                Pos([0.0, 0.5, 0.0]),
+                CUBE,
+                Collider::from(CUBE),
+                white,
+                body,
+            ));
+            w.spawn((
+                Pos([0.0, 0.5, 0.0]),
+                CUBE,
+                Collider::from(CUBE),
+                white,
+                body,
+            ));
         });
         assert_eq!(twice, told([2, 3], 1.0));
     }
 
     #[test]
     fn an_object_that_stays_inside_another_is_still_told() {
-        let mut g = Game::new().setup(|w| {
-            w.spawn((Pos::default(), Shape::Box([9.0; 3]), Color([1.0; 3]), Solid));
-            let body = Body::default();
-            w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3]), body));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                w.spawn((
+                    Pos::default(),
+                    Shape::Box([9.0; 3]),
+                    Collider::from(Shape::Box([9.0; 3])),
+                    Color([1.0; 3]),
+                    Solid,
+                ));
+                let body = Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                };
+                w.spawn((
+                    Pos::default(),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Color([1.0; 3]),
+                    body,
+                ));
+            });
         g.handle(&json!({"op": "step", "n": 5}));
         let seen = g.handle(&json!({"op": "describe"}));
         assert_eq!(codes(&seen), ["overlap"]);
@@ -645,34 +746,54 @@ mod tests {
     #[test]
     fn play_on_uneven_ground_gives_no_overlap() {
         let white = Color([1.0; 3]);
-        let mut g = Game::new().setup(|w| {
-            let land = Terrain {
-                size: 40.0,
-                cells: 40,
-                ..Terrain::default()
-            };
-            w.spawn((Pos::default(), land));
-            for i in 0..4 {
-                let x = i as f32 * 1.5;
-                let y = w.ground(x, 0.0).unwrap_or_default() + 1.5 + 4.0 * i as f32;
-                let body = Body::default();
-                w.spawn((Pos([x, y, 0.0]), Shape::Box([1.0; 3]), white, body));
-                let person = Shape::Capsule {
-                    radius: 0.4,
-                    height: 1.8,
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let land = Terrain {
+                    size: 40.0,
+                    cells: 40,
+                    ..Terrain::default()
                 };
-                // Two rows that meet, pushing the boxes between them.
-                for side in [-1.0f32, 1.0] {
-                    let z = side * 4.0;
-                    let y = w.ground(x, z).unwrap_or_default() + 1.5;
-                    let walker = Walker {
-                        velocity: [0.0, 0.0, -side * 3.0],
-                        grounded: false,
+                w.spawn((Pos::default(), land));
+                for i in 0..4 {
+                    let x = i as f32 * 1.5;
+                    let y = w.ground(x, 0.0).unwrap_or_default() + 1.5 + 4.0 * i as f32;
+                    let body = Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
                     };
-                    w.spawn((Pos([x, y, z]), person, white, walker));
+                    w.spawn((
+                        Pos([x, y, 0.0]),
+                        Shape::Box([1.0; 3]),
+                        Collider::from(Shape::Box([1.0; 3])),
+                        white,
+                        body,
+                    ));
+                    let person = Shape::Capsule {
+                        radius: 0.4,
+                        height: 1.8,
+                    };
+                    // Two rows that meet, pushing the boxes between them.
+                    for side in [-1.0f32, 1.0] {
+                        let z = side * 4.0;
+                        let y = w.ground(x, z).unwrap_or_default() + 1.5;
+                        let walker = Walker {
+                            velocity: [0.0, 0.0, -side * 3.0],
+                            grounded: false,
+                            step: 0.3,
+                            slope: 45.0,
+                            mass: 80.0,
+                        };
+                        w.spawn((
+                            Pos([x, y, z]),
+                            person,
+                            Collider::from(person),
+                            white,
+                            walker,
+                        ));
+                    }
                 }
-            }
-        });
+            });
         for tick in 0..240 {
             let seen = g.handle(&json!({"op": "describe"}));
             assert!(
@@ -711,15 +832,18 @@ mod tests {
     #[test]
     fn a_vertical_camera_sees_and_points_at_objects() {
         for (eye, side) in [(10.0, -1), (-10.0, 1)] {
-            let mut g = crate::Game::new().setup(|w| {
-                w.camera.eye = [0.0, eye, 0.0];
-                w.spawn((
-                    Pos([1.0, 0.0, 2.0]),
-                    Shape::Box([1.0; 3]),
-                    Color([1.0; 3]),
-                    Solid,
-                ));
-            });
+            let mut g = crate::Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(|w| {
+                    w.camera.eye = [0.0, eye, 0.0];
+                    w.spawn((
+                        Pos([1.0, 0.0, 2.0]),
+                        Shape::Box([1.0; 3]),
+                        Collider::from(Shape::Box([1.0; 3])),
+                        Color([1.0; 3]),
+                        Solid,
+                    ));
+                });
             g.handle(&json!({"op": "step", "n": 1}));
             let data = g.handle(&json!({"op": "describe"}));
             let cube = &data["objects"][0];

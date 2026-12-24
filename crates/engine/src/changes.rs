@@ -138,6 +138,7 @@ mod tests {
     /// "s" saves and "l" loads.
     fn game() -> Game {
         Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .saves("test")
             .register::<Score>()
             .register::<Score>()
@@ -145,16 +146,35 @@ mod tests {
             .watch::<Solid>()
             .watch::<Pos>()
             .setup(|w| {
-                let still = |at, size| (Pos(at), Shape::Box(size), Solid);
+                let still = |at, size| {
+                    (
+                        Pos(at),
+                        Shape::Box(size),
+                        Collider::from(Shape::Box(size)),
+                        Solid,
+                    )
+                };
                 w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
-                let (pos, shape, solid) = still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]);
-                w.spawn((Door, pos, shape, solid));
+                let (pos, shape, hold, solid) = still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]);
+                w.spawn((Door, pos, shape, hold, solid));
                 let walker = Walker {
                     velocity: [0.0, 0.0, 3.0],
-                    ..Walker::default()
+                    step: 0.3,
+                    slope: 45.0,
+                    ..Walker::new(80.0)
                 };
-                w.spawn((Pos([0.0, 0.4, 0.0]), Shape::Sphere(0.4), walker));
-                w.spawn((Pos([0.0, 0.5, 1.0]), Shape::Box([1.0; 3]), Sensor));
+                w.spawn((
+                    Pos([0.0, 0.4, 0.0]),
+                    Shape::Sphere(0.4),
+                    Collider::from(Shape::Sphere(0.4)),
+                    walker,
+                ));
+                w.spawn((
+                    Pos([0.0, 0.5, 1.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Sensor,
+                ));
                 w.set_global(Score { points: 0 });
             })
             .tick(|w| {
@@ -169,8 +189,10 @@ mod tests {
                 }
                 if w.just_pressed("k") {
                     for id in w.touching(Id(4)) {
-                        w.despawn(id);
-                        assert!(w.touching(Id(4)).is_empty());
+                        if w.has::<Walker>(id) {
+                            w.despawn(id);
+                            assert!(!w.touching(Id(4)).contains(&id));
+                        }
                     }
                 }
                 if w.just_pressed("s") {
@@ -239,7 +261,8 @@ mod tests {
     fn a_deleted_object_is_told_and_leaves_the_sensor() {
         let mut g = game();
         run(&mut g, "", 20);
-        assert_eq!(g.world.touching(Id(4)), [Id(3)]);
+        // Sensors see solids too: the floor, then the walker.
+        assert_eq!(g.world.touching(Id(4)), [Id(1), Id(3)]);
         run(&mut g, "k", 1);
         run(&mut g, "", 1);
         assert_eq!(g.world.despawned(), [Id(3)]);

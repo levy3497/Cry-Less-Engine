@@ -270,6 +270,7 @@ mod tests {
 
     fn game() -> Game {
         Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .register::<Log>()
             .setup(|w| {
                 w.spawn((Name("log".into()), Log::default()));
@@ -386,10 +387,17 @@ mod tests {
     #[test]
     fn a_click_finds_the_object_that_describe_places_there() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 for (name, x) in [("left", 3.0), ("right", -3.0)] {
                     let shape = Shape::Box([1.0; 3]);
-                    w.spawn((Name(name.into()), Pos([x, 1.0, 2.0]), shape, Solid));
+                    w.spawn((
+                        Name(name.into()),
+                        Pos([x, 1.0, 2.0]),
+                        shape,
+                        Collider::from(shape),
+                        Solid,
+                    ));
                 }
             })
             .tick(|w| {

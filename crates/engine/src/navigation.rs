@@ -3,8 +3,8 @@
 //! again. `rerecast` makes each tile, without joining them, and stays behind this module; the search over it is ours. No threads and no hash order here: the
 //! same solids and points give the same path.
 
-use crate::physics::{EDGE, Form, Kind, STEP, kind};
-use crate::{Pos, Rotation, Shape, Terrain, Walker, World};
+use crate::physics::{Collider, EDGE, Form, Kind, STEP, form, kind};
+use crate::{Pos, Rotation, Terrain, Walker, World};
 use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
@@ -150,22 +150,17 @@ struct Door {
 }
 
 fn solids(w: &World) -> Vec<Wall> {
-    w.each::<Shape>()
+    w.each::<Collider>()
         .into_iter()
         .filter(|(id, _)| kind(w, *id) == Some(Kind::Solid) && w.get::<Terrain>(*id).is_none())
-        .filter_map(|(id, shape)| {
+        .filter_map(|(id, collider)| {
             let turn = w.get::<Rotation>(id).unwrap_or_default();
             let pos = w.get::<Pos>(id)?.0;
-            let size = match shape {
-                Shape::Box(size) => size,
-                Shape::Sphere(radius) => [radius; 3],
-                Shape::Capsule { radius, height } => [radius, height, radius],
-            };
             // It is nowhere, and NaN never equals itself: the floor would be made
             // again in every step.
-            let known = [pos, size, turn.0];
+            let known = [pos, turn.0];
             let known = known.as_flattened().iter().all(|v| v.is_finite());
-            known.then_some((Form::Shape(shape), pos, turn))
+            Some((form(w, collider).filter(|_| known)?, pos, turn))
         })
         .chain(w.each().into_iter().filter_map(|(id, terrain)| {
             let at = w.get::<Pos>(id)?.0;
@@ -179,19 +174,15 @@ fn solids(w: &World) -> Vec<Wall> {
 fn bounds((form, pos, turn): &Wall) -> [Vec3; 2] {
     let pos = Vec3::from(*pos);
     let (low, high) = match form {
-        Form::Shape(shape) => {
-            let half = match *shape {
-                Shape::Box(size) => Vec3::from(size).abs() / 2.0,
-                Shape::Sphere(radius) => Vec3::splat(radius.abs()),
-                Shape::Capsule { radius, height } => {
-                    let radius = radius.abs();
-                    Vec3::new(radius, radius.max(height / 2.0), radius)
-                }
-            };
-            let axes = Mat3::from_quat(turn.quat()).to_cols_array_2d();
-            let axes = axes.map(|axis| Vec3::from(axis).abs());
-            let half = axes[0] * half.x + axes[1] * half.y + axes[2] * half.z;
-            (pos - half, pos + half)
+        Form::Collider(_) | Form::Model { .. } => {
+            let [low, high] = local(form);
+            let (center, half) = ((low + high) / 2.0, (high - low) / 2.0);
+            let axes = Mat3::from_quat(turn.quat());
+            let center = pos + axes * center;
+            let half = axes.x_axis.abs() * half.x
+                + axes.y_axis.abs() * half.y
+                + axes.z_axis.abs() * half.z;
+            (center - half, center + half)
         }
         Form::Terrain(terrain) => {
             let half = Vec3::new(terrain.size, 0.0, terrain.size) / 2.0;
@@ -201,20 +192,58 @@ fn bounds((form, pos, turn): &Wall) -> [Vec3; 2] {
     [low.max(Vec3::splat(-EDGE)), high.min(Vec3::splat(EDGE))]
 }
 
+/// The box around a collider before it is turned and put in place.
+fn local(form: &Form) -> [Vec3; 2] {
+    let half = match form {
+        &Form::Collider(Collider::Box(size)) => Vec3::from(size) / 2.0,
+        &Form::Collider(Collider::Sphere(radius)) => Vec3::splat(radius),
+        &Form::Collider(Collider::Capsule { radius, height }) => {
+            Vec3::new(radius, radius.max(height / 2.0), radius)
+        }
+        &Form::Model {
+            ref triangles,
+            scale,
+            offset,
+            ..
+        } => {
+            let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+            for p in Form::corners(triangles, scale, offset) {
+                let p = Vec3::new(p.x, p.y, p.z);
+                (low, high) = (low.min(p), high.max(p));
+            }
+            return [low, high];
+        }
+        Form::Collider(_) | Form::Terrain(_) => Vec3::ZERO,
+    };
+    [-half, half]
+}
+
+// shortcut: a hull blocks paths as its mesh does; wrap it when a path goes through.
 fn triangles((form, pos, turn): &Wall) -> Vec<[Vec3; 3]> {
     let pos = Vec3::from(*pos);
-    let shape = match form {
-        Form::Shape(shape) => *shape,
+    let turn = turn.quat();
+    let (points, faces) = match form {
         Form::Terrain(terrain) => return terrain.faces().map(|t| t.map(|p| p + pos)).collect(),
-    };
-    let (points, faces) = match shape {
-        Shape::Box(size) => Cuboid::new(size.map(|v| v / 2.0).into()).to_trimesh(),
-        Shape::Sphere(radius) => Ball::new(radius).to_trimesh(20, 20),
-        Shape::Capsule { radius, height } => {
+        &Form::Model {
+            ref triangles,
+            scale,
+            offset,
+            ..
+        } => {
+            let points = Form::corners(triangles, scale, offset);
+            let faces = (0..points.len() as u32 / 3).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]);
+            let faces = faces.collect();
+            (points, faces)
+        }
+        &Form::Collider(Collider::Box(size)) => {
+            Cuboid::new(size.map(|v| v / 2.0).into()).to_trimesh()
+        }
+        &Form::Collider(Collider::Sphere(radius)) => Ball::new(radius).to_trimesh(20, 20),
+        &Form::Collider(Collider::Capsule { radius, height }) => {
             Capsule::new_y((height / 2.0 - radius).max(0.0), radius).to_trimesh(20, 20)
         }
+        Form::Collider(_) => return vec![],
     };
-    let turn = turn.quat();
     let place = |i: u32| {
         let p = points[i as usize];
         turn * Vec3::new(p.x, p.y, p.z) + pos
@@ -238,6 +267,8 @@ impl Grid {
             cell,
             rise,
             headroom: (height / rise).ceil() as u16,
+            // shortcut: paths take every walker as one with `step` 0.3; read
+            // `Walker::step` when one with a lower step gets a path it cannot walk.
             // The steps a walker goes up, and at least two rises for each cell, so
             // that the steepest slope passes.
             climb: ((STEP / rise) as u16).max(2),
@@ -419,7 +450,7 @@ impl Tiles {
                     errors.push(e);
                     Tile::default()
                 });
-            tile.solids = now.into_iter().map(|i| solids[i]).collect();
+            tile.solids = now.into_iter().map(|i| solids[i].clone()).collect();
             self.made.insert(at, tile);
             #[cfg(test)]
             {
@@ -950,14 +981,18 @@ pub(crate) fn step(w: &mut World) {
     w.parts.navigation.update(solids(w));
     for (id, mut follow) in followers {
         let (Some(mut walker), Some(Pos(at)), Some(shape)) =
-            (w.get::<Walker>(id), w.get::<Pos>(id), w.get::<Shape>(id))
+            (w.get::<Walker>(id), w.get::<Pos>(id), w.get::<Collider>(id))
         else {
             continue;
         };
+        let Some(shape) = form(w, shape) else {
+            continue;
+        };
+        let [low, high] = local(&shape);
+        let size = high - low;
         let (radius, height) = match shape {
-            Shape::Box([x, y, z]) => (x.hypot(z) / 2.0, y),
-            Shape::Sphere(radius) => (radius, radius * 2.0),
-            Shape::Capsule { radius, height } => (radius, height),
+            Form::Collider(Collider::Box(_)) => (size.x.hypot(size.z) / 2.0, size.y),
+            _ => (size.x.max(size.z) / 2.0, size.y),
         };
         let here = Vec3::from(at);
         let steps = follow.route.as_ref().map_or(w.tick, |r| r.steps + 1);
@@ -1020,7 +1055,7 @@ pub(crate) fn step(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Game, Id, Name, Solid};
+    use crate::{Body, Collider, Game, Id, Name, Shape, Solid};
     use serde_json::{Value, json};
 
     const SIZE: Shape = Shape::Capsule {
@@ -1029,7 +1064,12 @@ mod tests {
     };
 
     fn block(w: &mut World, at: [f32; 3], size: [f32; 3]) -> Id {
-        w.spawn((Pos(at), Shape::Box(size), Solid))
+        w.spawn((
+            Pos(at),
+            Shape::Box(size),
+            Collider::from(Shape::Box(size)),
+            Solid,
+        ))
     }
 
     /// A floor of 20 by 20 cut by a wall at z = 0 with one gap, from x = 6 to x = 10.
@@ -1040,7 +1080,18 @@ mod tests {
 
     fn walker(w: &mut World, at: [f32; 3], to: [f32; 3]) -> Id {
         let name = Name("walker".into());
-        w.spawn((name, Pos(at), SIZE, Walker::default(), Follow::new(to, 4.0)))
+        w.spawn((
+            name,
+            Pos(at),
+            SIZE,
+            Collider::from(SIZE),
+            Walker {
+                step: 0.3,
+                slope: 45.0,
+                ..Walker::new(80.0)
+            },
+            Follow::new(to, 4.0),
+        ))
     }
 
     fn step(g: &mut Game, n: u32) {
@@ -1109,7 +1160,13 @@ mod tests {
         let turns = |shape: Shape, turn: [f32; 3]| {
             let mut w = World::default();
             block(&mut w, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
-            w.spawn((Pos([0.0, 1.0, 0.0]), shape, Rotation(turn), Solid));
+            w.spawn((
+                Pos([0.0, 1.0, 0.0]),
+                shape,
+                Collider::from(shape),
+                Rotation(turn),
+                Solid,
+            ));
             let path = w.path(from, to, 0.4, 1.8).unwrap();
             path.iter().map(|p| p[0].abs()).fold(0.0, f32::max)
         };
@@ -1126,15 +1183,23 @@ mod tests {
 
     #[test]
     fn height_tells_a_bridge_from_the_ground_below() {
-        let mut g = Game::new().setup(|w| {
-            block(w, [0.0, -0.5, 0.0], [30.0, 1.0, 30.0]);
-            // A bridge 3 above the ground, and a ramp of 30 degrees up to it.
-            block(w, [0.0, 2.9, 0.0], [4.0, 0.2, 10.0]);
-            let slope = Shape::Box([4.0, 0.2, 6.4]);
-            let ramp = Rotation([-30.0, 0.0, 0.0]);
-            w.spawn((Pos([0.0, 1.36, -7.65]), slope, ramp, Solid));
-            walker(w, [0.0, 0.9, 0.0], [0.0, 3.9, 0.0]);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                block(w, [0.0, -0.5, 0.0], [30.0, 1.0, 30.0]);
+                // A bridge 3 above the ground, and a ramp of 30 degrees up to it.
+                block(w, [0.0, 2.9, 0.0], [4.0, 0.2, 10.0]);
+                let slope = Shape::Box([4.0, 0.2, 6.4]);
+                let ramp = Rotation([-30.0, 0.0, 0.0]);
+                w.spawn((
+                    Pos([0.0, 1.36, -7.65]),
+                    slope,
+                    ramp,
+                    Collider::from(slope),
+                    Solid,
+                ));
+                walker(w, [0.0, 0.9, 0.0], [0.0, 3.9, 0.0]);
+            });
         let path = g.world.path([8.0, 0.9, 0.0], [-8.0, 0.9, 0.0], 0.4, 1.8);
         assert_eq!(path.unwrap().len(), 1, "straight below the bridge");
         step(&mut g, 600);
@@ -1147,6 +1212,7 @@ mod tests {
     fn a_follower_waits_for_the_gate_and_replays_exactly() {
         let play = |open_at: u64| {
             let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(|w| {
                     yard(w);
                     block(w, [8.0, 1.0, 0.0], [4.0, 2.0, 0.4]);
@@ -1177,11 +1243,14 @@ mod tests {
 
     #[test]
     fn a_loaded_game_follows_the_same_way_on_the_right_floor() {
-        let mut g = Game::new().saves("test").setup(|w| {
-            yard(w);
-            block(w, [8.0, 1.0, 0.0], [4.0, 2.0, 0.4]);
-            walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test")
+            .setup(|w| {
+                yard(w);
+                block(w, [8.0, 1.0, 0.0], [4.0, 2.0, 0.4]);
+                walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
+            });
         let way = |g: &mut Game| g.world.path([0.0, 0.9, -5.0], [0.0, 0.9, 5.0], 0.4, 1.8);
         step(&mut g, 10);
         g.world.save("closed");
@@ -1212,6 +1281,7 @@ mod tests {
     #[test]
     fn a_new_wall_in_the_middle_changes_the_way() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 block(w, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
                 walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
@@ -1250,12 +1320,25 @@ mod tests {
                 .corners
                 .ends_with(&[Vec3::MAX])
         };
-        let ball = w.spawn((Pos([3.0; 3]), Shape::Sphere(0.5), Body::default()));
+        let ball = w.spawn((
+            Pos([3.0; 3]),
+            Shape::Sphere(0.5),
+            Collider::from(Shape::Sphere(0.5)),
+            Body {
+                friction: 0.5,
+                ..Body::new(10.0)
+            },
+        ));
         w.set(ball, Pos([4.0; 3]));
         assert_eq!(look(&mut w), way);
         assert!(marked(&w), "a body is not part of the map");
         for (pos, shape) in [(f32::NAN, 1.0), (0.0, f32::NAN)] {
-            w.spawn((Pos([pos; 3]), Shape::Sphere(shape), Solid));
+            w.spawn((
+                Pos([pos; 3]),
+                Shape::Sphere(shape),
+                Collider::from(Shape::Sphere(shape)),
+                Solid,
+            ));
         }
         assert_eq!(look(&mut w), way);
         assert!(marked(&w), "a solid with NaN does not change the map");
@@ -1279,10 +1362,13 @@ mod tests {
 
     /// The walker is `Id(3)`: its refresh is due in the steps 27, 57, 87...
     fn walk() -> Game {
-        Game::new().saves("test").setup(|w| {
-            yard(w);
-            walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
-        })
+        Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test")
+            .setup(|w| {
+                yard(w);
+                walker(w, [0.0, 0.9, -5.0], [0.0, 0.9, 5.0]);
+            })
     }
 
     #[test]
@@ -1432,7 +1518,7 @@ mod tests {
                     }
                 };
                 let turn = Rotation([turn(), turn(), turn()]);
-                w.spawn((pos, shape, turn, Solid));
+                w.spawn((pos, shape, Collider::from(shape), turn, Solid));
             }
             let Some(floor) = build(&solids(&w), 0.4, 1.8).unwrap() else {
                 continue;
@@ -1537,7 +1623,7 @@ mod tests {
     /// Some solids over a floor of this side, as the dice fall.
     fn scatter(d: &mut Dice, side: f32, count: usize) -> Vec<Wall> {
         let mut all = vec![(
-            Form::Shape(Shape::Box([side, 1.0, side])),
+            Form::Collider(Collider::Box([side, 1.0, side])),
             [0.0, -0.5, 0.0],
             Rotation::default(),
         )];
@@ -1547,7 +1633,7 @@ mod tests {
             let mut place = || d.within(-side, side) / 2.0;
             let pos = [place(), 0.5, place()];
             let turn = Rotation([0.0, d.within(-180.0, 180.0), 0.0]);
-            all.push((Form::Shape(shape), pos, turn));
+            all.push((Form::Collider(shape.into()), pos, turn));
         }
         all
     }
@@ -1574,7 +1660,7 @@ mod tests {
             let shift = Vec3::new(1.0, 0.0, 1.0) * (TILE / 2) as f32 * 0.4 / CELLS;
             let there = here.iter().map(|(form, pos, turn)| {
                 let pos = Vec3::from(*pos) + shift;
-                (*form, pos.to_array(), *turn)
+                (form.clone(), pos.to_array(), *turn)
             });
             let there: Vec<_> = there.collect();
             let a = build(&here, 0.4, 1.8).unwrap().unwrap();
@@ -1631,7 +1717,7 @@ mod tests {
             let i = 1 + (d.roll() * (all.len() - 1) as f32) as usize;
             match change % 4 {
                 0 => drop(all.remove(i)),
-                1 => all.push(scatter(&mut d, 30.0, 1)[1]),
+                1 => all.push(scatter(&mut d, 30.0, 1)[1].clone()),
                 // Now and then the world grows or shrinks.
                 2 => all[0].1[0] = d.within(-3.0, 3.0),
                 _ => all[i].1[0] += d.within(-2.0, 2.0),
@@ -1641,7 +1727,7 @@ mod tests {
             assert!(floor == build(&all, 0.4, 1.8).unwrap(), "change {change}");
         }
         // So far away that the cells grow.
-        let post = Form::Shape(Shape::Box([1.0; 3]));
+        let post = Form::Collider(Collider::Box([1.0; 3]));
         all.push((post, [150.0, 0.0, 0.0], Rotation::default()));
         let (floor, _) = tiles.refresh(&all, 0.4, 1.8);
         assert!(floor == build(&all, 0.4, 1.8).unwrap(), "larger cells");
@@ -1650,6 +1736,7 @@ mod tests {
     #[test]
     fn a_moving_solid_costs_only_what_is_around_it() {
         let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 block(w, [0.0, -0.5, 0.0], [60.0, 1.0, 60.0]);
                 block(w, [-24.0, 0.5, -20.0], [1.0; 3]);
@@ -1731,7 +1818,7 @@ mod tests {
                 let r = std::panic::catch_unwind(|| {
                     let mut w = World::default();
                     for m in map {
-                        w.spawn((m.0, m.1, m.2, Solid));
+                        w.spawn((m.0, m.1, Collider::from(m.1), m.2, Solid));
                     }
                     let floor = build(&solids(&w), radius, height).map_err(|e| e.to_string())?;
                     if let Some(floor) = floor {
@@ -1764,17 +1851,19 @@ mod tests {
     fn a_follower_takes_the_stairs_and_not_a_tall_edge() {
         // A platform 1.2 high; the stairs are far from the straight way.
         let play = |rise: f32| {
-            let mut g = Game::new().setup(move |w| {
-                block(w, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
-                block(w, [0.0, 0.6, 5.0], [20.0, 1.2, 6.0]);
-                let count = (1.2 / rise).round() as usize;
-                for i in 1..count {
-                    let top = rise * i as f32;
-                    let z = 2.0 - (count - i) as f32 * 0.6 + 0.3;
-                    block(w, [7.0, top / 2.0, z], [3.0, top, 0.6]);
-                }
-                walker(w, [-6.0, 0.9, -3.0], [-6.0, 2.1, 5.0]);
-            });
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    block(w, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
+                    block(w, [0.0, 0.6, 5.0], [20.0, 1.2, 6.0]);
+                    let count = (1.2 / rise).round() as usize;
+                    for i in 1..count {
+                        let top = rise * i as f32;
+                        let z = 2.0 - (count - i) as f32 * 0.6 + 0.3;
+                        block(w, [7.0, top / 2.0, z], [3.0, top, 0.6]);
+                    }
+                    walker(w, [-6.0, 0.9, -3.0], [-6.0, 2.1, 5.0]);
+                });
             let id = g.world.each::<Follow>()[0].0;
             step(&mut g, 1200);
             (g.world.get::<Follow>(id).unwrap().arrived, at(&g, id))
@@ -1805,12 +1894,14 @@ mod tests {
             octaves: 1,
             ..Terrain::default()
         };
-        let mut g = Game::new().setup(|w| {
-            w.spawn((Pos([3.0, 1.0, 0.0]), land));
-            let on = |w: &World, x| [x, w.ground(x, 0.0).unwrap() + 0.95, 0.0];
-            let (from, to) = (on(w, -9.0), on(w, 15.0));
-            walker(w, from, to);
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                w.spawn((Pos([3.0, 1.0, 0.0]), land));
+                let on = |w: &World, x| [x, w.ground(x, 0.0).unwrap() + 0.95, 0.0];
+                let (from, to) = (on(w, -9.0), on(w, 15.0));
+                walker(w, from, to);
+            });
         let id = Id(2);
         let straight = (-90..=150).map(|x| steep(&g.world, x as f32 / 10.0, 0.0));
         assert!(straight.fold(0.0, f32::max) > 50.0);
