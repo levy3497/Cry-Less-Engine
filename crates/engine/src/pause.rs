@@ -1,6 +1,6 @@
 //! Pausing and leaving, for a menu that the game itself makes.
 
-use crate::World;
+use crate::{Game, Stage, World};
 
 impl World {
     /// Stops physics, navigation, animation and sound from this step on, until
@@ -19,6 +19,14 @@ impl World {
     /// Without a window only `query` shows it, and the steps go on.
     pub fn quit(&mut self) {
         self.quit = true;
+    }
+}
+
+impl Game {
+    /// A `tick` that does not run while paused: what moves, counts time or reads
+    /// the input of play. A plain `tick` goes on, such as for the pause menu.
+    pub fn tick_unpaused(self, f: impl FnMut(&mut World) + 'static) -> Self {
+        self.system_if(Stage::Game, |w| !w.paused(), f)
     }
 }
 
@@ -133,6 +141,26 @@ mod tests {
             ]
         );
         assert_eq!(seen, play());
+    }
+
+    #[test]
+    fn a_tick_unpaused_waits_for_the_pause_to_end() {
+        #[derive(Clone, Default)]
+        struct Steps(u32, u32);
+        let mut g = Game::empty()
+            .setup(|w| w.set_global(Steps::default()))
+            .tick(|w| {
+                let Steps(all, played) = w.global().unwrap_or_default();
+                w.set_global(Steps(all + 1, played));
+                w.pause((2..5).contains(&all));
+            })
+            .tick_unpaused(|w| {
+                let Steps(all, played) = w.global().unwrap_or_default();
+                w.set_global(Steps(all, played + 1));
+            });
+        g.handle(&json!({"op": "step", "n": 10}));
+        let Steps(all, played) = g.world.global().unwrap_or_default();
+        assert_eq!((all, played), (10, 7));
     }
 
     #[test]

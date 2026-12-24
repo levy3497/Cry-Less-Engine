@@ -81,6 +81,13 @@ impl World {
         self.requests.push(Request::Load(name.into()));
     }
 
+    /// Whether there is a save with this name, such as to show "Continue". One
+    /// asked for in this step counts from the next. In a window it is read when
+    /// the game opens: ask in a `tick`, not in `setup`.
+    pub fn has_save(&self, name: &str) -> bool {
+        self.saves.contains(name)
+    }
+
     /// Why the last `save` or `load` failed. None when it worked.
     pub fn save_error(&self) -> Option<&str> {
         self.save_error.as_deref()
@@ -209,6 +216,22 @@ fn path(root: &Option<PathBuf>, game: &str, file: &str) -> Result<PathBuf, Strin
 impl Store {
     pub fn use_data_folder(&mut self) {
         self.place = Place::Folder(data_root());
+    }
+
+    /// The names of the saves in the data folder.
+    pub fn names(&self) -> std::collections::BTreeSet<String> {
+        let (Some(game), Place::Folder(Some(root))) = (&self.game, &self.place) else {
+            return Default::default();
+        };
+        let files = std::fs::read_dir(root.join(game)).into_iter().flatten();
+        files
+            .flatten()
+            .filter_map(|file| {
+                let file = file.file_name().into_string().ok()?;
+                let name = file.strip_prefix("save-")?.strip_suffix(".bin")?;
+                valid(name).then(|| name.to_owned())
+            })
+            .collect()
     }
 
     fn game(&self, name: &str) -> Result<&str, String> {
@@ -387,7 +410,9 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     };
     let bytes = pack(&file);
     w.random = file.random;
-    game.store.write(name, bytes?)
+    game.store.write(name, bytes?)?;
+    game.world.saves.insert(name.to_owned());
+    Ok(())
 }
 
 fn changed(kind: &str, why: &str) -> String {
@@ -584,6 +609,24 @@ mod tests {
         points: u32,
         best: Option<String>,
         lifts: Vec<Id>,
+    }
+
+    #[test]
+    fn has_save_knows_the_saves_made_and_the_ones_on_disk() {
+        let mut g = Game::empty().saves("test");
+        g.world.save("a");
+        assert!(!g.world.has_save("a"));
+        g.handle(&serde_json::json!({"op": "step", "n": 1}));
+        assert!(g.world.has_save("a") && !g.world.has_save("b"));
+
+        let root = std::env::temp_dir().join(format!("cle-names-{}", std::process::id()));
+        fs::create_dir_all(root.join("test")).unwrap();
+        for file in ["save-old.bin", "save-half.part", "options.bin"] {
+            fs::write(root.join("test").join(file), []).unwrap();
+        }
+        g.store.place = Place::Folder(Some(root.clone()));
+        assert_eq!(Vec::from_iter(g.store.names()), ["old"]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// Every kind of state at once. "s" saves and "l" loads.

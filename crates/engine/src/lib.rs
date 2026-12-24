@@ -182,6 +182,8 @@ pub struct World {
     parts: modules::State,
     random: random::Random,
     requests: Vec<save::Request>,
+    /// The names that have a save.
+    saves: std::collections::BTreeSet<String>,
     changes: changes::Changes,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
@@ -688,6 +690,7 @@ impl Game {
             return self.serve();
         }
         self.store.use_data_folder();
+        self.world.saves = self.store.names();
         save::load_options(&mut self);
         if let Err(error) = window::play(self) {
             eprintln!("{error}");

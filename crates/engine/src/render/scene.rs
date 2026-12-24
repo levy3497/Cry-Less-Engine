@@ -263,13 +263,15 @@ impl Posed {
     }
 }
 
+/// Place, finish, whether the camera sees it, which cascades take it and tint.
+type Member = (Mat4, Material, bool, [bool; CASCADES], [f32; 4]);
+
 /// The models that share a pose and a level.
 struct Group {
     pose: Arc<Pose>,
     asset: usize,
     level: usize,
-    /// Place, finish, whether the camera sees it and which cascades take it.
-    members: Vec<(Mat4, Material, bool, [bool; CASCADES])>,
+    members: Vec<Member>,
 }
 
 /// What is sent to the GPU. The camera pass leaves out the objects that it cannot
@@ -377,7 +379,11 @@ impl Scene {
                 groups.len() - 1
             });
             let finish = world.get(id).unwrap_or_default();
-            groups[group].members.push((place, finish, visible, caught));
+            let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+            let color = [r, g, b, 0.0];
+            groups[group]
+                .members
+                .push((place, finish, visible, caught, color));
         }
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
@@ -399,10 +405,9 @@ impl Scene {
                     asset: group.asset,
                     texture: part.texture,
                 });
-                let white = [1.0, 1.0, 1.0, 0.0];
                 let (both, cutoff) = (part.both_sides, part.cutoff);
-                for &(place, finish, _, caught) in &group.members {
-                    instance(&mut instances, place, white, finish, both, cutoff);
+                for &(place, finish, _, caught, color) in &group.members {
+                    instance(&mut instances, place, color, finish, both, cutoff);
                     casts.push(caught);
                 }
             }
@@ -456,6 +461,24 @@ mod tests {
             };
             assert!(mesh.chunks(VERTEX_FLOATS * 3).any(|t| area(t) > 0.001));
         }
+    }
+
+    #[test]
+    fn a_color_tints_a_model_and_white_is_the_default() {
+        let w = world(|w| {
+            w.camera.eye = FRONT;
+            let model = w.load_model(include_bytes!("../../fixtures/clips.glb"));
+            w.spawn((Pos::default(), model.clone(), Color([1.0, 0.0, 0.5])));
+            w.spawn((Pos::default(), model));
+        });
+        let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
+        let colors: Vec<&[f32]> = scene
+            .instances
+            .chunks(INSTANCE_FLOATS)
+            .map(|one| &one[16..19])
+            .collect();
+        assert!(colors.contains(&[1.0, 0.0, 0.5].as_slice()), "{colors:?}");
+        assert!(colors.contains(&[1.0; 3].as_slice()), "{colors:?}");
     }
 
     #[test]

@@ -365,6 +365,7 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     let shown = lines
         .iter()
         .zip(&placed)
+        .filter(|(line, _)| !line.text.is_empty())
         .map(|(line, at)| json!({"text": line.text, "rect": at.rect}))
         .collect();
     (shown, warnings)
@@ -462,6 +463,10 @@ pub(crate) fn describe(
             entry.insert("terrain".into(), json!([low[1], high[1]]));
         } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
+            if let Some(Color(rgb)) = world.get(id) {
+                let rgb = rgb.map(|v| (v * 255.0).round() as u8);
+                entry.insert("color".into(), json!(rgb));
+            }
         } else if let Some(Color(rgb)) = world.get(id) {
             entry.insert(
                 "color".into(),

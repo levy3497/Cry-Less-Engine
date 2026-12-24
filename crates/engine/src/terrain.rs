@@ -126,9 +126,15 @@ impl Terrain {
             return;
         };
         let corners = (self.cells as usize + 1).pow(2);
+        let bad = map.heights.iter().position(|v| !(0.0..=500.0).contains(v));
         assert!(
-            map.heights.len() == corners && map.heights.iter().all(|v| (0.0..=500.0).contains(v)),
-            "Terrain: `map.heights` must be {corners} values in 0..=500"
+            map.heights.len() == corners && bad.is_none(),
+            "Terrain: `map.heights` must be {corners} values in 0..=500; there are {}{}",
+            map.heights.len(),
+            bad.map_or(String::new(), |i| format!(
+                ", and number {i} is {}",
+                map.heights[i]
+            ))
         );
         assert!(
             map.colors.is_empty() || map.colors.len() == corners,

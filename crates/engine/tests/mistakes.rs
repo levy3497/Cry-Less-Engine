@@ -245,10 +245,6 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             model.asset = 9;
             w.spawn((UP, model));
         }),
-        ("color_ignored", |w| {
-            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
-            w.spawn((UP, model, WHITE));
-        }),
     ];
     for (i, (code, setup)) in cases.iter().enumerate() {
         let told = told(*setup);
