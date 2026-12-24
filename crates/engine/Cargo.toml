@@ -15,10 +15,13 @@ attach = []
 animation = []
 sound = ["dep:kira"]
 drawing = []
+# Reads real controllers in the window. Not in `default`: on Linux it needs libudev.
+gamepad = ["dep:gilrs"]
 
 [dependencies]
 ciborium = "0.2"
 crc32fast = "1.5"
+gilrs = { optional = true, version = "0.11" }
 egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.1", default-features = false }
 gltf = "1.4.1"
