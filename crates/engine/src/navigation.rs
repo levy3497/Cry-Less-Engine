@@ -9,6 +9,7 @@ use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::error::Error;
@@ -931,6 +932,16 @@ impl Follow {
 }
 
 /// Runs after the game's systems and before physics.
+pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
+    for (id, follow) in w.each::<Follow>() {
+        if !w.has::<Walker>(id) {
+            out.push(json!({"code": "no_walker", "id": id}));
+        } else if follow.route.is_some() && follow.path.is_empty() && !follow.arrived {
+            out.push(json!({"code": "no_path", "id": id}));
+        }
+    }
+}
+
 pub(crate) fn step(w: &mut World) {
     let followers = w.each::<Follow>();
     if followers.is_empty() {

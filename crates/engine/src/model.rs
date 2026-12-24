@@ -712,16 +712,20 @@ impl crate::World {
         Model::new(self.parts.models.len() - 1)
     }
 
+    /// The file of a model; none when the game made up `asset`.
+    pub(crate) fn asset(&self, model: &Model) -> Option<&std::sync::Arc<Asset>> {
+        self.parts.models.get(model.asset)
+    }
+
     /// Advances clips by one step.
     pub(crate) fn animate(&mut self) {
         for (id, mut model) in self.each::<Model>() {
             let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
             let was = elapsed(&model);
             let Some(name) = &model.clip else { continue };
-            let asset = &self.parts.models[model.asset];
-            if asset.clip(name).is_none() {
-                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
-                panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
+            // It stays as it is, and `describe` says why.
+            if self.asset(&model).is_none_or(|a| a.clip(name).is_none()) {
+                continue;
             }
             model.advance();
             if was != elapsed(&model) {
@@ -747,7 +751,7 @@ impl crate::World {
         let place = self.place(id, &model);
         let mut min = glam::Vec3::MAX;
         let mut max = glam::Vec3::MIN;
-        let posed = self.parts.models[model.asset].pose(&model);
+        let posed = self.asset(&model)?.pose(&model);
         for v in posed.iter().flatten() {
             let p = place.transform_point3(v.position);
             (min, max) = (min.min(p), max.max(p));

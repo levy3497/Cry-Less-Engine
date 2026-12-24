@@ -320,6 +320,7 @@ impl Game {
             !self.types.iter().any(taken),
             "two components are called `{name}`; rename one"
         );
+        self.world.parts.known.push(codec.id);
         self.types.push((name, Box::new(read), codec));
         self
     }
@@ -380,6 +381,13 @@ impl Game {
     /// Adds to the reply of `query`.
     pub fn on_query(mut self, f: fn(&World, &mut Value)) -> Self {
         self.queries.push(f);
+        self
+    }
+
+    /// What a part finds wrong, for the `warnings` of `describe`. Each is an
+    /// object with a `code`.
+    pub fn on_warn(mut self, f: fn(&World, &mut Vec<Value>)) -> Self {
+        self.world.parts.checks.push(f);
         self
     }
 

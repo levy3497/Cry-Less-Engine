@@ -13,6 +13,7 @@ use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::PhysicsWorld;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const WALKER_MASS: f32 = 80.0;
@@ -199,6 +200,56 @@ fn pose(pos: [f32; 3], turn: [f32; 3]) -> Pose {
     Pose::from_parts(vector(pos), rapier3d::math::Rotation::from_xyzw(x, y, z, w))
 }
 
+/// Numbers that the simulation can take; anything else would stop the game.
+fn sane(w: &World, id: Id) -> bool {
+    let finite = |v: [f32; 3]| v.iter().all(|v| v.is_finite());
+    let size = |v: f32| v.is_finite() && v > 0.0;
+    let shape = w.get::<Shape>(id).is_none_or(|shape| match shape {
+        Shape::Box(sides) => sides.into_iter().all(size),
+        Shape::Sphere(radius) => size(radius),
+        Shape::Capsule { radius, height } => size(radius) && size(height),
+    });
+    let body = w
+        .get::<Body>(id)
+        .is_none_or(|b| size(b.mass) && b.friction.is_finite() && b.restitution.is_finite());
+    shape
+        && body
+        && finite(w.get::<Pos>(id).unwrap_or_default().0)
+        && finite(w.get::<Rotation>(id).unwrap_or_default().0)
+}
+
+pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
+    for &id in w.ids.keys() {
+        let parts = [
+            ("Walker", w.has::<Walker>(id)),
+            ("Body", w.has::<Body>(id)),
+            ("Sensor", w.has::<Sensor>(id)),
+            ("Solid", w.has::<Solid>(id)),
+        ];
+        let parts: Vec<&str> = parts.iter().filter(|p| p.1).map(|p| p.0).collect();
+        let Some(used) = parts.first() else {
+            continue;
+        };
+        if parts.len() > 1 {
+            out.push(json!({"code": "conflict", "id": id, "parts": parts, "used": used}));
+        }
+        if !w.has::<Pos>(id) {
+            out.push(json!({"code": "no_position", "id": id}));
+        }
+        if !w.has::<Shape>(id) && !w.has::<Terrain>(id) {
+            out.push(json!({"code": "no_shape", "id": id}));
+        }
+        let walker = w.get::<Walker>(id);
+        if !sane(w, id) || walker.is_some_and(|k| !k.velocity.iter().all(|v| v.is_finite())) {
+            out.push(json!({"code": "bad_value", "id": id}));
+        }
+        let turn = w.get::<Rotation>(id).unwrap_or_default().0;
+        if walker.is_some() && (turn[0] != 0.0 || turn[2] != 0.0) {
+            out.push(json!({"code": "tilted_walker", "id": id}));
+        }
+    }
+}
+
 pub(crate) fn step(w: &mut World) {
     let mut p = std::mem::take(&mut w.parts.physics);
     let movers = p.sync(w);
@@ -253,6 +304,7 @@ impl Physics {
                 let form = Form::Terrain(terrain);
                 Some((id, (Kind::Solid, form, w.get::<Pos>(id)?.0, [0.0; 3])))
             }))
+            .filter(|(id, _)| sane(w, *id))
             .collect();
         let gone: Vec<Id> = self
             .made
@@ -434,6 +486,9 @@ impl Physics {
             let Some(mut walker) = w.get::<Walker>(*id) else {
                 continue;
             };
+            if !walker.velocity.iter().all(|v| v.is_finite()) {
+                continue;
+            }
             let mut start = *self.rapier.bodies[made.handle].position();
             start.translation += self.carry(&controller, made, movers);
             let [x, fall, z] = &mut walker.velocity;

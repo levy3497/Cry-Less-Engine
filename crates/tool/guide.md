@@ -61,7 +61,7 @@ Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(co
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
-- `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query` e `.on_load(f)` roda depois de carregar um jogo salvo.
+- `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query` `.on_load(f)` roda depois de carregar um jogo salvo e `.on_warn(f)` acrescenta avisos (objetos com `code`) ao `describe`.
 
 ## Componentes, globais e mudanças
 
@@ -273,7 +273,7 @@ fn once(model: Model) -> Model {
 }
 ```
 
-`query` lista os clipes de cada modelo em `models`; pedir um que não existe encerra o jogo com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
+`query` lista os clipes de cada modelo em `models`; pedir um que não existe deixa o modelo parado, e `describe` avisa `no_clip` com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
 
 ## Luz, materiais e texto
 
