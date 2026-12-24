@@ -14,6 +14,9 @@ const MAX_WARNINGS: usize = 32;
 pub(crate) const NEAR: f32 = 0.1;
 pub(crate) const FAR: f32 = 1000.0;
 const MAX_LIGHTS: usize = 32;
+/// Characters across the map. Rows follow the frame, a character being twice as tall as wide.
+const MAP_COLUMNS: usize = 64;
+const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 /// Object entries of the previous description.
 pub(crate) type Seen = BTreeMap<Id, Value>;
@@ -172,6 +175,132 @@ impl View {
     }
 }
 
+/// The frame as cells, each with the object nearest at its centre.
+///
+/// shortcut: what is thinner than a cell may fall between centres, and cutouts count as
+/// solid; a finer grid if a game needs it.
+struct Grid {
+    columns: usize,
+    rows: usize,
+    /// How near, the larger the nearer, and whose.
+    cells: Vec<(f32, Option<Id>)>,
+}
+
+impl Grid {
+    fn new((width, height): (u32, u32)) -> Self {
+        let rows = (MAP_COLUMNS as u32 * height.max(1) / width.max(1) / 2).clamp(1, 64) as usize;
+        Self {
+            columns: MAP_COLUMNS,
+            rows,
+            cells: vec![(f32::NEG_INFINITY, None); MAP_COLUMNS * rows],
+        }
+    }
+
+    /// Draws one object, and counts the cells it would take with nothing ahead.
+    fn draw(&mut self, view: &View, id: Id, triangles: impl Iterator<Item = [Vec3; 3]>) -> usize {
+        let mut own = vec![false; self.cells.len()];
+        let to_cells = [
+            self.columns as f32 / view.size[0],
+            self.rows as f32 / view.size[1],
+        ];
+        for triangle in triangles {
+            let t = triangle.map(|v| view.local(v));
+            // What is in front of the near plane: up to four corners.
+            let mut corners: Vec<[f32; 3]> = Vec::with_capacity(4);
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                let mut add = |p: Vec3| {
+                    let [x, y] = view.screen(p);
+                    let near = if view.straight { -p.z } else { 1.0 / p.z };
+                    corners.push([x * to_cells[0], y * to_cells[1], near]);
+                };
+                if a.z >= NEAR {
+                    add(a);
+                }
+                if (a.z >= NEAR) != (b.z >= NEAR) {
+                    add(a.lerp(b, (NEAR - a.z) / (b.z - a.z)));
+                }
+            }
+            for i in 2..corners.len() {
+                self.fill([corners[0], corners[i - 1], corners[i]], id, &mut own);
+            }
+        }
+        own.into_iter().filter(|&taken| taken).count()
+    }
+
+    fn fill(&mut self, [a, b, c]: [[f32; 3]; 3], id: Id, own: &mut [bool]) {
+        let edge = |p: [f32; 3], q: [f32; 3], [x, y]: [f32; 2]| {
+            (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0])
+        };
+        let area = edge(a, b, [c[0], c[1]]);
+        if !area.is_normal() {
+            return;
+        }
+        let range = |axis: usize, len: usize| {
+            let low = a[axis].min(b[axis]).min(c[axis]).floor().max(0.0);
+            let high = a[axis].max(b[axis]).max(c[axis]).ceil();
+            low as usize..(high.max(0.0) as usize).min(len)
+        };
+        for row in range(1, self.rows) {
+            for column in range(0, self.columns) {
+                let at = [column as f32 + 0.5, row as f32 + 0.5];
+                let weights = [edge(b, c, at), edge(c, a, at), edge(a, b, at)].map(|w| w / area);
+                if weights.iter().any(|&w| w < 0.0) {
+                    continue;
+                }
+                let near = weights[0] * a[2] + weights[1] * b[2] + weights[2] * c[2];
+                let cell = row * self.columns + column;
+                own[cell] = true;
+                if near > self.cells[cell].0 {
+                    self.cells[cell] = (near, Some(id));
+                }
+            }
+        }
+    }
+
+    /// Adds `map` and `key` to the reply, and to each object how much of it shows.
+    fn tell(&self, world: &World, own: &[(Id, usize)], now: &mut Seen, data: &mut Value) {
+        let mut shown: BTreeMap<Id, usize> = BTreeMap::new();
+        for id in self.cells.iter().filter_map(|cell| cell.1) {
+            *shown.entry(id).or_default() += 1;
+        }
+        // The largest get the first letters.
+        let mut order: Vec<(Id, usize)> = shown.iter().map(|(&id, &n)| (id, n)).collect();
+        order.sort_by_key(|&(id, n)| (std::cmp::Reverse(n), id));
+        let mut letters: BTreeMap<Id, char> = BTreeMap::new();
+        let mut key = Map::new();
+        for (i, &(id, _)) in order.iter().enumerate() {
+            let letter = LETTERS.get(i).map_or('#', |&l| l as char);
+            letters.insert(id, letter);
+            if letter != '#' {
+                let name = world.get::<Name>(id).map(|n| n.0);
+                key.insert(letter.into(), json!({"id": id, "name": name}));
+            }
+        }
+        let map: Vec<String> = self
+            .cells
+            .chunks(self.columns)
+            .map(|row| {
+                row.iter()
+                    .map(|c| c.1.map_or('.', |id| letters[&id]))
+                    .collect()
+            })
+            .collect();
+        let percent = |part: usize, whole: usize| (part * 1000 / whole.max(1)) as f64 / 10.0;
+        for &(id, cells) in own {
+            let Some(entry) = now.get_mut(&id) else {
+                continue;
+            };
+            let seen = shown.get(&id).copied().unwrap_or(0);
+            // Of the frame, and of itself: 0 of itself is wholly hidden.
+            entry["covers"] = json!(percent(seen, self.cells.len()));
+            entry["shows"] = json!(percent(seen, cells));
+        }
+        data["map"] = json!(map);
+        data["key"] = Value::Object(key);
+    }
+}
+
 /// World triangles of one object, as posed now.
 pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     if let Some(terrain) = world.get::<Terrain>(id) {
@@ -292,11 +421,24 @@ pub(crate) fn describe(
     let camera = View::new(world, frame);
     let mut warnings = vec![];
     let mut now = Seen::new();
+    let mut grid = (request["map"] == true).then(|| Grid::new(frame));
+    let mut own = vec![];
     for &id in world.ids.keys() {
         let Some(shape) = triangles(world, id) else {
             continue;
         };
-        let (placed, rect) = camera.place(camera.bounds(shape.into_iter()));
+        let (placed, rect) = camera.place(camera.bounds(shape.iter().copied()));
+        if let Some(grid) = &mut grid {
+            let cells = match (world.get::<Terrain>(id), world.get::<Pos>(id)) {
+                // `shape` has only the boxes around the ground.
+                (Some(terrain), Some(Pos(at))) => {
+                    let faces = terrain.faces().map(|t| t.map(|v| v + Vec3::from(at)));
+                    grid.draw(&camera, id, faces)
+                }
+                _ => grid.draw(&camera, id, shape.into_iter()),
+            };
+            own.push((id, cells));
+        }
         let mut entry = Map::new();
         entry.insert("id".into(), json!(id));
         if let Some(Name(name)) = world.get(id) {
@@ -334,12 +476,19 @@ pub(crate) fn describe(
         }
         now.insert(id, Value::Object(entry));
     }
+    let mut pictured = json!({});
+    if let Some(grid) = &grid {
+        grid.tell(world, &own, &mut now, &mut pictured);
+    }
     let previous = seen.take();
     let mut entries: Vec<(&Id, &Value)> = now.iter().collect();
     let mut removed: Vec<&Id> = vec![];
     if changes && let Some(previous) = &previous {
         entries.retain(|(id, entry)| previous.get(id) != Some(entry));
         removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
+    }
+    if request["visible"] == true {
+        entries.retain(|(_, entry)| entry["view"] == "inside" || entry["view"] == "partial");
     }
     #[cfg(feature = "physics")]
     for id in world.parts.physics.lost() {
@@ -388,7 +537,13 @@ pub(crate) fn describe(
         "objects": page,
         "texts": texts,
         "warnings": warnings,
+        "camera": {"eye": short(world.camera.eye), "target": short(world.camera.target)},
     });
+    for key in ["map", "key"] {
+        if let Some(value) = pictured.get_mut(key) {
+            data[key] = value.take();
+        }
+    }
     let scene = crate::render::Scene::new(world, frame, &mut Default::default());
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
@@ -968,6 +1123,43 @@ mod tests {
         assert_eq!(data["objects"][0]["view"], "inside");
         let (from, to) = w.camera_ray([0.5; 2]);
         assert!(from.iter().chain(&to).all(|v| v.is_finite()) && to[2] < from[2]);
+    }
+
+    #[test]
+    fn the_map_shows_what_is_ahead_of_what() {
+        let mut w = scene([0.0; 3]);
+        // Behind the cube and wider than it, then one behind the camera.
+        let wall = w.spawn((
+            Pos([0.0, 0.0, -3.0]),
+            Shape::Box([8.0, 2.0, 1.0]),
+            Color([1.0; 3]),
+        ));
+        let back = w.spawn((Pos([0.0, 0.0, 30.0]), Shape::Sphere(1.0), Color([1.0; 3])));
+        let data = run(&w, &mut None, json!({"map": true}));
+        let rows: Vec<String> = serde_json::from_value(data["map"].clone()).unwrap();
+        assert_eq!((rows.len(), rows[0].len()), (21, MAP_COLUMNS));
+        assert_eq!(rows[0], ".".repeat(MAP_COLUMNS));
+        // The wall is larger on screen, so it is A, and the cube stands in the middle of it.
+        assert_eq!(data["key"]["A"]["id"], json!(wall));
+        assert_eq!(data["key"]["B"]["id"], json!(1));
+        assert_eq!(&rows[10][28..36], "BBBBBBBB");
+        assert_eq!(&rows[10][20..24], "AAAA");
+        let entry = |id: Id| {
+            data["objects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["id"] == json!(id))
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(entry(Id(1))["shows"], 100.0);
+        let shows = entry(wall)["shows"].as_f64().unwrap();
+        assert!(shows > 30.0 && shows < 90.0, "{shows}");
+        assert_eq!(entry(back)["covers"], 0.0);
+        let near = run(&w, &mut None, json!({"visible": true}));
+        assert_eq!(near["total"], 2);
+        assert!(near.get("map").is_none());
     }
 
     #[test]

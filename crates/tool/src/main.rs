@@ -75,6 +75,13 @@ struct Describe {
     /// First object to list; take it from `next_offset`.
     #[serde(default)]
     offset: u64,
+    /// Also `map`, the frame as rows of letters with `key` saying whose each is, and on
+    /// each object `covers` (percent of the frame) and `shows` (percent of it not hidden).
+    #[serde(default)]
+    map: bool,
+    /// List only what is in view.
+    #[serde(default)]
+    visible: bool,
 }
 
 #[derive(Clone, Default)]
@@ -149,10 +156,15 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, and which sounds play or just played. Prefer it to shot"
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, and which sounds play or just played. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
     )]
     fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
-        self.with(|s| s.call(json!({"op": "describe", "changes": p.changes, "offset": p.offset})))
+        self.with(|s| {
+            s.call(json!({
+                "op": "describe", "changes": p.changes, "offset": p.offset,
+                "map": p.map, "visible": p.visible
+            }))
+        })
     }
 
     #[tool(
