@@ -855,8 +855,10 @@ impl World {
         radius: f32,
         height: f32,
     ) -> Option<Vec<[f32; 3]>> {
-        self.navigation.update(solids(self));
-        self.navigation.path(from.into(), to.into(), radius, height)
+        self.parts.navigation.update(solids(self));
+        self.parts
+            .navigation
+            .path(from.into(), to.into(), radius, height)
     }
 }
 
@@ -934,7 +936,7 @@ pub(crate) fn step(w: &mut World) {
     if followers.is_empty() {
         return;
     }
-    w.navigation.update(solids(w));
+    w.parts.navigation.update(solids(w));
     for (id, mut follow) in followers {
         let (Some(mut walker), Some(Pos(at)), Some(shape)) =
             (w.get::<Walker>(id), w.get::<Pos>(id), w.get::<Shape>(id))
@@ -951,7 +953,10 @@ pub(crate) fn step(w: &mut World) {
         let due = (steps + id.0).is_multiple_of(REFRESH);
         let kept = follow.route.take().filter(|route| {
             !due && follow.keeps(route, here)
-                && route.ground == w.navigation.ground(radius, height, &follow, route.start)
+                && route.ground
+                    == w.parts
+                        .navigation
+                        .ground(radius, height, &follow, route.start)
         });
         let mut route = match kept {
             Some(route) => {
@@ -962,7 +967,7 @@ pub(crate) fn step(w: &mut World) {
             }
             None => {
                 let to = follow.to;
-                let path = w.navigation.path(here, to.into(), radius, height);
+                let path = w.parts.navigation.path(here, to.into(), radius, height);
                 follow.path = path.unwrap_or_default();
                 Route {
                     to,
@@ -985,7 +990,10 @@ pub(crate) fn step(w: &mut World) {
             route.start = follow.path[0];
             follow.path.clear();
         }
-        route.ground = w.navigation.ground(radius, height, &follow, route.start);
+        route.ground = w
+            .parts
+            .navigation
+            .ground(radius, height, &follow, route.start);
         follow.route = Some(route);
         let toward = follow.path.first().map_or(Vec3::ZERO, |next| {
             let way = (Vec3::from(*next) - here).with_y(0.0);
@@ -1217,14 +1225,14 @@ mod tests {
         let look = |w: &mut World| w.path([0.0, 0.9, -5.0], [0.0, 0.9, 5.0], 0.4, 1.8);
         let way = look(&mut w);
         // A mark that only making the floor again removes.
-        w.navigation.floors[0]
+        w.parts.navigation.floors[0]
             .1
             .as_mut()
             .unwrap()
             .corners
             .push(Vec3::MAX);
         let marked = |w: &World| {
-            w.navigation.floors[0]
+            w.parts.navigation.floors[0]
                 .1
                 .as_ref()
                 .unwrap()
@@ -1253,9 +1261,9 @@ mod tests {
 
     /// Searches made while `n` steps run.
     fn searches(g: &mut Game, n: u32) -> u32 {
-        let before = g.world.navigation.searches;
+        let before = g.world.parts.navigation.searches;
         step(g, n);
-        g.world.navigation.searches - before
+        g.world.parts.navigation.searches - before
     }
 
     /// The walker is `Id(3)`: its refresh is due in the steps 27, 57, 87...
@@ -1640,7 +1648,7 @@ mod tests {
                 let Pos([x, y, z]) = w.get(Id(2)).unwrap();
                 w.set(Id(2), Pos([x + 0.15, y, z]));
             });
-        let built = |g: &Game| g.world.navigation.floors[0].2.built;
+        let built = |g: &Game| g.world.parts.navigation.floors[0].2.built;
         step(&mut g, 1);
         let all = built(&g);
         assert!(all >= 49, "{all}");

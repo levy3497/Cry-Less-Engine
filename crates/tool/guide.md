@@ -55,6 +55,14 @@ fn main() {
 - `w.tick()` conta os passos: é o relógio do jogo.
 - Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(7)`. Repete os mesmos números a cada execução.
 
+### Módulos e etapas
+
+Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar.
+
+- `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
+- `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
+- `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query` e `.on_load(f)` roda depois de carregar um jogo salvo.
+
 ## Componentes, globais e mudanças
 
 ```rust

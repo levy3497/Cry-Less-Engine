@@ -39,14 +39,14 @@ impl Menus {
         for id in self.old.drain(..) {
             self.renderer.free_texture(&id);
         }
-        let mut textures = world.ui.take_textures();
+        let mut textures = world.parts.ui.take_textures();
         for (id, changes) in textures.set.drain() {
             for change in changes {
                 self.renderer.update_texture(device, queue, id, &change);
             }
         }
         self.old.extend(textures.free.drain());
-        let (shapes, pixels_per_point) = world.ui.shapes(height);
+        let (shapes, pixels_per_point) = world.parts.ui.shapes(height);
         let screen = ScreenDescriptor {
             size_in_pixels: [width, height],
             pixels_per_point,

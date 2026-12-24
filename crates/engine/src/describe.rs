@@ -138,7 +138,7 @@ fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     }
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
-        world.models[model.asset]
+        world.parts.models[model.asset]
             .pose(&model)
             .iter()
             .flatten()
@@ -268,7 +268,7 @@ pub(crate) fn describe(
         entries.retain(|(id, entry)| previous.get(id) != Some(entry));
         removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
     }
-    for id in world.physics.lost() {
+    for id in world.parts.physics.lost() {
         warnings.insert(0, json!({"code": "left_world", "id": id}));
     }
     let (texts, text_warnings) = texts(world, frame);
@@ -278,7 +278,7 @@ pub(crate) fn describe(
         json!({"code": "overlap", "ids": [a, b], "depth": depth})
     });
     // Once per file, by its place in the models of `query`.
-    let ignored = world.models.iter().enumerate();
+    let ignored = world.parts.models.iter().enumerate();
     let ignored = ignored
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
@@ -340,7 +340,7 @@ pub(crate) fn describe(
         data["sounds_total"] = json!(total_sounds);
     }
     data["sounds"] = json!(sounds);
-    data["ui"] = json!(world.ui.describe(frame.1));
+    data["ui"] = json!(world.parts.ui.describe(frame.1));
     if next < total {
         data["next_offset"] = json!(next);
     }

@@ -233,7 +233,7 @@ impl World {
     /// or the keyboard, `ui.egui_wants_keyboard_input()`. A captured cursor never
     /// reaches a menu.
     pub fn ui(&self) -> Context {
-        self.ui.context.clone()
+        self.parts.ui.context.clone()
     }
 }
 
@@ -556,7 +556,7 @@ mod tests {
             // The scroll is still gliding.
             step(&mut g, 2);
             assert!(menu(&g).scroll > 0.0);
-            let mut textures = g.world.ui.take_textures();
+            let mut textures = g.world.parts.ui.take_textures();
             let fonts = textures.set.remove(&egui::TextureId::default()).unwrap();
             textures.clear();
             // The first change is the whole texture.

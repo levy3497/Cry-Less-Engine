@@ -43,12 +43,12 @@ impl World {
     /// After a step of physics; `before` is what the sensors held.
     pub(crate) fn tell_physics(&mut self, before: &BTreeMap<Id, Vec<Id>>) {
         let tick = self.tick;
-        for (a, b, impulse) in self.physics.hits() {
+        for (a, b, impulse) in self.parts.physics.hits() {
             let impulse = (f64::from(impulse) * 10.0).round() / 10.0;
             self.events
                 .push(json!({"tick": tick, "hit": [a, b], "impulse": impulse}));
         }
-        for (sensor, now) in &self.physics.touching {
+        for (sensor, now) in &self.parts.physics.touching {
             let old = before.get(sensor).map_or(&[][..], Vec::as_slice);
             for (key, some, others) in [("enter", &now[..], old), ("leave", old, &now[..])] {
                 for id in some.iter().filter(|id| !others.contains(id)) {

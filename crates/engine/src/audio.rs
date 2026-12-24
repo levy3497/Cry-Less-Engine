@@ -124,11 +124,11 @@ impl World {
     #[track_caller]
     pub fn load_sound(&mut self, file: &'static [u8]) -> Sound {
         match load(file) {
-            Ok(data) => self.audio.sounds.push(data),
+            Ok(data) => self.parts.audio.sounds.push(data),
             Err(error) => panic!("cannot load the sound: {error}"),
         }
         Sound {
-            asset: self.audio.sounds.len() - 1,
+            asset: self.parts.audio.sounds.len() - 1,
             volume: 1.0,
             looped: false,
             at: None,
@@ -137,9 +137,9 @@ impl World {
 
     /// Starts a sound, over any others. Keep the voice to change or stop it.
     pub fn play(&mut self, sound: Sound) -> Voice {
-        self.audio.last += 1;
-        let voice = Voice(self.audio.last);
-        self.audio.started.push(Started {
+        self.parts.audio.last += 1;
+        let voice = Voice(self.parts.audio.last);
+        self.parts.audio.started.push(Started {
             voice,
             sound,
             tick: self.tick,
@@ -153,29 +153,29 @@ impl World {
     /// False when the sound had already ended, as in the two functions below.
     pub fn stop(&mut self, voice: Voice) -> bool {
         let tick = self.tick;
-        let found = self.audio.playing(voice);
+        let found = self.parts.audio.playing(voice);
         found
             .map(|s| (s.ended, s.stopped) = (Some(tick), true))
             .is_some()
     }
 
     pub fn set_volume(&mut self, voice: Voice, volume: f32) -> bool {
-        let found = self.audio.playing(voice);
+        let found = self.parts.audio.playing(voice);
         found.map(|s| s.sound.volume = volume).is_some()
     }
 
     /// The volume of the whole game, from 0 to 1, over the one of each sound.
     pub fn set_master_volume(&mut self, volume: f32) {
-        self.audio.master = Some(volume.clamp(0.0, 1.0));
+        self.parts.audio.master = Some(volume.clamp(0.0, 1.0));
     }
 
     pub fn master_volume(&self) -> f32 {
-        self.audio.master.unwrap_or(1.0)
+        self.parts.audio.master.unwrap_or(1.0)
     }
 
     /// Moves where a sound comes from, to follow an object.
     pub fn move_sound(&mut self, voice: Voice, at: [f32; 3]) -> bool {
-        let found = self.audio.playing(voice);
+        let found = self.parts.audio.playing(voice);
         found.map(|s| s.sound.at = Some(at)).is_some()
     }
 
@@ -203,7 +203,7 @@ impl World {
 
     /// What plays now, then what ended lately, and how many there are in all.
     pub(crate) fn sounds(&self) -> (Vec<Value>, usize) {
-        let mut all: Vec<&Started> = self.audio.started.iter().collect();
+        let mut all: Vec<&Started> = self.parts.audio.started.iter().collect();
         all.sort_by_key(|s| s.ended.is_some());
         let round = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
         let list = all.iter().take(MAX_LISTED).map(|s| {
@@ -255,14 +255,14 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
         let Some(manager) = &mut self.manager else {
             return;
         };
-        let started = &world.audio.started;
-        if self.loads != world.audio.loads {
+        let started = &world.parts.audio.started;
+        if self.loads != world.parts.audio.loads {
             // The numbers may now belong to other sounds.
             for handle in self.voices.values_mut() {
                 handle.stop(Tween::default());
             }
             self.voices.clear();
-            (self.last, self.loads) = (Voice(0), world.audio.loads);
+            (self.last, self.loads) = (Voice(0), world.parts.audio.loads);
         }
         // Only when it changes: asking again would restart the fade.
         if self.paused != world.paused {
@@ -290,7 +290,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 handle.set_volume(level, Tween::default());
                 handle.set_panning(side, Tween::default());
             } else if s.voice > self.last && !s.stopped && !self.paused {
-                let mut data = world.audio.sounds[s.sound.asset]
+                let mut data = world.parts.audio.sounds[s.sound.asset]
                     .volume(level)
                     .panning(side);
                 if s.sound.looped {
@@ -304,7 +304,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
         }
         // What starts during a pause is still to be played.
         if !self.paused {
-            self.last = Voice(world.audio.last);
+            self.last = Voice(world.parts.audio.last);
         }
     }
 }
@@ -381,7 +381,7 @@ mod tests {
     fn advance(w: &mut World, steps: u64) {
         for _ in 0..steps {
             w.tick += 1;
-            w.audio.step(w.tick);
+            w.parts.audio.step(w.tick);
         }
     }
 
@@ -611,7 +611,7 @@ mod tests {
             ..looped
         });
         w.play(rise);
-        let saved = w.audio.saved();
+        let saved = w.parts.audio.saved();
         assert_eq!(saved.1.len(), 1, "a sound that ends by itself is not kept");
         listen(&mut speakers, &w);
         w.stop(left);
@@ -623,7 +623,7 @@ mod tests {
 
         // Twice: the second finds a voice with the same number still playing.
         for _ in 0..2 {
-            w.audio.restore(saved.clone());
+            w.parts.audio.restore(saved.clone());
             let [l, r] = listen(&mut speakers, &w);
             assert!(l > 0.01 && r < 0.001, "{l} {r}");
             assert_eq!(speakers.voices.len(), 1);
