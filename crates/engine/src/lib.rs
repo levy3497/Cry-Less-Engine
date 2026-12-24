@@ -4,10 +4,12 @@
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
 mod audio;
+mod changes;
 mod describe;
 mod events;
 mod input;
@@ -53,7 +55,7 @@ pub struct Id(pub u64);
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct Name(pub String);
 
-#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
 pub struct Pos(pub [f32; 3]);
 
 /// Degrees around X, then Y, then Z. `Rotation([0.0, 90.0, 0.0])` turns +Z to +X.
@@ -133,6 +135,9 @@ pub struct World {
     models: Vec<std::sync::Arc<model::Asset>>,
     random: random::Random,
     requests: Vec<save::Request>,
+    changes: changes::Changes,
+    /// Holds the global data; it is not an object.
+    global: Option<hecs::Entity>,
     save_error: Option<String>,
     audio: audio::Audio,
     events: events::Events,
@@ -149,13 +154,42 @@ impl World {
         let id = Id(self.next);
         let entity = self.ecs.spawn(components);
         self.ids.insert(id, entity);
+        if !self.changes.watched.is_empty()
+            && let Ok(object) = self.ecs.entity(entity)
+        {
+            for kind in object.component_types() {
+                self.changes.wrote(kind, id, true);
+            }
+        }
         id
     }
 
     pub fn despawn(&mut self, id: Id) -> bool {
-        self.ids
-            .remove(&id)
-            .is_some_and(|e| self.ecs.despawn(e).is_ok())
+        let Some(entity) = self.ids.remove(&id) else {
+            return false;
+        };
+        if let Ok(object) = self.ecs.entity(entity) {
+            for kind in object.component_types() {
+                self.changes.removed(kind, id);
+            }
+        }
+        self.changes.now.despawned.insert(id);
+        self.ecs.despawn(entity).is_ok()
+    }
+
+    pub fn has<T: Component>(&self, id: Id) -> bool {
+        let entity = self.ids.get(&id);
+        entity.is_some_and(|e| self.ecs.satisfies::<&T>(*e))
+    }
+
+    /// Takes a component off an object. False when it had none.
+    pub fn remove<T: Component>(&mut self, id: Id) -> bool {
+        let entity = self.ids.get(&id);
+        let removed = entity.is_some_and(|e| self.ecs.remove_one::<T>(*e).is_ok());
+        if removed {
+            self.changes.removed(TypeId::of::<T>(), id);
+        }
+        removed
     }
 
     pub fn get<T: Component + Clone>(&self, id: Id) -> Option<T> {
@@ -165,9 +199,48 @@ impl World {
 
     /// Replaces or adds a component. False when the object no longer exists.
     pub fn set<T: Component>(&mut self, id: Id, value: T) -> bool {
+        let Some(&entity) = self.ids.get(&id) else {
+            return false;
+        };
+        let new = !self.ecs.satisfies::<&T>(entity);
+        let done = self.ecs.insert_one(entity, value).is_ok();
+        if done {
+            self.changes.wrote(TypeId::of::<T>(), id, new);
+        }
+        done
+    }
+
+    /// `set` for the engine: an equal value is not a change.
+    pub(crate) fn update<T: Component + Clone + PartialEq>(&mut self, id: Id, value: T) {
+        if self.get::<T>(id).as_ref() != Some(&value) {
+            self.set(id, value);
+        }
+    }
+
+    /// Data of the whole game, one value of each type, such as a score. A
+    /// registered type shows in `query` and is saved.
+    pub fn set_global<T: Component>(&mut self, value: T) {
+        let ecs = &mut self.ecs;
+        let entity = *self.global.get_or_insert_with(|| ecs.spawn(()));
+        let _ = ecs.insert_one(entity, value);
+    }
+
+    pub fn global<T: Component + Clone>(&self) -> Option<T> {
+        self.ecs.get::<&T>(self.global?).ok().map(|c| (*c).clone())
+    }
+
+    pub fn remove_global<T: Component>(&mut self) -> bool {
+        let entity = self.global;
+        entity.is_some_and(|e| self.ecs.remove_one::<T>(e).is_ok())
+    }
+
+    /// Every object that has all the components, in creation order:
+    /// `for (id, (pos, walker)) in w.find::<(Pos, Walker)>()`.
+    pub fn find<P: Parts>(&self) -> Vec<(Id, P)> {
         self.ids
-            .get(&id)
-            .is_some_and(|e| self.ecs.insert_one(*e, value).is_ok())
+            .keys()
+            .filter_map(|id| Some((*id, P::of(self, *id)?)))
+            .collect()
     }
 
     /// Every object with a `T`, in creation order.
@@ -191,6 +264,8 @@ impl World {
     /// Advances clips by one step.
     fn animate(&mut self) {
         for (id, mut model) in self.each::<Model>() {
+            let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
+            let was = elapsed(&model);
             let Some(name) = &model.clip else { continue };
             let asset = &self.models[model.asset];
             if asset.clip(name).is_none() {
@@ -198,7 +273,9 @@ impl World {
                 panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
             }
             model.advance();
-            self.set(id, model);
+            if was != elapsed(&model) {
+                self.set(id, model);
+            }
         }
     }
 
@@ -229,18 +306,23 @@ impl World {
 
     /// Who is inside a `Sensor` after the last step, in creation order.
     pub fn touching(&self, sensor: Id) -> Vec<Id> {
-        self.physics
+        let mut inside = self
+            .physics
             .touching
             .get(&sensor)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        inside.retain(|id| self.ids.contains_key(id));
+        inside
     }
 
     /// What started to touch this object in the last step, in creation order: for
     /// damage and hit sounds. A `Walker` touches what is up to 5 cm away. Sensors have
     /// `touching` instead. After a load, what was already touching starts again.
     pub fn contacts(&self, id: Id) -> Vec<Contact> {
-        self.physics.contacts(id)
+        let mut contacts = self.physics.contacts(id);
+        contacts.retain(|c| self.ids.contains_key(&id) && self.ids.contains_key(&c.id));
+        contacts
     }
 
     /// Pushes a `Body` through its center, in kilogram metres per second. False
@@ -273,7 +355,25 @@ impl World {
     }
 }
 
-type Reader = Box<dyn Fn(&World, Id) -> Option<Value>>;
+/// A group of components for `World::find`: a tuple of up to four.
+pub trait Parts: Sized {
+    fn of(world: &World, id: Id) -> Option<Self>;
+}
+
+macro_rules! parts {
+    ($($part:ident),+) => {
+        impl<$($part: Component + Clone),+> Parts for ($($part,)+) {
+            fn of(world: &World, id: Id) -> Option<Self> {
+                Some(($(world.get::<$part>(id)?,)+))
+            }
+        }
+    };
+}
+parts!(A, B);
+parts!(A, B, C);
+parts!(A, B, C, D);
+
+type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
 type System = Box<dyn FnMut(&mut World)>;
 
 #[derive(Default)]
@@ -314,9 +414,15 @@ impl Game {
     pub fn register<T: Component + Clone + Serialize + DeserializeOwned>(mut self) -> Self {
         let full = std::any::type_name::<T>();
         let name = full.rsplit("::").next().unwrap_or(full).to_owned();
-        let read = |w: &World, id| w.get::<T>(id).and_then(|c| serde_json::to_value(c).ok());
+        let read = |ecs: &hecs::World, entity| {
+            let value = ecs.get::<&T>(entity).ok()?;
+            serde_json::to_value(&*value).ok()
+        };
         let codec = save::Codec::of::<T>();
-        let taken = |t: &(String, Reader, save::Codec)| t.0 == name && t.2.id != codec.id;
+        if self.types.iter().any(|t| t.2.id == codec.id) {
+            return self;
+        }
+        let taken = |t: &(String, Reader, save::Codec)| t.0 == name;
         assert!(
             !self.types.iter().any(taken),
             "two components are called `{name}`; rename one"
@@ -386,8 +492,9 @@ impl Game {
                             return None;
                         }
                         let mut object = json!({"id": id});
+                        let entity = self.world.ids[&id];
                         for (key, read, _) in &self.types {
-                            if let Some(value) = read(&self.world, id) {
+                            if let Some(value) = read(&self.world.ecs, entity) {
                                 object[key] = value;
                             }
                         }
@@ -411,6 +518,14 @@ impl Game {
                         json!({"clips": clips})
                     })
                     .collect();
+                let mut globals = json!({});
+                if let Some(entity) = self.world.global {
+                    for (key, read, _) in &self.types {
+                        if let Some(value) = read(&self.world.ecs, entity) {
+                            globals[key] = value;
+                        }
+                    }
+                }
                 let window = json!({
                     "captured": self.world.cursor_captured(),
                     "fullscreen": self.world.fullscreen(),
@@ -418,6 +533,7 @@ impl Game {
                 json!({
                     "tick": self.world.tick,
                     "objects": objects,
+                    "globals": globals,
                     "models": models,
                     "window": window,
                     "paused": self.world.paused,
@@ -437,6 +553,7 @@ impl Game {
 
     fn step(&mut self) {
         self.world.tick += 1;
+        self.world.changes.turn();
         let world = &mut self.world;
         world.ui.begin(world.input.frame(), world.input.ui.take());
         for system in &mut self.ticks {

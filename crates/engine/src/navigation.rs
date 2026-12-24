@@ -993,7 +993,7 @@ pub(crate) fn step(w: &mut World) {
             way.normalize_or_zero() * follow.speed.min(way.length() * STEPS_PER_SECOND)
         });
         walker.velocity = [toward.x, walker.velocity[1], toward.z];
-        w.set(id, walker);
+        w.update(id, walker);
         w.set(id, follow);
     }
 }

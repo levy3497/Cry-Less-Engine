@@ -51,9 +51,60 @@ fn main() {
 ```
 
 - Em cada passo rodam as funções de `tick`, depois as rotas, a física e a animação. O que o jogo lê da física é do passo anterior.
-- Guarde o estado do jogo em componentes, mesmo o que é único, como a pontuação. Variável capturada por um `tick` não é salva nem aparece em `query`.
+- Guarde o estado do jogo em componentes; o que é único, como o placar, em um global. Variável capturada por um `tick` não é salva nem aparece em `query`.
 - `w.tick()` conta os passos: é o relógio do jogo.
 - Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(7)`. Repete os mesmos números a cada execução.
+
+## Componentes, globais e mudanças
+
+```rust
+use cryless::{Game, Pos, Solid, World};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Door;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Score {
+    opened: u32,
+}
+
+fn open(w: &mut World) {
+    // Todos os que têm os dois componentes (de 2 a 4), na ordem de criação.
+    for (id, _) in w.find::<(Door, Solid)>() {
+        if w.just_pressed("e") {
+            w.remove::<Solid>(id); // deixa de bloquear já neste passo
+        }
+    }
+}
+
+fn count(w: &mut World) {
+    // Quem perdeu o `Solid` no passo anterior.
+    for id in w.removed::<Solid>() {
+        if w.has::<Door>(id) {
+            let mut score: Score = w.global().unwrap_or_default();
+            score.opened += 1;
+            w.set_global(score); // um valor por tipo, para o jogo todo
+        }
+    }
+}
+
+fn game() -> Game {
+    Game::new()
+        .register::<Door>()
+        .register::<Score>() // global também: aparece em `query` e é salvo
+        .watch::<Solid>() // sem isso, `removed::<Solid>` para o jogo
+        .setup(|w| {
+            w.spawn((Door, Pos([0.0; 3]), Solid));
+        })
+        .tick(open)
+        .tick(count)
+}
+```
+
+- `query` mostra os globais em `globals`, pelo nome do tipo; um caso de teste lê `globals.Score.opened`.
+- `added`, `changed` e `removed` pedem `Game::watch`, e valem um passo: cada sistema vê cada mudança uma vez, no passo seguinte ao dela. `despawned` não pede nada.
+- `changed` conta todo `set`, mesmo com valor igual, e inclui os novos. A engine só conta o que mudou de fato; o `Follow` de quem anda muda a cada passo.
 
 ## Entrada e câmera
 
@@ -281,7 +332,7 @@ fn game() -> Game {
 }
 ```
 
-Salva os componentes registrados, a câmera, o céu, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
+Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
 
 ## Pausa e menus
 

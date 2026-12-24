@@ -56,7 +56,7 @@ impl Default for Body {
 /// gravity, stops it at walls, goes up steps of up to 0.3, pushes bodies and
 /// reports `grounded`. To jump,
 /// set a positive `velocity[1]` while grounded.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Walker {
     pub velocity: [f32; 3],
     pub grounded: bool,
@@ -533,7 +533,7 @@ impl Physics {
                     collider.compute_aabb(),
                 );
             }
-            w.set(*id, walker);
+            w.update(*id, walker);
         }
         // The solver moves them again, from where they were, to push the bodies.
         for made in self.made.values().filter(|m| m.kind == Kind::Walker) {
@@ -623,7 +623,7 @@ impl Physics {
                 continue;
             }
             made.pos = array(at.translation);
-            w.set(*id, Pos(made.pos));
+            w.update(*id, Pos(made.pos));
             if made.kind == Kind::Body && at.rotation != made.before.rotation {
                 let q = at.rotation;
                 let turn = Rotation::from_quat(glam::Quat::from_xyzw(q.x, q.y, q.z, q.w));
