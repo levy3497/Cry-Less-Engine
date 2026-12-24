@@ -322,6 +322,7 @@ pub(crate) fn describe(
         "sun_color": short(sky.sun_color),
         "ambient": short(sky.ambient),
         "background": short(sky.background),
+        "linear": sky.linear,
     });
     let lamps = lamps(world);
     let lights: Vec<Value> = lamps

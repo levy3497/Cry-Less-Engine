@@ -3,7 +3,7 @@ struct Frame {
     // One for each cascade of the sun's shadows. In reach: how far from the eye it
     // goes, then the bias of the depth and the offset along the normal.
     shade: array<mat4x4f, 3>, reach: array<vec4f, 3>,
-    // The count of lamps is in w.
+    // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
 }
@@ -60,6 +60,15 @@ struct Cast {
 @fragment fn cut(v: Cast) {
     if textureSample(image, image_sampler, v.uv).a * v.alpha < v.cutoff { discard; }
 }
+// A color as light, and back. Without `linear` both leave it as it is.
+fn lit(c: vec3f) -> vec3f {
+    if frame.sun.w == 0.0 { return c; }
+    return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+fn shown(c: vec3f) -> vec3f {
+    if frame.sun.w == 0.0 { return c; }
+    return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
+}
 fn patterned(v: Out, base: vec3f) -> vec3f {
     if v.pattern.w == 0.0 { return base; }
     // Each face uses the two axes that it lies along.
@@ -106,7 +115,7 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv) * v.color;
     if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
-    let base = patterned(v, texel.rgb);
+    let base = lit(patterned(v, texel.rgb));
     let normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let to_eye = normalize(frame.eye.xyz - v.world);
 
@@ -121,5 +130,5 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
         light += answer(base, v.glow.w, normal, to_eye, away / distance)
             * lamps[i].color.rgb * fade * fade;
     }
-    return vec4f(light + v.glow.rgb, 1.0);
+    return vec4f(shown(light + lit(v.glow.rgb)), 1.0);
 }

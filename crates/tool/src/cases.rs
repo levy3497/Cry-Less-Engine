@@ -1,7 +1,7 @@
 //! Expectations kept outside the game, in `tests/*.toml`. Each case starts a new
 //! game, plays its steps and checks what `query` returns, and the menus and
-//! sounds of `describe`. It runs twice: a different final state means that the
-//! game cannot be replayed.
+//! sounds of `describe`. It runs twice: a different state after any step
+//! means that the game cannot be replayed.
 
 use crate::{Game, build};
 use serde::Deserialize;
@@ -224,8 +224,20 @@ fn difference(a: &Value, b: &Value, at: &str) -> Option<String> {
     }
 }
 
-fn play(exe: &Path, case: &Case) -> Result<Value, String> {
+/// The first step after which two runs differ: the nearest to the cause. The last
+/// state is the end of the last step once more, with menus and sounds.
+fn diverges(first: &[Value], second: &[Value]) -> Option<String> {
+    let mut states = first.iter().zip(second).enumerate();
+    let (i, difference) = states.find_map(|(i, (a, b))| Some((i, difference(a, b, "")?)))?;
+    let step = (i + 1).min(first.len() - 1);
+    Some(format!("not repeatable: in step {step}, {difference}"))
+}
+
+/// What `query` told after each step of the case, and at the end also the menus and
+/// the sounds.
+fn play(exe: &Path, case: &Case) -> Result<Vec<Value>, String> {
     let mut game = Game::spawn(exe)?;
+    let mut states = vec![];
     for step in &case.steps {
         let mut input = json!({
             "op": "input", "held": step.held, "moved": step.moved, "cursor": step.cursor, "wheel": step.wheel,
@@ -244,13 +256,15 @@ fn play(exe: &Path, case: &Case) -> Result<Value, String> {
         }
         game.call(&input)?;
         game.call(&json!({"op": "step", "n": n}))?;
+        states.push(game.call(&json!({"op": "query"}))?);
     }
     let mut state = game.call(&json!({"op": "query"}))?;
     let mut seen = game.call(&json!({"op": "describe"}))?;
     for key in ["ui", "sounds"] {
         state[key] = seen[key].take();
     }
-    Ok(state)
+    states.push(state);
+    Ok(states)
 }
 
 fn run(exe: &Path, case: &Case) -> Vec<String> {
@@ -261,11 +275,9 @@ fn run(exe: &Path, case: &Case) -> Vec<String> {
     let mut failures: Vec<String> = case
         .expect
         .iter()
-        .flat_map(|e| e.failures(&first))
+        .flat_map(|e| e.failures(&first[first.len() - 1]))
         .collect();
-    if let Some(difference) = difference(&first, &second, "") {
-        failures.push(format!("not repeatable: {difference}"));
-    }
+    failures.extend(diverges(&first, &second));
     failures
 }
 
@@ -377,6 +389,19 @@ mod tests {
                 "{step}"
             );
         }
+    }
+
+    #[test]
+    fn a_run_that_differs_only_for_a_while_is_told_with_its_step() {
+        let run = |xs: [i32; 4]| xs.map(|x| json!({"objects": [{"Name": "a", "x": x}]}));
+        let same = run([1, 2, 3, 3]);
+        assert_eq!(diverges(&same, &same), None);
+        let told = |other| diverges(&same, &run(other)).unwrap();
+        assert_eq!(
+            told([1, 5, 3, 3]),
+            "not repeatable: in step 2, objects.a.x was 2, then 5"
+        );
+        assert!(told([1, 2, 3, 4]).starts_with("not repeatable: in step 3, "));
     }
 
     #[test]

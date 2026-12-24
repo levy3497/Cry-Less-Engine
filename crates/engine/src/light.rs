@@ -12,6 +12,10 @@ pub struct Sky {
     pub sun_color: [f32; 3],
     pub ambient: [f32; 3],
     pub background: [f32; 3],
+    /// Adds light as light adds up in the world: softer shades, and lamps that
+    /// overlap without burning out. Off, colors are added as they are written, which
+    /// is darker in the middle; the same lamps look weaker there.
+    pub linear: bool,
 }
 
 impl Default for Sky {
@@ -21,6 +25,7 @@ impl Default for Sky {
             sun_color: [0.65; 3],
             ambient: [0.35; 3],
             background: [0.08, 0.1, 0.14],
+            linear: false,
         }
     }
 }

@@ -53,6 +53,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 ## Limites conhecidos
 
 - O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, até 160 m do olho, ou um quarto além do alvo da câmera se ele estiver mais longe. São três mapas de 2048 por 2048, cada um para uma faixa mais distante e com menos detalhe; `describe` diz em `shadows` quantos objetos cada um desenha. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` ficam por cima de tudo, na janela e no `shot`.
+- As cores são somadas como estão escritas. `Sky::linear` soma a luz como luz, o que clareia os meios-tons; é opcional porque muda a aparência de todo jogo. O filtro das texturas ainda mistura os valores escritos, e valores acima de 1 são cortados.
 - `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine anterior serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
 - O que está fora da câmera não é desenhado, mas continua fazendo sombra se estiver até 1000 m do que a câmera vê, na direção do sol. Um modelo é medido na pose atual.
 - Um modelo com menos de 200, 80 e 30 pixels na tela, medidos pela esfera em volta dele, usa versões com cada vez menos triângulos, feitas ao carregar e limitadas a cerca de um pixel de erro. A versão é a mesma na imagem e na sombra. `describe` conta em `model_triangles` os triângulos desenhados por versão; retângulos e `bounds` usam sempre o modelo inteiro. O erro é medido na pose do arquivo: uma animação que estica muito o modelo pode mostrá-lo.
@@ -69,6 +70,7 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 - Só componentes registrados aparecem na consulta.
 - O pacote é feito para o sistema em que `cle pack` roda; não há compilação cruzada nem assinatura.
 - `describe` diz em texto o que a câmera vê e ignora oclusão: um objeto atrás de outro conta como visível. Também diz as luzes e quantos objetos e blocos de terreno foram desenhados e cortados, com os blocos e triângulos de cada nível de detalhe. Mede o terreno pelas caixas dos blocos, então o retângulo dele pode ser um pouco maior que o desenho.
+- `step` conta as batidas, as entradas e saídas de `Sensor` e o que o jogo disser com `World::tell`, só dos passos daquele pedido e no máximo os 64 mais novos. O objeto que some dentro de um sensor também conta como saída.
 - A repetição da ferramenta refaz a entrada desde o início; ela não parte de um jogo salvo.
 - O jogo salvo guarda os objetos com seus componentes registrados, o próximo id, o passo, a câmera, o céu e o sorteio. A física é refeita: um `Body` volta parado, sem a velocidade que tinha. Os modelos e os sons ficam pela ordem de carga.
 - Ao carregar, as teclas e o cursor ficam como o jogador está. Os sons que tocavam param; as músicas em repetição do jogo salvo voltam do começo, com o mesmo `Voice`. Um som sem repetição não volta.

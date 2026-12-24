@@ -222,8 +222,10 @@ pub(crate) fn step(w: &mut World) {
     p.rapier.step();
     p.meet(pairs);
     p.write_back(w);
+    let before = p.touching.clone();
     p.sense();
     w.physics = p;
+    w.tell_physics(&before);
 }
 
 /// Starts over from the components, for a world that was loaded. Rays and
@@ -588,6 +590,12 @@ impl Physics {
         for touch in self.pairs.values_mut() {
             touch.started = false;
         }
+    }
+
+    /// Who started to touch in the last step, each pair once.
+    pub(crate) fn hits(&self) -> Vec<(Id, Id, f32)> {
+        let new = self.pairs.iter().filter(|((a, b), t)| a < b && t.started);
+        new.map(|((a, b), t)| (*a, *b, t.impulse)).collect()
     }
 
     pub(crate) fn contacts(&self, id: Id) -> Vec<Contact> {
