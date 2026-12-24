@@ -63,6 +63,8 @@ pub(crate) struct Audio {
     // shortcut: sounds are decoded whole at load; stream when long music costs too much memory.
     /// None while its file is loading, or after it was unloaded.
     sounds: Vec<Option<StaticSoundData>>,
+    /// The names tests know them by.
+    names: BTreeMap<String, usize>,
     /// Everything playing, and the last few that ended.
     started: Vec<Started>,
     last: u64,
@@ -78,6 +80,29 @@ impl Audio {
         let loops = self.started.iter();
         let loops = loops.filter(|s| s.sound.looped && s.ended.is_none());
         (self.last, loops.cloned().collect())
+    }
+
+    pub(crate) fn name(&mut self, asset: usize, name: &str) {
+        self.names.insert(name.into(), asset);
+    }
+
+    #[track_caller]
+    pub(crate) fn named(&self, name: &str) -> usize {
+        let found = self.names.get(name).copied();
+        let known: Vec<&String> = self.names.keys().collect();
+        found.unwrap_or_else(|| panic!("there is no sound named `{name}`; there are {known:?}"))
+    }
+
+    pub(crate) fn voices(&self) -> impl Iterator<Item = (u64, usize)> {
+        self.started.iter().map(|s| (s.voice.0, s.sound.asset))
+    }
+
+    pub(crate) fn last(&self) -> u64 {
+        self.last
+    }
+
+    pub(crate) fn loads(&self) -> u64 {
+        self.loads
     }
 
     pub(crate) fn has(&self, music: &[Started]) -> bool {
@@ -166,6 +191,12 @@ impl World {
             Err(error) => panic!("cannot load the sound: {error}"),
         }
         Sound::new(self.parts.audio.sounds.len() - 1)
+    }
+
+    /// The name `Play::played` and `Play::playing` know a sound by. A sound of
+    /// `sound_file` already goes by the name of its file.
+    pub fn name_sound(&mut self, sound: &Sound, name: &str) {
+        self.parts.audio.name(sound.asset, name);
     }
 
     /// Starts a sound, over any others. Keep the voice to change or stop it.

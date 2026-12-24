@@ -468,6 +468,28 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a test keeps the save it asks for.
+const TEST: &str = "cle-test";
+
+impl Game {
+    /// The game as the bytes of a save, for a test.
+    pub(crate) fn snapshot(&mut self) -> Result<Vec<u8>, String> {
+        save(self, TEST)?;
+        Ok(self.saved(TEST)?.unwrap_or_default())
+    }
+
+    pub(crate) fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.store
+            .put(&format!("save-{TEST}.bin"), bytes.to_vec())?;
+        load(self, TEST)
+    }
+
+    pub(crate) fn saved(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.store.game(name)?;
+        self.store.bytes(&format!("save-{name}.bin"))
+    }
+}
+
 /// The options as they are now, in the bytes of their file.
 fn current_options(game: &Game) -> Option<Vec<u8>> {
     let kind = game.store.options?;

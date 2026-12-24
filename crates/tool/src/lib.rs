@@ -10,11 +10,11 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-mod cases;
+mod check;
 mod pack;
 mod project;
 
-pub use cases::test;
+pub use check::test;
 pub use pack::pack;
 pub use project::create;
 

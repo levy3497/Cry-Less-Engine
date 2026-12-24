@@ -12,7 +12,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 
 - O jogo é um programa Rust que usa a engine como biblioteca. Não há JSON de cena, script nem editor.
 - A ferramenta `cle` fica de pé como servidor MCP. Compila o jogo, roda-o como processo filho e, depois de uma mudança, recompila e repete a entrada gravada. Erro de compilação mantém o jogo anterior.
-- O julgamento de um teste fica fora do jogo: casos em TOML, em `tests/*.toml`, que `cle test` roda duas vezes para provar a repetição. O [guia do `cle`](../../crates/tool/README.md) descreve o formato.
+- O teste de um jogo é Rust, no próprio jogo: `cryless::play` roda o roteiro duas vezes, no mesmo processo, para provar a repetição, e `cle test` chama o `cargo test`. Substitui os casos em TOML, que só repetiam teclas em tempos fixos; não há compatibilidade. "Ande até" e "mire em" são de cada jogo.
 - `cle new` cria um jogo mínimo, e `cle pack` gera a pasta e o .zip do jogador com as licenças e sem caminhos do computador que compilou.
 - O código Rust da engine anterior foi portado quando servia, sem os módulos de cena em JSON.
 - Bibliotecas prontas antes de código próprio; nenhuma que exija o Bevy.
@@ -36,7 +36,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `egui` | menus: botões, campos, barras e janelas, com a fonte padrão e a árvore do AccessKit | MIT ou Apache-2.0; as fontes são OFL-1.1, UFL-1.0 e MIT | médio: os jogos usam os widgets dele direto, sem camada nossa |
 | `egui-wgpu` | desenha os menus sobre a cena, com o mesmo `wgpu`, sem os recursos padrão | MIT ou Apache-2.0 | baixo: só em `render/menus.rs`; prende a versão do `wgpu` |
 | `tokio` | exigido por `rmcp` | MIT | junto com `rmcp` |
-| `toml` | lê os casos de teste e o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
+| `toml` | lê o manifesto | MIT ou Apache-2.0 | baixo: só em `crates/tool` |
 | `zip` | grava o pacote; usa o `flate2`, que já estava no lockfile | MIT | baixo: só em `pack.rs` |
 
 Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `zip` ficam fora do executável do jogo.

@@ -7,7 +7,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 1. `new` cria o jogo e `start` o abre do início, sem janela.
 2. Mude `src/main.rs` e chame `reload`: ele recompila e volta ao mesmo ponto, com a mesma entrada.
 3. Olhe com `describe` ou `query`. Use `shot` só quando a dúvida for de aparência.
-4. Escreva o que deve acontecer em `tests/*.toml` e rode `test`.
+4. Escreva o que deve acontecer em `src/tests.rs` e rode `test`.
 5. `pack` gera o que vai para o jogador.
 
 ## Ferramentas
@@ -22,10 +22,10 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
-| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Casos não usam |
-| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando. Casos não usam |
+| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
+| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto |
-| `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |
+| `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
 Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
@@ -75,42 +75,43 @@ Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `m
 - `query` mostra `paused`, `quit`, `volume` e `window.fullscreen`. Sem janela, `quit` só aparece ali e os passos continuam.
 - Um jogo salvo não guarda nada disso. Ao carregar pelo menu de pausa, chame também `pause(false)`.
 
-## Casos
+## Testes
 
-```toml
-[[case]]
-name = "w anda para a frente"
-steps = [{ held = ["w"], n = 60 }, { n = 30 }]
-expect = [
-    { object = "player", field = "Pos.2", above = 2.5, below = 3.5 },
-    { object = "player", field = "Walker.grounded", is = true },
-    { object = "gate", count = 0 },
-]
+Em Rust, no projeto do jogo: `#[cfg(test)] mod tests;` em `src/main.rs`, uma `fn game() -> Game` que o `main` também usa, e `src/tests.rs`:
+
+```rust,ignore
+use cryless::{Play, Pos, play};
+
+/// Um começo comum é uma função.
+fn level_two(p: &mut Play) {
+    p.click("Jogar"); // item de menu pelo rótulo
+    p.world().set_global(Level(2)); // mude o que quiser
+    p.step(1);
+}
+
+#[test]
+fn the_door_opens() {
+    play(crate::game, |p| {
+        level_two(p);
+        p.hold(&["w"]); // teclas e botões segurados; `&[]` solta
+        p.until("a porta abrir", 600, |p| p.get::<Door>("door").open);
+        p.press("e");
+        assert_eq!(p.played("latch"), 1);
+        let save = p.save();
+        p.hold(&[]);
+        p.step(60);
+        p.load(&save);
+        assert!(p.get::<Pos>("player").0[2] > 3.0);
+    });
+}
 ```
 
-- `held` são as teclas e os botões do mouse (`mouse1`, `mouse2`, `mouse3`) e vale só naquele item. `n` é o número de passos fixos.
-- `moved`, `cursor` e `wheel` mexem o mouse, como em `input`. `moved` e `wheel` valem só no primeiro passo do item.
-- `text` digita no campo de menu que tem o foco. Enter, Tab e Backspace são teclas e vão em `held`.
-- `click` aperta e solta o item de menu com esse rótulo, no lugar onde ele está; gasta 2 passos, contados em `n`. Avance uns 3 passos antes, para o menu novo se medir. Reprova se não houver exatamente um item, se ele estiver desligado ou fora da tela.
-- `object` é o `Name`. `field` é o componente e o que há dentro dele, como em `query`. Vale para todos os objetos com esse nome.
-- Compare com `is`, `above` ou `below`, ou conte com `count`.
-- Só com `field`, a condição é sobre o jogo: `paused`, `quit`, `volume`, `tick`, `window.fullscreen` e o resto do que `query` devolve.
-- `menu` é o rótulo de um item de `ui`, ou o texto de um `Label`; `role` é o tipo dele. Use um dos dois ou ambos, com `count` ou com `field`: `value`, `label`, `role`, `disabled`.
-- `sound` é o número do som, pela ordem em que o jogo os carregou, a partir de 0. Vale para cada vez que ele toca ou acabou de tocar, como em `sounds` de `describe`; `volume` só existe enquanto toca.
-
-```toml
-[[case]]
-name = "o botão continua o jogo"
-steps = [{ held = ["escape"], n = 3 }, { click = "Continuar", n = 2 }]
-expect = [
-    { field = "paused", is = false },
-    { menu = "Continuar", count = 0 },
-    { role = "ProgressIndicator", field = "value", above = 50 },
-    { sound = 0, field = "volume", above = 0 },
-]
-```
-
-- Cada caso começa de um jogo novo e roda duas vezes. Se o estado final mudar, ele reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`, que repete os mesmos números.
+- `play` roda o roteiro duas vezes, sem janela e sem tocar nos arquivos do jogador. Se o estado diferir depois de algum passo, reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`.
+- `world()` lê e muda o mundo (`go` vale no passo seguinte); `id(nome)` e `get::<T>(nome)` acham pelo `Name`; `query()` traz `paused`, `quit` e `window`.
+- `step(n)`, `hold`, `press` (2 passos), `cursor`, `moved`, `wheel`, `text`, `click(rótulo)`, `shows(texto de menu)` e `events()`.
+- `until(o_que, limite, |p| ...)` avança até dar verdadeiro e reprova dizendo o que faltou. A função pode apertar teclas: "ande até" e "mire em" são do jogo.
+- Som: `w.name_sound(&sound, "latch")` dá o nome (o de `sound_file` já é o do arquivo); `played` conta as vezes, `playing` dá o volume.
+- `save()` e `load(&bytes)` pedem `Game::saves`; `saved("slot-1")` são os bytes que o jogo gravou. `include_bytes!` de um save começa dali.
 
 ## Menus
 
@@ -130,7 +131,7 @@ fn menu(w: &mut World) {
 - Os menus aparecem na janela e no `shot`, por cima da cena e dos `Text`.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique. Um item rolado para fora da área visível pode aparecer com o retângulo de onde estaria.
 - Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
-- Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num caso, use `click`.
+- Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num teste, use `click`.
 - A tela tem sempre 540 pontos de altura, em qualquer janela.
 - O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
 - Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.

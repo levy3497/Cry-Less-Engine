@@ -161,12 +161,15 @@ fn edit_rebuild_and_return_to_the_same_point() {
 }
 
 #[test]
-fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
+fn a_new_game_passes_its_test_fails_with_a_defect_and_is_packed() {
     let project = new_game("new-game");
     let error = cle(&["new", "."], &project).unwrap_err();
     assert!(error.contains("not empty"), "{error}");
     let report = cle(&["test"], &project).unwrap();
-    assert!(report.contains("1 passed, 0 failed"), "{report}");
+    assert!(
+        report.contains("w_walks_forward_and_stays_on_the_floor ... ok"),
+        "{report}"
+    );
 
     let main = project.join("src/main.rs");
     let good = std::fs::read_to_string(&main).unwrap();
@@ -179,33 +182,17 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
     // Planted defect: the player walks backward.
     plant("z * player.speed", "-z * player.speed");
     let error = cle(&["test"], &project).unwrap_err();
-    let wanted = "player.Pos.2: expected above 2.5, found -";
+    let wanted = "still waiting for \"the player is 2.5 m ahead\" after 90 steps";
     assert!(error.contains(wanted), "{error}");
-    assert!(!error.contains("not repeatable"), "{error}");
 
-    // A case can use the mouse.
-    plant("z * player.speed", "w.mouse_moved()[0]");
-    let mouse = project.join("tests/mouse.toml");
-    let case = r#"
-        [[case]]
-        name = "the mouse reaches the game"
-        steps = [{ moved = [60.0, 0.0], n = 1 }]
-        expect = [{ object = "player", field = "Walker.velocity.2", is = 60 }]
-    "#;
-    std::fs::write(&mouse, case).unwrap();
-    let error = cle(&["test"], &project).unwrap_err();
-    assert!(error.contains("ok   mouse.toml"), "{error}");
-    assert!(error.contains("1 passed, 1 failed"), "{error}");
-    std::fs::remove_file(&mouse).unwrap();
-
-    // The process number changes on every run.
+    // The clock changes from one run to the next.
     plant(
         "speed: 3.0",
-        "speed: 3.0 + std::process::id() as f32 * 1e-6",
+        "speed: 3.0 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() as f32 * 1e-12",
     );
     let error = cle(&["test"], &project).unwrap_err();
-    assert!(error.contains("not repeatable: "), "{error}");
-    assert!(error.contains("player.Player.speed was "), "{error}");
+    assert!(error.contains("not repeatable: in step "), "{error}");
+    assert!(error.contains("player"), "{error}");
 
     // A path of this computer inside the executable is refused.
     plant(
@@ -278,7 +265,7 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
 }
 
 #[test]
-fn a_case_clicks_a_menu_and_types_into_it() {
+fn a_test_clicks_a_menu_and_types_into_it() {
     let project = new_game("menu-game");
     let main = project.join("src/main.rs");
     let code = std::fs::read_to_string(&main).unwrap();
@@ -296,6 +283,7 @@ fn a_case_clicks_a_menu_and_types_into_it() {
                         name += "!";
                         w.pause(true);
                         let sound = w.load_sound(include_bytes!("../assets/gate.wav"));
+                        w.name_sound(&sound, "gate");
                         w.play(cryless::Sound { volume: 0.5, ..sound });
                     }
                 });
@@ -306,34 +294,35 @@ fn a_case_clicks_a_menu_and_types_into_it() {
     std::fs::write(&main, with_menu).unwrap();
     let sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/assets/gate.wav");
     std::fs::copy(sound, project.join("assets/gate.wav")).unwrap();
-    let case = r#"
-        [[case]]
-        name = "a click and a text reach the menu"
-        steps = [
-            { n = 3 },
-            { click = "+", n = 2 },
-            { cursor = [0.2, 0.28], held = ["mouse1"], n = 1 },
-            { n = 1 },
-            { held = ["end"], n = 1 },
-            { text = "ção", n = 2 },
-        ]
-        expect = [
-            { object = "player!ção", count = 1 },
-            { role = "TextInput", field = "value", is = "player!ção" },
-            { menu = "+", role = "Button", count = 1 },
-            { sound = 0, field = "volume", is = 0.5 },
-            { field = "paused", is = true },
-        ]
-    "#;
-    std::fs::write(project.join("tests/menu.toml"), case).unwrap();
+    let test = r#"
+#[test]
+fn a_click_and_a_text_reach_the_menu() {
+    play(crate::game, |p| {
+        p.click("+");
+        assert_eq!(p.playing("gate"), Some(0.5));
+        assert!(p.world().paused());
+        p.cursor([0.2, 0.28]);
+        p.press("mouse1");
+        p.press("end");
+        p.text("ção");
+        p.until("the name has the text", 5, |p| {
+            p.world().each::<cryless::Name>().iter().any(|(_, n)| n.0 == "player!ção")
+        });
+        assert_eq!(p.played("gate"), 1);
+    });
+}
+"#;
+    let tests = project.join("src/tests.rs");
+    let old = std::fs::read_to_string(&tests).unwrap();
+    std::fs::write(&tests, old + test).unwrap();
     let report = cle(&["test"], &project).unwrap();
-    assert!(report.contains("2 passed, 0 failed"), "{report}");
+    assert!(report.contains("2 passed"), "{report}");
 }
 
 #[test]
 fn the_guide_comes_from_the_tool() {
     let text = cle(&["guide"], Path::new(".")).unwrap();
-    assert!(text.contains("## Casos") && text.contains("## Física"));
+    assert!(text.contains("## Testes") && text.contains("## Física"));
     // One reading: what an agent takes in at once.
     assert!(text.len() < 32_000, "{}", text.len());
 }

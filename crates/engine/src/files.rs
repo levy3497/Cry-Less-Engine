@@ -80,7 +80,9 @@ impl World {
     #[cfg(feature = "sound")]
     /// A WAV or OGG of `resources/`. Call `finish_loading` before playing it.
     pub fn sound_file(&mut self, name: &str) -> Sound {
-        Sound::new(self.request(name, Kind::Sound))
+        let sound = Sound::new(self.request(name, Kind::Sound));
+        self.parts.audio.name(sound.asset, name);
+        sound
     }
 
     /// Waits for every file asked for, and puts them in the game. Call it at the

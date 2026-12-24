@@ -119,7 +119,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Run the cases in tests/*.toml, each from a new game and twice; says which condition failed"
+        description = "Run the game's Rust tests (src/tests.rs), each played twice; says which failed and why"
     )]
     fn test(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
         answer(cle::test(p.project.as_ref()))
