@@ -1,8 +1,10 @@
 //! What of the world is drawn, where and with which finish, before the GPU.
 
 use super::INSTANCE_FLOATS;
+use super::shadow::{CASCADES, Cascade, cascades};
 use super::terrain::{self, Land};
 use crate::describe::View;
+use crate::lod;
 use crate::{Color, Material, Model, Pattern, Pos, Rotation, Shape, Terrain, World};
 use glam::{Mat4, Vec3};
 
@@ -150,7 +152,7 @@ pub(super) fn instance(
 }
 
 /// One part of a model as it is posed now.
-pub(super) struct Posed {
+pub(crate) struct Posed {
     pub vertices: Vec<f32>,
     pub instance: u32,
     pub asset: usize,
@@ -158,17 +160,24 @@ pub(super) struct Posed {
     pub visible: bool,
 }
 
-/// What is sent to the GPU. The shadow pass takes everything; the camera pass
-/// leaves out the objects that it cannot see.
+/// What is sent to the GPU. The camera pass leaves out the objects that it cannot
+/// see, and each shadow pass those that shade nothing in its part of the view.
 pub(crate) struct Scene {
     pub(super) instances: Vec<f32>,
     /// Instances of each mesh: how many are visible, which come first, and in all.
     pub(super) shapes: [[u32; 2]; 3],
-    pub(super) posed: Vec<Posed>,
+    pub(crate) posed: Vec<Posed>,
     pub(super) lands: Vec<Land>,
+    pub(super) cascades: [Cascade; CASCADES],
+    /// Which cascades take each instance of the shapes and models.
+    pub(super) casts: Vec<[bool; CASCADES]>,
     /// Objects in the camera pass, and left out of it.
     pub drawn: usize,
     pub culled: usize,
+    /// Triangles of models in the camera pass, by level of detail.
+    pub model_triangles: [usize; lod::LEVELS],
+    /// Objects in the shadow pass of each cascade.
+    pub shadows: [usize; CASCADES],
 }
 
 impl Scene {
@@ -176,6 +185,16 @@ impl Scene {
         let camera = View::new(world, frame);
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 3] = Default::default();
+        let mut masks: [[Vec<[bool; CASCADES]>; 2]; 3] = Default::default();
+        let cascades = cascades(world, frame);
+        let mut shadows = [0; CASCADES];
+        let mut catch = |center: Vec3, radius: f32| {
+            std::array::from_fn(|i| {
+                let caught = cascades[i].catches(center, radius);
+                shadows[i] += usize::from(caught);
+                caught
+            })
+        };
         for (id, shape) in world.each::<Shape>() {
             if world.get::<Model>(id).is_some() || world.get::<Terrain>(id).is_some() {
                 continue;
@@ -189,10 +208,12 @@ impl Scene {
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
+            let caught = catch(at.into(), reach(shape));
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
                 let out = &mut lists[mesh][hidden];
                 instance(out, place * piece, color, finish, true, 0.0);
+                masks[mesh][hidden].push(caught);
             }
         }
         let shapes = [0, 1, 2].map(|i| {
@@ -200,19 +221,32 @@ impl Scene {
             [seen, seen + hidden]
         });
         let mut instances = lists.concat().concat();
+        let mut casts = masks.concat().concat();
         let mut posed = vec![];
+        let mut model_triangles = [0; lod::LEVELS];
         for (id, model) in world.each::<Model>() {
             let asset = &world.models[model.asset];
             let place = world.place(id, &model);
             let finish = world.get(id).unwrap_or_default();
-            let parts = asset.pose(&model);
+            let pose = asset.posed(&model);
+            let mut parts = pose.triangles(0);
             // Measured on the current pose, so a clip never leaves its own ball.
             let points = || parts.iter().flatten().map(|v| v.position);
             let min = points().fold(Vec3::MAX, Vec3::min);
             let max = points().fold(Vec3::MIN, Vec3::max);
             let ball = (max - min).length() / 2.0 * model.scale.abs();
-            let visible = camera.sees(place.transform_point3((min + max) / 2.0), ball);
+            let center = place.transform_point3((min + max) / 2.0);
+            let visible = camera.sees(center, ball);
+            let caught = catch(center, ball);
             count[usize::from(!visible)] += 1;
+            // One level for every pass, or a model would shade itself.
+            let level = lod::level(camera.pixels(center, ball));
+            if level > 0 {
+                parts = pose.triangles(level);
+            }
+            if visible {
+                model_triangles[level] += parts.iter().map(|p| p.len() / 3).sum::<usize>();
+            }
             for (part, vertices) in asset.parts.iter().zip(&parts) {
                 if vertices.is_empty() {
                     continue;
@@ -234,16 +268,27 @@ impl Scene {
                 let white = [1.0, 1.0, 1.0, 0.0];
                 let (both, cutoff) = (part.both_sides, part.cutoff);
                 instance(&mut instances, place, white, finish, both, cutoff);
+                casts.push(caught);
             }
         }
-        let lands = terrain::gather(world, &camera, &mut count, &mut instances);
+        let lands = terrain::gather(world, &camera, &cascades, &mut count, &mut instances);
         Self {
             instances,
             shapes,
             posed,
+            shadows: std::array::from_fn(|i| {
+                shadows[i]
+                    + lands
+                        .iter()
+                        .filter(|l| l.blocks_in(Some(i)).count() > 0)
+                        .count()
+            }),
             lands,
+            cascades,
+            casts,
             drawn: count[0],
             culled: count[1],
+            model_triangles,
         }
     }
 
@@ -257,7 +302,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::render::VERTEX_FLOATS;
-    use crate::render::tests::{EDGE, FRONT, world};
+    use crate::render::tests::{EDGE, FRONT, look, world};
 
     #[test]
     fn every_shape_faces_outward() {
@@ -295,6 +340,38 @@ mod tests {
         let scene = Scene::new(&w, (EDGE, EDGE));
         assert_eq!((scene.drawn, scene.culled), (0, 4));
         assert_eq!(scene.shapes, [[0, 3], [0, 2], [0, 1]]);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_far_model_covers_the_rectangle_that_describe_tells() {
+        let mut w = world(|w| {
+            w.camera.eye = [0.0, 0.0, 6.0];
+            w.sky.background = [0.0, 0.0, 1.0];
+            w.sky.ambient = [1.0; 3];
+        });
+        let model = w.load_model(include_bytes!("../../../demo/assets/bear.glb"));
+        w.spawn((Pos([0.0, -0.9, 0.0]), model.play("0")));
+        let frame = (EDGE, EDGE);
+        let told = crate::describe::describe(&w, &serde_json::json!({}), frame, &mut None).unwrap();
+        assert_eq!(told["model_triangles"][0], 0, "not the whole model");
+        let rect = told["objects"][0]["rect"].clone();
+        let [x, y, width, height]: [usize; 4] = serde_json::from_value(rect).unwrap();
+        assert!(height > 25, "{height}");
+        let edge = EDGE as usize;
+        let pixels = look(
+            &w,
+            std::array::from_fn::<_, { (EDGE * EDGE) as usize }, _>(|i| [i % edge, i / edge]),
+        );
+        let covered = (0..edge * edge).filter(|&i| pixels[i] != [0, 0, 255]);
+        let start = [edge, edge, 0, 0];
+        let seen = covered.fold(start, |[l, t, r, b], i| {
+            let (x, y) = (i % edge, i / edge);
+            [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)]
+        });
+        let expected = [x, y, x + width, y + height];
+        let close = seen.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2);
+        assert!(close, "{seen:?} {expected:?}");
     }
 
     /// Slides objects across every edge of the frame, and a model through its

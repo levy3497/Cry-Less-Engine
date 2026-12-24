@@ -275,6 +275,9 @@ fn a_case_clicks_a_menu_and_types_into_it() {
                     ui.add_sized([200.0, 40.0], egui::TextEdit::singleline(&mut name));
                     if ui.add_sized([200.0, 40.0], egui::Button::new("+")).clicked() {
                         name += "!";
+                        w.pause(true);
+                        let sound = w.load_sound(include_bytes!("../assets/gate.wav"));
+                        w.play(cryless::Sound { volume: 0.5, ..sound });
                     }
                 });
             w.set(id, Name(name));
@@ -282,23 +285,38 @@ fn a_case_clicks_a_menu_and_types_into_it() {
     );
     assert_ne!(with_menu, code);
     std::fs::write(&main, with_menu).unwrap();
+    let sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/assets/gate.wav");
+    std::fs::copy(sound, project.join("assets/gate.wav")).unwrap();
     let case = r#"
         [[case]]
         name = "a click and a text reach the menu"
         steps = [
             { n = 3 },
-            { cursor = [0.2, 0.36], held = ["mouse1"], n = 1 },
-            { n = 1 },
+            { click = "+", n = 2 },
             { cursor = [0.2, 0.28], held = ["mouse1"], n = 1 },
             { n = 1 },
             { held = ["end"], n = 1 },
             { text = "ção", n = 2 },
         ]
-        expect = [{ object = "player!ção", count = 1 }]
+        expect = [
+            { object = "player!ção", count = 1 },
+            { role = "TextInput", field = "value", is = "player!ção" },
+            { menu = "+", role = "Button", count = 1 },
+            { sound = 0, field = "volume", is = 0.5 },
+            { field = "paused", is = true },
+        ]
     "#;
     std::fs::write(project.join("tests/menu.toml"), case).unwrap();
     let report = cle(&["test"], &project).unwrap();
     assert!(report.contains("2 passed, 0 failed"), "{report}");
+}
+
+#[test]
+fn the_guide_comes_from_the_tool() {
+    let text = cle(&["guide"], Path::new(".")).unwrap();
+    assert!(text.contains("## Casos") && text.contains("## Física"));
+    // One reading: what an agent takes in at once.
+    assert!(text.len() < 32_000, "{}", text.len());
 }
 
 #[test]
@@ -335,7 +353,8 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "describe", "input", "new", "pack", "query", "reload", "shot", "start", "step", "test"
+            "describe", "guide", "input", "new", "pack", "query", "reload", "shot", "start",
+            "step", "test"
         ]
     );
 }

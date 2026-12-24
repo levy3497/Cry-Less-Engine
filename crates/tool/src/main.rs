@@ -1,5 +1,5 @@
 //! MCP server over stdio. It stays up while the game is rebuilt underneath.
-//! With arguments it is a command line for `new`, `test` and `pack`.
+//! With arguments it is a command line for `guide`, `new`, `test` and `pack`.
 
 use base64::Engine as _;
 use cle::Session;
@@ -73,6 +73,13 @@ fn answer(result: Result<impl ToString, String>) -> CallToolResult {
 
 #[tool_router(server_handler)]
 impl Server {
+    #[tool(
+        description = "Read this first: how to work with this tool and everything a game can use from the engine, with examples"
+    )]
+    fn guide(&self) -> CallToolResult {
+        answer(Ok(cle::GUIDE))
+    }
+
     #[tool(
         name = "new",
         description = "Create a small game that runs, in a new or empty folder"
@@ -149,13 +156,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [] => None,
+        ["guide"] => Some(Ok(cle::GUIDE.into())),
         ["new", folder] => Some(cle::create(folder.as_ref())),
         ["test"] => Some(cle::test(".".as_ref())),
         ["test", folder] => Some(cle::test(folder.as_ref())),
         ["pack"] => Some(cle::pack(".".as_ref())),
         ["pack", folder] => Some(cle::pack(folder.as_ref())),
         _ => Some(Err(
-            "usage: cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER]; without arguments, an MCP server".into(),
+            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER]; without arguments, an MCP server".into(),
         )),
     };
     match result {

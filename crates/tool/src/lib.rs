@@ -18,6 +18,19 @@ pub use cases::test;
 pub use pack::pack;
 pub use project::create;
 
+/// How to use this tool, and then the engine's API.
+pub const GUIDE: &str = concat!(
+    include_str!("../README.md"),
+    "\n",
+    include_str!("../guide.md")
+);
+
+/// Compiles every example of the guide.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+#[doc = include_str!("../guide.md")]
+struct Examples;
+
 const REPLY: &str = "@cle ";
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 const MAX_ERRORS: usize = 10;

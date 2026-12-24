@@ -25,6 +25,7 @@ Quem programa o jogo é um agente; não há desenvolvedor humano. As regras em J
 | `hecs` | entidades e componentes, sem agenda nem framework | MIT ou Apache-2.0 | baixo: fica atrás de `World` |
 | `rmcp` | protocolo MCP; substitui a ponte em Node | Apache-2.0 | baixo: só em `crates/tool` |
 | `gltf` | lê modelos GLB e suas texturas (via `image`) | MIT ou Apache-2.0 | baixo: só em `model.rs` |
+| `meshopt` | faz as versões dos modelos com menos triângulos, com o meshoptimizer | MIT ou Apache-2.0; o código C++ embutido é MIT | baixo: só em `lod.rs` |
 | `font8x8` | letras do texto na tela | MIT | baixo: só em `text.rs` |
 | `rerecast` | gera o chão andável a partir dos sólidos, com o método do Recast | MIT ou Apache-2.0 | baixo: só em `navigation.rs` |
 | `postcard` | grava o estado salvo em bytes, a partir do `serde` | MIT ou Apache-2.0 | baixo: só em `save.rs`; trocar invalida os arquivos salvos |
@@ -51,9 +52,11 @@ Todas são mantidas e rodam em Windows e Linux. Só `rmcp`, `tokio`, `toml` e `z
 
 ## Limites conhecidos
 
-- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, numa área fixa em volta do alvo da câmera. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` ficam por cima de tudo, na janela e no `shot`.
+- O render desenha caixas, esferas e modelos GLB embutidos no executável, com um sol, luz ambiente e fundo em `World::sky` e luzes pontuais (`Light`). Só o sol faz sombra, até 160 m do olho, ou um quarto além do alvo da câmera se ele estiver mais longe. São três mapas de 2048 por 2048, cada um para uma faixa mais distante e com menos detalhe; `describe` diz em `shadows` quantos objetos cada um desenha. Há texto na tela, com a fonte embutida de 8x8. Os menus do `egui` ficam por cima de tudo, na janela e no `shot`.
 - `Material` dá brilho, cor que emite luz e dois padrões, xadrez e grade ou listras. Os outros padrões da engine anterior serviam a uma cena e não foram portados; não há metal nem mapa de normais. A cor que emite não ilumina os vizinhos.
-- O que está fora da câmera não é desenhado, mas continua fazendo sombra. Um modelo é medido na pose atual.
+- O que está fora da câmera não é desenhado, mas continua fazendo sombra se estiver até 1000 m do que a câmera vê, na direção do sol. Um modelo é medido na pose atual.
+- Um modelo com menos de 200, 80 e 30 pixels na tela, medidos pela esfera em volta dele, usa versões com cada vez menos triângulos, feitas ao carregar e limitadas a cerca de um pixel de erro. A versão é a mesma na imagem e na sombra. `describe` conta em `model_triangles` os triângulos desenhados por versão; retângulos e `bounds` usam sempre o modelo inteiro. O erro é medido na pose do arquivo: uma animação que estica muito o modelo pode mostrá-lo.
+- `meshopt` compila C++: no Linux o jogo precisa do `g++` para compilar e da `libstdc++` para rodar; no Windows bastam as ferramentas do Visual Studio que o Rust já pede. Do `meshopt` só se usam `VertexDataAdapter::new` e as funções `simplify*`, porque outras têm falhas de memória em aberto.
 - O jogo só registra os sons no `World`; quem toca é a janela. Sem janela, `describe` lista o que toca e os últimos que acabaram. A distância até a câmera reduz o volume pela metade em 10 m, valor fixo. Cada som é decodificado inteiro ao carregar, então música longa custa memória e tempo de início. Mais de 128 sons ao mesmo tempo: os mais novos não são ouvidos.
 - Os modelos usam só a cor e a textura base, com o modo de repetição, as faces de dois lados e o recorte por transparência do arquivo, que vale também na sombra; não há meia transparência. A pose é calculada na CPU; a troca gradual mistura dois clipes; não há morph targets.
 - A física usa o `rapier3d` fixado no [ADR 0017](0017-entity-colliders.md). Os colisores saem de `Shape` e `Pos` com `Solid`, `Body`, `Walker` ou `Sensor`; `Terrain` já é sólido. Um `Walker` sobe degraus de até 0,3 m, e as rotas de `Follow` contam com isso.
