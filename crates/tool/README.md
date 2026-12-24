@@ -21,6 +21,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `input` | define as teclas e os botões segurados, move o mouse e digita texto |
 | `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos |
+| `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
@@ -29,7 +30,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
-Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual se não disser outra. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual se não disser outra. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
 ## Registro e linhas de ajuda
 

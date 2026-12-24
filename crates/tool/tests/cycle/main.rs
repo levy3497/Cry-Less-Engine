@@ -326,6 +326,14 @@ fn a_click_and_a_text_reach_the_menu() {
     );
     let missed = cle(&["describe", ".", "click=no"], &project).unwrap_err();
     assert!(missed.contains("0 items"), "{missed}");
+    let times = cle(&["profile", ".", "n=30"], &project).unwrap();
+    let times: serde_json::Value = serde_json::from_str(times.trim()).unwrap();
+    assert!(times["step_ms"]["max"].is_number(), "{times}");
+    assert!(times["stages_ms"]["Game"].is_number(), "{times}");
+    assert_eq!(
+        (&times["tick"], &times["build"]),
+        (&json!(31), &json!("release"))
+    );
 }
 
 #[test]
@@ -370,8 +378,8 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "click", "describe", "files", "guide", "input", "new", "pack", "query", "reload",
-            "set", "shot", "start", "step", "test"
+            "click", "describe", "files", "guide", "input", "new", "pack", "profile", "query",
+            "reload", "set", "shot", "start", "step", "test"
         ]
     );
 }
