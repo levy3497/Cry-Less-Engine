@@ -93,9 +93,25 @@ fn cylinder() -> Vec<f32> {
     out
 }
 
-/// The box, sphere and cylinder meshes that every shape is made of.
-pub(crate) fn meshes() -> [Vec<f32>; 3] {
-    [cube(), sphere(), cylinder()]
+/// The two round faces that close a cylinder.
+fn caps() -> Vec<f32> {
+    let mut out = vec![];
+    for side in cylinder().chunks_exact(6 * VERTEX_FLOATS) {
+        // The first two corners of each side are on the bottom edge.
+        let [x0, z0] = [side[0], side[2]];
+        let [x1, z1] = [side[2 * VERTEX_FLOATS], side[2 * VERTEX_FLOATS + 2]];
+        for (y, a, b) in [(0.5, [x1, z1], [x0, z0]), (-0.5, [x0, z0], [x1, z1])] {
+            for [x, z] in [[0.0, 0.0], a, b] {
+                plain(&mut out, [x, y, z], [0.0, y * 2.0, 0.0]);
+            }
+        }
+    }
+    out
+}
+
+/// The meshes that every shape is made of: box, sphere, tube and its caps.
+pub(crate) fn meshes() -> [Vec<f32>; 4] {
+    [cube(), sphere(), cylinder(), caps()]
 }
 
 /// Which mesh, where in the object and how large.
@@ -116,6 +132,10 @@ pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
                 piece(2, 0.0, [wide, straight.max(f32::EPSILON), wide]),
             ]
         }
+        Shape::Cylinder { radius, height } => {
+            let size = [radius * 2.0, height, radius * 2.0];
+            vec![piece(2, 0.0, size), piece(3, 0.0, size)]
+        }
     }
 }
 
@@ -125,6 +145,7 @@ fn reach(shape: Shape) -> f32 {
         Shape::Box(size) => Vec3::from(size).length() / 2.0,
         Shape::Sphere(radius) => radius.abs(),
         Shape::Capsule { radius, height } => radius.abs().max(height / 2.0),
+        Shape::Cylinder { radius, height } => radius.hypot(height / 2.0),
     }
 }
 
@@ -279,7 +300,7 @@ struct Group {
 pub(crate) struct Scene {
     pub(super) instances: Vec<f32>,
     /// Instances of each mesh: how many are visible, which come first, and in all.
-    pub(super) shapes: [[u32; 2]; 3],
+    pub(super) shapes: [[u32; 2]; 4],
     pub(crate) posed: Vec<Posed>,
     /// Poses that had to be computed, not kept from the frame before.
     #[cfg(test)]
@@ -301,8 +322,8 @@ impl Scene {
     pub fn new(world: &World, frame: (u32, u32), poses: &mut Poses) -> Self {
         let camera = View::new(world, frame);
         let mut count = [0; 2];
-        let mut lists: [[Vec<f32>; 2]; 3] = Default::default();
-        let mut masks: [[Vec<[bool; CASCADES]>; 2]; 3] = Default::default();
+        let mut lists: [[Vec<f32>; 2]; 4] = Default::default();
+        let mut masks: [[Vec<[bool; CASCADES]>; 2]; 4] = Default::default();
         let cascades = cascades(world, frame);
         let mut shadows = [0; CASCADES];
         let mut catch = |center: Vec3, radius: f32| {
@@ -336,7 +357,7 @@ impl Scene {
                 masks[mesh][hidden].push(caught);
             }
         }
-        let shapes = [0, 1, 2].map(|i| {
+        let shapes = [0, 1, 2, 3].map(|i| {
             let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
             [seen, seen + hidden]
         });
@@ -493,13 +514,19 @@ mod tests {
         });
         let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
         assert_eq!((scene.drawn, scene.culled), (2, 2));
-        assert_eq!(scene.shapes, [[1, 3], [2, 2], [1, 1]]);
+        assert_eq!(scene.shapes, [[1, 3], [2, 2], [1, 1], [0, 0]]);
         assert_eq!(scene.instances.len(), 6 * INSTANCE_FLOATS);
         assert_eq!(scene.instances[12], 0.0, "the box in view comes first");
         w.camera.target = [0.0, 0.0, 10.0];
         let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
         assert_eq!((scene.drawn, scene.culled), (0, 4));
-        assert_eq!(scene.shapes, [[0, 3], [0, 2], [0, 1]]);
+        assert_eq!(scene.shapes, [[0, 3], [0, 2], [0, 1], [0, 0]]);
+        // A cylinder is a tube and its two ends.
+        w.camera.target = [0.0; 3];
+        let (radius, height) = (0.5, 0.2);
+        w.spawn((Pos::default(), Shape::Cylinder { radius, height }));
+        let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
+        assert_eq!(scene.shapes, [[1, 3], [2, 2], [2, 2], [1, 1]]);
     }
 
     #[test]

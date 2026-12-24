@@ -391,6 +391,13 @@ impl World {
     pub fn camera_ray(&self, at: [f32; 2]) -> ([f32; 3], [f32; 3]) {
         describe::View::new(self, self.input.frame()).ray(at)
     }
+
+    /// Where a point of the world shows, as fractions of the screen; the other
+    /// way of `camera_ray`. None when behind the camera or off the screen. For a
+    /// label on an object, put your text there on each step.
+    pub fn screen_point(&self, at: [f32; 3]) -> Option<[f32; 2]> {
+        describe::View::new(self, self.input.frame()).point(at.into())
+    }
 }
 
 #[cfg(test)]

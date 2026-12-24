@@ -2,7 +2,9 @@
 //! with no window and no other process, and `Play` is what the script sees and
 //! does. Nothing here reaches the player's files.
 
-use crate::{Component, FRAME, Game, Id, Name, World};
+#[cfg(feature = "physics")]
+use crate::Collider;
+use crate::{Component, FRAME, Game, Id, Name, Pos, World};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -311,7 +313,13 @@ pub(crate) fn click<T>(
     let mut last = None;
     let mut why = String::new();
     for _ in 0..CLICK_WAIT {
-        match middle(&ui(&game(target).world), label) {
+        let items = ui(&game(target).world);
+        // The menus come first; without one, an object of the scene by its name.
+        let at = match middle(&items, label) {
+            Err(error) => object(&game(target).world, label).unwrap_or(Err(error)),
+            found => found,
+        };
+        match at {
             Ok(at) if last == Some(at) => {
                 let input = &mut game(target).world.input;
                 input.move_to(at);
@@ -329,6 +337,30 @@ pub(crate) fn click<T>(
     }
     let labels = labels(&ui(&game(target).world));
     Err(format!("click `{label}`: {why}; the labels are {labels:?}"))
+}
+
+/// Where the only object with this name is on the screen; none without one.
+// shortcut: aims at its `Pos`; aim at a visible part when a game needs it.
+fn object(world: &World, name: &str) -> Option<Result<[f32; 2], String>> {
+    let mut named = world.each::<Name>().into_iter();
+    let (id, _) = named.find(|(_, n)| n.0 == name)?;
+    if named.any(|(_, n)| n.0 == name) {
+        return Some(Err("several objects have this name".into()));
+    }
+    let Pos(pos) = world.get(id)?;
+    let Some(at) = world.screen_point(pos) else {
+        return Some(Err("the object is off the screen".into()));
+    };
+    #[cfg(feature = "physics")]
+    {
+        let (from, to) = world.camera_ray(at);
+        if let Some(hit) = world.ray(from, to, None).filter(|hit| hit.id != id)
+            && world.get::<Collider>(id).is_some()
+        {
+            return Some(Err(format!("object {} is in front of it", hit.id.0)));
+        }
+    }
+    Some(Ok(at))
 }
 
 /// The middle of a menu item, as fractions of the screen.
