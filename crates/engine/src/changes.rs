@@ -50,6 +50,12 @@ impl Changes {
         }
     }
 
+    /// Whether it was added in the previous step.
+    pub fn entered(&self, kind: TypeId, id: Id) -> bool {
+        let marks = self.last.marks.get(&kind);
+        marks.is_some_and(|m| m.added.contains(&id))
+    }
+
     pub fn removed(&mut self, kind: TypeId, id: Id) {
         if let Some(marks) = self.marks(kind) {
             marks.removed.insert(id);

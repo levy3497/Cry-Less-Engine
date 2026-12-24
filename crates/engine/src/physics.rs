@@ -461,6 +461,7 @@ pub(crate) fn step(w: &mut World) {
             body.set_body_type(RigidBodyType::Fixed, false);
         }
     }
+    p.rapier.integration_parameters.dt = w.delta();
     let dt = p.rapier.integration_parameters.dt;
     for mover in &movers {
         let id = Id(p.rapier.colliders[mover.collider].user_data as u64);

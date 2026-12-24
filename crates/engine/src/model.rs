@@ -104,12 +104,13 @@ impl Model {
         }
     }
 
-    pub(crate) fn advance(&mut self) {
-        let step = f64::from(self.speed) / 60.0;
+    /// Goes on by `seconds` of game time.
+    pub(crate) fn advance(&mut self, seconds: f64) {
+        let step = f64::from(self.speed) * seconds;
         self.time += step;
         if let Some(fade) = &mut self.fade {
             fade.time += step;
-            fade.elapsed += 1.0 / 60.0;
+            fade.elapsed += seconds as f32;
             if fade.elapsed >= fade.seconds {
                 self.fade = None;
             }
@@ -758,7 +759,7 @@ impl crate::World {
             if self.asset(&model).is_none_or(|a| a.clip(name).is_none()) {
                 continue;
             }
-            model.advance();
+            model.advance(f64::from(self.time_scale()) / 60.0);
             if was != elapsed(&model) {
                 self.set(id, model);
             }
@@ -1032,11 +1033,11 @@ mod tests {
         assert!(!same(&points(&old), &points(&new)), "the clips differ");
         assert!(same(&points(&fading), &points(&old)));
         for _ in 0..15 {
-            fading.advance();
+            fading.advance(1.0 / 60.0);
         }
         assert!(!same(&points(&fading), &points(&old)) && !same(&points(&fading), &points(&new)));
         for _ in 0..16 {
-            fading.advance();
+            fading.advance(1.0 / 60.0);
         }
         assert!(fading.fade.is_none() && same(&points(&fading), &points(&new)));
         assert!(fading.fade_to("reach", 0.5).fade.is_none());
