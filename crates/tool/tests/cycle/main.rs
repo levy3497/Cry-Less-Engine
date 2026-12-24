@@ -317,6 +317,15 @@ fn a_click_and_a_text_reach_the_menu() {
     std::fs::write(&tests, old + test).unwrap();
     let report = cle(&["test"], &project).unwrap();
     assert!(report.contains("2 passed"), "{report}");
+
+    // The command line looks at the game after a click, with no test written.
+    let seen = cle(&["describe", ".", "click=+", "visible=true"], &project).unwrap();
+    assert!(
+        seen.contains("player!") && seen.contains("\"Button\""),
+        "{seen}"
+    );
+    let missed = cle(&["describe", ".", "click=no"], &project).unwrap_err();
+    assert!(missed.contains("0 items"), "{missed}");
 }
 
 #[test]
@@ -361,8 +370,8 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "describe", "files", "guide", "input", "new", "pack", "query", "reload", "set", "shot",
-            "start", "step", "test"
+            "click", "describe", "files", "guide", "input", "new", "pack", "query", "reload",
+            "set", "shot", "start", "step", "test"
         ]
     );
 }
@@ -384,6 +393,10 @@ fn the_image_shows_the_gate_leaving() {
     walk_to_the_plate(&mut session);
     let after = session.shot(json!({})).unwrap();
     assert_ne!(before, after);
+    // A free camera sees something else and leaves the camera of the game.
+    let free = json!({"eye": [0.0, 30.0, -0.1], "target": [0.0, 0.0, 0.0]});
+    assert_ne!(session.shot(free).unwrap(), after);
+    assert_eq!(session.shot(json!({})).unwrap(), after);
     if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
         std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();
         std::fs::write(Path::new(&folder).join("after.png"), after).unwrap();

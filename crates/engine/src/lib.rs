@@ -470,20 +470,16 @@ impl Game {
                     for _ in 0..n {
                         self.step();
                     }
-                    let mut reply = json!({"tick": self.world.tick});
-                    if let Some(error) = self.world.save_error() {
-                        reply["save_error"] = json!(error);
-                    }
-                    let (events, dropped) = self.world.events.take();
-                    if !events.is_empty() {
-                        reply["events"] = json!(events);
-                    }
-                    if dropped > 0 {
-                        reply["events_dropped"] = json!(dropped);
-                    }
-                    reply
+                    self.stepped()
                 }
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
+            Some("click") => match request["label"].as_str() {
+                Some(label) => match testing::click(self, |g| g, Game::step, label) {
+                    Ok(()) => self.stepped(),
+                    Err(error) => json!({"error": error}),
+                },
+                None => json!({"error": "`label` is required"}),
             },
             Some("input") => match self.world.input.request(request) {
                 Ok(()) => json!({"tick": self.world.tick}),
@@ -549,7 +545,7 @@ impl Game {
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names = vec!["step", "input", "query", "set", "files"];
+                    let mut names = vec!["step", "click", "input", "query", "set", "files"];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");
@@ -557,6 +553,22 @@ impl Game {
                 }
             },
         }
+    }
+
+    /// What `step` and `click` answer.
+    fn stepped(&mut self) -> Value {
+        let mut reply = json!({"tick": self.world.tick});
+        if let Some(error) = self.world.save_error() {
+            reply["save_error"] = json!(error);
+        }
+        let (events, dropped) = self.world.events.take();
+        if !events.is_empty() {
+            reply["events"] = json!(events);
+        }
+        if dropped > 0 {
+            reply["events_dropped"] = json!(dropped);
+        }
+        reply
     }
 
     /// The `set` of the tool: one field of one component, in every object asked for.

@@ -19,16 +19,17 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `start` | compila e roda o jogo desde o primeiro passo |
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
 | `input` | define as teclas e os botões segurados, move o mouse e digita texto |
+| `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
 | `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
-| `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto |
+| `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
-Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`. Sem pasta, vale a atual.
+Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual se não disser outra. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
 ## Registro e linhas de ajuda
 
@@ -131,7 +132,7 @@ fn menu(w: &mut World) {
 - Os menus aparecem na janela e no `shot`, por cima da cena e dos `Text`.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique. Um item rolado para fora da área visível pode aparecer com o retângulo de onde estaria.
 - Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
-- Para clicar, divida o centro do retângulo pelo tamanho de `frame`: `input` com `cursor` e `held = ["mouse1"]`, `step`, `input` com `held = []` e `step`. O clique vale ao soltar, em até 0,8 s. Num teste, use `click`.
+- Para clicar, use `click` com o rótulo, na ferramenta ou no teste.
 - A tela tem sempre 540 pontos de altura, em qualquer janela.
 - O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
 - Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.

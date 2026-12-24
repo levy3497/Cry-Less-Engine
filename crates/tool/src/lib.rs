@@ -198,6 +198,60 @@ fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, St
     exe.ok_or_else(|| "the project builds no executable; add src/main.rs".to_owned())
 }
 
+/// The command line `describe` and `shot`: runs the game, does the `step=N`,
+/// `click=LABEL` and `held=KEYS` in order, then looks with the other words.
+pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<String, String> {
+    let (mut actions, mut last, mut stepped) = (vec![], json!({}), false);
+    for word in words {
+        let (key, value) = word
+            .split_once('=')
+            .ok_or_else(|| format!("`{word}` must be key=value"))?;
+        let bad = || format!("`{word}`: bad value");
+        let number = |v: &str| serde_json::from_str::<Value>(v).map_err(|_| bad());
+        match key {
+            "step" => actions.push(json!({"op": "step", "n": number(value)?})),
+            "click" => actions.push(json!({"op": "click", "label": value})),
+            "held" => {
+                let held: Vec<&str> = value.split(',').filter(|k| !k.is_empty()).collect();
+                actions.push(json!({"op": "input", "held": held}));
+            }
+            "eye" | "target" if image.is_some() => {
+                last[key] = value
+                    .split(',')
+                    .map(number)
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into();
+            }
+            "name" if image.is_some() => last[key] = value.into(),
+            "id" | "lines" | "width" | "height" if image.is_some() => last[key] = number(value)?,
+            "map" | "visible" | "offset" | "limit" if image.is_none() => last[key] = number(value)?,
+            _ => return Err(format!("`{key}` is not a word of this command")),
+        }
+        stepped |= matches!(key, "step" | "click");
+    }
+    // Menus and what `setup` asked for are there after a step.
+    if !stepped {
+        actions.push(json!({"op": "step", "n": 1}));
+    }
+    let mut session = Session::default();
+    session.start(project)?;
+    for action in actions {
+        session.call(action)?;
+    }
+    match image {
+        Some(path) => {
+            let png = session.shot(last)?;
+            std::fs::write(path, png)
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            Ok(path.display().to_string())
+        }
+        None => {
+            last["op"] = json!("describe");
+            Ok(session.call(last)?.to_string())
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
     project: Option<PathBuf>,
@@ -233,7 +287,9 @@ impl Session {
                     }
                 }
                 // The new code may not have the component any more.
-                Err(error) if set => lost.push(json!({"change": request, "error": error})),
+                Err(error) if set || request["op"] == "click" => {
+                    lost.push(json!({"change": request, "error": error}));
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -249,8 +305,8 @@ impl Session {
         Ok(reply)
     }
 
-    /// The current frame as PNG bytes. `request` may ask for `lines` and for one
-    /// object, by `name` or `id`.
+    /// The current frame as PNG bytes. `request` may ask for `lines`, for one
+    /// object, by `name` or `id`, and for another `eye` and `target`.
     pub fn shot(&mut self, mut request: Value) -> Result<Vec<u8>, String> {
         let path = std::env::temp_dir().join(format!("cle-shot-{}.png", std::process::id()));
         request["op"] = json!("shot");
@@ -263,13 +319,17 @@ impl Session {
 
     pub fn call(&mut self, request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
-        let reply = game.call(&request)?;
-        if ["step", "input", "set", "files"]
-            .iter()
-            .any(|op| request["op"] == *op)
+        let reply = game.call(&request);
+        // A click that found nothing has still advanced the game.
+        let click = request["op"] == "click";
+        if click
+            || reply.is_ok()
+                && ["step", "input", "set", "files"]
+                    .iter()
+                    .any(|op| request["op"] == *op)
         {
             self.history.push(request);
         }
-        Ok(reply)
+        reply
     }
 }

@@ -1,5 +1,5 @@
 //! MCP server over stdio. It stays up while the game is rebuilt underneath.
-//! With arguments it is a command line for `guide`, `new`, `test` and `pack`.
+//! With arguments it is a command line, without the server.
 
 use base64::Engine as _;
 use cle::Session;
@@ -20,6 +20,12 @@ struct Project {
 struct Step {
     /// Fixed steps to advance; 60 are one second.
     n: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Click {
+    /// The text of the button or menu item.
+    label: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -65,6 +71,10 @@ struct Shot {
     name: Option<String>,
     /// Show only this object, seen up close.
     id: Option<u64>,
+    /// Where the camera is, for this image only.
+    eye: Option<[f32; 3]>,
+    /// Where the camera looks, for this image only.
+    target: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -145,6 +155,13 @@ impl Server {
         self.with(|s| s.call(json!({"op": "step", "n": p.n})))
     }
 
+    #[tool(
+        description = "Click a button or menu item by its label; waits for it and advances the steps the click takes"
+    )]
+    fn click(&self, Parameters(p): Parameters<Click>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "click", "label": p.label})))
+    }
+
     #[tool(description = "Set the keys and mouse buttons held down, move the mouse and type text")]
     fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
         self.with(|s| {
@@ -190,7 +207,9 @@ impl Server {
     )]
     fn shot(&self, Parameters(p): Parameters<Shot>) -> CallToolResult {
         let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match session.shot(json!({"lines": p.lines, "name": p.name, "id": p.id})) {
+        match session.shot(json!({
+            "lines": p.lines, "name": p.name, "id": p.id, "eye": p.eye, "target": p.target,
+        })) {
             Ok(png) => CallToolResult::success(vec![ContentBlock::image(
                 base64::engine::general_purpose::STANDARD.encode(png),
                 "image/png",
@@ -217,8 +236,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ["test", folder] => Some(cle::test(folder.as_ref())),
         ["pack"] => Some(cle::pack(".".as_ref())),
         ["pack", folder] => Some(cle::pack(folder.as_ref())),
+        ["describe", folder, ref words @ ..] => Some(cle::look(folder.as_ref(), None, words)),
+        ["shot", folder, image, ref words @ ..] => Some(cle::look(
+            folder.as_ref(),
+            Some(image.as_ref()),
+            words,
+        )),
         _ => Some(Err(
-            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER]; without arguments, an MCP server".into(),
+            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS]; without arguments, an MCP server".into(),
         )),
     };
     match result {
