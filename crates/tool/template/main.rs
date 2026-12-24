@@ -55,7 +55,8 @@ fn walk(w: &mut World) {
     }
 }
 
-fn main() {
+/// Separate from `main`, so that the tests play the same game.
+fn game() -> Game {
     Game::new()
         .register::<Player>()
         .setup(setup)
@@ -65,5 +66,11 @@ fn main() {
                 w.quit();
             }
         })
-        .run();
 }
+
+fn main() {
+    game().run();
+}
+
+#[cfg(test)]
+mod tests;

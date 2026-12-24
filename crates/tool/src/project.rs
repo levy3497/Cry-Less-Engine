@@ -1,4 +1,4 @@
-//! A new game: the smallest one that compiles, moves and has a passing case.
+//! A new game: the smallest one that compiles, moves and has a passing test.
 
 use std::fs;
 use std::io::Write;
@@ -61,7 +61,7 @@ opt-level = 3
         ("Cargo.lock", &read("Cargo.lock")?),
         (".gitignore", "/target/\n/dist/\n"),
         ("src/main.rs", include_str!("../template/main.rs")),
-        ("tests/walk.toml", include_str!("../template/walk.toml")),
+        ("src/tests.rs", include_str!("../template/tests.rs")),
         ("assets/.gitkeep", ""),
     ];
     for (file, text) in files {
@@ -71,7 +71,7 @@ opt-level = 3
             .map_err(failed)?;
     }
     Ok(format!(
-        "created {name}: the game is src/main.rs, its cases are tests/walk.toml"
+        "created {name}: the game is src/main.rs, its tests are src/tests.rs"
     ))
 }
 

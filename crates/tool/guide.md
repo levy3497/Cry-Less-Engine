@@ -116,7 +116,7 @@ fn game() -> Game {
 }
 ```
 
-- `query` mostra os globais em `globals`, pelo nome do tipo; um caso de teste lê `globals.Score.opened`.
+- `query` mostra os globais em `globals`, pelo nome do tipo; um teste lê com `w.global()`.
 - `added`, `changed` e `removed` pedem `Game::watch`, e valem um passo: cada sistema vê cada mudança uma vez, no passo seguinte ao dela. `despawned` não pede nada.
 - `changed` conta todo `set`, mesmo com valor igual, e inclui os novos. A engine só conta o que mudou de fato; o `Follow` de quem anda muda a cada passo.
 
@@ -408,7 +408,7 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 
 - O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
-- Trocar o arquivo com o jogo aberto: na janela de um build de desenvolvimento aparece sozinho em um segundo; pelo `cle`, chame `files`. Um arquivo quebrado fica como estava. Casos não usam.
+- Trocar o arquivo com o jogo aberto: na janela de um build de desenvolvimento aparece sozinho em um segundo; pelo `cle`, chame `files`. Um arquivo quebrado fica como estava.
 - `pack` leva a pasta `resources/` junto do executável.
 - `include_bytes!` continua valendo para o que cabe dentro do executável.
 

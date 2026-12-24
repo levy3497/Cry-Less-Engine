@@ -45,6 +45,7 @@ mod random;
 mod render;
 mod save;
 mod terrain;
+mod testing;
 mod text;
 mod textures;
 mod time;
@@ -69,6 +70,7 @@ pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
 };
 pub use terrain::{Map, Terrain};
+pub use testing::{Play, play};
 pub use text::Text;
 pub use time::{State, Timer};
 
