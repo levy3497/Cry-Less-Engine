@@ -401,7 +401,7 @@ mod tests {
                 let inside = [(a, b), (b, c), (c, a)]
                     .iter()
                     .all(|(from, to)| (*to - *from).cross(p - *from).y >= -1e-3);
-                inside.then(|| a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y)
+                inside.then_some(a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y)
             })
             .unwrap()
     }
