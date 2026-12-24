@@ -6,14 +6,42 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// How the mouse cursor looks over the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Crosshair,
+    Text,
+    Move,
+    Hidden,
+}
+
+impl Cursor {
+    pub(crate) fn icon(self) -> winit::window::CursorIcon {
+        use winit::window::CursorIcon as Icon;
+        match self {
+            Self::Arrow | Self::Hidden => Icon::Default,
+            Self::Hand => Icon::Pointer,
+            Self::Crosshair => Icon::Crosshair,
+            Self::Text => Icon::Text,
+            Self::Move => Icon::Move,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Input {
     held: BTreeSet<String>,
     /// Pressed since the last step, even if already released.
     just: BTreeSet<String>,
+    /// Let go since the last step.
+    released: BTreeSet<String>,
     moved: [f32; 2],
     wheel: f32,
     cursor: Option<[f32; 2]>,
+    pub shape: Cursor,
     /// The game wants the cursor captured.
     capture: bool,
     /// The player took it back, until the next click.
@@ -58,6 +86,7 @@ impl Input {
 
     pub fn release(&mut self, name: &str) {
         if self.held.remove(name) {
+            self.released.insert(name.into());
             self.tell_ui(name, false);
         }
     }
@@ -83,6 +112,7 @@ impl Input {
         let control = self.held.contains("control");
         egui::Modifiers {
             shift: self.held.contains("shift"),
+            alt: self.held.contains("alt"),
             ctrl: control,
             command: control,
             ..Default::default()
@@ -109,7 +139,7 @@ impl Input {
     pub fn lose_focus(&mut self) {
         self.leave_ui();
         self.ui.push(egui::Event::WindowFocused(false));
-        self.held.clear();
+        self.released.append(&mut self.held);
         self.freed = self.capture;
     }
 
@@ -147,6 +177,7 @@ impl Input {
     /// Forgets what belongs to a single step.
     pub fn end_step(&mut self) {
         self.just.clear();
+        self.released.clear();
         self.moved = [0.0; 2];
         self.wheel = 0.0;
     }
@@ -198,7 +229,9 @@ impl Input {
 
 impl World {
     /// Whether a key ("w", "space", "up", "escape") or a mouse button is down:
-    /// "mouse1" is left, "mouse2" right, "mouse3" middle. A press shorter than a
+    /// "mouse1" is left, "mouse2" right, "mouse3" middle, "mouse4" and "mouse5"
+    /// the side ones. Letters and digits also go by their place on an American
+    /// keyboard, as "at:w", which does not change with the layout. A press shorter than a
     /// step counts for one step.
     pub fn pressed(&self, name: &str) -> bool {
         self.input.held.contains(name) || self.just_pressed(name)
@@ -207,6 +240,22 @@ impl World {
     /// Whether it went down since the previous step.
     pub fn just_pressed(&self, name: &str) -> bool {
         self.input.just.contains(name)
+    }
+
+    /// Whether it was let go since the previous step, such as to shoot a bow.
+    /// Losing the window lets go of everything.
+    pub fn just_released(&self, name: &str) -> bool {
+        self.input.released.contains(name)
+    }
+
+    /// Every name that went down since the previous step, for a screen where
+    /// the player chooses their keys.
+    pub fn presses(&self) -> Vec<String> {
+        self.input.just.iter().cloned().collect()
+    }
+
+    pub fn set_cursor_shape(&mut self, shape: Cursor) {
+        self.input.shape = shape;
     }
 
     /// How far the mouse moved in this step, about in pixels: right and down.
@@ -299,6 +348,18 @@ mod tests {
 
     fn step(n: u64) -> Value {
         json!({"op":"step","n":n})
+    }
+
+    #[test]
+    fn a_release_is_told_for_one_step() {
+        let mut g = crate::Game::new();
+        g.handle(&serde_json::json!({"op": "input", "held": ["at:w", "mouse4"]}));
+        assert_eq!(g.world.presses(), ["at:w", "mouse4"]);
+        g.handle(&serde_json::json!({"op": "step", "n": 1}));
+        g.handle(&serde_json::json!({"op": "input", "held": ["mouse4"]}));
+        assert!(g.world.just_released("at:w") && !g.world.just_released("mouse4"));
+        g.handle(&serde_json::json!({"op": "step", "n": 1}));
+        assert!(!g.world.just_released("at:w"));
     }
 
     #[test]

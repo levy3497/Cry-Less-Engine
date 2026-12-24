@@ -2,7 +2,7 @@
 
 use crate::Game;
 use crate::audio::Speakers;
-use crate::input::Input;
+use crate::input::{Cursor, Input};
 use crate::render::Renderer;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -14,6 +14,7 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// At most this many steps are caught up in one frame.
@@ -30,6 +31,7 @@ struct Screen {
     renderer: Renderer,
     depth: wgpu::TextureView,
     captured: bool,
+    shape: Cursor,
     fullscreen: bool,
     /// Why the GPU is gone, once it is.
     lost: Arc<OnceLock<String>>,
@@ -86,6 +88,7 @@ impl Screen {
             renderer,
             depth,
             captured: false,
+            shape: Cursor::default(),
             fullscreen: false,
             lost,
         })
@@ -109,7 +112,9 @@ impl Screen {
             self.window.set_fullscreen(mode);
         }
         let captured = input.captured();
-        if captured != self.captured {
+        if captured != self.captured || input.shape != self.shape {
+            self.shape = input.shape;
+            self.window.set_cursor(self.shape.icon());
             let grabbed = if captured {
                 // X11 cannot lock, only confine.
                 self.window
@@ -120,7 +125,8 @@ impl Screen {
             };
             // Refused while the window is not ready yet: try again next frame.
             if grabbed.is_ok() {
-                self.window.set_cursor_visible(!captured);
+                let hidden = captured || self.shape == Cursor::Hidden;
+                self.window.set_cursor_visible(!hidden);
                 self.captured = captured;
             }
         }
@@ -183,7 +189,22 @@ fn key_name(key: &Key) -> Option<String> {
         Key::Named(NamedKey::Shift) => "shift".into(),
         Key::Named(NamedKey::Control) => "control".into(),
         Key::Named(NamedKey::Escape) => "escape".into(),
+        Key::Named(NamedKey::Alt) => "alt".into(),
+        Key::Named(NamedKey::Insert) => "insert".into(),
+        Key::Named(NamedKey::PageUp) => "pageup".into(),
+        Key::Named(NamedKey::PageDown) => "pagedown".into(),
+        Key::Named(NamedKey::F1) => "f1".into(),
+        Key::Named(NamedKey::F2) => "f2".into(),
+        Key::Named(NamedKey::F3) => "f3".into(),
+        Key::Named(NamedKey::F4) => "f4".into(),
+        Key::Named(NamedKey::F5) => "f5".into(),
+        Key::Named(NamedKey::F6) => "f6".into(),
+        Key::Named(NamedKey::F7) => "f7".into(),
+        Key::Named(NamedKey::F8) => "f8".into(),
+        Key::Named(NamedKey::F9) => "f9".into(),
+        Key::Named(NamedKey::F10) => "f10".into(),
         Key::Named(NamedKey::F11) => "f11".into(),
+        Key::Named(NamedKey::F12) => "f12".into(),
         Key::Named(NamedKey::Tab) => "tab".into(),
         Key::Named(NamedKey::Backspace) => "backspace".into(),
         Key::Named(NamedKey::Delete) => "delete".into(),
@@ -202,8 +223,21 @@ fn button_name(button: MouseButton) -> Option<&'static str> {
         MouseButton::Left => Some("mouse1"),
         MouseButton::Right => Some("mouse2"),
         MouseButton::Middle => Some("mouse3"),
+        MouseButton::Back => Some("mouse4"),
+        MouseButton::Forward => Some("mouse5"),
         _ => None,
     }
+}
+
+/// The name of a letter or digit by where it is on the keyboard, the same in
+/// every layout: "at:w" is left of "at:e" on a French keyboard too.
+fn place_name(key: PhysicalKey) -> Option<String> {
+    let PhysicalKey::Code(code) = key else {
+        return None;
+    };
+    let code = format!("{code:?}");
+    let short = code.strip_prefix("Key").or(code.strip_prefix("Digit"))?;
+    (short.len() == 1).then(|| format!("at:{}", short.to_ascii_lowercase()))
 }
 
 /// The keys that are down, by where they are on the keyboard: with Shift, say,
@@ -280,23 +314,34 @@ impl ApplicationHandler for App {
                     if let Some(name) = self.keys.up(event.physical_key) {
                         input.release(&name);
                     }
+                    if let Some(name) = place_name(event.physical_key) {
+                        input.release(&name);
+                    }
                     return;
                 }
                 if let Some(text) = event.text.as_ref().filter(|_| !is_synthetic) {
                     input.type_text(text);
                 }
-                let Some(name) = key_name(&event.logical_key) else {
-                    return;
-                };
-                if !event.repeat {
-                    self.keys.down(event.physical_key, &name);
+                // Without Shift and the like, so that Shift and "1" is still "1".
+                if let Some(name) = key_name(&event.key_without_modifiers()) {
+                    if !event.repeat {
+                        self.keys.down(event.physical_key, &name);
+                    }
+                    // Synthetic: already down when the window got focus.
+                    if is_synthetic {
+                        input.hold(name);
+                    } else if event.repeat {
+                        input.tell_ui(&name, true);
+                    } else {
+                        input.press(name);
+                    }
                 }
-                match event.state {
-                    ElementState::Released => {}
-                    // Already down when the window got focus.
-                    ElementState::Pressed if is_synthetic => input.hold(name),
-                    ElementState::Pressed if event.repeat => input.tell_ui(&name, true),
-                    ElementState::Pressed => input.press(name),
+                if let Some(name) = place_name(event.physical_key).filter(|_| !event.repeat) {
+                    if is_synthetic {
+                        input.hold(name);
+                    } else {
+                        input.press(name);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {

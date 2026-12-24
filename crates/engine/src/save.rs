@@ -30,6 +30,15 @@ const HEAD: [u8; 4] = *b"CLE\x06";
 
 type Values = Vec<(Id, Saved)>;
 
+/// What is the player's and not the saved game's.
+#[derive(Serialize, Deserialize)]
+struct Options {
+    volume: f32,
+    fullscreen: bool,
+    /// The game's own.
+    game: Saved,
+}
+
 /// A field added here needs `#[serde(default)]`, or older files stop loading.
 #[derive(Serialize, Deserialize)]
 struct File {
@@ -86,6 +95,27 @@ impl Game {
         self.store.game = Some(id.into());
         self
     }
+
+    /// Remembers the player's choices from one run to the next: the master
+    /// volume, full screen and the global `T`, for the game's own, such as keys
+    /// and difficulty. Saved games leave them alone. Needs `saves`.
+    #[track_caller]
+    pub fn options<T>(mut self) -> Self
+    where
+        T: Component + Clone + Default + Serialize + DeserializeOwned,
+    {
+        assert!(
+            self.store.game.is_some(),
+            "call `Game::saves` before `options`"
+        );
+        self = self.register::<T>();
+        self.store.options = Some(TypeId::of::<T>());
+        if self.world.global::<T>().is_none() {
+            self.world.set_global(T::default());
+        }
+        self.store.last_options = current_options(&self).unwrap_or_default();
+        self
+    }
 }
 
 /// Reads and writes one component type.
@@ -124,6 +154,10 @@ impl Codec {
 #[derive(Default)]
 pub(crate) struct Store {
     game: Option<String>,
+    /// The global kept in the options file, by its place in `Game::types`.
+    options: Option<TypeId>,
+    /// As last read or written.
+    last_options: Vec<u8>,
     place: Place,
 }
 
@@ -163,10 +197,12 @@ fn data_root() -> Option<PathBuf> {
         .map(|root| root.join("cryless"))
 }
 
-fn path(root: &Option<PathBuf>, game: &str, name: &str) -> Result<PathBuf, String> {
+const OPTIONS: &str = "options.bin";
+
+fn path(root: &Option<PathBuf>, game: &str, file: &str) -> Result<PathBuf, String> {
     let root = root.as_ref().ok_or("there is no data folder")?;
-    // The prefix keeps names that Windows reserves, such as "con", usable.
-    Ok(root.join(game).join(format!("save-{name}.bin")))
+    // The "save-" of a save keeps names that Windows reserves, such as "con".
+    Ok(root.join(game).join(file))
 }
 
 impl Store {
@@ -182,16 +218,17 @@ impl Store {
         game.ok_or_else(|| "call `Game::saves` first".into())
     }
 
-    fn read(&self, name: &str) -> Result<Option<File>, String> {
-        let game = self.game(name)?;
+    /// The bytes of a file of this game, or none when there is none.
+    fn bytes(&self, file: &str) -> Result<Option<Vec<u8>>, String> {
+        let game = self.game.as_deref().ok_or("call `Game::saves` first")?;
         let bytes = match &self.place {
-            Place::Memory(files) => match files.get(name) {
+            Place::Memory(files) => match files.get(file) {
                 Some(bytes) => bytes.clone(),
                 None => return Ok(None),
             },
             Place::Folder(root) => {
                 let failed = |e| format!("the file cannot be read: {e}");
-                let file = match std::fs::File::open(path(root, game, name)?) {
+                let file = match std::fs::File::open(path(root, game, file)?) {
                     Ok(file) => file,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(e) => return Err(failed(e)),
@@ -203,6 +240,14 @@ impl Store {
                 bytes
             }
         };
+        Ok(Some(bytes))
+    }
+
+    fn read(&self, name: &str) -> Result<Option<File>, String> {
+        let game = self.game(name)?;
+        let Some(bytes) = self.bytes(&format!("save-{name}.bin"))? else {
+            return Ok(None);
+        };
         unpack(&bytes, game).map(Some).map_err(Into::into)
     }
 
@@ -210,14 +255,19 @@ impl Store {
         // A file that is not a good save of this game is never overwritten.
         self.read(name)
             .map_err(|e| format!("{e}; that file was kept, use another name"))?;
-        let game = self.game(name)?.to_owned();
+        self.put(&format!("save-{name}.bin"), bytes)
+    }
+
+    /// Writes a whole file or nothing.
+    fn put(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let game = self.game.clone().ok_or("call `Game::saves` first")?;
         match &mut self.place {
             Place::Memory(files) => {
-                files.insert(name.into(), bytes);
+                files.insert(file_name.into(), bytes);
                 Ok(())
             }
             Place::Folder(root) => {
-                let path = path(root, &game, name)?;
+                let path = path(root, &game, file_name)?;
                 let partial = path.with_extension("part");
                 (|| {
                     std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
@@ -307,7 +357,8 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     let mut globals = vec![];
     let mut changes = vec![];
     for (kind, _, codec) in &game.types {
-        if let Some(value) = w.global.and_then(|e| (codec.write)(&w.ecs, e)) {
+        let global = w.global.filter(|_| game.store.options != Some(codec.id));
+        if let Some(value) = global.and_then(|e| (codec.write)(&w.ecs, e)) {
             globals.push((kind.clone(), value.map_err(|e| format!("`{kind}`: {e}"))?));
         }
         if let Some(marks) = w.changes.now.marks.get(&codec.id) {
@@ -387,7 +438,19 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     if !w.parts.audio.has(&file.audio.1) {
         return Err("it uses a sound that this version of the game has not".into());
     }
+    // The player's options stay as they are.
+    let options = game.types.iter().map(|t| &t.2);
+    let mut options = options.filter(|codec| game.store.options == Some(codec.id));
+    let kept = options.next().and_then(|codec| {
+        let value = (codec.write)(&w.ecs, w.global?)?.ok()?;
+        Some((codec, value))
+    });
     (w.ecs, w.ids, w.global) = (fresh.ecs, fresh.ids, fresh.global);
+    if let Some((codec, value)) = kept {
+        let ecs = &mut w.ecs;
+        let entity = *w.global.get_or_insert_with(|| ecs.spawn(()));
+        (codec.read)(ecs, entity, &value)?;
+    }
     w.changes.now.marks = marks;
     w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
@@ -399,6 +462,67 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         loaded(&mut game.world);
     }
     Ok(())
+}
+
+/// The options as they are now, in the bytes of their file.
+fn current_options(game: &Game) -> Option<Vec<u8>> {
+    let kind = game.store.options?;
+    let w = &game.world;
+    let (.., codec) = game.types.iter().find(|t| t.2.id == kind)?;
+    let options = Options {
+        volume: w.master_volume(),
+        fullscreen: w.input.fullscreen,
+        game: (codec.write)(&w.ecs, w.global?)?.ok()?,
+    };
+    let mut bytes = vec![];
+    ciborium::into_writer(&options, &mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// Writes the options when the game or the player changed one.
+fn keep_options(game: &mut Game) {
+    let Some(bytes) = current_options(game) else {
+        return;
+    };
+    if bytes == game.store.last_options {
+        return;
+    }
+    game.store.last_options.clone_from(&bytes);
+    if let Err(error) = game.store.put(OPTIONS, bytes) {
+        report(game, format!("cannot keep the options: {error}"));
+    }
+}
+
+/// Brings back what an earlier run kept. A file that cannot be read is told and
+/// left alone until the player changes an option.
+pub(crate) fn load_options(game: &mut Game) {
+    let Some(kind) = game.store.options else {
+        return;
+    };
+    let done = (|| {
+        let Some(bytes) = game.store.bytes(OPTIONS)? else {
+            return Ok(());
+        };
+        let options: Options =
+            ciborium::from_reader(bytes.as_slice()).map_err(|_| "the file is damaged")?;
+        let w = &mut game.world;
+        w.set_master_volume(options.volume);
+        w.input.fullscreen = options.fullscreen;
+        let found = game.types.iter().find(|t| t.2.id == kind);
+        let (.., codec) = found.ok_or("they are not registered")?;
+        let ecs = &mut w.ecs;
+        let entity = *w.global.get_or_insert_with(|| ecs.spawn(()));
+        (codec.read)(ecs, entity, &options.game)
+    })();
+    game.store.last_options = current_options(game).unwrap_or_default();
+    if let Err(error) = done {
+        report(game, format!("cannot read the options: {error}"));
+    }
+}
+
+fn report(game: &mut Game, error: String) {
+    eprintln!("{error}");
+    game.world.save_error = Some(error);
 }
 
 /// Answers what the systems asked for in this step, in order.
@@ -413,11 +537,10 @@ pub(crate) fn serve(game: &mut Game) {
             Request::Load(name) => ("load", name, load(game, name)),
         };
         if let Err(error) = done {
-            let error = format!("cannot {verb} `{name}`: {error}");
-            eprintln!("{error}");
-            game.world.save_error = Some(error);
+            report(game, format!("cannot {verb} `{name}`: {error}"));
         }
     }
+    keep_options(game);
 }
 
 #[cfg(test)]
@@ -751,7 +874,7 @@ mod tests {
         let Place::Memory(files) = &g.store.place else {
             panic!("a game starts without touching the disk");
         };
-        let good = files["slot"].clone();
+        let good = files["save-slot.bin"].clone();
         assert!(unpack(&good, "test").is_ok());
         for at in 0..good.len() {
             let mut bad = good.clone();
@@ -830,6 +953,50 @@ mod tests {
         let error = without_default.world.save_error().unwrap();
         assert!(error.contains("`Life` changed"), "{error}");
         assert!(error.contains("armor"), "{error}");
+    }
+
+    #[derive(Clone, Default, Serialize, Deserialize)]
+    struct Choices {
+        jump: String,
+    }
+
+    fn with_options() -> Game {
+        Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .saves("test")
+            .options::<Choices>()
+    }
+
+    #[test]
+    fn options_come_back_and_saves_leave_them_alone() {
+        let mut g = with_options();
+        run(&mut g, 1);
+        let Place::Memory(files) = &g.store.place else {
+            panic!("a game starts without touching the disk");
+        };
+        assert!(files.is_empty(), "nothing changed, nothing written");
+        g.world.save("a");
+        run(&mut g, 1);
+        g.world.set_master_volume(0.25);
+        g.world.set_fullscreen(true);
+        g.world.set_global(Choices { jump: "x".into() });
+        run(&mut g, 1);
+        g.world.load("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+        assert_eq!(g.world.global::<Choices>().unwrap().jump, "x");
+
+        let mut next = with_options();
+        next.store.place = std::mem::take(&mut g.store.place);
+        load_options(&mut next);
+        assert_eq!(next.world.save_error(), None);
+        assert_eq!(next.world.master_volume(), 0.25);
+        assert!(next.world.fullscreen());
+        assert_eq!(next.world.global::<Choices>().unwrap().jump, "x");
+
+        next.store.put(OPTIONS, b"junk".to_vec()).unwrap();
+        load_options(&mut next);
+        assert!(next.world.save_error().unwrap().contains("options"));
     }
 
     #[test]

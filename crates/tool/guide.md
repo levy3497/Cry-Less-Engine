@@ -220,7 +220,10 @@ fn clicked(w: &World) -> Option<Id> {
 }
 ```
 
-- Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `f11`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio). Outra tecla não chega ao jogo.
+- Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `alt`, `insert`, `pageup`, `pagedown`, `f1` a `f12`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio), `mouse4` e `mouse5` (laterais). Outra tecla não chega ao jogo.
+- O nome é a letra sem Shift: Shift e `1` é `1`. Para andar, use a posição no teclado americano, `at:w`, `at:a`, `at:s`, `at:d` (também `at:1`): não muda em teclado francês ou outro.
+- `w.just_released(nome)` diz que soltou (arco, carregar golpe). `w.presses()` lista o que foi apertado neste passo, para a tela de trocar teclas.
+- `w.set_cursor_shape(Cursor::Hand)`: `Arrow`, `Hand`, `Crosshair`, `Text`, `Move`, `Hidden`.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
 
 `Camera::orthographic(12.0)` é a câmera reta, sem perspectiva, para jogo visto de cima, de lado ou isométrico: cabem 12 m de baixo a cima do quadro, e o que está longe não encolhe. `eye` e `target` valem igual; mude o tamanho com `camera.span`.
@@ -477,6 +480,8 @@ fn game() -> Game {
 ```
 
 Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
+
+`Game::new().saves("meu-jogo").options::<Opcoes>()` lembra entre uma execução e outra o volume geral, a tela cheia e o global `Opcoes` (seu: teclas, dificuldade; precisa de `Default`). Carregar um save não mexe neles. Na ferramenta e nos testes nada vai para o disco.
 
 O arquivo antigo continua carregando quando o jogo muda: campo removido é ignorado, e campo novo entra em 0 (ou vazio) se tiver `#[serde(default)]` ou for `Option`. Sem isso, `save_error` diz o componente e o campo. Componente removido ou renomeado recusa o arquivo; para renomear um campo, use `#[serde(alias = "nome_antigo")]`.
 
