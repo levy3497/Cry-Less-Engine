@@ -51,6 +51,8 @@ pub enum Collider {
 pub struct MeshOf {
     pub asset: usize,
     pub scale: f32,
+    #[serde(default = "crate::model::whole")]
+    pub stretch: [f32; 3],
     pub offset: [f32; 3],
 }
 
@@ -73,12 +75,14 @@ impl MeshOf {
         let &Model {
             asset,
             scale,
+            stretch,
             offset,
             ..
         } = model;
         Self {
             asset,
             scale,
+            stretch,
             offset,
         }
     }
@@ -222,7 +226,8 @@ pub(crate) enum Form {
     Collider(Collider),
     Model {
         triangles: Geometry,
-        scale: f32,
+        /// `scale` times `stretch`.
+        scale: [f32; 3],
         offset: [f32; 3],
         hull: bool,
     },
@@ -246,13 +251,14 @@ pub(crate) fn form(w: &World, collider: Collider) -> Option<Form> {
         Collider::Mesh(of) => (of, false),
         Collider::Hull(of) => (of, true),
     };
-    if !size(of.scale) || !of.offset.iter().all(|v| v.is_finite()) {
+    let scale = of.stretch.map(|v| v * of.scale);
+    if !scale.into_iter().all(size) || !of.offset.iter().all(|v| v.is_finite()) {
         return None;
     }
     let triangles = w.parts.models.get(of.asset)?.as_ref()?.geometry();
     (!triangles.0.is_empty()).then_some(Form::Model {
         triangles,
-        scale: of.scale,
+        scale,
         offset: of.offset,
         hull,
     })
@@ -260,8 +266,8 @@ pub(crate) fn form(w: &World, collider: Collider) -> Option<Form> {
 
 impl Form {
     /// The corners of a `Model`, from `Pos`.
-    pub(crate) fn corners(triangles: &Geometry, scale: f32, offset: [f32; 3]) -> Vec<Vector> {
-        let offset = vector(offset);
+    pub(crate) fn corners(triangles: &Geometry, scale: [f32; 3], offset: [f32; 3]) -> Vec<Vector> {
+        let (scale, offset) = (vector(scale), vector(offset));
         let corners = triangles.0.iter().flatten();
         corners
             .map(|p| vector(p.to_array()) * scale + offset)
@@ -1972,6 +1978,22 @@ mod tests {
             let apart = now.quat().dot(Rotation(turn).quat()).abs();
             assert!(apart > 0.99999, "{turn:?} {now:?}");
         }
+    }
+
+    #[test]
+    fn a_stretched_model_is_drawn_and_hit_at_the_same_size() {
+        let wrap = gltf::texture::WrappingMode::ClampToEdge;
+        let mut g = Game::new().setup(move |w| {
+            let mut model = w.load_model(&crate::model::sheet(wrap, false, [1.0; 3], None));
+            model.stretch = [3.0, 1.0, 1.0];
+            let wall = Collider::mesh(&model);
+            w.spawn((Pos::default(), model, wall, Solid));
+        });
+        run(&mut g, 1);
+        let [low, high] = g.world.bounds(Id(1)).unwrap();
+        assert_eq!([low[0], high[0]], [-3.0, 3.0]);
+        let hit = |x: f32| g.world.ray([x, 0.0, -5.0], [x, 0.0, 5.0], None).is_some();
+        assert!(hit(2.8) && !hit(3.2));
     }
 
     /// A 2 m square in XY, from a GLB, `scale` times as large.

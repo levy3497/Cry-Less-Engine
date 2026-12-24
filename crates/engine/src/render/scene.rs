@@ -186,7 +186,7 @@ impl Key {
                 fade.and_then(|f| clip(&f.clip, f.time, f.playback)),
             ],
             weight: fade.map_or([0; 2], |f| [f.elapsed.to_bits(), f.seconds.to_bits()]),
-            mirrored: model.scale < 0.0,
+            mirrored: model.mirrored(),
         }
     }
 }
@@ -362,7 +362,7 @@ impl Scene {
                 })
             });
             let place = world.place(id, &model);
-            let ball = pose.radius * model.scale.abs();
+            let ball = pose.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.center);
             let visible = camera.sees(center, ball);
             let caught = catch(center, ball);

@@ -525,6 +525,7 @@ impl Game {
                     "captured": self.world.cursor_captured(),
                     "fullscreen": self.world.fullscreen(),
                     "cursor_shape": self.world.input.shape,
+                    "frame_limit": self.world.frame_limit(),
                 });
                 let mut reply = json!({
                     "tick": self.world.tick,

@@ -3,7 +3,7 @@
 use crate::Game;
 #[cfg(feature = "sound")]
 use crate::audio::Speakers;
-use crate::input::{Cursor, Input};
+use crate::input::{Cursor, CursorImage, Input};
 use crate::render::Renderer;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -16,7 +16,7 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, CustomCursor, Fullscreen, Window, WindowId};
 
 /// At most this many steps are caught up in one frame.
 const MAX_CATCH_UP: u32 = 8;
@@ -33,6 +33,7 @@ struct Screen {
     depth: wgpu::TextureView,
     captured: bool,
     shape: Cursor,
+    image: Option<Arc<CursorImage>>,
     fullscreen: bool,
     /// Why the GPU is gone, once it is.
     lost: Arc<OnceLock<String>>,
@@ -90,6 +91,7 @@ impl Screen {
             depth,
             captured: false,
             shape: Cursor::default(),
+            image: None,
             fullscreen: false,
             lost,
         })
@@ -106,16 +108,19 @@ impl Screen {
     }
 
     /// Makes the window follow what the game and the player asked for.
-    fn follow(&mut self, input: &Input) {
+    fn follow(&mut self, events: &ActiveEventLoop, input: &Input) {
         if input.fullscreen != self.fullscreen {
             self.fullscreen = input.fullscreen;
             let mode = self.fullscreen.then_some(Fullscreen::Borderless(None));
             self.window.set_fullscreen(mode);
         }
         let captured = input.captured();
-        if captured != self.captured || input.shape != self.shape {
+        let image = input.image.as_ref().map(Arc::as_ptr);
+        let changed = input.shape != self.shape || image != self.image.as_ref().map(Arc::as_ptr);
+        if captured != self.captured || changed {
             self.shape = input.shape;
-            self.window.set_cursor(self.shape.icon());
+            self.image.clone_from(&input.image);
+            self.set_cursor(events);
             let grabbed = if captured {
                 // X11 cannot lock, only confine.
                 self.window
@@ -130,6 +135,18 @@ impl Screen {
                 self.window.set_cursor_visible(!hidden);
                 self.captured = captured;
             }
+        }
+    }
+
+    fn set_cursor(&self, events: &ActiveEventLoop) {
+        let own = self.image.as_ref().filter(|_| self.shape == Cursor::Image);
+        let Some(image) = own else {
+            return self.window.set_cursor(self.shape.icon());
+        };
+        let ([width, height], [x, y]) = (image.size, image.hot);
+        match CustomCursor::from_rgba(image.rgba.clone(), width, height, x, y) {
+            Ok(source) => self.window.set_cursor(events.create_custom_cursor(source)),
+            Err(error) => eprintln!("cannot use the cursor image: {error}"),
         }
     }
 
@@ -385,7 +402,7 @@ impl ApplicationHandler for App {
                 }
                 #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
-                screen.follow(&self.game.world.input);
+                screen.follow(events, &self.game.world.input);
                 match screen.draw(&self.game) {
                     Ok(true) => self.frames += 1,
                     // No display to pace the loop: wait, instead of spinning.
@@ -394,6 +411,11 @@ impl ApplicationHandler for App {
                         self.error = Some(error);
                         events.exit();
                     }
+                }
+                let limit = self.game.world.frame_limit();
+                if limit > 0 {
+                    let frame = Duration::from_secs_f64(1.0 / f64::from(limit));
+                    std::thread::sleep(frame.saturating_sub(now.elapsed()));
                 }
                 screen.window.request_redraw();
             }
