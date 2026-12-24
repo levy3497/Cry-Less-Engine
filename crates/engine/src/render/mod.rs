@@ -216,7 +216,7 @@ impl Renderer {
         let sky = world.sky;
         for (rgb, w) in [
             (world.camera.eye, lamps.len() as f32),
-            (sky.toward_sun().to_array(), 0.0),
+            (sky.toward_sun().to_array(), f32::from(u8::from(sky.linear))),
             (sky.sun_color, 0.0),
             (sky.ambient, 0.0),
         ] {
@@ -570,6 +570,40 @@ mod tests {
         world.sky.sun = [0.0, 0.0, -1.0];
         let [face] = look(&world, [[50, 50]]);
         assert!(near(face, [0, 102, 0], 2), "{face:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_linear_sky_adds_light_and_not_written_colors() {
+        let face = |linear: bool, lit: f32, color: [f32; 3], glow: [f32; 3]| {
+            let world = world(|w| {
+                dark(w);
+                w.sky.linear = linear;
+                w.sky.ambient = [lit; 3];
+                w.camera.eye = FRONT;
+                let finish = Material {
+                    glow,
+                    ..Material::default()
+                };
+                w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color(color), finish));
+            });
+            look(&world, [[50, 50]])[0]
+        };
+        let (white, none, half) = ([1.0; 3], [0.0; 3], [0.5; 3]);
+        // Half the light is brighter than half the value.
+        assert!(near(face(false, 0.5, white, none), [128; 3], 1));
+        assert!(near(face(true, 0.5, white, none), [188; 3], 1));
+        // Under a full light a color is what was written, and so is a glow.
+        for linear in [false, true] {
+            assert!(near(
+                face(linear, 1.0, [0.2, 0.5, 0.8], none),
+                [51, 128, 204],
+                1
+            ));
+            assert!(near(face(linear, 0.0, white, half), [128; 3], 1));
+        }
+        // 0.5 as written is 0.214 of the light, twice.
+        assert!(near(face(true, 1.0, half, half), [176; 3], 1));
     }
 
     #[test]

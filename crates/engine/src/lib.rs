@@ -9,6 +9,7 @@ use std::io::{BufRead, Write};
 
 mod audio;
 mod describe;
+mod events;
 mod input;
 mod light;
 mod lod;
@@ -134,6 +135,7 @@ pub struct World {
     requests: Vec<save::Request>,
     save_error: Option<String>,
     audio: audio::Audio,
+    events: events::Events,
     ui: ui::Ui,
     paused: bool,
     quit: bool,
@@ -356,6 +358,13 @@ impl Game {
                     let mut reply = json!({"tick": self.world.tick});
                     if let Some(error) = self.world.save_error() {
                         reply["save_error"] = json!(error);
+                    }
+                    let (events, dropped) = self.world.events.take();
+                    if !events.is_empty() {
+                        reply["events"] = json!(events);
+                    }
+                    if dropped > 0 {
+                        reply["events_dropped"] = json!(dropped);
                     }
                     reply
                 }

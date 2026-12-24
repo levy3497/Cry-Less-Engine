@@ -19,7 +19,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `start` | compila e roda o jogo desde o primeiro passo |
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
 | `input` | define as teclas e os botões segurados, move o mouse e digita texto |
-| `step` | avança passos fixos; 60 são um segundo |
+| `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `shot` | devolve a imagem atual |
