@@ -19,7 +19,7 @@ struct Coin {
 fn setup(w: &mut World) {
     // Tudo nasce desligado: sem câmera, luz e sombra a tela é preta.
     w.camera = Camera::perspective(50.0);
-    w.sky = Sky::day();
+    w.sky = Sky::day(); // fundo escuro; céu claro: mude `sky.background`
     w.shadows = 60.0; // alcance em metros; 0 desliga
     w.detail = 200.0; // modelo com menos pixels que isso perde triângulos; 0 nunca
     w.camera.eye = [0.0, 8.0, -10.0];
@@ -58,7 +58,6 @@ fn main() {
 
 - Em cada passo rodam as funções de `tick`, depois as rotas, a física e a animação. O que o jogo lê da física é do passo anterior.
 - Guarde o estado do jogo em componentes; o que é único, como o placar, em um global. Variável capturada por um `tick` não é salva nem aparece em `query`.
-- `w.tick()` conta os passos: é o relógio do jogo.
 - Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(7)`. Repete os mesmos números a cada execução.
 
 ### Módulos e etapas
@@ -116,7 +115,8 @@ fn game() -> Game {
 }
 ```
 
-- `query` mostra os globais em `globals`, pelo nome do tipo; um teste lê com `w.global()`.
+- `query` responde `{"tick":1,"objects":[{"id":1,"Name":"a","Pos":[0,0,0]}],"globals":{}}`, com os globais pelo nome do tipo; um teste lê com `w.global()`.
+- `set` também cria o componente que o objeto não tinha.
 - `added`, `changed` e `removed` pedem `Game::watch`, e valem um passo: cada sistema vê cada mudança uma vez, no passo seguinte ao dela. `despawned` não pede nada.
 - `changed` conta todo `set`, mesmo com valor igual, e inclui os novos. A engine só conta o que mudou de fato; o `Follow` de quem anda muda a cada passo.
 
@@ -296,6 +296,7 @@ fn inside(w: &World, area: Id) -> bool {
 ```
 
 - Dois objetos se veem só se o `mask` de cada um tem um bit do `group` do outro. Sem `Groups`, é o grupo 1 e colide com todos.
+- Parede invisível: `Solid` e `Collider` sem `Shape`.
 - `sweep` é um raio com espessura. `Sensor` não para raios.
 - Corpos e personagens param a 1000 m da origem, em cada eixo.
 
@@ -353,7 +354,7 @@ fn dunes(w: &mut World) {
 }
 ```
 
-`colors` vazio usa as cores de sempre; `Map::new(heights)` faz isso.
+`Map::new(heights)` usa as cores de sempre.
 
 ## Modelos
 
@@ -383,6 +384,8 @@ fn once(model: Model) -> Model {
 
 `query` lista os clipes de cada modelo em `models`; pedir um que não existe deixa o modelo parado, e `describe` avisa `no_clip` com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
 
+`Color` no objeto tinge o modelo.
+
 ## Arquivos
 
 Modelo e som também vêm da pasta `resources/` do jogo, lidos em outra thread enquanto o jogo roda.
@@ -410,7 +413,6 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
 - Trocar o arquivo com o jogo aberto: na janela de um build de desenvolvimento aparece sozinho em um segundo; pelo `cle`, chame `files`. Um arquivo quebrado fica como estava.
 - `pack` leva a pasta `resources/` junto do executável.
-- `include_bytes!` continua valendo para o que cabe dentro do executável.
 
 ## Luz, materiais e texto
 
@@ -479,7 +481,9 @@ fn game() -> Game {
 }
 ```
 
-Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição. Mudar os campos de um componente invalida o que foi salvo.
+Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição.
+
+`w.has_save("slot-1")`, num `tick`, diz se há o save, para mostrar "Continuar".
 
 `Game::new().saves("meu-jogo").options::<Opcoes>()` lembra entre uma execução e outra o volume geral, a tela cheia e o global `Opcoes` (seu: teclas, dificuldade; precisa de `Default`). Carregar um save não mexe neles. Na ferramenta e nos testes nada vai para o disco.
 
@@ -517,7 +521,7 @@ fn pause_menu(w: &mut World) {
 }
 ```
 
-- A pausa para a física, as rotas, a animação e o som. Os `tick` do jogo e `w.tick()` continuam, para o menu funcionar: os outros, que movem, contam tempo ou leem a entrada, começam com `if w.paused() { return; }`.
+- A pausa para a física, as rotas, a animação e o som. `tick` e `w.tick()` continuam, para o menu funcionar; o que move ou lê a entrada do jogo entra com `.tick_unpaused(f)`, e relógio soma `w.delta()`.
 - `quit` fecha a janela no fim do passo. Sem janela, só aparece em `query`, e os passos continuam.
 - `egui::Window` aceita `.collapsible(false)`, `.resizable(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`, para um menu fixo no centro.
 - Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.

@@ -34,7 +34,13 @@ pub fn create(folder: &Path) -> Result<String, String> {
     let mut workspace: toml::Table =
         toml::from_str(&read("Cargo.toml")?).map_err(|e| e.to_string())?;
     workspace.retain(|key, _| key == "patch");
-    let path = toml::Value::from(engine.display().to_string());
+    // Relative, so that the game still builds where both folders move together.
+    fs::create_dir_all(folder).map_err(failed)?;
+    let path = match (fs::canonicalize(folder), fs::canonicalize(&engine)) {
+        (Ok(from), Ok(to)) => relative(&from, &to),
+        _ => None,
+    };
+    let path = toml::Value::from(path.unwrap_or_else(|| engine.display().to_string()));
     let manifest = format!(
         r#"[package]
 name = "{name}"
@@ -75,6 +81,22 @@ opt-level = 3
     ))
 }
 
+/// The way from a folder to another. None when they share no start, such as on
+/// two disks.
+fn relative(from: &Path, to: &Path) -> Option<String> {
+    let (from, to): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let same = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    // The disk, or the root alone, is not a start in common.
+    if same < 2 {
+        return None;
+    }
+    let up = std::iter::repeat_n("..".into(), from.len() - same);
+    let down = to[same..]
+        .iter()
+        .map(|part| part.as_os_str().to_string_lossy());
+    Some(up.chain(down).collect::<Vec<_>>().join("/"))
+}
+
 fn valid(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -82,4 +104,19 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c))
         // Folders that Cargo keeps for itself, and the engine.
         && !["build", "deps", "examples", "incremental", "cryless-engine"].contains(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_is_found_from_the_game_by_a_relative_way() {
+        let way = |from, to| relative(Path::new(from), Path::new(to));
+        assert_eq!(
+            way("/home/a/games/duck", "/home/a/engine/crates/engine").as_deref(),
+            Some("../../engine/crates/engine")
+        );
+        assert_eq!(way("/one/game", "/two/engine"), None);
+    }
 }

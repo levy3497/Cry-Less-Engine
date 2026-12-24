@@ -247,19 +247,16 @@ fn drawing_check(w: &World, out: &mut Vec<Value>) {
         if (shown || w.has::<Light>(id)) && !w.has::<Pos>(id) && !solid(w, id) {
             out.push(json!({"code": "no_position", "id": id}));
         }
-        if let Some(model) = model {
-            if w.asset(&model).is_none() {
-                let known = model.asset < w.parts.models.len();
-                let code = if known {
-                    "model_not_loaded"
-                } else {
-                    "no_model"
-                };
-                out.push(json!({"code": code, "id": id}));
-            }
-            if w.has::<Color>(id) {
-                out.push(json!({"code": "color_ignored", "id": id}));
-            }
+        if let Some(model) = model
+            && w.asset(&model).is_none()
+        {
+            let known = model.asset < w.parts.models.len();
+            let code = if known {
+                "model_not_loaded"
+            } else {
+                "no_model"
+            };
+            out.push(json!({"code": code, "id": id}));
         }
         if w.get::<Light>(id)
             .is_some_and(|l| l.range <= 0.0 || l.range.is_nan())

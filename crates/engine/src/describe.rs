@@ -365,6 +365,7 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     let shown = lines
         .iter()
         .zip(&placed)
+        .filter(|(line, _)| !line.text.is_empty())
         .map(|(line, at)| json!({"text": line.text, "rect": at.rect}))
         .collect();
     (shown, warnings)
@@ -462,6 +463,10 @@ pub(crate) fn describe(
             entry.insert("terrain".into(), json!([low[1], high[1]]));
         } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
+            if let Some(Color(rgb)) = world.get(id) {
+                let rgb = rgb.map(|v| (v * 255.0).round() as u8);
+                entry.insert("color".into(), json!(rgb));
+            }
         } else if let Some(Color(rgb)) = world.get(id) {
             entry.insert(
                 "color".into(),
@@ -696,7 +701,10 @@ mod tests {
             }
             let data = run(&w, &mut None, json!({}));
             assert_eq!(codes(&data), [code]);
-            assert_eq!(data["texts"][1]["text"], lines[1]);
+            // An empty line is not listed.
+            let texts = data["texts"].as_array().unwrap();
+            assert_eq!(texts.len(), lines.iter().filter(|l| !l.is_empty()).count());
+            assert_eq!(texts.last().unwrap()["text"], lines[1]);
         }
         // Half in frame is still on camera.
         let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));
