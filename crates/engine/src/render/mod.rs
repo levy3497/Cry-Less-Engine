@@ -227,7 +227,7 @@ impl Renderer {
         let texts: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
         self.overlay
             .update(&self.device, &self.queue, &texts, (width, height));
-        for asset in world.models.iter().skip(self.images.len()) {
+        for asset in world.parts.models.iter().skip(self.images.len()) {
             let images: Vec<_> = asset
                 .images
                 .iter()

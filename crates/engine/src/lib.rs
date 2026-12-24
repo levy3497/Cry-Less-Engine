@@ -16,6 +16,7 @@ mod input;
 mod light;
 mod lod;
 mod model;
+pub mod modules;
 mod navigation;
 mod overlay;
 mod pause;
@@ -34,6 +35,7 @@ pub use egui;
 pub use hecs::Component;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
+pub use modules::Stage;
 pub use navigation::Follow;
 pub use physics::{Body, Contact, Groups, Hit, Sensor, Solid, Walker};
 pub use terrain::Terrain;
@@ -130,18 +132,14 @@ pub struct World {
     next: u64,
     tick: u64,
     input: input::Input,
-    physics: physics::Physics,
-    navigation: navigation::Navigation,
-    models: Vec<std::sync::Arc<model::Asset>>,
+    parts: modules::State,
     random: random::Random,
     requests: Vec<save::Request>,
     changes: changes::Changes,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
     save_error: Option<String>,
-    audio: audio::Audio,
     events: events::Events,
-    ui: ui::Ui,
     paused: bool,
     quit: bool,
     pub camera: Camera,
@@ -251,105 +249,6 @@ impl World {
             .collect()
     }
 
-    /// Loads a binary glTF, normally `include_bytes!("../assets/hero.glb")`.
-    #[track_caller]
-    pub fn load_model(&mut self, glb: &[u8]) -> Model {
-        match model::load(glb) {
-            Ok(asset) => self.models.push(asset),
-            Err(error) => panic!("cannot load the model: {error}"),
-        }
-        Model::new(self.models.len() - 1)
-    }
-
-    /// Advances clips by one step.
-    fn animate(&mut self) {
-        for (id, mut model) in self.each::<Model>() {
-            let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
-            let was = elapsed(&model);
-            let Some(name) = &model.clip else { continue };
-            let asset = &self.models[model.asset];
-            if asset.clip(name).is_none() {
-                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
-                panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
-            }
-            model.advance();
-            if was != elapsed(&model) {
-                self.set(id, model);
-            }
-        }
-    }
-
-    /// Where an object's model is drawn.
-    fn place(&self, id: Id, model: &Model) -> glam::Mat4 {
-        let Pos(at) = self.get(id).unwrap_or_default();
-        let turn = self.get::<Rotation>(id).unwrap_or_default().quat();
-        glam::Mat4::from_scale_rotation_translation(
-            glam::Vec3::splat(model.scale),
-            turn,
-            glam::Vec3::from(at) + turn * glam::Vec3::from(model.offset),
-        )
-    }
-
-    /// The box around an object's model as it is posed now.
-    fn bounds(&self, id: Id) -> Option<[[f32; 3]; 2]> {
-        let model = self.get::<Model>(id)?;
-        let place = self.place(id, &model);
-        let mut min = glam::Vec3::MAX;
-        let mut max = glam::Vec3::MIN;
-        let posed = self.models[model.asset].pose(&model);
-        for v in posed.iter().flatten() {
-            let p = place.transform_point3(v.position);
-            (min, max) = (min.min(p), max.max(p));
-        }
-        Some([min.to_array(), max.to_array()])
-    }
-
-    /// Who is inside a `Sensor` after the last step, in creation order.
-    pub fn touching(&self, sensor: Id) -> Vec<Id> {
-        let mut inside = self
-            .physics
-            .touching
-            .get(&sensor)
-            .cloned()
-            .unwrap_or_default();
-        inside.retain(|id| self.ids.contains_key(id));
-        inside
-    }
-
-    /// What started to touch this object in the last step, in creation order: for
-    /// damage and hit sounds. A `Walker` touches what is up to 5 cm away. Sensors have
-    /// `touching` instead. After a load, what was already touching starts again.
-    pub fn contacts(&self, id: Id) -> Vec<Contact> {
-        let mut contacts = self.physics.contacts(id);
-        contacts.retain(|c| self.ids.contains_key(&id) && self.ids.contains_key(&c.id));
-        contacts
-    }
-
-    /// Pushes a `Body` through its center, in kilogram metres per second. False
-    /// for anything else, and before the body's first step.
-    pub fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
-        self.physics.impulse(id, push)
-    }
-
-    /// The first object on the way, as of the last step. Sensors do not block. The
-    /// ray also passes what the `Groups` of `ignore` do not collide with; an object
-    /// with only `Groups` serves, for a shot with groups of its own. With `None` it
-    /// sees every group.
-    pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<Id>) -> Option<Hit> {
-        self.physics.ray(self, from, to, 0.0, ignore)
-    }
-
-    /// Like `ray` with a ball; the hit is where its center stops.
-    pub fn sweep(
-        &self,
-        from: [f32; 3],
-        to: [f32; 3],
-        radius: f32,
-        ignore: Option<Id>,
-    ) -> Option<Hit> {
-        self.physics.ray(self, from, to, radius, ignore)
-    }
-
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -375,38 +274,32 @@ parts!(A, B, C, D);
 
 type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
 type System = Box<dyn FnMut(&mut World)>;
+type Condition = fn(&World) -> bool;
+type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
 
 #[derive(Default)]
 pub struct Game {
     world: World,
     types: Vec<(String, Reader, save::Codec)>,
     store: save::Store,
-    ticks: Vec<System>,
-    image: Option<render::Camera2Image>,
-    seen: Option<describe::Seen>,
+    /// Sorted by stage.
+    systems: Vec<(Stage, Option<Condition>, System)>,
+    ops: Vec<(&'static str, Op)>,
+    queries: Vec<fn(&World, &mut Value)>,
+    loaded: Vec<fn(&mut World)>,
     title: Option<String>,
     size: Option<(u32, u32)>,
 }
 
 impl Game {
-    pub fn new() -> Self {
+    /// Only the world: nothing moves, falls, sounds or draws. See `modules`.
+    pub fn empty() -> Self {
         Self::default()
-            .register::<Name>()
-            .register::<Pos>()
-            .register::<Shape>()
-            .register::<Color>()
-            .register::<Solid>()
-            .register::<Body>()
-            .register::<Walker>()
-            .register::<Follow>()
-            .register::<Sensor>()
-            .register::<Groups>()
-            .register::<Model>()
-            .register::<Rotation>()
-            .register::<Text>()
-            .register::<Light>()
-            .register::<Material>()
-            .register::<Terrain>()
+    }
+
+    /// Adds a part: a function that registers components, systems and requests.
+    pub fn with(self, module: impl FnOnce(Self) -> Self) -> Self {
+        module(self)
     }
 
     /// Makes a component visible to `query` and part of a save, under its type name.
@@ -449,8 +342,50 @@ impl Game {
     }
 
     /// Runs once per fixed step, in the order added.
-    pub fn tick(mut self, f: impl FnMut(&mut World) + 'static) -> Self {
-        self.ticks.push(Box::new(f));
+    pub fn tick(self, f: impl FnMut(&mut World) + 'static) -> Self {
+        self.system(Stage::Game, f)
+    }
+
+    /// Runs once per fixed step, in its stage.
+    pub fn system(self, stage: Stage, f: impl FnMut(&mut World) + 'static) -> Self {
+        self.add(stage, None, Box::new(f))
+    }
+
+    /// A `system` that runs only when `when` says so, asked at its turn.
+    pub fn system_if(
+        self,
+        stage: Stage,
+        when: fn(&World) -> bool,
+        f: impl FnMut(&mut World) + 'static,
+    ) -> Self {
+        self.add(stage, Some(when), Box::new(f))
+    }
+
+    fn add(mut self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+        let at = self.systems.partition_point(|s| s.0 <= stage);
+        self.systems.insert(at, (stage, when, f));
+        self
+    }
+
+    /// A new request of the tool.
+    pub fn op(
+        mut self,
+        name: &'static str,
+        f: impl FnMut(&mut World, &Value) -> Value + 'static,
+    ) -> Self {
+        self.ops.push((name, Box::new(f)));
+        self
+    }
+
+    /// Adds to the reply of `query`.
+    pub fn on_query(mut self, f: fn(&World, &mut Value)) -> Self {
+        self.queries.push(f);
+        self
+    }
+
+    /// Runs after a saved game was loaded.
+    pub fn on_load(mut self, f: fn(&mut World)) -> Self {
+        self.loaded.push(f);
         self
     }
 
@@ -498,24 +433,7 @@ impl Game {
                                 object[key] = value;
                             }
                         }
-                        let bounds = self.world.bounds(id);
-                        if let Some(bounds) = bounds.or_else(|| self.world.terrain_bounds(id)) {
-                            object["bounds"] = json!(bounds);
-                        }
                         Some(object)
-                    })
-                    .collect();
-                let models: Vec<Value> = self
-                    .world
-                    .models
-                    .iter()
-                    .map(|m| {
-                        let clips: Vec<Value> = m
-                            .clips
-                            .iter()
-                            .map(|c| json!({"name": c.name, "seconds": c.duration}))
-                            .collect();
-                        json!({"clips": clips})
                     })
                     .collect();
                 let mut globals = json!({});
@@ -530,64 +448,42 @@ impl Game {
                     "captured": self.world.cursor_captured(),
                     "fullscreen": self.world.fullscreen(),
                 });
-                json!({
+                let mut reply = json!({
                     "tick": self.world.tick,
                     "objects": objects,
                     "globals": globals,
-                    "models": models,
                     "window": window,
                     "paused": self.world.paused,
                     "quit": self.world.quit,
-                    "volume": self.world.master_volume(),
-                })
+                });
+                for add in &self.queries {
+                    add(&self.world, &mut reply);
+                }
+                reply
             }
-            Some("describe") => describe::describe(&self.world, request, FRAME, &mut self.seen)
-                .unwrap_or_else(|error| json!({"error": error})),
-            Some("shot") => match self.shot(request) {
-                Ok(()) => json!({"tick": self.world.tick}),
-                Err(error) => json!({"error": error}),
+            op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
+                Some((_, run)) => run(&mut self.world, request),
+                None => {
+                    let mut names = vec!["step", "input", "query"];
+                    names.extend(self.ops.iter().map(|o| o.0));
+                    let last = names.pop().unwrap_or_default();
+                    let names = names.join(", ");
+                    json!({"error": format!("`op` must be {names} or {last}")})
+                }
             },
-            _ => json!({"error": "`op` must be step, input, query, describe or shot"}),
         }
     }
 
     fn step(&mut self) {
         self.world.tick += 1;
         self.world.changes.turn();
-        let world = &mut self.world;
-        world.ui.begin(world.input.frame(), world.input.ui.take());
-        for system in &mut self.ticks {
-            system(&mut self.world);
-        }
-        self.world.ui.end();
-        if self.world.paused {
-            self.world.audio.wait();
-            self.world.physics.wait();
-        } else {
-            navigation::step(&mut self.world);
-            physics::step(&mut self.world);
-            self.world.animate();
-            self.world.audio.step(self.world.tick);
+        for (_, when, run) in &mut self.systems {
+            if when.is_none_or(|when| when(&self.world)) {
+                run(&mut self.world);
+            }
         }
         self.world.input.end_step();
         save::serve(self);
-    }
-
-    /// Writes the current frame as a PNG file at `path`.
-    fn shot(&mut self, request: &Value) -> Result<(), String> {
-        let edge = |key: &str, default| match request[key].as_u64() {
-            None => Ok(default),
-            Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
-            Some(_) => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
-        };
-        let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
-        let path = request["path"].as_str().ok_or("`path` is required")?;
-        let image = match &mut self.image {
-            Some(image) => image,
-            empty => empty.insert(render::Camera2Image::new()?),
-        };
-        let png = image.png(&self.world, width, height)?;
-        std::fs::write(path, png).map_err(|e| format!("cannot write {path}: {e}"))
     }
 
     /// Plays in a window, or serves the tool until stdin closes.
@@ -655,82 +551,6 @@ mod tests {
         let first = play(game());
         assert_eq!(first, play(game()));
         assert_eq!(first[2]["objects"][0]["Pos"], json!([3.0, 0.0, 0.0]));
-    }
-
-    /// A walker on a floor, going toward a wall; a box dropped into a sensor.
-    fn yard(wall: bool) -> Game {
-        Game::new().setup(move |w| {
-            let still = |at, size| (Pos(at), Shape::Box(size), Solid);
-            w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
-            if wall {
-                w.spawn(still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]));
-            }
-            let walker = Walker {
-                velocity: [0.0, 0.0, 3.0],
-                ..Walker::default()
-            };
-            w.spawn((
-                Name("walker".into()),
-                Pos([0.0, 0.4, 0.0]),
-                Shape::Sphere(0.4),
-                walker,
-            ));
-            let size = Shape::Box([1.0; 3]);
-            w.spawn((
-                Name("crate".into()),
-                Pos([5.0, 3.0, 0.0]),
-                size,
-                Body::default(),
-            ));
-            w.spawn((Pos([5.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Sensor));
-        })
-    }
-
-    fn at(g: &mut Game, name: &str) -> Vec<f64> {
-        let reply = g.handle(&json!({"op":"query","name":name}));
-        let pos = reply["objects"][0]["Pos"].as_array().unwrap();
-        pos.iter().map(|v| v.as_f64().unwrap()).collect()
-    }
-
-    #[test]
-    fn walls_stop_bodies_fall_and_sensors_notice() {
-        let mut g = yard(true);
-        g.handle(&json!({"op":"step","n":120}));
-        let walker = at(&mut g, "walker");
-        assert!((2.3..2.55).contains(&walker[2]), "{walker:?}");
-        assert!((0.39..0.45).contains(&walker[1]), "{walker:?}");
-        let fallen = at(&mut g, "crate");
-        assert!((0.45..0.55).contains(&fallen[1]), "{fallen:?}");
-        let sensor = Id(5);
-        assert_eq!(g.world.touching(sensor), [Id(4)]);
-
-        let mut open = yard(false);
-        open.handle(&json!({"op":"step","n":120}));
-        assert!(at(&mut open, "walker")[2] > 5.0);
-    }
-
-    #[test]
-    fn physics_replays_exactly() {
-        let play = || {
-            let mut g = yard(true);
-            g.handle(&json!({"op":"step","n":90}));
-            g.handle(&json!({"op":"query"}))
-        };
-        assert_eq!(play(), play());
-    }
-
-    #[test]
-    fn a_skinned_model_moves_with_its_clip() {
-        let mut g = Game::new().setup(|w| {
-            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
-            w.spawn((Name("m".into()), Pos([2.0, 0.0, 0.0]), model.play("reach")));
-        });
-        let start = g.handle(&json!({"op":"query"}));
-        assert_eq!(start["models"][0]["clips"][1]["name"], "reach");
-        g.handle(&json!({"op":"step","n":20}));
-        let later = g.handle(&json!({"op":"query"}));
-        assert!(later["objects"][0]["Model"]["time"].as_f64().unwrap() > 0.3);
-        assert_ne!(start["objects"][0]["bounds"], later["objects"][0]["bounds"]);
     }
 
     #[test]

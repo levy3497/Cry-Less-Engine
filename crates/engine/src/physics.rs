@@ -200,7 +200,7 @@ fn pose(pos: [f32; 3], turn: [f32; 3]) -> Pose {
 }
 
 pub(crate) fn step(w: &mut World) {
-    let mut p = std::mem::take(&mut w.physics);
+    let mut p = std::mem::take(&mut w.parts.physics);
     let movers = p.sync(w);
     for made in p.made.values_mut() {
         let body = &mut p.rapier.bodies[made.handle];
@@ -224,7 +224,7 @@ pub(crate) fn step(w: &mut World) {
     p.write_back(w);
     let before = p.touching.clone();
     p.sense();
-    w.physics = p;
+    w.parts.physics = p;
     w.tell_physics(&before);
 }
 
@@ -234,7 +234,7 @@ pub(crate) fn rebuild(w: &mut World) {
     let mut p = Physics::default();
     p.sync(w);
     p.sense();
-    w.physics = p;
+    w.parts.physics = p;
 }
 
 impl Physics {
@@ -746,7 +746,12 @@ impl Physics {
             .iter()
             .filter(|(_, made)| made.kind != Kind::Sensor)
             .map(|(id, made)| {
-                let stepped = w.physics.made.get(id).is_some_and(|m| m.pos == made.pos);
+                let stepped = w
+                    .parts
+                    .physics
+                    .made
+                    .get(id)
+                    .is_some_and(|m| m.pos == made.pos);
                 let collider = &now.rapier.colliders[made.collider];
                 (*id, made.kind, stepped, collider, collider.compute_aabb())
             })
@@ -775,6 +780,55 @@ impl Physics {
             }
         }
         found
+    }
+}
+
+impl World {
+    /// Who is inside a `Sensor` after the last step, in creation order.
+    pub fn touching(&self, sensor: Id) -> Vec<Id> {
+        let mut inside = self
+            .parts
+            .physics
+            .touching
+            .get(&sensor)
+            .cloned()
+            .unwrap_or_default();
+        inside.retain(|id| self.ids.contains_key(id));
+        inside
+    }
+
+    /// What started to touch this object in the last step, in creation order: for
+    /// damage and hit sounds. A `Walker` touches what is up to 5 cm away. Sensors have
+    /// `touching` instead. After a load, what was already touching starts again.
+    pub fn contacts(&self, id: Id) -> Vec<Contact> {
+        let mut contacts = self.parts.physics.contacts(id);
+        contacts.retain(|c| self.ids.contains_key(&id) && self.ids.contains_key(&c.id));
+        contacts
+    }
+
+    /// Pushes a `Body` through its center, in kilogram metres per second. False
+    /// for anything else, and before the body's first step.
+    pub fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
+        self.parts.physics.impulse(id, push)
+    }
+
+    /// The first object on the way, as of the last step. Sensors do not block. The
+    /// ray also passes what the `Groups` of `ignore` do not collide with; an object
+    /// with only `Groups` serves, for a shot with groups of its own. With `None` it
+    /// sees every group.
+    pub fn ray(&self, from: [f32; 3], to: [f32; 3], ignore: Option<Id>) -> Option<Hit> {
+        self.parts.physics.ray(self, from, to, 0.0, ignore)
+    }
+
+    /// Like `ray` with a ball; the hit is where its center stops.
+    pub fn sweep(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+        ignore: Option<Id>,
+    ) -> Option<Hit> {
+        self.parts.physics.ray(self, from, to, radius, ignore)
     }
 }
 
@@ -1395,9 +1449,9 @@ mod tests {
             });
             // A spin too small to see makes the engine write the rotation back.
             run(&mut g, 1);
-            let made = &g.world.physics.made[&Id(1)];
+            let made = &g.world.parts.physics.made[&Id(1)];
             let spin = Vector::new(0.001, 0.0, 0.0);
-            g.world.physics.rapier.bodies[made.handle].set_angvel(spin, true);
+            g.world.parts.physics.rapier.bodies[made.handle].set_angvel(spin, true);
             run(&mut g, 1);
             let now = g.world.get::<Rotation>(Id(1)).unwrap();
             assert_ne!(now.0, turn, "it was not written back");

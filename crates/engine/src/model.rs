@@ -701,6 +701,61 @@ impl Posed<'_> {
 
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
 /// twice; the blue has an alpha of 64.
+impl crate::World {
+    /// Loads a binary glTF, normally `include_bytes!("../assets/hero.glb")`.
+    #[track_caller]
+    pub fn load_model(&mut self, glb: &[u8]) -> Model {
+        match load(glb) {
+            Ok(asset) => self.parts.models.push(asset),
+            Err(error) => panic!("cannot load the model: {error}"),
+        }
+        Model::new(self.parts.models.len() - 1)
+    }
+
+    /// Advances clips by one step.
+    pub(crate) fn animate(&mut self) {
+        for (id, mut model) in self.each::<Model>() {
+            let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
+            let was = elapsed(&model);
+            let Some(name) = &model.clip else { continue };
+            let asset = &self.parts.models[model.asset];
+            if asset.clip(name).is_none() {
+                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
+                panic!("the model has no clip `{name}`; it has: {}", has.join(", "));
+            }
+            model.advance();
+            if was != elapsed(&model) {
+                self.set(id, model);
+            }
+        }
+    }
+
+    /// Where an object's model is drawn.
+    pub(crate) fn place(&self, id: crate::Id, model: &Model) -> glam::Mat4 {
+        let crate::Pos(at) = self.get(id).unwrap_or_default();
+        let turn = self.get::<crate::Rotation>(id).unwrap_or_default().quat();
+        glam::Mat4::from_scale_rotation_translation(
+            glam::Vec3::splat(model.scale),
+            turn,
+            glam::Vec3::from(at) + turn * glam::Vec3::from(model.offset),
+        )
+    }
+
+    /// The box around an object's model as it is posed now.
+    pub(crate) fn bounds(&self, id: crate::Id) -> Option<[[f32; 3]; 2]> {
+        let model = self.get::<Model>(id)?;
+        let place = self.place(id, &model);
+        let mut min = glam::Vec3::MAX;
+        let mut max = glam::Vec3::MIN;
+        let posed = self.parts.models[model.asset].pose(&model);
+        for v in posed.iter().flatten() {
+            let p = place.transform_point3(v.position);
+            (min, max) = (min.min(p), max.max(p));
+        }
+        Some([min.to_array(), max.to_array()])
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn sheet(
     wrap: gltf::texture::WrappingMode,

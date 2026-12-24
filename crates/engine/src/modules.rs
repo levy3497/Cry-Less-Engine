@@ -1,0 +1,275 @@
+//! The parts of the engine. Each one enters a `Game` through the same public
+//! door that a game's own module uses: `Game::with`.
+
+use crate::*;
+use serde_json::{Value, json};
+
+/// The state that the parts keep in the world.
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) physics: physics::Physics,
+    pub(crate) navigation: navigation::Navigation,
+    pub(crate) models: Vec<std::sync::Arc<model::Asset>>,
+    pub(crate) audio: audio::Audio,
+    pub(crate) ui: ui::Ui,
+}
+
+/// When a system runs within a step. Inside a stage, in the order added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Input,
+    /// Where `Game::tick` runs.
+    Game,
+    Paths,
+    Physics,
+    After,
+    Animation,
+    Sound,
+}
+
+impl Game {
+    /// A game with every part of the engine.
+    pub fn new() -> Self {
+        Self::empty()
+            .register::<Name>()
+            .register::<Pos>()
+            .register::<Shape>()
+            .register::<Color>()
+            .register::<Rotation>()
+            .with(ui)
+            .with(paths)
+            .with(physics)
+            .with(animation)
+            .with(sound)
+            .with(drawing)
+    }
+}
+
+/// The frame of the menus: open while the `Game` stage runs.
+pub fn ui(game: Game) -> Game {
+    game.system(Stage::Input, |w| {
+        let frame = w.input.frame();
+        w.parts.ui.begin(frame, w.input.ui.take());
+    })
+    .system(Stage::Paths, |w| w.parts.ui.end())
+}
+
+/// `Follow`: walkers find their way.
+pub fn paths(game: Game) -> Game {
+    game.register::<Follow>()
+        .system_if(Stage::Paths, running, navigation::step)
+}
+
+/// Collisions, gravity and sensors.
+pub fn physics(game: Game) -> Game {
+    game.register::<Solid>()
+        .register::<Body>()
+        .register::<Walker>()
+        .register::<Sensor>()
+        .register::<Groups>()
+        .system_if(Stage::Physics, running, physics::step)
+        .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
+        .on_load(physics::rebuild)
+}
+
+/// Advances the clips of the models.
+pub fn animation(game: Game) -> Game {
+    game.system_if(Stage::Animation, running, World::animate)
+}
+
+pub fn sound(game: Game) -> Game {
+    game.system_if(Stage::Sound, running, |w| w.parts.audio.step(w.tick))
+        .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait())
+        .on_query(|w, reply| reply["volume"] = json!(w.master_volume()))
+}
+
+/// Models, lights and text: what `describe` and `shot` see.
+pub fn drawing(game: Game) -> Game {
+    let mut seen = None;
+    let mut image = None;
+    game.register::<Model>()
+        .register::<Text>()
+        .register::<Light>()
+        .register::<Material>()
+        .register::<Terrain>()
+        .on_query(model_query)
+        .op("describe", move |w, request| {
+            describe::describe(w, request, FRAME, &mut seen)
+                .unwrap_or_else(|error| json!({"error": error}))
+        })
+        .op("shot", move |w, request| {
+            match shot(w, request, &mut image) {
+                Ok(()) => json!({"tick": w.tick}),
+                Err(error) => json!({"error": error}),
+            }
+        })
+}
+
+fn running(w: &World) -> bool {
+    !w.paused()
+}
+
+fn model_query(w: &World, reply: &mut Value) {
+    for object in reply["objects"].as_array_mut().into_iter().flatten() {
+        let Some(id) = object["id"].as_u64().map(Id) else {
+            continue;
+        };
+        if let Some(bounds) = w.bounds(id).or_else(|| w.terrain_bounds(id)) {
+            object["bounds"] = json!(bounds);
+        }
+    }
+    let models: Vec<Value> = w
+        .parts
+        .models
+        .iter()
+        .map(|m| {
+            let clips: Vec<Value> = m
+                .clips
+                .iter()
+                .map(|c| json!({"name": c.name, "seconds": c.duration}))
+                .collect();
+            json!({"clips": clips})
+        })
+        .collect();
+    reply["models"] = json!(models);
+}
+
+/// Writes the current frame as a PNG file at `path`.
+fn shot(
+    world: &World,
+    request: &Value,
+    image: &mut Option<render::Camera2Image>,
+) -> Result<(), String> {
+    let edge = |key: &str, default| match request[key].as_u64() {
+        None => Ok(default),
+        Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
+        Some(_) => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
+    };
+    let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
+    let path = request["path"].as_str().ok_or("`path` is required")?;
+    let image = match image {
+        Some(image) => image,
+        empty => empty.insert(render::Camera2Image::new()?),
+    };
+    let png = image.png(world, width, height)?;
+    std::fs::write(path, png).map_err(|e| format!("cannot write {path}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A walker on a floor, going toward a wall; a box dropped into a sensor.
+    fn yard(wall: bool) -> Game {
+        Game::new().setup(move |w| {
+            let still = |at, size| (Pos(at), Shape::Box(size), Solid);
+            w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
+            if wall {
+                w.spawn(still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]));
+            }
+            let walker = Walker {
+                velocity: [0.0, 0.0, 3.0],
+                ..Walker::default()
+            };
+            w.spawn((
+                Name("walker".into()),
+                Pos([0.0, 0.4, 0.0]),
+                Shape::Sphere(0.4),
+                walker,
+            ));
+            let size = Shape::Box([1.0; 3]);
+            w.spawn((
+                Name("crate".into()),
+                Pos([5.0, 3.0, 0.0]),
+                size,
+                Body::default(),
+            ));
+            w.spawn((Pos([5.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Sensor));
+        })
+    }
+
+    fn at(g: &mut Game, name: &str) -> Vec<f64> {
+        let reply = g.handle(&json!({"op":"query","name":name}));
+        let pos = reply["objects"][0]["Pos"].as_array().unwrap();
+        pos.iter().map(|v| v.as_f64().unwrap()).collect()
+    }
+
+    #[test]
+    fn walls_stop_bodies_fall_and_sensors_notice() {
+        let mut g = yard(true);
+        g.handle(&json!({"op":"step","n":120}));
+        let walker = at(&mut g, "walker");
+        assert!((2.3..2.55).contains(&walker[2]), "{walker:?}");
+        assert!((0.39..0.45).contains(&walker[1]), "{walker:?}");
+        let fallen = at(&mut g, "crate");
+        assert!((0.45..0.55).contains(&fallen[1]), "{fallen:?}");
+        let sensor = Id(5);
+        assert_eq!(g.world.touching(sensor), [Id(4)]);
+
+        let mut open = yard(false);
+        open.handle(&json!({"op":"step","n":120}));
+        assert!(at(&mut open, "walker")[2] > 5.0);
+    }
+
+    #[test]
+    fn physics_replays_exactly() {
+        let play = || {
+            let mut g = yard(true);
+            g.handle(&json!({"op":"step","n":90}));
+            g.handle(&json!({"op":"query"}))
+        };
+        assert_eq!(play(), play());
+    }
+
+    #[test]
+    fn a_skinned_model_moves_with_its_clip() {
+        let mut g = Game::new().setup(|w| {
+            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+            w.spawn((Name("m".into()), Pos([2.0, 0.0, 0.0]), model.play("reach")));
+        });
+        let start = g.handle(&json!({"op":"query"}));
+        assert_eq!(start["models"][0]["clips"][1]["name"], "reach");
+        g.handle(&json!({"op":"step","n":20}));
+        let later = g.handle(&json!({"op":"query"}));
+        assert!(later["objects"][0]["Model"]["time"].as_f64().unwrap() > 0.3);
+        assert_ne!(start["objects"][0]["bounds"], later["objects"][0]["bounds"]);
+    }
+
+    /// Takes the place of the engine's physics: everything with a `Body` sinks.
+    fn sink(game: Game) -> Game {
+        game.register::<Body>().system(Stage::Physics, |w| {
+            for (id, (pos, _)) in w.find::<(Pos, Body)>() {
+                w.set(id, Pos([pos.0[0], pos.0[1] - 1.0, 0.0]));
+            }
+        })
+    }
+
+    #[test]
+    fn a_game_can_trade_the_physics_for_its_own() {
+        let mut g = Game::empty()
+            .register::<Name>()
+            .register::<Pos>()
+            .with(sink)
+            .setup(|w| {
+                w.spawn((Name("a".into()), Pos::default(), Body::default()));
+            });
+        g.handle(&json!({"op":"step","n":3}));
+        assert_eq!(at(&mut g, "a"), [0.0, -3.0, 0.0]);
+    }
+
+    #[test]
+    fn stages_order_systems_and_conditions_skip_them() {
+        let mut g = Game::empty()
+            .system(Stage::Sound, |w| w.tell("sound"))
+            .system_if(Stage::Input, |w| w.tick() > 1, |w| w.tell("input"))
+            .tick(|w| w.tell("game"));
+        let reply = g.handle(&json!({"op":"step","n":2}));
+        let told: Vec<&str> = reply["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["tell"].as_str())
+            .collect();
+        assert_eq!(told, ["game", "sound", "input", "game", "sound"]);
+    }
+}

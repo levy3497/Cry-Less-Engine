@@ -11,8 +11,7 @@
 //! Music that repeats starts again from its beginning.
 
 use crate::{
-    Camera, Component, Game, Id, Model, Sky, World, audio::Started, changes::Marks, physics,
-    random::Random,
+    Camera, Component, Game, Id, Model, Sky, World, audio::Started, changes::Marks, random::Random,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
@@ -307,7 +306,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         camera: w.camera,
         sky: w.sky,
         random: std::mem::take(&mut w.random),
-        audio: w.audio.saved(),
+        audio: w.parts.audio.saved(),
         objects: w.ids.keys().copied().collect(),
         components,
         globals,
@@ -357,12 +356,12 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     }
     let w = &mut game.world;
     for (_, model) in fresh.each::<Model>() {
-        let asset = w.models.get(model.asset);
+        let asset = w.parts.models.get(model.asset);
         if asset.is_none_or(|a| model.clip.is_some_and(|c| a.clip(&c).is_none())) {
             return Err("it uses a model or clip that this version of the game has not".into());
         }
     }
-    if !w.audio.has(&file.audio.1) {
+    if !w.parts.audio.has(&file.audio.1) {
         return Err("it uses a sound that this version of the game has not".into());
     }
     (w.ecs, w.ids, w.global) = (fresh.ecs, fresh.ids, fresh.global);
@@ -370,8 +369,10 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
-    w.audio.restore(file.audio);
-    physics::rebuild(w);
+    w.parts.audio.restore(file.audio);
+    for loaded in &game.loaded {
+        loaded(&mut game.world);
+    }
     Ok(())
 }
 
