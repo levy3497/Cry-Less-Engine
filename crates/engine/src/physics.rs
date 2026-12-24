@@ -743,15 +743,10 @@ impl Physics {
             if !walker.velocity.iter().all(|v| v.is_finite()) {
                 continue;
             }
-            let controller = KinematicCharacterController {
+            let mut controller = KinematicCharacterController {
                 offset: CharacterLength::Absolute(0.001),
                 snap_to_ground: None,
-                autostep: (walker.step > 0.0).then_some(CharacterAutostep {
-                    max_height: CharacterLength::Absolute(walker.step),
-                    min_width: CharacterLength::Absolute(0.1),
-                    // Those are pushed instead.
-                    include_dynamic_bodies: false,
-                }),
+                autostep: None,
                 max_slope_climb_angle: walker.slope.min(90.0).to_radians(),
                 up,
                 ..Default::default()
@@ -788,6 +783,31 @@ impl Physics {
                 side * dt + up * rise,
                 |hit| hits.push(hit),
             );
+            // Looking for a step costs many sweeps, and in a crowd every
+            // neighbor looks like one: only for a wall that is not a walker.
+            let steep = walker.slope.min(90.0).to_radians().cos() + 0.01;
+            let blocked = walker.step > 0.0
+                && hits.iter().any(|hit| {
+                    let other = Id(self.rapier.colliders[hit.handle].user_data as u64);
+                    self.made[&other].kind != Kind::Walker && hit.hit.normal1.dot(up).abs() < steep
+                });
+            if blocked {
+                controller.autostep = Some(CharacterAutostep {
+                    max_height: CharacterLength::Absolute(walker.step),
+                    min_width: CharacterLength::Absolute(0.1),
+                    // Those are pushed instead.
+                    include_dynamic_bodies: false,
+                });
+                hits.clear();
+                moved = controller.move_shape(
+                    dt,
+                    &queries,
+                    &*shape,
+                    &start,
+                    side * dt + up * rise,
+                    |hit| hits.push(hit),
+                );
+            }
             // Sweeps can miss an almost tangent contact. Rapier resolves residual
             // penetration when called at the candidate pose with zero movement.
             // A step that met no ground goes downhill: follow it, on any slope that
@@ -1760,6 +1780,39 @@ mod tests {
         run(&mut g, 120);
         let Pos([_, y, _]) = g.world.get(Id(2)).unwrap();
         assert!((y - 1.15).abs() < 0.05, "{y}");
+    }
+
+    #[test]
+    #[ignore = "a measure, not a check: run with --release --nocapture"]
+    fn crowd_time() {
+        for count in [100, 300] {
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    floor(w);
+                    let side = (count as f32).sqrt().ceil() as usize;
+                    for i in 0..count {
+                        let at = |n: usize| (n as f32 - side as f32 / 2.0) * 1.2;
+                        person(w, [at(i % side), 0.9, at(i / side)], [0.0; 3]);
+                    }
+                })
+                .tick(|w| {
+                    for (id, mut walker) in w.each::<Walker>() {
+                        let Pos([x, _, z]) = w.get(id).unwrap();
+                        let away = x.hypot(z).max(0.1);
+                        walker.velocity[0] = -3.0 * x / away;
+                        walker.velocity[2] = -3.0 * z / away;
+                        w.set(id, walker);
+                    }
+                });
+            for (label, steps) in [("spread", 30), ("clumped", 300)] {
+                run(&mut g, steps);
+                let start = std::time::Instant::now();
+                run(&mut g, 30);
+                let each = start.elapsed().as_secs_f64() * 1000.0 / 30.0;
+                println!("{count} {label}: {each:.2} ms");
+            }
+        }
     }
 
     #[test]
