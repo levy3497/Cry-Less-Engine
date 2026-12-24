@@ -387,6 +387,7 @@ mod tests {
     #[test]
     fn a_click_finds_the_object_that_describe_places_there() {
         let mut g = Game::new()
+            .setup(crate::lit)
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 for (name, x) in [("left", 3.0), ("right", -3.0)] {

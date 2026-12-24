@@ -7,7 +7,7 @@ Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e v
 ## Jogo e mundo
 
 ```rust,no_run
-use cryless::{Collider, Color, Game, Id, Name, Pos, Rotation, Shape, Solid, World};
+use cryless::{Camera, Collider, Color, Game, Id, Name, Pos, Rotation, Shape, Sky, Solid, World};
 use serde::{Deserialize, Serialize};
 
 /// Um componente do jogo: qualquer tipo com estes quatro `derive`.
@@ -17,6 +17,11 @@ struct Coin {
 }
 
 fn setup(w: &mut World) {
+    // Tudo nasce desligado: sem câmera, luz e sombra a tela é preta.
+    w.camera = Camera::perspective(50.0);
+    w.sky = Sky::day();
+    w.shadows = 60.0; // alcance em metros; 0 desliga
+    w.detail = 200.0; // modelo com menos pixels que isso perde triângulos; 0 nunca
     w.camera.eye = [0.0, 8.0, -10.0];
     w.camera.target = [0.0, 0.0, 0.0];
     w.gravity = [0.0, -9.8, 0.0]; // sem esta linha nada cai

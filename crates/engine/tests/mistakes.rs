@@ -264,6 +264,8 @@ fn a_good_scene_has_no_warnings_and_says_what_hides() {
     let mut g = Game::new()
         .setup(|w| w.gravity = [0.0, -9.81, 0.0])
         .setup(|w| {
+            w.camera = Camera::perspective(50.0);
+            w.sky = Sky::day();
             w.camera.eye = [0.0, 0.0, -10.0];
             w.spawn((
                 Pos::default(),

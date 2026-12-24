@@ -16,6 +16,7 @@ use glam::Mat4;
 use glam::camera::rh::proj::directx::perspective;
 use glam::camera::rh::view::look_to_mat4;
 use shadow::Shadows;
+use std::ops::Range;
 use terrain::Lands;
 use wgpu::util::DeviceExt;
 
@@ -70,6 +71,7 @@ pub(crate) struct Renderer {
     /// Textures of each loaded model, uploaded on first use.
     images: Vec<Vec<Skin>>,
     lands: Lands,
+    poses: scene::Poses,
     menus: menus::Menus,
 }
 
@@ -161,6 +163,7 @@ impl Renderer {
             white,
             images: vec![],
             lands: Lands::default(),
+            poses: Default::default(),
             menus,
         })
     }
@@ -205,7 +208,7 @@ impl Renderer {
         let mut frame = view(world, width as f32 / height as f32)
             .to_cols_array()
             .to_vec();
-        let scene = Scene::new(world, (width, height));
+        let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
             frame.extend(cascade.matrix.to_cols_array());
         }
@@ -265,16 +268,15 @@ impl Renderer {
         );
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
-        let posed: Vec<_> = scene
-            .posed
-            .iter()
-            .map(|part| {
-                (
-                    part,
-                    buffer(&self.device, &part.vertices, wgpu::BufferUsages::VERTEX),
+        for part in &scene.posed {
+            part.mesh.buffer.get_or_init(|| {
+                buffer(
+                    &self.device,
+                    &part.mesh.vertices,
+                    wgpu::BufferUsages::VERTEX,
                 )
-            })
-            .collect();
+            });
+        }
         self.lands.update(&self.device, world, &scene.lands);
         // For the camera, or for the shadows of one cascade.
         let objects = |pass: &mut wgpu::RenderPass, cascade: Option<usize>| {
@@ -285,27 +287,32 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             let skin = usize::from(!camera);
             pass.set_bind_group(1, &self.white[skin], &[]);
+            // Draws the instances from `first` that this pass takes.
+            let draw = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
+                let instances: Vec<u32> = (first..first + count).collect();
+                for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
+                    if casts(run[0]) {
+                        pass.draw(vertices.clone(), run[0]..run[0] + run.len() as u32);
+                    }
+                }
+            };
             let (mut vertex, mut instance) = (0, 0);
             for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
                 let count = if camera { visible } else { all };
-                let instances: Vec<u32> = (instance..instance + count).collect();
-                for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
-                    if casts(run[0]) {
-                        let end = run[0] + run.len() as u32;
-                        pass.draw(vertex..vertex + size, run[0]..end);
-                    }
-                }
+                draw(pass, vertex..vertex + size, instance, count);
                 (vertex, instance) = (vertex + size, instance + all);
             }
-            for (part, vertices) in &posed {
-                if (camera && !part.visible) || !casts(part.instance) {
+            for part in &scene.posed {
+                let [visible, all] = part.count;
+                let count = if camera { visible } else { all };
+                let Some(vertices) = part.mesh.buffer.get() else {
                     continue;
-                }
+                };
                 let texture = part.texture.map(|t| &self.images[part.asset][t]);
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
-                let count = (part.vertices.len() / VERTEX_FLOATS) as u32;
-                pass.draw(0..count, part.instance..part.instance + 1);
+                let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
+                draw(pass, 0..size, part.instance, count);
             }
             self.lands
                 .draw(pass, &scene.lands, cascade, &self.white[skin]);
@@ -507,6 +514,7 @@ mod tests {
 
     pub(super) fn world(setup: impl FnOnce(&mut World)) -> World {
         let mut world = World::default();
+        crate::lit(&mut world);
         setup(&mut world);
         world
     }
@@ -539,6 +547,14 @@ mod tests {
     fn dark(w: &mut World) {
         w.sky.sun_color = [0.0; 3];
         w.sky.ambient = [0.0; 3];
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_new_world_draws_black() {
+        let mut world = World::default();
+        world.spawn((Pos::default(), Shape::Box([1.0; 3])));
+        assert_eq!(look(&world, [[50, 50]]), [[0; 3]]);
     }
 
     #[test]

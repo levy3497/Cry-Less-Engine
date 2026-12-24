@@ -11,9 +11,9 @@ use glam::{Mat4, Vec3};
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 pub(super) const CASCADES: usize = 3;
-/// How far from the eye each map reaches, in metres. A camera whose target is
-/// farther than that stretches the last one.
-const ENDS: [f32; CASCADES] = [15.0, 50.0, 160.0];
+/// How far each map reaches, as a part of `World::shadows`. A camera whose target
+/// is farther than that stretches the last one.
+const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0];
 /// The last part of each map mixes with the next one; `render.wgsl` has the same.
 const BLEND: f32 = 0.1;
 /// How far toward the sun an object still casts a shadow into the view.
@@ -24,6 +24,8 @@ pub(crate) struct Cascade {
     pub matrix: Mat4,
     end: f32,
     half: f32,
+    /// `World::shadows` is zero: nothing is drawn into the map.
+    off: bool,
 }
 
 impl Cascade {
@@ -48,7 +50,7 @@ impl Cascade {
         let p = self.matrix.transform_point3(center);
         let (beside, along) = (1.0 + radius / self.half, radius / self.depth());
         let outside = p.x.abs() > beside || p.y.abs() > beside || p.z < -along || p.z > 1.0 + along;
-        !outside
+        !self.off && !outside
     }
 }
 
@@ -64,7 +66,10 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
     // Of the angle between the middle and a corner of the frame.
     let cos = 1.0 / tangent.hypot(1.0);
     let target = eye.distance(camera.target.into());
-    let mut ends = ENDS;
+    let off = world.shadows.is_nan() || world.shadows <= 0.0;
+    // The maps still need a size when off.
+    let reach = if off { 1.0 } else { world.shadows.min(FAR) };
+    let mut ends = ENDS.map(|part| part * reach);
     ends[CASCADES - 1] = ends[CASCADES - 1].max(target * 1.25).min(FAR);
     std::array::from_fn(|i| {
         let start = if i == 0 {
@@ -87,6 +92,7 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
             matrix: sides * Mat4::from_translation(-center) * turn,
             end,
             half,
+            off,
         }
     })
 }
@@ -185,6 +191,7 @@ mod tests {
     fn a_moving_camera_moves_the_maps_by_whole_texels() {
         let frame = (160, 90);
         let mut w = World::default();
+        crate::lit(&mut w);
         (w.camera.eye, w.camera.target) = ([3.0, 7.0, -9.0], [1.0, 0.0, 4.0]);
         let before = cascades(&w, frame);
         let mut moved = 0;
@@ -215,6 +222,7 @@ mod tests {
         for (fov, frame) in [(50.0, (160, 90)), (20.0, (90, 160)), (110.0, (100, 100))] {
             for eye in [[0.0, 6.0, -8.0], [5.0, 90.0, 0.1], [0.0, 400.0, 1.0]] {
                 let mut w = World::default();
+                crate::lit(&mut w);
                 (w.camera.eye, w.camera.fov_degrees) = (eye, fov);
                 let view = crate::describe::View::new(&w, frame);
                 let mut start = 0.0;
@@ -239,6 +247,7 @@ mod tests {
     fn a_map_takes_only_what_can_shade_its_part_of_the_view() {
         let count = |at: Vec3| {
             let mut w = World::default();
+            crate::lit(&mut w);
             w.sky.sun = [0.0, 1.0, 0.0];
             w.spawn((Pos(at.to_array()), Shape::Box([1.0; 3])));
             let told = crate::describe::describe(&w, &serde_json::json!({}), (160, 90), &mut None);
@@ -319,7 +328,7 @@ mod tests {
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_box_above_shades_the_floor() {
-        let sun = crate::Sky::default().sun;
+        let sun = crate::Sky::day().sun;
         let (open, shaded) = (floor_under(false, sun), floor_under(true, sun));
         assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
         // The other way around, the shadow falls on the other side.
@@ -379,7 +388,7 @@ mod tests {
                     w.spawn((Pos([6.0, 2.0, 0.0]), Shape::Box([0.5, 4.0, 4.0])));
                 }
             });
-            let scene = Scene::new(&world, (EDGE, EDGE));
+            let scene = Scene::new(&world, (EDGE, EDGE), &mut Default::default());
             assert_eq!((scene.drawn, scene.culled), (1, usize::from(wall)));
             look(&world, [[50, 50]])[0][0]
         };
