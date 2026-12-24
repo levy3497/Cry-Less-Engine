@@ -51,6 +51,10 @@ struct Input {
     /// Text typed into the menu field that has the keyboard. Keys such as "enter",
     /// "tab" and "backspace" go in `held`.
     text: Option<String>,
+    /// Left stick of the controller, right and up, -1 to 1, until told again.
+    /// Its buttons, such as "pad_south", go in `held`.
+    left_stick: Option<[f32; 2]>,
+    right_stick: Option<[f32; 2]>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -186,7 +190,7 @@ impl Server {
         self.with(|s| {
             s.call(json!({
                 "op": "input", "held": p.held, "moved": p.moved, "cursor": p.cursor, "wheel": p.wheel,
-                "text": p.text,
+                "text": p.text, "left_stick": p.left_stick, "right_stick": p.right_stick,
             }))
         })
     }

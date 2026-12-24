@@ -199,6 +199,17 @@ impl Play {
         self.game.world.input.move_by(by);
     }
 
+    /// Tilts the left stick of the controller, right and up, until told again.
+    #[track_caller]
+    pub fn left_stick(&mut self, at: [f32; 2]) {
+        self.input(json!({"left_stick": at}));
+    }
+
+    #[track_caller]
+    pub fn right_stick(&mut self, at: [f32; 2]) {
+        self.input(json!({"right_stick": at}));
+    }
+
     /// Turns the wheel, for the next step.
     pub fn wheel(&mut self, notches: f32) {
         self.game.world.input.scroll(notches);

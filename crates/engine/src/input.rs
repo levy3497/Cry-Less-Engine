@@ -95,6 +95,10 @@ pub(crate) struct Input {
     pub image: Option<std::sync::Arc<CursorImage>>,
     /// Frames a second at most; 0 has no limit but the screen's.
     pub frame_limit: u32,
+    /// Left and right sticks of the controller: right and up.
+    pub sticks: [[f32; 2]; 2],
+    /// How strong the controller shakes, and for how many more steps.
+    rumble: (f32, u32),
     /// The game wants the cursor captured.
     capture: bool,
     /// The player took it back, until the next click.
@@ -113,6 +117,8 @@ struct Request {
     cursor: Option<[f32; 2]>,
     wheel: Option<f32>,
     text: Option<String>,
+    left_stick: Option<[f32; 2]>,
+    right_stick: Option<[f32; 2]>,
 }
 
 impl Input {
@@ -130,6 +136,11 @@ impl Input {
         self.just.insert(name.clone());
         self.held.insert(name.clone());
         self.tell_ui(&name, true);
+    }
+
+    #[cfg(feature = "gamepad")]
+    pub fn held_names(&self) -> Vec<String> {
+        self.held.iter().cloned().collect()
     }
 
     /// Held without counting as pressed now.
@@ -193,6 +204,7 @@ impl Input {
         self.leave_ui();
         self.ui.push(egui::Event::WindowFocused(false));
         self.released.append(&mut self.held);
+        self.sticks = Default::default();
         self.freed = self.capture;
     }
 
@@ -223,6 +235,15 @@ impl Input {
         }
     }
 
+    /// The strength of the shake now.
+    pub fn rumble(&self) -> f32 {
+        if self.rumble.1 > 0 {
+            self.rumble.0
+        } else {
+            0.0
+        }
+    }
+
     pub fn captured(&self) -> bool {
         self.capture && !self.freed
     }
@@ -233,6 +254,7 @@ impl Input {
         self.released.clear();
         self.moved = [0.0; 2];
         self.wheel = 0.0;
+        self.rumble.1 = self.rumble.1.saturating_sub(1);
     }
 
     /// Applies an `input` request; what it leaves out stays as it was.
@@ -248,6 +270,13 @@ impl Input {
             .is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v)))
         {
             return Err("`cursor` must be fractions of the screen, 0 to 1".into());
+        }
+        let mut sticks = [r.left_stick, r.right_stick]
+            .into_iter()
+            .flatten()
+            .flatten();
+        if sticks.any(|v| !(-1.0..=1.0).contains(&v)) {
+            return Err("`left_stick` and `right_stick` go from -1 to 1".into());
         }
         let text = r.text.unwrap_or_default();
         if text.contains(char::is_control) {
@@ -281,6 +310,9 @@ impl Input {
         if !text.is_empty() {
             self.type_text(&text);
         }
+        for (stick, at) in self.sticks.iter_mut().zip([r.left_stick, r.right_stick]) {
+            *stick = at.unwrap_or(*stick);
+        }
         self.move_by(r.moved.unwrap_or_default());
         self.scroll(r.wheel.unwrap_or_default());
         Ok(())
@@ -295,6 +327,29 @@ impl World {
     /// step counts for one step.
     pub fn pressed(&self, name: &str) -> bool {
         self.input.held.contains(name) || self.just_pressed(name)
+    }
+
+    /// Where the left stick of the controller points, right and up, each from
+    /// -1 to 1. Its buttons are names for `pressed`: "pad_south" (A on Xbox),
+    /// "pad_east", "pad_west", "pad_north", "pad_up", "pad_down", "pad_left",
+    /// "pad_right", "pad_l1", "pad_r1", "pad_l2", "pad_r2", "pad_l3", "pad_r3",
+    /// "pad_start" and "pad_select". A window reads real controllers only with
+    /// the `gamepad` feature.
+    // shortcut: every controller counts as the same one; number them when a
+    // game has two players on one screen.
+    pub fn left_stick(&self) -> [f32; 2] {
+        self.input.sticks[0]
+    }
+
+    pub fn right_stick(&self) -> [f32; 2] {
+        self.input.sticks[1]
+    }
+
+    /// Shakes the controller, with a strength from 0 to 1, for some seconds. A
+    /// new call takes the place of the last; 0 stops it.
+    pub fn rumble(&mut self, strength: f32, seconds: f32) {
+        let steps = (seconds * 60.0).ceil() as u32;
+        self.input.rumble = (strength.clamp(0.0, 1.0), steps);
     }
 
     /// Whether it went down since the previous step.
@@ -554,6 +609,33 @@ mod tests {
         assert_eq!(w.frame_limit(), 10);
         w.set_frame_limit(0);
         assert_eq!(w.frame_limit(), 0);
+    }
+
+    #[test]
+    fn a_controller_has_buttons_sticks_and_a_shake_that_ends() {
+        let mut g = crate::Game::empty();
+        let request = serde_json::json!(
+            {"op": "input", "held": ["pad_south"], "left_stick": [0.5, -1.0]});
+        assert!(g.handle(&request)["error"].is_null());
+        assert!(g.world.just_pressed("pad_south"));
+        assert_eq!(g.world.left_stick(), [0.5, -1.0]);
+        assert_eq!(g.world.right_stick(), [0.0, 0.0]);
+        let bad = serde_json::json!({"op": "input", "right_stick": [2.0, 0.0]});
+        assert!(g.handle(&bad)["error"].is_string());
+
+        g.world.rumble(2.0, 0.05);
+        let shake = |g: &mut crate::Game| {
+            g.handle(&serde_json::json!({"op": "query"}))["window"]["rumble"].clone()
+        };
+        assert_eq!(shake(&mut g), 1.0);
+        g.handle(&serde_json::json!({"op": "step", "n": 2}));
+        assert_eq!(shake(&mut g), 1.0);
+        g.handle(&serde_json::json!({"op": "step", "n": 1}));
+        assert_eq!(shake(&mut g), 0.0);
+
+        g.world.input.lose_focus();
+        assert_eq!(g.world.left_stick(), [0.0, 0.0]);
+        assert!(g.world.just_released("pad_south"));
     }
 
     #[test]

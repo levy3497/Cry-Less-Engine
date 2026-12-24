@@ -221,9 +221,10 @@ fn clicked(w: &World) -> Option<Id> {
 ```
 
 - Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `alt`, `insert`, `pageup`, `pagedown`, `f1` a `f12`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio), `mouse4` e `mouse5` (laterais). Outra tecla não chega ao jogo.
-- O nome é a letra sem Shift: Shift e `1` é `1`. Para andar, use a posição no teclado americano, `at:w`, `at:a`, `at:s`, `at:d` (também `at:1`): não muda em teclado francês ou outro.
+- O nome é a letra sem Shift. Para andar, use `at:w`, `at:a`, `at:s`, `at:d` (posição no teclado americano).
 - `w.just_released(nome)` diz que soltou (arco, carregar golpe). `w.presses()` lista o que foi apertado neste passo, para a tela de trocar teclas.
 - `w.set_cursor_shape(Cursor::Hand)`: `Arrow`, `Hand`, `Crosshair`, `Text`, `Move`, `Hidden`. Imagem própria: `w.set_cursor_image(png, [x, y])`, onde `[x, y]` é o pixel que aponta.
+- Controle: `features = ["gamepad"]` no `cryless` do `Cargo.toml`. `pressed("pad_south")` (o A), `pad_east`, `pad_west`, `pad_north`, `pad_up/down/left/right`, `pad_l1/l2/l3`, `pad_r1/r2/r3`, `pad_start`, `pad_select`; `w.left_stick()`, `w.right_stick()` (direita e cima); `w.rumble(força, segundos)`.
 - `w.set_frame_limit(30)`: menos quadros; 0 segue a tela.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
 
@@ -341,7 +342,7 @@ fn land(w: &mut World) {
 }
 ```
 
-Para um chão do jogo, com mapa próprio ou de outro planeta, dê `map`: uma altura por canto das células, `cells + 1` em cada lado, primeiro ao longo de +Z e depois de +X, de 0 a 500 m. Desenho, física, caminhos e `ground` usam essas alturas.
+Chão com mapa próprio: dê `map`, uma altura por canto das células, `cells + 1` em cada lado, primeiro ao longo de +Z e depois de +X, de 0 a 500 m. Desenho, física, caminhos e `ground` usam essas alturas.
 
 ```rust
 use cryless::{Map, Pos, Terrain, World};
@@ -391,7 +392,7 @@ fn once(model: Model) -> Model {
 
 ## Arquivos
 
-Modelo e som também vêm da pasta `resources/` do jogo, lidos em outra thread enquanto o jogo roda.
+Modelo e som também vêm da pasta `resources/` do jogo, lidos em outra thread.
 
 ```rust
 use cryless::{Model, Pos, Sound, World};
@@ -414,7 +415,7 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 
 - O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
-- Trocar o arquivo com o jogo aberto: na janela de um build de desenvolvimento aparece sozinho em um segundo; pelo `cle`, chame `files`. Um arquivo quebrado fica como estava.
+- Arquivo trocado com o jogo aberto: a janela de desenvolvimento recarrega; no `cle`, chame `files`.
 - `pack` leva a pasta `resources/` junto do executável.
 
 ## Luz, materiais e texto
@@ -440,7 +441,7 @@ fn scene(w: &mut World) {
 }
 ```
 
-As letras têm `16 * size` de altura numa tela de 540, qualquer que seja a janela; a linha que não cabe na largura diminui.
+As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na largura diminui.
 
 ## Som
 
@@ -526,5 +527,5 @@ fn pause_menu(w: &mut World) {
 
 - A pausa para a física, as rotas, a animação e o som. `tick` e `w.tick()` continuam, para o menu funcionar; o que move ou lê a entrada do jogo entra com `.tick_unpaused(f)`, e relógio soma `w.delta()`.
 - `quit` fecha a janela no fim do passo.
-- `egui::Window` aceita `.collapsible(false)`, `.resizable(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`, para um menu fixo no centro.
+- Menu fixo no centro: `.collapsible(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`.
 - Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.
