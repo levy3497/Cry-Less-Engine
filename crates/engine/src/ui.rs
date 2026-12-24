@@ -71,7 +71,12 @@ pub(crate) fn button(
             // egui says "Home" where games say "home".
             let mut letters = name.chars();
             let first = letters.next()?.to_uppercase();
-            let key = Key::from_name(&first.chain(letters).collect::<String>())?;
+            let title: String = first.chain(letters).collect();
+            let key = Key::from_name(match title.as_str() {
+                "Pageup" => "PageUp",
+                "Pagedown" => "PageDown",
+                other => other,
+            })?;
             return Some(Event::Key {
                 key,
                 physical_key: None,

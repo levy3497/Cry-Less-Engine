@@ -38,6 +38,7 @@ pub use audio::{Sound, Voice};
 pub use egui;
 pub use events::Level;
 pub use hecs::Component;
+pub use input::Cursor;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
@@ -496,6 +497,7 @@ impl Game {
                 let window = json!({
                     "captured": self.world.cursor_captured(),
                     "fullscreen": self.world.fullscreen(),
+                    "cursor_shape": self.world.input.shape,
                 });
                 let mut reply = json!({
                     "tick": self.world.tick,
@@ -604,6 +606,7 @@ impl Game {
             return self.serve();
         }
         self.store.use_data_folder();
+        save::load_options(&mut self);
         if let Err(error) = window::play(self) {
             eprintln!("{error}");
             std::process::exit(1);
