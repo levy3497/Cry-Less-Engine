@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "attach")]
 mod attach;
@@ -474,6 +475,10 @@ impl Game {
                 }
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
+            Some("profile") => match request["n"].as_u64() {
+                Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n),
+                _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
             Some("click") => match request["label"].as_str() {
                 Some(label) => match testing::click(self, |g| g, Game::step, label) {
                     Ok(()) => self.stepped(),
@@ -545,7 +550,8 @@ impl Game {
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names = vec!["step", "click", "input", "query", "set", "files"];
+                    let mut names =
+                        vec!["step", "profile", "click", "input", "query", "set", "files"];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");
@@ -553,6 +559,39 @@ impl Game {
                 }
             },
         }
+    }
+
+    /// Steps like `step` and tells where the time went, in milliseconds: the
+    /// mean and worst step, the mean of each stage and, where the game draws,
+    /// one frame. The times are of this computer; nothing in the game sees them.
+    fn profile(&mut self, n: u64) -> Value {
+        let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
+        let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+        for _ in 0..n {
+            let start = Instant::now();
+            self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
+            let time = start.elapsed();
+            total += time;
+            worst = worst.max(time);
+        }
+        let ms = |time: Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
+        let per_step = |time: Duration| ms(time.div_f64(n as f64));
+        let stages: serde_json::Map<String, Value> = stages
+            .into_iter()
+            .map(|(stage, time)| (format!("{stage:?}"), json!(per_step(time))))
+            .collect();
+        let mut reply = self.stepped();
+        reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
+        reply["stages_ms"] = Value::Object(stages);
+        reply["build"] = json!(if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        });
+        if let Some((_, run)) = self.ops.iter_mut().find(|(name, _)| *name == "draw_time") {
+            reply["draw"] = run(&mut self.world, &Value::Null);
+        }
+        reply
     }
 
     /// What `step` and `click` answer.
@@ -621,12 +660,19 @@ impl Game {
     }
 
     fn step(&mut self) {
+        self.step_timed(|_, _| {});
+    }
+
+    /// `timed` receives how long each system took, with its stage.
+    fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
         self.world.tick += 1;
         self.world.lines.clear();
         self.world.changes.turn();
-        for (_, when, run) in &mut self.systems {
+        for (stage, when, run) in &mut self.systems {
             if when.as_ref().is_none_or(|when| when(&self.world)) {
+                let start = Instant::now();
                 run(&mut self.world);
+                timed(*stage, start.elapsed());
             }
         }
         self.world.input.end_step();
@@ -684,6 +730,15 @@ pub(crate) fn lit(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_steps_the_game_and_times_each_stage() {
+        let mut g = Game::empty().tick(|_| {});
+        let reply = g.handle(&json!({"op": "profile", "n": 3}));
+        assert_eq!(reply["tick"], 3);
+        assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
+        assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
+    }
 
     fn game() -> Game {
         Game::new()

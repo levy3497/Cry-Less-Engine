@@ -125,6 +125,7 @@ pub fn sound(game: Game) -> Game {
 pub fn drawing(game: Game) -> Game {
     let mut seen = None;
     let mut image = None;
+    let mut timed = None;
     game.register::<Model>()
         .register::<Text>()
         .register::<Light>()
@@ -136,12 +137,27 @@ pub fn drawing(game: Game) -> Game {
             describe::describe(w, request, FRAME, &mut seen)
                 .unwrap_or_else(|error| json!({"error": error}))
         })
+        .op("draw_time", move |w, _| {
+            draw_time(w, &mut timed).unwrap_or_else(|error| json!({"error": error}))
+        })
         .op("shot", move |w, request| {
             match shot(w, request, &mut image) {
                 Ok(()) => json!({"tick": w.tick}),
                 Err(error) => json!({"error": error}),
             }
         })
+}
+
+/// The time of one frame, drawn and waited for, after one that loads what it needs.
+#[cfg(feature = "drawing")]
+fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Value, String> {
+    let image = match image {
+        Some(image) => image,
+        empty => empty.insert(render::Camera2Image::new()?),
+    };
+    image.time(w, FRAME.0, FRAME.1)?;
+    let time = image.time(w, FRAME.0, FRAME.1)?;
+    Ok(json!({"frame_ms": (time.as_secs_f64() * 1e6).round() / 1e3}))
 }
 
 /// The object that `shot` is asked to show alone, by `id` or `name`.

@@ -471,6 +471,37 @@ impl Camera2Image {
             .map_err(|e| format!("no GPU device: {e}"))
     }
 
+    /// How long one frame takes, from the scene to the GPU done with it.
+    pub fn time(
+        &mut self,
+        world: &World,
+        width: u32,
+        height: u32,
+    ) -> Result<std::time::Duration, String> {
+        let r = &mut self.0;
+        let color = r.texture(
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let depth = r.depth(width, height);
+        let start = std::time::Instant::now();
+        let mut encoder = r.device.create_command_encoder(&Default::default());
+        r.draw(
+            world,
+            &color.create_view(&Default::default()),
+            &depth,
+            (width, height),
+            &mut encoder,
+        );
+        r.queue.submit([encoder.finish()]);
+        r.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("cannot draw the frame: {e}"))?;
+        Ok(start.elapsed())
+    }
+
     pub fn png(
         &mut self,
         world: &World,

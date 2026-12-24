@@ -2,7 +2,7 @@
 //! With arguments it is a command line, without the server.
 
 use base64::Engine as _;
-use cle::Session;
+use cle::{Look, Session};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
@@ -19,6 +19,12 @@ struct Project {
 #[derive(Deserialize, schemars::JsonSchema)]
 struct Step {
     /// Fixed steps to advance; 60 are one second.
+    n: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Profile {
+    /// Fixed steps to measure.
     n: u64,
 }
 
@@ -156,6 +162,13 @@ impl Server {
     }
 
     #[tool(
+        description = "Advance the game by fixed steps and tell the time of the steps, of each stage and of one frame. The game of `start` is a debug build"
+    )]
+    fn profile(&self, Parameters(p): Parameters<Profile>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "profile", "n": p.n})))
+    }
+
+    #[tool(
         description = "Click a button or menu item by its label; waits for it and advances the steps the click takes"
     )]
     fn click(&self, Parameters(p): Parameters<Click>) -> CallToolResult {
@@ -236,14 +249,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ["test", folder] => Some(cle::test(folder.as_ref())),
         ["pack"] => Some(cle::pack(".".as_ref())),
         ["pack", folder] => Some(cle::pack(folder.as_ref())),
-        ["describe", folder, ref words @ ..] => Some(cle::look(folder.as_ref(), None, words)),
+        ["describe", folder, ref words @ ..] => {
+            Some(cle::look(folder.as_ref(), Look::Describe, words))
+        }
+        ["profile", folder, ref words @ ..] => {
+            Some(cle::look(folder.as_ref(), Look::Profile, words))
+        }
         ["shot", folder, image, ref words @ ..] => Some(cle::look(
             folder.as_ref(),
-            Some(image.as_ref()),
+            Look::Shot(image.as_ref()),
             words,
         )),
         _ => Some(Err(
-            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS]; without arguments, an MCP server".into(),
+            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
         )),
     };
     match result {

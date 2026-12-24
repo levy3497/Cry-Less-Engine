@@ -198,10 +198,24 @@ fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, St
     exe.ok_or_else(|| "the project builds no executable; add src/main.rs".to_owned())
 }
 
-/// The command line `describe` and `shot`: runs the game, does the `step=N`,
-/// `click=LABEL` and `held=KEYS` in order, then looks with the other words.
-pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<String, String> {
+/// What `look` asks of the game at the end.
+pub enum Look<'a> {
+    Describe,
+    Shot(&'a Path),
+    /// Built for release, so that the times are the ones of a player.
+    Profile,
+}
+
+/// The command line `describe`, `shot` and `profile`: runs the game, does the
+/// `step=N`, `click=LABEL` and `held=KEYS` in order, then looks with the other words.
+pub fn look(project: &Path, what: Look, words: &[&str]) -> Result<String, String> {
     let (mut actions, mut last, mut stepped) = (vec![], json!({}), false);
+    let image = match what {
+        Look::Shot(path) => Some(path),
+        _ => None,
+    };
+    let describe = matches!(what, Look::Describe);
+    let profile = matches!(what, Look::Profile);
     for word in words {
         let (key, value) = word
             .split_once('=')
@@ -224,7 +238,8 @@ pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<Stri
             }
             "name" if image.is_some() => last[key] = value.into(),
             "id" | "lines" | "width" | "height" if image.is_some() => last[key] = number(value)?,
-            "map" | "visible" | "offset" | "limit" if image.is_none() => last[key] = number(value)?,
+            "map" | "visible" | "offset" | "limit" if describe => last[key] = number(value)?,
+            "n" if profile => last[key] = number(value)?,
             _ => return Err(format!("`{key}` is not a word of this command")),
         }
         stepped |= matches!(key, "step" | "click");
@@ -233,7 +248,10 @@ pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<Stri
     if !stepped {
         actions.push(json!({"op": "step", "n": 1}));
     }
-    let mut session = Session::default();
+    let mut session = Session {
+        release: profile,
+        ..Session::default()
+    };
     session.start(project)?;
     for action in actions {
         session.call(action)?;
@@ -246,7 +264,10 @@ pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<Stri
             Ok(path.display().to_string())
         }
         None => {
-            last["op"] = json!("describe");
+            last["op"] = json!(if profile { "profile" } else { "describe" });
+            if profile && last["n"].is_null() {
+                last["n"] = json!(120);
+            }
             Ok(session.call(last)?.to_string())
         }
     }
@@ -254,15 +275,25 @@ pub fn look(project: &Path, image: Option<&Path>, words: &[&str]) -> Result<Stri
 
 #[derive(Default)]
 pub struct Session {
+    /// Builds the game for release: slower to build, and times that count.
+    pub release: bool,
     project: Option<PathBuf>,
     game: Option<Game>,
     history: Vec<Value>,
 }
 
 impl Session {
+    fn build(&self, project: &Path) -> Result<PathBuf, String> {
+        build(project, |cargo| {
+            if self.release {
+                cargo.arg("--release");
+            }
+        })
+    }
+
     /// Builds and runs a game from its first step.
     pub fn start(&mut self, project: &Path) -> Result<Value, String> {
-        let built = build(project, |_| {})?;
+        let built = self.build(project)?;
         self.game = None;
         self.game = Some(Game::spawn(&built, project)?);
         self.project = Some(project.to_owned());
@@ -273,7 +304,7 @@ impl Session {
     /// Rebuilds and returns to the same point. A build error keeps the old game.
     pub fn reload(&mut self) -> Result<Value, String> {
         let project = self.project.as_deref().ok_or("call start first")?;
-        let built = build(project, |_| {})?;
+        let built = self.build(project)?;
         let mut game = Game::spawn(&built, project)?;
         let mut tick = json!(0);
         let (mut live, mut lost) = (vec![], vec![]);
@@ -324,7 +355,7 @@ impl Session {
         let click = request["op"] == "click";
         if click
             || reply.is_ok()
-                && ["step", "input", "set", "files"]
+                && ["step", "profile", "input", "set", "files"]
                     .iter()
                     .any(|op| request["op"] == *op)
         {
