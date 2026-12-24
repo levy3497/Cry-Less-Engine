@@ -1,15 +1,22 @@
 //! Help lines over a `shot`: what objects collide as, the way of walkers and
 //! whatever the game draws with `World::line`.
 
+use crate::World;
+#[cfg(feature = "physics")]
 use crate::physics::{Form, form};
-use crate::{Collider, Follow, Pos, Rotation, World};
+#[cfg(feature = "physics")]
+use crate::{Collider, Pos, Rotation};
 use glam::Vec3;
+#[cfg(feature = "physics")]
 use rapier3d::parry::shape::SharedShape;
+#[cfg(feature = "physics")]
 use std::f32::consts::{PI, TAU};
 
 pub(crate) type Line = ([Vec3; 2], [f32; 3]);
 
+#[cfg(feature = "physics")]
 const COLLIDER: [f32; 3] = [0.2, 1.0, 0.3];
+#[cfg(feature = "paths")]
 const PATH: [f32; 3] = [1.0, 0.85, 0.0];
 
 impl World {
@@ -20,6 +27,7 @@ impl World {
     }
 }
 
+#[cfg(feature = "physics")]
 /// Part of a circle around `center` in the plane of the unit axes `a` and `b`.
 fn arc(
     out: &mut Vec<[Vec3; 2]>,
@@ -38,6 +46,7 @@ fn arc(
     out.extend((0..PARTS).map(|i| [at(i), at(i + 1)]));
 }
 
+#[cfg(feature = "physics")]
 /// The edges of a collider around its `Pos`, not yet turned.
 fn edges(form: &Form) -> Vec<[Vec3; 2]> {
     let mut out = vec![];
@@ -105,6 +114,7 @@ fn edges(form: &Form) -> Vec<[Vec3; 2]> {
 /// Every help line of this moment.
 pub(crate) fn help(w: &World) -> Vec<Line> {
     let mut out = vec![];
+    #[cfg(feature = "physics")]
     for (id, collider) in w.each::<Collider>() {
         let (false, Some(Pos(at)), Some(form)) = (w.hides(id), w.get::<Pos>(id), form(w, collider))
         else {
@@ -114,7 +124,8 @@ pub(crate) fn help(w: &World) -> Vec<Line> {
         let place = |p: Vec3| turn * p + Vec3::from(at);
         out.extend(edges(&form).into_iter().map(|e| (e.map(place), COLLIDER)));
     }
-    for (id, follow) in w.each::<Follow>() {
+    #[cfg(feature = "paths")]
+    for (id, follow) in w.each::<crate::Follow>() {
         let (false, Some(Pos(at))) = (w.hides(id), w.get::<Pos>(id)) else {
             continue;
         };

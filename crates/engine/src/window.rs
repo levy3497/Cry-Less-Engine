@@ -1,6 +1,7 @@
 //! Playing with a window, a keyboard and a mouse, at the same fixed 60 Hz.
 
 use crate::Game;
+#[cfg(feature = "sound")]
 use crate::audio::Speakers;
 use crate::input::{Cursor, Input};
 use crate::render::Renderer;
@@ -261,6 +262,7 @@ struct App {
     game: Game,
     keys: Keys,
     screen: Option<Screen>,
+    #[cfg(feature = "sound")]
     speakers: Speakers,
     last: Instant,
     owed: f64,
@@ -381,6 +383,7 @@ impl ApplicationHandler for App {
                         eprintln!("cannot reload {error}");
                     }
                 }
+                #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);
                 match screen.draw(&self.game) {
@@ -413,6 +416,7 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         game,
         screen: None,
         keys: Keys::default(),
+        #[cfg(feature = "sound")]
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,

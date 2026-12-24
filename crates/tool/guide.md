@@ -63,7 +63,7 @@ fn main() {
 
 ### Módulos e etapas
 
-Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar.
+Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar. Cada uma é uma feature do Cargo (`default-features = false` e liste as que quer).
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.

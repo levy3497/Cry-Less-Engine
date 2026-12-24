@@ -1,6 +1,6 @@
 //! One object held by another: a sword in a hand, a wheel on a car.
 
-use crate::{Body, Id, Pos, Rotation, Walker, World};
+use crate::{Id, Pos, Rotation, World};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -39,8 +39,11 @@ fn chain(w: &World, mut id: Id) -> Option<Vec<(Id, Attach)>> {
     Some(links)
 }
 
-fn moves_itself(w: &World, id: Id) -> bool {
-    w.has::<Body>(id) || w.has::<Walker>(id)
+fn moves_itself(_w: &World, _id: Id) -> bool {
+    #[cfg(feature = "physics")]
+    return _w.has::<crate::Body>(_id) || _w.has::<crate::Walker>(_id);
+    #[cfg(not(feature = "physics"))]
+    false
 }
 
 pub(crate) fn step(w: &mut World) {

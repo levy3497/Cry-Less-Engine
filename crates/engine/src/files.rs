@@ -2,7 +2,10 @@
 //! is read in another thread and enters the world only when the game asks, with
 //! `World::finish_loading`, so the disk never decides the step.
 
-use crate::{Model, Sound, World, audio, model};
+use crate::{Model, World, model};
+#[cfg(feature = "sound")]
+use crate::{Sound, audio};
+#[cfg(feature = "sound")]
 use kira::sound::static_sound::StaticSoundData;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,11 +18,13 @@ const FOLDER: &str = "resources";
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Model,
+    #[cfg(feature = "sound")]
     Sound,
 }
 
 enum Data {
     Model(Arc<model::Asset>),
+    #[cfg(feature = "sound")]
     Sound(Box<StaticSoundData>),
 }
 
@@ -59,6 +64,7 @@ fn read(name: &str, kind: Kind) -> Read {
         .map_err(|e| e.to_string())
         .and_then(|bytes| match kind {
             Kind::Model => model::load(&bytes).map(Data::Model),
+            #[cfg(feature = "sound")]
             Kind::Sound => audio::load(bytes).map(|s| Data::Sound(Box::new(s))),
         });
     (stamp, data)
@@ -71,6 +77,7 @@ impl World {
         Model::new(self.request(name, Kind::Model))
     }
 
+    #[cfg(feature = "sound")]
     /// A WAV or OGG of `resources/`. Call `finish_loading` before playing it.
     pub fn sound_file(&mut self, name: &str) -> Sound {
         Sound::new(self.request(name, Kind::Sound))
@@ -107,6 +114,7 @@ impl World {
         }
     }
 
+    #[cfg(feature = "sound")]
     /// Stops a sound and frees its memory.
     pub fn unload_sound(&mut self, sound: &Sound) {
         self.parts.audio.unload(sound.asset);
@@ -134,6 +142,7 @@ impl World {
                         self.parts.models.push(None);
                         self.parts.models.len() - 1
                     }
+                    #[cfg(feature = "sound")]
                     Kind::Sound => self.parts.audio.reserve(),
                 };
                 self.parts.files.0.push(File {
@@ -158,6 +167,7 @@ impl World {
     fn loaded(&self, kind: Kind, asset: usize) -> bool {
         match kind {
             Kind::Model => self.parts.models.get(asset).is_some_and(Option::is_some),
+            #[cfg(feature = "sound")]
             Kind::Sound => self.parts.audio.loaded(asset),
         }
     }
@@ -165,6 +175,7 @@ impl World {
     fn put(&mut self, asset: usize, data: Data) {
         match data {
             Data::Model(data) => self.parts.models[asset] = Some(data),
+            #[cfg(feature = "sound")]
             Data::Sound(data) => self.parts.audio.put(asset, *data),
         }
     }
