@@ -1,6 +1,6 @@
-//! On-screen text, drawn with the embedded 8x8 font.
+//! On-screen text, laid out and painted by egui with its own font.
 
-use font8x8::UnicodeFonts;
+use egui::{Color32, Context, FontId, FullOutput, LayerId, Pos2, RawInput, Rect, vec2};
 use serde::{Deserialize, Serialize};
 
 /// One line over the scene. Spawn it, change it with `set`, despawn it to hide it.
@@ -9,6 +9,7 @@ pub struct Text {
     pub text: String,
     /// Center of the line, as fractions of the frame from the top left.
     pub position: [f32; 2],
+    /// Letters are 16 times this high, on a screen 540 high whatever its pixels.
     pub size: u8,
     pub color: [f32; 3],
 }
@@ -24,70 +25,123 @@ impl Text {
     }
 }
 
-/// Eight rows, bit 0 on the left. Printable ASCII and Latin-1 only.
-pub(crate) fn glyph(c: char) -> Option<[u8; 8]> {
-    if c.is_control() {
-        return None;
-    }
-    accented(c)
-        .or_else(|| font8x8::BASIC_FONTS.get(c))
-        .or_else(|| font8x8::LATIN_FONTS.get(c))
-}
-
-/// The font draws these marks as flat bars, so they are composed here: the
-/// plain letter below two rows of accent.
-fn accented(c: char) -> Option<[u8; 8]> {
-    const ACUTE: [u8; 2] = [0x30, 0x0c];
-    const GRAVE: [u8; 2] = [0x06, 0x18];
-    const CIRCUMFLEX: [u8; 2] = [0x0c, 0x12];
-    const TILDE: [u8; 2] = [0x2c, 0x1a];
-    let (letter, mark) = match c {
-        'á' => ('a', ACUTE),
-        'é' => ('e', ACUTE),
-        'í' => ('i', ACUTE),
-        'ó' => ('o', ACUTE),
-        'ú' => ('u', ACUTE),
-        'à' => ('a', GRAVE),
-        'â' => ('a', CIRCUMFLEX),
-        'ê' => ('e', CIRCUMFLEX),
-        'ô' => ('o', CIRCUMFLEX),
-        'ã' => ('a', TILDE),
-        'õ' => ('o', TILDE),
-        _ => return None,
-    };
-    let mut rows = font8x8::BASIC_FONTS.get(letter)?;
-    rows[..2].copy_from_slice(&mark);
-    Some(rows)
-}
+/// Larger letters would not fit the texture that holds them.
+const MAX_FONT: f32 = 200.0;
 
 /// Where one line lands in a frame, in pixels from the top left.
 pub(crate) struct Placed {
-    pub origin: [i32; 2],
-    pub extent: [i32; 2],
-    /// Side of one font pixel.
-    pub unit: i32,
-    /// The declared size did not fit the frame width.
+    pub rect: [i32; 4],
+    /// The declared size did not fit the frame.
     pub shrunk: bool,
+    /// The first letter that the font does not have.
+    pub missing: Option<char>,
 }
 
-/// Shared by the overlay and by `describe`.
-pub(crate) fn place(line: &Text, width: u32, height: u32) -> Placed {
-    let (width, height) = (width as i32, height as i32);
-    let length = line.text.chars().count() as i32;
-    // Font pixels scale with the frame, and shrink so the line still fits.
-    let wanted = ((height + 120) / 240).max(1) * i32::from(line.size);
-    let unit = wanted.min((width / (length * 8 + 1)).max(1));
-    let extent = [length * 8 * unit, 8 * unit];
-    let origin = std::array::from_fn(|i| {
-        let frame = [width, height][i];
-        let start = (line.position[i] * frame as f32) as i32 - extent[i] / 2;
-        // Room for the shadow keeps a line at the edge whole.
-        start.min(frame - extent[i] - unit).max(0)
-    });
-    Placed {
-        origin,
-        extent,
-        unit,
-        shrunk: unit < wanted,
+/// Lays out the lines of a frame, for the renderer and for `describe`.
+pub(crate) fn paint(
+    context: &Context,
+    lines: &[Text],
+    (width, height): (u32, u32),
+) -> (Vec<Placed>, FullOutput) {
+    let scale = height.max(1) as f32 / crate::ui::HEIGHT;
+    let screen = crate::ui::screen((width, height));
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+        ..RawInput::default()
+    };
+    for viewport in input.viewports.values_mut() {
+        viewport.native_pixels_per_point = Some(scale);
+    }
+    context.begin_pass(input);
+    let painter = context.layer_painter(LayerId::background());
+    let placed = lines
+        .iter()
+        .map(|line| {
+            let wanted = 16.0 * f32::from(line.size);
+            let [r, g, b] = line.color.map(|v| (v * 255.0) as u8);
+            let ink = Color32::from_rgb(r, g, b);
+            let lay = |size: f32| {
+                let font = FontId::proportional(size);
+                painter.layout_no_wrap(line.text.clone(), font, Color32::PLACEHOLDER)
+            };
+            let mut size = wanted.min(MAX_FONT);
+            let mut galley = lay(size);
+            // Room for the shadow keeps a line at the edge whole.
+            let room = screen.x * 0.95;
+            if galley.size().x > room {
+                size *= room / galley.size().x;
+                galley = lay(size);
+            }
+            let extent = galley.size();
+            let shadow = size / 16.0;
+            let [x, y] = line.position;
+            let start = vec2(x * screen.x, y * screen.y) - extent * 0.5;
+            let start = start
+                .min(screen - extent - vec2(shadow, shadow))
+                .max(vec2(0.0, 0.0))
+                .to_pos2();
+            // A dark copy keeps any color readable.
+            painter.galley_with_override_text_color(
+                start + vec2(shadow, shadow),
+                galley.clone(),
+                Color32::BLACK,
+            );
+            painter.galley(start, galley, ink);
+            let font = FontId::proportional(size);
+            let missing = context.fonts_mut(|fonts| {
+                line.text
+                    .chars()
+                    .find(|c| c.is_control() || !fonts.has_glyph(&font, *c))
+            });
+            let rect = [start.x, start.y, extent.x, extent.y];
+            Placed {
+                rect: rect.map(|v| (v * scale).round() as i32),
+                shrunk: size < wanted,
+                missing,
+            }
+        })
+        .collect();
+    (placed, context.end_pass())
+}
+
+thread_local! {
+    /// Only measures: `describe` must not depend on a step or on a renderer.
+    static MEASURE: Context = Context::default();
+}
+
+/// Where each line lands, without drawing it.
+pub(crate) fn place(lines: &[Text], frame: (u32, u32)) -> Vec<Placed> {
+    MEASURE.with(|context| {
+        let (placed, mut output) = paint(context, lines, frame);
+        // egui panics when texture changes are dropped by accident.
+        output.textures_delta.clear();
+        placed
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_line_at_a_corner_stays_inside_the_frame() {
+        for position in [[0., 0.], [1., 1.]] {
+            let line = Text {
+                size: 255,
+                ..Text::new("W".repeat(64), position)
+            };
+            let [placed] = &place(&[line], (640, 480))[..] else {
+                panic!()
+            };
+            let [x, y, w, h] = placed.rect;
+            assert!(placed.shrunk && placed.missing.is_none());
+            assert!(w > 0 && x >= 0 && y >= 0 && x + w <= 640 && y + h <= 480);
+        }
+    }
+
+    #[test]
+    fn letters_the_font_lacks_are_told() {
+        let line = Text::new("olá ção 漢", [0.5, 0.5]);
+        assert_eq!(place(&[line], (640, 480))[0].missing, Some('漢'));
     }
 }

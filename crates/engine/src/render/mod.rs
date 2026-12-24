@@ -10,10 +10,9 @@ pub(crate) use scene::{Scene, meshes, pieces};
 
 use crate::describe::{FAR, NEAR, lamps};
 use crate::model::{Asset, Image};
-use crate::overlay::Overlay;
 use crate::{Text, World};
 use glam::Mat4;
-use glam::camera::rh::proj::directx::perspective;
+use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
 use shadow::Shadows;
 use std::ops::Range;
@@ -31,8 +30,8 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x2];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 34;
-/// The view, a matrix and a vector for each cascade, and four vectors.
-const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 64;
+/// The view, a matrix and a vector for each cascade, and five vectors.
+const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 80;
 const LAMP_FLOATS: usize = 8;
 const SHADER: &str = include_str!("../render.wgsl");
 
@@ -51,8 +50,14 @@ fn buffer(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgp
 fn view(world: &World, aspect: f32) -> Mat4 {
     let camera = world.camera;
     let [_, up, forward] = camera.basis();
-    perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
-        * look_to_mat4(camera.eye.into(), forward, up)
+    let project = if camera.span == 0.0 {
+        perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
+    } else {
+        let up = camera.span * 0.5;
+        let side = up * aspect;
+        orthographic(-side, side, -up, up, NEAR, FAR)
+    };
+    project * look_to_mat4(camera.eye.into(), forward, up)
 }
 
 /// A texture as the camera pass and as the shadow pass bind it.
@@ -65,7 +70,7 @@ pub(crate) struct Renderer {
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 3],
-    overlay: Overlay,
+    texts: menus::Texts,
     uniform: wgpu::Buffer,
     shadows: Shadows,
     white: Skin,
@@ -150,7 +155,7 @@ impl Renderer {
         let blank = upload(&device, &queue, &blank);
         let white =
             [&pipeline, &shadows.pipeline].map(|p| texture_group(&device, p, &blank, repeat));
-        let overlay = Overlay::new(&device, format);
+        let texts = menus::Texts::new(&device, format);
         let menus = menus::Menus::new(&device, format);
         Ok(Self {
             device,
@@ -158,7 +163,7 @@ impl Renderer {
             pipeline,
             mesh,
             sizes,
-            overlay,
+            texts,
             uniform,
             shadows,
             white,
@@ -227,15 +232,11 @@ impl Renderer {
             frame.extend(rgb);
             frame.push(w);
         }
+        // Which way a straight view looks; 1 in w when the view is straight.
+        let [.., forward] = world.camera.basis();
+        frame.extend(forward.to_array());
+        frame.push(f32::from(u8::from(world.camera.span != 0.0)));
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
-        let texts: Vec<Text> = world
-            .each()
-            .into_iter()
-            .filter(|_| world.only.is_none())
-            .map(|(_, text)| text)
-            .collect();
-        self.overlay
-            .update(&self.device, &self.queue, &texts, (width, height));
         for (i, asset) in world.parts.models.iter().enumerate() {
             let now = asset.as_ref().map(Arc::as_ptr);
             let was = self.images.get(i);
@@ -341,30 +342,41 @@ impl Renderer {
         let menus = self
             .menus
             .update(&self.device, &self.queue, world, size, encoder);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: f64::from(sky.background[0]),
-                        g: f64::from(sky.background[1]),
-                        b: f64::from(sky.background[2]),
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(depth_to(depth)),
-            ..Default::default()
-        });
+        // The image of a single object has no text.
+        let lines: Vec<Text> = world
+            .each()
+            .into_iter()
+            .filter(|_| world.only.is_none())
+            .map(|(_, text)| text)
+            .collect();
+        self.texts
+            .update(&self.device, &self.queue, lines, size, encoder);
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: f64::from(sky.background[0]),
+                            g: f64::from(sky.background[1]),
+                            b: f64::from(sky.background[2]),
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(depth_to(depth)),
+                ..Default::default()
+            })
+            .forget_lifetime();
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
-        self.overlay.draw(&mut pass);
+        self.texts.draw(&mut pass);
         if world.only.is_none() {
-            self.menus.draw(pass, &menus);
+            self.menus.draw(&mut pass, &menus);
         }
     }
 }
@@ -598,6 +610,34 @@ mod tests {
         });
         let [cube, others @ ..] = look(&world, [[26, 26], [74, 26], [26, 74], [74, 74]]);
         assert!(cube[0] > 80 && others == [[0; 3]; 3], "{cube:?} {others:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_straight_camera_draws_near_and_far_the_same_size_and_text_over_them() {
+        let world = world(|w| {
+            w.camera = crate::Camera::orthographic(4.0);
+            (w.camera.eye, w.camera.target) = (FRONT, [0.0; 3]);
+            w.sky.background = [0.0; 3];
+            for at in [[-1.0, 0.0, 2.0], [1.0, 0.0, -30.0]] {
+                w.spawn((Pos(at), Shape::Box([1.0; 3]), Color([1.0; 3])));
+            }
+            w.spawn((Text {
+                color: [1.0, 0.0, 0.0],
+                size: 6,
+                ..Text::new("MMMM", [0.5, 0.15])
+            },));
+        });
+        // Both cubes are 25 pixels wide, from 13 to 38 and from 63 to 88.
+        let inside = look(&world, [[15, 50], [36, 50], [65, 50], [86, 50]]);
+        let beside = look(&world, [[10, 50], [41, 50], [60, 50], [91, 50]]);
+        assert!(inside.iter().all(|c| c[0] > 80), "{inside:?}");
+        assert_eq!(beside, [[0; 3]; 4]);
+        // Some of the letters is their own color, and above it is only the sky.
+        let strip: [[usize; 2]; 101] = std::array::from_fn(|x| [x, 15]);
+        let strip = look(&world, strip);
+        assert!(strip.iter().any(|c| c[0] > 180 && c[1] < 30), "{strip:?}");
+        assert_eq!(look(&world, [[50, 1]]), [[0; 3]]);
     }
 
     #[test]

@@ -126,7 +126,7 @@ impl Lands {
     /// Remakes only the meshes of terrains that changed.
     pub fn update(&mut self, device: &wgpu::Device, world: &World, lands: &[Land]) {
         self.made
-            .retain(|id, (made, _)| world.get::<Terrain>(*id) == Some(*made));
+            .retain(|id, (made, _)| world.get::<Terrain>(*id).as_ref() == Some(made));
         for land in lands {
             self.indices.get_or_insert_with(|| {
                 let (indices, levels) = block_indices();
@@ -140,7 +140,7 @@ impl Lands {
             });
             self.made.entry(land.id).or_insert_with(|| {
                 let mesh = buffer(device, &land.terrain.mesh(), wgpu::BufferUsages::VERTEX);
-                (land.terrain, mesh)
+                (land.terrain.clone(), mesh)
             });
         }
     }

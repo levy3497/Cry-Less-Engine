@@ -1900,7 +1900,7 @@ mod tests {
         let mut g = Game::new()
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
-                w.spawn((Pos([3.0, 1.0, 0.0]), land));
+                w.spawn((Pos([3.0, 1.0, 0.0]), land.clone()));
                 let on = |w: &World, x| [x, w.ground(x, 0.0).unwrap() + 0.95, 0.0];
                 let (from, to) = (on(w, -9.0), on(w, 15.0));
                 walker(w, from, to);
@@ -1923,7 +1923,7 @@ mod tests {
         // The floor follows the terrain: without the hill the way is straight.
         let flat = Terrain {
             height: 0.0,
-            ..land
+            ..land.clone()
         };
         g.world.set(Id(1), flat);
         let ends = [[-9.0, 1.9, 0.0], [15.0, 1.9, 0.0]];

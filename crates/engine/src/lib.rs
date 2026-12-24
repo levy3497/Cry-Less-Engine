@@ -21,7 +21,6 @@ mod lod;
 mod model;
 pub mod modules;
 mod navigation;
-mod overlay;
 mod pause;
 mod physics;
 mod random;
@@ -46,7 +45,7 @@ pub use navigation::Follow;
 pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
 };
-pub use terrain::Terrain;
+pub use terrain::{Map, Terrain};
 pub use text::Text;
 pub use time::{State, Timer};
 
@@ -105,6 +104,9 @@ pub struct Camera {
     pub eye: [f32; 3],
     pub target: [f32; 3],
     pub fov_degrees: f32,
+    /// Meters from the bottom to the top of a straight view, without
+    /// perspective: far things keep their size. Zero uses `fov_degrees`.
+    pub span: f32,
 }
 
 impl Camera {
@@ -115,6 +117,16 @@ impl Camera {
             eye: [0.0, 6.0, -8.0],
             target: [0.0; 3],
             fov_degrees,
+            span: 0.0,
+        }
+    }
+
+    /// Like `perspective`, from the same place, but straight: `span` meters fit
+    /// from the bottom to the top of the frame.
+    pub fn orthographic(span: f32) -> Self {
+        Self {
+            span,
+            ..Self::perspective(0.0)
         }
     }
 

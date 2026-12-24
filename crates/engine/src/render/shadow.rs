@@ -62,6 +62,8 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
     let up = if sun.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
     let turn = look_to_mat4(Vec3::ZERO, -sun, up);
     let aspect = width.max(1) as f32 / height.max(1) as f32;
+    // From the middle to a corner of a straight frame.
+    let corner = camera.span.abs() * 0.5 * aspect.hypot(1.0);
     let tangent = (camera.fov_degrees.to_radians() * 0.5).tan() * aspect.hypot(1.0);
     // Of the angle between the middle and a corner of the frame.
     let cos = 1.0 / tangent.hypot(1.0);
@@ -80,8 +82,15 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
         let end = ends[i];
         // The smallest ball around this part of the view. It keeps its size when the
         // camera turns, and so do the texels.
-        let middle = ((start + end) / (2.0 * cos)).min(end * cos);
-        let radius = (end * end + middle * middle - 2.0 * end * middle * cos).sqrt();
+        let (middle, radius) = if camera.span == 0.0 {
+            let middle = ((start + end) / (2.0 * cos)).min(end * cos);
+            let radius = (end * end + middle * middle - 2.0 * end * middle * cos).sqrt();
+            (middle, radius)
+        } else {
+            // The nearest depth that is this far from the eye inside the frame.
+            let near = (start * start - corner * corner).max(0.0).sqrt();
+            ((near + end) * 0.5, ((end - near) * 0.5).hypot(corner))
+        };
         let half = radius * 1.01;
         // In whole texels, or the edges of the shadows crawl when the camera moves.
         let texel = 2.0 * half / SHADOW_SIZE as f32;

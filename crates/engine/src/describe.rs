@@ -2,7 +2,6 @@
 //! world with the renderer's camera. Occlusion is ignored.
 
 use crate::physics::Physics;
-use crate::text::{glyph, place};
 use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, Walker, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
@@ -23,18 +22,27 @@ pub(crate) struct View {
     basis: [Vec3; 3],
     half: [f32; 2],
     size: [f32; 2],
+    straight: bool,
 }
 
 impl View {
     pub fn new(world: &World, (width, height): (u32, u32)) -> Self {
         let eye = Vec3::from(world.camera.eye);
-        let tangent = (world.camera.fov_degrees.to_radians() * 0.5).tan();
+        let straight = world.camera.span != 0.0;
+        // Half of what is seen up and down: at any distance when straight, at
+        // one meter otherwise.
+        let tangent = if straight {
+            world.camera.span * 0.5
+        } else {
+            (world.camera.fov_degrees.to_radians() * 0.5).tan()
+        };
         let size = [width.max(1) as f32, height.max(1) as f32];
         Self {
             eye,
             basis: world.camera.basis(),
             half: [tangent * size[0] / size[1], tangent],
             size,
+            straight,
         }
     }
 
@@ -48,7 +56,13 @@ impl View {
     pub fn sees(&self, center: Vec3, radius: f32) -> bool {
         let p = self.local(center);
         let r = radius + 0.001;
-        let beside = |v: f32, half: f32| v.abs() > p.z * half + r * half.hypot(1.);
+        let beside = |v: f32, half: f32| {
+            if self.straight {
+                v.abs() > half + r
+            } else {
+                v.abs() > p.z * half + r * half.hypot(1.)
+            }
+        };
         let outside = p.z + r < NEAR
             || p.z - r > FAR
             || beside(p.x, self.half[0])
@@ -58,11 +72,17 @@ impl View {
 
     /// How many pixels a ball measures. It is the same wherever the camera turns.
     pub fn pixels(&self, center: Vec3, radius: f32) -> f32 {
-        radius * self.size[1] / (center.distance(self.eye) * self.half[1])
+        let far = if self.straight {
+            1.0
+        } else {
+            center.distance(self.eye)
+        };
+        radius * self.size[1] / (far * self.half[1])
     }
 
     fn screen(&self, p: Vec3) -> [f32; 2] {
-        let ndc = [p.x / (p.z * self.half[0]), p.y / (p.z * self.half[1])];
+        let far = if self.straight { 1.0 } else { p.z };
+        let ndc = [p.x / (far * self.half[0]), p.y / (far * self.half[1])];
         [
             (ndc[0] + 1.) * 0.5 * self.size[0],
             (1. - ndc[1]) * 0.5 * self.size[1],
@@ -85,12 +105,27 @@ impl View {
         Some([self.screen(cut(a, b)), self.screen(cut(b, a))])
     }
 
-    /// From the eye to the far plane, through a fraction of the frame.
+    /// From the eye, or beside it when straight, to the far plane, through a fraction of the frame.
     pub(crate) fn ray(&self, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
         let [right, up, forward] = self.basis;
         let across = right * ((x * 2. - 1.) * self.half[0]) + up * ((1. - y * 2.) * self.half[1]);
-        let to = self.eye + (forward + across) * FAR;
-        (self.eye.to_array(), to.to_array())
+        let (from, to) = if self.straight {
+            (self.eye + across, self.eye + across + forward * FAR)
+        } else {
+            (self.eye, self.eye + (forward + across) * FAR)
+        };
+        (from.to_array(), to.to_array())
+    }
+
+    /// Where the sight that reaches a point starts.
+    fn seen_from(&self, point: Vec3) -> [f32; 3] {
+        let [.., forward] = self.basis;
+        let from = if self.straight {
+            point - forward * (point - self.eye).dot(forward)
+        } else {
+            self.eye
+        };
+        from.to_array()
     }
 
     /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
@@ -178,39 +213,29 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
 }
 
 /// The lines on screen with their rectangles, and what is wrong with them.
-fn texts(world: &World, (width, height): (u32, u32)) -> (Vec<Value>, Vec<Value>) {
-    let lines: Vec<(Text, [i32; 4], bool)> = world
-        .each::<Text>()
-        .into_iter()
-        .map(|(_, text)| {
-            let at = place(&text, width, height);
-            let rect = [at.origin[0], at.origin[1], at.extent[0], at.extent[1]];
-            (text, rect, at.shrunk)
-        })
-        .collect();
+fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
+    let lines: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
+    let placed = crate::text::place(&lines, frame);
     let mut warnings = vec![];
-    for (i, (a, [ax, ay, aw, ah], shrunk)) in lines.iter().enumerate() {
-        if *shrunk {
-            warnings.push(json!({"code": "text_shrunk", "text": a.text}));
+    for (i, (line, at)) in lines.iter().zip(&placed).enumerate() {
+        if at.shrunk {
+            warnings.push(json!({"code": "text_shrunk", "text": line.text}));
         }
-        if let Some(c) = a.text.chars().find(|c| glyph(*c).is_none()) {
-            warnings.push(json!({"code": "text_not_drawable", "text": a.text, "character": c}));
+        if let Some(c) = at.missing {
+            warnings.push(json!({"code": "text_not_drawable", "text": line.text, "character": c}));
         }
-        for (b, [bx, by, bw, bh], _) in &lines[i + 1..] {
-            if *aw > 0
-                && *bw > 0
-                && *ax < bx + bw
-                && *bx < ax + aw
-                && *ay < by + bh
-                && *by < ay + ah
-            {
-                warnings.push(json!({"code": "text_overlap", "texts": [a.text, b.text]}));
+        let [ax, ay, aw, ah] = at.rect;
+        for (other, b) in lines.iter().zip(&placed).skip(i + 1) {
+            let [bx, by, bw, bh] = b.rect;
+            if aw > 0 && bw > 0 && ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah {
+                warnings.push(json!({"code": "text_overlap", "texts": [line.text, other.text]}));
             }
         }
     }
     let shown = lines
         .iter()
-        .map(|(text, rect, _)| json!({"text": text.text, "rect": rect}))
+        .zip(&placed)
+        .map(|(line, at)| json!({"text": line.text, "rect": at.rect}))
         .collect();
     (shown, warnings)
 }
@@ -260,7 +285,7 @@ pub(crate) fn describe(
         if matches!(placed, "inside" | "partial")
             && world.get::<Terrain>(id).is_none()
             && let Some(Pos(at)) = world.get(id)
-            && let Some(hit) = world.ray(world.camera.eye, at, Some(id))
+            && let Some(hit) = world.ray(camera.seen_from(at.into()), at, Some(id))
         {
             entry.insert("hidden_by".into(), json!(hit.id));
         }
@@ -394,7 +419,7 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Collider, Game, Sensor, Solid};
+    use crate::{Body, Camera, Collider, Game, Sensor, Solid};
 
     const FRAME: (u32, u32) = (768, 512);
 
@@ -428,6 +453,31 @@ mod tests {
             .iter()
             .map(|w| w["code"].as_str().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_straight_camera_keeps_sizes_and_picks_beside_the_eye() {
+        let mut g = Game::new().setup(|w| {
+            w.camera = Camera::orthographic(10.0);
+            (w.camera.eye, w.camera.target) = ([0.0, 0.0, 10.0], [0.0; 3]);
+        });
+        let view = View::new(&g.world, (100, 100));
+        // One meter up is a tenth of the frame, near or far.
+        for z in [5.0, -500.0] {
+            assert_eq!(
+                view.screen(view.local(Vec3::new(0.0, 1.0, z))),
+                [50.0, 40.0]
+            );
+            assert_eq!(view.pixels(Vec3::new(0.0, 0.0, z), 1.0), 20.0);
+            assert!(view.sees(Vec3::new(4.9, 0.0, z), 0.0));
+            assert!(!view.sees(Vec3::new(5.1, 0.0, z), 0.0));
+        }
+        let (from, to) = view.ray([1.0, 0.5]);
+        assert_eq!((from, to[0]), ([5.0, 0.0, 10.0], 5.0));
+        assert_eq!(view.seen_from(Vec3::new(2.0, 3.0, -4.0)), [2.0, 3.0, 10.0]);
+        g.world.camera.span = -1.0;
+        let warnings = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
+        assert!(warnings.contains("bad_camera"), "{warnings}");
     }
 
     #[test]

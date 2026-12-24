@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// At this limit the mesh takes about 4 MB of GPU memory.
 const MAX_CELLS: u32 = 256;
@@ -31,13 +32,40 @@ thread_local! {
     static BLOCKS: RefCell<Vec<(Terrain, Blocks)>> = const { RefCell::new(vec![]) };
 }
 
+/// Heights and colors of the game, one for each corner of the cells: there are
+/// `cells + 1` corners along each side, all along +Z first, then along +X.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Map {
+    /// Meters above `Pos`, from 0 to 500.
+    pub heights: Vec<f32>,
+    /// Red, green and blue from 0 to 1. Empty keeps the built-in colors.
+    pub colors: Vec<[f32; 3]>,
+}
+
+impl Map {
+    /// The heights, with the built-in colors.
+    pub fn new(heights: Vec<f32>) -> Arc<Self> {
+        Arc::new(Self {
+            heights,
+            colors: vec![],
+        })
+    }
+}
+
+/// Copies of one terrain share the map, and are told equal without reading it.
+impl PartialEq for Map {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other) || (self.heights == other.heights && self.colors == other.colors)
+    }
+}
+
 /// Solid ground centered on `Pos`, which is at its lowest level. `Shape` and
 /// `Rotation` on the same object are ignored; `Color` tints it. Values out of
 /// range panic with the field's name.
 ///
 /// The same values give the same heights, bit for bit, on Windows and Linux:
 /// the noise only adds and multiplies, and a test in CI pins the result on both.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Terrain {
     pub seed: i32,
     /// Side of the square, from 1 to 2000.
@@ -52,6 +80,11 @@ pub struct Terrain {
     pub octaves: u32,
     /// Strength of each layer relative to the one before, from 0 to 1.
     pub roughness: f32,
+    /// Ground of the game, in place of the generated one. `seed`, `height`,
+    /// `hills`, `octaves` and `roughness` then change nothing.
+    // shortcut: `query` and saved games carry every corner; keep the map by name
+    // if that gets too large.
+    pub map: Option<Arc<Map>>,
 }
 
 impl Default for Terrain {
@@ -64,6 +97,7 @@ impl Default for Terrain {
             hills: 50.0,
             octaves: 4,
             roughness: 0.4,
+            map: None,
         }
     }
 }
@@ -85,8 +119,21 @@ impl Terrain {
             ("octaves", (1..=8).contains(&self.octaves), "1..=8"),
             ("roughness", (0.0..=1.0).contains(&self.roughness), "0..=1"),
         ] {
-            assert!(ok, "Terrain: `{field}` must be {range}: {self:?}");
+            // Not the whole terrain: a map would bury the message.
+            assert!(ok, "Terrain: `{field}` must be {range}");
         }
+        let Some(map) = &self.map else {
+            return;
+        };
+        let corners = (self.cells as usize + 1).pow(2);
+        assert!(
+            map.heights.len() == corners && map.heights.iter().all(|v| (0.0..=500.0).contains(v)),
+            "Terrain: `map.heights` must be {corners} values in 0..=500"
+        );
+        assert!(
+            map.colors.is_empty() || map.colors.len() == corners,
+            "Terrain: `map.colors` must be empty or {corners} colors"
+        );
     }
 
     /// From -1 to 1. The only place that knows the noise library.
@@ -105,6 +152,9 @@ impl Terrain {
 
     /// Height of a corner above `Pos`.
     fn corner(&self, x: usize, z: usize) -> f32 {
+        if let Some(map) = &self.map {
+            return map.heights[x * (self.cells as usize + 1) + z];
+        }
         let n = self.noise(self.line(x), self.line(z));
         (n * 0.5 + 0.5).clamp(0.0, 1.0) * self.height
     }
@@ -201,7 +251,7 @@ impl Terrain {
             if all.len() == REMEMBERED {
                 all.remove(0);
             }
-            all.push((*self, blocks.clone()));
+            all.push((self.clone(), blocks.clone()));
         });
         blocks
     }
@@ -214,6 +264,11 @@ impl Terrain {
     pub(crate) fn mesh(&self) -> Vec<f32> {
         let heights = self.heights();
         let last = heights.side - 1;
+        // What the built-in colors call the top.
+        let top = match &self.map {
+            Some(_) => heights.values.iter().copied().fold(0.0, f32::max),
+            None => self.height,
+        };
         let corners: Vec<[f32; crate::render::VERTEX_FLOATS]> = (0..heights.values.len())
             .map(|i| {
                 let (x, z) = (i / heights.side, i % heights.side);
@@ -222,7 +277,10 @@ impl Terrain {
                 let along = at(x, (z + 1).min(last)) - at(x, z.saturating_sub(1));
                 let n = along.cross(across).normalize();
                 let p = at(x, z);
-                let [r, g, b] = color(p.y / self.height.max(f32::EPSILON), n.y).to_array();
+                let given = self.map.as_ref().and_then(|map| map.colors.get(i));
+                let [r, g, b] = given
+                    .copied()
+                    .unwrap_or_else(|| color(p.y / top.max(f32::EPSILON), n.y).to_array());
                 [p.x, p.y, p.z, n.x, n.y, n.z, 0.0, 0.0, r, g, b, 1.0]
             })
             .collect();
@@ -363,6 +421,7 @@ mod tests {
         hills: 18.0,
         octaves: 3,
         roughness: 0.4,
+        map: None,
     };
     const AT: [f32; 3] = [5.0, -2.0, 11.0];
 
@@ -435,6 +494,48 @@ mod tests {
 
     /// 70 cells: two whole blocks along each side, and one cut short.
     const LARGE: Terrain = Terrain { cells: 70, ..LAND };
+
+    #[test]
+    fn a_map_of_the_game_gives_the_ground_and_the_colors() {
+        // A ramp that climbs 1 m for each meter of +X, painted red.
+        let heights = (0..25).map(|i| (i / 5) as f32).collect();
+        let map = Map {
+            heights,
+            colors: vec![[1.0, 0.0, 0.0]; 25],
+        };
+        let ramp = Terrain {
+            size: 4.0,
+            cells: 4,
+            map: Some(Arc::new(map)),
+            ..Terrain::default()
+        };
+        assert_eq!(ramp.mesh()[8..11], [1.0, 0.0, 0.0]);
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                w.spawn((Pos::default(), ramp));
+                let ball = Shape::Sphere(0.25);
+                let at = Pos([0.0, 4.0, 0.0]);
+                w.spawn((at, ball, Collider::from(ball), Body::new(1.0)));
+            });
+        assert_eq!(g.world.ground(-2.0, 0.0), Some(0.0));
+        assert_eq!(g.world.ground(1.5, 1.0), Some(3.5));
+        run(&mut g, 50);
+        // It rolls down, toward -X, on top of the ramp.
+        let Pos([x, y, _]) = g.world.get(Id(2)).unwrap();
+        assert!(x < -0.1 && y > g.world.ground(x, 0.0).unwrap(), "{x} {y}");
+    }
+
+    #[test]
+    #[should_panic(expected = "`map.heights` must be 25 values")]
+    fn a_map_of_the_wrong_size_is_refused() {
+        let ramp = Terrain {
+            cells: 4,
+            map: Some(Map::new(vec![0.0; 24])),
+            ..Terrain::default()
+        };
+        ramp.heights();
+    }
 
     #[test]
     fn blocks_join_without_a_gap_or_a_crease() {

@@ -1,7 +1,8 @@
-//! Draws the menus over the finished frame, from what egui left in `World::ui`.
+//! Draws what egui painted over the finished frame: the lines of `Text`, and
+//! the menus that it left in `World::ui`.
 
-use crate::World;
-use egui::{ClippedPrimitive, TextureId};
+use crate::{Text, World};
+use egui::{ClippedPrimitive, TextureId, TexturesDelta};
 use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 
 pub(crate) struct Menus {
@@ -36,30 +37,92 @@ impl Menus {
         (width, height): (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) -> Ready {
+        let textures = world.parts.ui.take_textures();
+        let (shapes, pixels_per_point) = world.parts.ui.shapes(height);
+        let screen = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point,
+        };
+        self.upload(device, queue, encoder, textures, shapes, screen)
+    }
+
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        mut textures: TexturesDelta,
+        shapes: Vec<ClippedPrimitive>,
+        screen: ScreenDescriptor,
+    ) -> Ready {
         for id in self.old.drain(..) {
             self.renderer.free_texture(&id);
         }
-        let mut textures = world.parts.ui.take_textures();
         for (id, changes) in textures.set.drain() {
             for change in changes {
                 self.renderer.update_texture(device, queue, id, &change);
             }
         }
         self.old.extend(textures.free.drain());
-        let (shapes, pixels_per_point) = world.parts.ui.shapes(height);
-        let screen = ScreenDescriptor {
-            size_in_pixels: [width, height],
-            pixels_per_point,
-        };
         // Only paint callbacks return commands, and games cannot make them.
         self.renderer
             .update_buffers(device, queue, encoder, &shapes, &screen);
         Ready(shapes, screen)
     }
 
-    pub fn draw(&self, pass: wgpu::RenderPass, Ready(shapes, screen): &Ready) {
-        self.renderer
-            .render(&mut pass.forget_lifetime(), shapes, screen);
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>, Ready(shapes, screen): &Ready) {
+        self.renderer.render(pass, shapes, screen);
+    }
+}
+
+/// The lines of `Text`, under the menus, with fonts of their own: they show
+/// before the first step and in a game without menus.
+pub(crate) struct Texts {
+    painter: Menus,
+    context: egui::Context,
+    shown: (Vec<Text>, (u32, u32)),
+    ready: Option<Ready>,
+}
+
+impl Texts {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self {
+            painter: Menus::new(device, format),
+            context: Default::default(),
+            shown: Default::default(),
+            ready: None,
+        }
+    }
+
+    /// Lays out again only when the lines or the frame size change.
+    pub fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lines: Vec<Text>,
+        size: (u32, u32),
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        if self.shown.0 == lines && self.shown.1 == size {
+            return;
+        }
+        let (_, output) = crate::text::paint(&self.context, &lines, size);
+        let scale = output.pixels_per_point;
+        let shapes = self.context.tessellate(output.shapes, scale);
+        let screen = ScreenDescriptor {
+            size_in_pixels: [size.0, size.1],
+            pixels_per_point: scale,
+        };
+        let textures = output.textures_delta;
+        let painter = &mut self.painter;
+        self.ready = Some(painter.upload(device, queue, encoder, textures, shapes, screen));
+        self.shown = (lines, size);
+    }
+
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>) {
+        if let Some(ready) = &self.ready {
+            self.painter.draw(pass, ready);
+        }
     }
 }
 

@@ -13,9 +13,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Height of the screen in egui points, whatever its size in pixels.
-const HEIGHT: f32 = 540.0;
+pub(crate) const HEIGHT: f32 = 540.0;
 
-fn screen((width, height): (u32, u32)) -> egui::Vec2 {
+pub(crate) fn screen((width, height): (u32, u32)) -> egui::Vec2 {
     egui::vec2(HEIGHT * width as f32 / height.max(1) as f32, HEIGHT)
 }
 
