@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 struct Project {
     /// Folder of the game, the one with its Cargo.toml.
     project: String,
+    /// Build for release: slower to build, and the times of `profile` count.
+    #[serde(default)]
+    release: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -152,7 +155,10 @@ impl Server {
 
     #[tool(description = "Build a game and run it from the start, without a window")]
     fn start(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
-        self.with(|s| s.start(p.project.as_ref()))
+        self.with(|s| {
+            s.release = p.release;
+            s.start(p.project.as_ref())
+        })
     }
 
     #[tool(description = "Rebuild after a code change and replay input up to the same point")]
@@ -166,7 +172,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Advance the game by fixed steps and tell the time of the steps, of each stage and of one frame. The game of `start` is a debug build"
+        description = "Advance the game by fixed steps and tell the time of the steps, of each stage and of one frame. For times that count, `start` with `release`"
     )]
     fn profile(&self, Parameters(p): Parameters<Profile>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "profile", "n": p.n})))

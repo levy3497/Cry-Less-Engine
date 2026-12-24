@@ -165,6 +165,9 @@ fn a_new_game_passes_its_test_fails_with_a_defect_and_is_packed() {
     let project = new_game("new-game");
     let error = cle(&["new", "."], &project).unwrap_err();
     assert!(error.contains("not empty"), "{error}");
+    let read = |file: &str| std::fs::read_to_string(project.join(file)).unwrap();
+    assert!(read(".cargo/config.toml").contains("/target/games"));
+    assert!(read(".mcp.json").contains("mcpServers"));
     let report = cle(&["test"], &project).unwrap();
     assert!(
         report.contains("w_walks_forward_and_stays_on_the_floor ... ok"),

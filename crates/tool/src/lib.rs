@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ struct Examples;
 
 const REPLY: &str = "@cle ";
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// Measuring runs many steps in one request.
+const PROFILE_LIMIT: Duration = Duration::from_secs(600);
 const MAX_ERRORS: usize = 10;
 const MAX_LOG: usize = 40;
 
@@ -105,19 +107,30 @@ impl Game {
 
     fn call(&mut self, request: &Value) -> Result<Value, String> {
         let sent = writeln!(self.input, "{request}").and_then(|()| self.input.flush());
+        let limit = if request["op"] == "profile" {
+            PROFILE_LIMIT
+        } else {
+            ANSWER_LIMIT
+        };
         let reply = sent
-            .ok()
-            .and_then(|()| self.replies.recv_timeout(ANSWER_LIMIT).ok());
-        let Some(reply) = reply else {
+            .map_err(|_| RecvTimeoutError::Disconnected)
+            .and_then(|()| self.replies.recv_timeout(limit));
+        let slow = reply == Err(RecvTimeoutError::Timeout);
+        let Ok(reply) = reply else {
             let _ = self.child.kill();
             let _ = self.child.wait();
             // The reader threads finish once the process is gone.
             std::thread::sleep(Duration::from_millis(100));
             let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-            return Err(format!(
-                "the game crashed or did not answer; fix it and call reload\n{}",
-                log.join("\n")
-            ));
+            let what = if slow {
+                format!(
+                    "the game did not answer in {} s; ask for fewer steps (`n`), then reload",
+                    limit.as_secs()
+                )
+            } else {
+                "the game crashed; fix it and call reload".into()
+            };
+            return Err(format!("{what}\n{}", log.join("\n")));
         };
         let reply: Value =
             serde_json::from_str(&reply).map_err(|e| format!("bad reply from the game: {e}"))?;

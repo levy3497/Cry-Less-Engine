@@ -485,7 +485,7 @@ fn game() -> Game {
 }
 ```
 
-Salva os componentes e globais registrados, as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição.
+Salva componentes e globais (todos registrados, senão falha), as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição.
 
 `w.has_save("slot-1")`, num `tick`, diz se há o save, para mostrar "Continuar".
 

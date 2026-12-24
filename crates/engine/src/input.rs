@@ -286,7 +286,14 @@ impl Input {
         if let Some(at) = r.cursor {
             self.move_to(at);
         }
-        if let Some(held) = r.held {
+        if let Some(mut held) = r.held {
+            // As in the window, where a letter or digit goes also by its place.
+            let places: Vec<_> = held
+                .iter()
+                .filter(|name| name.len() == 1 && name.chars().all(|c| c.is_ascii_alphanumeric()))
+                .map(|name| format!("at:{}", name.to_ascii_lowercase()))
+                .collect();
+            held.extend(places);
             for name in self.held.difference(&held).cloned().collect::<Vec<_>>() {
                 self.release(&name);
             }
@@ -499,6 +506,8 @@ mod tests {
         assert!(g.world.just_released("at:w") && !g.world.just_released("mouse4"));
         g.handle(&serde_json::json!({"op": "step", "n": 1}));
         assert!(!g.world.just_released("at:w"));
+        g.handle(&serde_json::json!({"op": "input", "held": ["w"]}));
+        assert!(g.world.pressed("w") && g.world.pressed("at:w"));
     }
 
     #[test]
