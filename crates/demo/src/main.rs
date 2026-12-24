@@ -3,8 +3,8 @@
 //! and opens a menu.
 
 use cryless::{
-    Body, Collider, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid,
-    Sound, Text, Walker, World, egui,
+    Body, Camera, Collider, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape,
+    Sky, Solid, Sound, Text, Walker, World, egui,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,10 @@ struct Plate {
 
 fn setup(w: &mut World) {
     w.gravity = [0.0, -9.81, 0.0];
+    w.camera = Camera::perspective(50.0);
+    w.sky = Sky::day(); // sem luz a tela é preta
+    w.shadows = 160.0; // alcance em metros; 0 desliga
+    w.detail = 200.0;
     w.camera.eye = [0.0, 9.0, -7.0];
     w.camera.target = [0.0, 0.0, 3.0];
     w.spawn((

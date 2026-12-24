@@ -326,7 +326,7 @@ pub(crate) fn describe(
         "texts": texts,
         "warnings": warnings,
     });
-    let scene = crate::render::Scene::new(world, frame);
+    let scene = crate::render::Scene::new(world, frame, &mut Default::default());
     data["drawn"] = json!(scene.drawn);
     data["culled"] = json!(scene.culled);
     data["model_triangles"] = json!(scene.model_triangles);
@@ -384,6 +384,7 @@ mod tests {
     /// A camera on +Z looking at a colored cube that walks.
     fn scene(at: [f32; 3]) -> World {
         let mut w = World::default();
+        crate::lit(&mut w);
         w.camera.eye = [0.0, 0.0, 10.0];
         let cube = (Pos(at), Shape::Box([2.0; 3]), Color([1.0; 3]));
         w.spawn((
@@ -427,6 +428,7 @@ mod tests {
     #[test]
     fn every_warning_names_its_cause() {
         let mut plain = World::default();
+        crate::lit(&mut plain);
         plain.spawn((Pos::default(), Shape::Sphere(1.0)));
         assert_eq!(codes(&run(&plain, &mut None, json!({}))), ["no_color"]);
         for (at, view, code) in [
@@ -465,6 +467,7 @@ mod tests {
         };
         let told = |edit: Edit| {
             let mut w = World::default();
+            crate::lit(&mut w);
             let model = load(&mut w, |_| {});
             w.spawn((Pos::default(), model));
             let model = load(&mut w, edit);
@@ -577,6 +580,7 @@ mod tests {
         // The floor's top is at 0. No step runs: this is how the game starts.
         let start = |other: &dyn Fn(&mut World)| {
             let mut w = World::default();
+            crate::lit(&mut w);
             w.camera.eye = [0.0, 4.0, 12.0];
             w.spawn((
                 Pos([0.0, -0.5, 0.0]),
@@ -717,6 +721,7 @@ mod tests {
     #[test]
     fn an_object_that_stays_inside_another_is_still_told() {
         let mut g = Game::new()
+            .setup(crate::lit)
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 w.spawn((
@@ -747,6 +752,7 @@ mod tests {
     fn play_on_uneven_ground_gives_no_overlap() {
         let white = Color([1.0; 3]);
         let mut g = Game::new()
+            .setup(crate::lit)
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 let land = Terrain {
@@ -833,6 +839,7 @@ mod tests {
     fn a_vertical_camera_sees_and_points_at_objects() {
         for (eye, side) in [(10.0, -1), (-10.0, 1)] {
             let mut g = crate::Game::new()
+                .setup(crate::lit)
                 .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(|w| {
                     w.camera.eye = [0.0, eye, 0.0];

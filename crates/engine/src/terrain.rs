@@ -368,6 +368,7 @@ mod tests {
 
     fn game(more: impl FnOnce(&mut World)) -> Game {
         Game::new()
+            .setup(crate::lit)
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .setup(|w| {
                 w.spawn((Name("land".into()), Pos(AT), LAND));

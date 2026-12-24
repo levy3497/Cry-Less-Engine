@@ -4,13 +4,15 @@
 use crate::model::Vertex;
 use meshopt::{SimplifyOptions, VertexDataAdapter, simplify_with_attributes_and_locks};
 
-/// A model smaller than this many pixels uses the next level.
+/// A model smaller than this many pixels uses the next level, for a
+/// `World::detail` of the first.
 const SIZES: [f32; 3] = [200.0, 80.0, 30.0];
 pub(crate) const LEVELS: usize = SIZES.len() + 1;
 
 /// Level 0 is the whole model, also when the size is not a number.
-pub(crate) fn level(pixels: f32) -> usize {
-    SIZES.iter().filter(|size| pixels < **size).count()
+pub(crate) fn level(pixels: f32, detail: f32) -> usize {
+    let scale = detail / SIZES[0];
+    SIZES.iter().filter(|size| pixels < **size * scale).count()
 }
 
 /// The indices of levels 1 and up. What cannot be made simpler stays as it is.
@@ -59,7 +61,7 @@ mod tests {
     const BEAR: &[u8] = include_bytes!("../../demo/assets/bear.glb");
 
     fn bear(at: [f32; 3]) -> Game {
-        Game::new().setup(move |w| {
+        Game::new().setup(crate::lit).setup(move |w| {
             w.camera.eye = [0.0, 1.0, 0.0];
             w.camera.target = [0.0, 1.0, 9.0];
             let model = w.load_model(BEAR);
@@ -73,8 +75,8 @@ mod tests {
 
     /// Triangles sent to the GPU, for the shadow pass at least.
     fn sent(g: &Game) -> usize {
-        let scene = render::Scene::new(&g.world, FRAME);
-        let floats: usize = scene.posed.iter().map(|p| p.vertices.len()).sum();
+        let scene = render::Scene::new(&g.world, FRAME, &mut Default::default());
+        let floats: usize = scene.posed.iter().map(|p| p.vertices().len()).sum();
         floats / render::VERTEX_FLOATS / 3
     }
 
@@ -179,7 +181,11 @@ mod tests {
 
     #[test]
     fn a_size_that_is_not_a_number_is_the_whole_model() {
-        assert_eq!([f32::NAN, f32::INFINITY, 200.0].map(level), [0; 3]);
-        assert_eq!([199.0, 79.0, 29.0].map(level), [1, 2, 3]);
+        assert_eq!(
+            [f32::NAN, f32::INFINITY, 200.0].map(|p| level(p, 200.0)),
+            [0; 3]
+        );
+        assert_eq!([199.0, 79.0, 29.0].map(|p| level(p, 200.0)), [1, 2, 3]);
+        assert_eq!(level(1.0, 0.0), 0);
     }
 }

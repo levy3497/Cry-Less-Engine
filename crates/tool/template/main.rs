@@ -1,7 +1,7 @@
 //! WASD walks the player over the floor. Esc leaves.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use cryless::{Collider, Color, Game, Name, Pos, Shape, Solid, Walker, World};
+use cryless::{Camera, Collider, Color, Game, Name, Pos, Shape, Sky, Solid, Walker, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -11,6 +11,9 @@ struct Player {
 
 fn setup(w: &mut World) {
     w.gravity = [0.0, -9.81, 0.0];
+    w.camera = Camera::perspective(50.0);
+    w.sky = Sky::day(); // sem luz a tela é preta
+    w.shadows = 60.0; // alcance em metros; 0 desliga
     w.camera.eye = [0.0, 8.0, -10.0];
     w.spawn((
         Name("floor".into()),

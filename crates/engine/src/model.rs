@@ -616,6 +616,14 @@ impl Asset {
 
     /// The vertices of every part as `model` is now, for any level.
     pub fn posed(&self, model: &Model) -> Posed<'_> {
+        Posed {
+            parts: &self.parts,
+            vertices: self.vertices(model),
+        }
+    }
+
+    /// Those of `posed`, without the borrow.
+    pub fn vertices(&self, model: &Model) -> PosedVertices {
         let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
         if let Some(fade) = &model.fade {
             let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
@@ -632,8 +640,7 @@ impl Asset {
             let parent = parent.map_or(Mat4::IDENTITY, |p| global[p]);
             global[node] = parent * Mat4::from_scale_rotation_translation(s, r, t);
         }
-        let vertices = self
-            .parts
+        self.parts
             .iter()
             .map(|part| {
                 let joints: Option<Vec<Mat4>> = part.skin.map(|skin| {
@@ -685,40 +692,42 @@ impl Asset {
                 let mirrored = first.is_some_and(|v| matrix(v).determinant() < 0.0);
                 (posed, mirrored != (model.scale < 0.0))
             })
-            .collect();
-        Posed {
-            parts: &self.parts,
-            vertices,
-        }
+            .collect()
     }
 }
+
+/// Of each part, and whether its triangles are turned around.
+pub(crate) type PosedVertices = Vec<(Vec<Vertex>, bool)>;
 
 /// A model in its pose, before its triangles are put together.
 pub(crate) struct Posed<'a> {
     parts: &'a [Part],
-    /// Of each part, and whether its triangles are turned around.
-    vertices: Vec<(Vec<Vertex>, bool)>,
+    vertices: PosedVertices,
 }
 
 impl Posed<'_> {
     /// Of every part at a level of `lod`; 0 is the whole model.
     pub fn triangles(&self, level: usize) -> Vec<Vec<Vertex>> {
-        let parts = self.parts.iter().zip(&self.vertices);
-        let triangles = parts.map(|(part, (vertices, turned))| {
-            let indices = match level {
-                0 => &part.indices,
-                _ => &part.coarser[level - 1],
-            };
-            let mut out: Vec<Vertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
-            if *turned {
-                for triangle in out.as_chunks_mut::<3>().0 {
-                    triangle.swap(1, 2);
-                }
-            }
-            out
-        });
-        triangles.collect()
+        triangles(self.parts, &self.vertices, level)
     }
+}
+
+pub(crate) fn triangles(parts: &[Part], posed: &PosedVertices, level: usize) -> Vec<Vec<Vertex>> {
+    let parts = parts.iter().zip(posed);
+    let triangles = parts.map(|(part, (vertices, turned))| {
+        let indices = match level {
+            0 => &part.indices,
+            _ => &part.coarser[level - 1],
+        };
+        let mut out: Vec<Vertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
+        if *turned {
+            for triangle in out.as_chunks_mut::<3>().0 {
+                triangle.swap(1, 2);
+            }
+        }
+        out
+    });
+    triangles.collect()
 }
 
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it

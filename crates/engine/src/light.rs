@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The light that reaches everything, in `World::sky`.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sky {
     /// Direction from the ground toward the sun, of any length.
     pub sun: [f32; 3],
@@ -18,8 +18,9 @@ pub struct Sky {
     pub linear: bool,
 }
 
-impl Default for Sky {
-    fn default() -> Self {
+impl Sky {
+    /// A sun, a soft ambient light and a dark blue background. A new world is black.
+    pub fn day() -> Self {
         Self {
             sun: [0.4, 1.0, -0.3],
             sun_color: [0.65; 3],
@@ -28,9 +29,7 @@ impl Default for Sky {
             linear: false,
         }
     }
-}
 
-impl Sky {
     pub(crate) fn toward_sun(&self) -> glam::Vec3 {
         glam::Vec3::from(self.sun).normalize_or(glam::Vec3::Y)
     }

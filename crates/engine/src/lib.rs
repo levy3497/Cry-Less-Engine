@@ -92,27 +92,27 @@ pub enum Shape {
 }
 
 /// Red, green and blue from 0 to 1.
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
 pub struct Color(pub [f32; 3]);
 
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
 pub struct Camera {
     pub eye: [f32; 3],
     pub target: [f32; 3],
     pub fov_degrees: f32,
 }
 
-impl Default for Camera {
-    fn default() -> Self {
+impl Camera {
+    /// From above and behind, looking at the origin, with this vertical field of
+    /// view in degrees. A new world has no camera and draws nothing but the sky.
+    pub fn perspective(fov_degrees: f32) -> Self {
         Self {
             eye: [0.0, 6.0, -8.0],
-            target: [0.0, 0.0, 0.0],
-            fov_degrees: 50.0,
+            target: [0.0; 3],
+            fov_degrees,
         }
     }
-}
 
-impl Camera {
     /// Right, up and forward on screen. Straight down or up there is no level
     /// direction, so +Z is at the top; with nowhere to look, it looks along -Z.
     pub(crate) fn basis(&self) -> [glam::Vec3; 3] {
@@ -148,6 +148,11 @@ pub struct World {
     quit: bool,
     pub camera: Camera,
     pub sky: Sky,
+    /// How far from the eye the sun casts shadows, in metres. None at zero.
+    pub shadows: f32,
+    /// Below this many pixels on screen a model loses triangles, and again at 0.4
+    /// and 0.15 of it. Terrain loses them with distance. All are kept at zero.
+    pub detail: f32,
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
 }
@@ -534,6 +539,14 @@ impl Game {
             }
         }
     }
+}
+
+/// What a test needs to see a world: a new one draws nothing.
+#[cfg(test)]
+pub(crate) fn lit(w: &mut World) {
+    w.camera = Camera::perspective(50.0);
+    w.sky = Sky::day();
+    (w.shadows, w.detail) = (160.0, 200.0);
 }
 
 #[cfg(test)]

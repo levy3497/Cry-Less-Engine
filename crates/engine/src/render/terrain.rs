@@ -67,7 +67,11 @@ pub(super) fn gather(
             Block {
                 visible: camera.sees(middle, ball),
                 casts: cascades.each_ref().map(|c| c.catches(middle, ball)),
-                level: level(eye.distance(eye.max(*low).min(*high)), side),
+                level: if world.detail > 0.0 {
+                    level(eye.distance(eye.max(*low).min(*high)), side)
+                } else {
+                    0
+                },
             }
         };
         let blocks: Vec<Block> = terrain.blocks().iter().map(block).collect();
@@ -286,7 +290,7 @@ mod tests {
             w.spawn((Pos::default(), land));
         });
         let count = |w: &World| {
-            let scene = Scene::new(w, (EDGE, EDGE));
+            let scene = Scene::new(w, (EDGE, EDGE), &mut Default::default());
             let blocks = [0, 1, 2].map(|c| scene.lands[0].blocks_in(Some(c)).count());
             (blocks, scene.shadows)
         };
@@ -326,7 +330,7 @@ mod tests {
                     w.spawn((Pos([6.0, 3.0, 0.0]), flat(4.0)));
                 }
             });
-            let scene = Scene::new(&world, (EDGE, EDGE));
+            let scene = Scene::new(&world, (EDGE, EDGE), &mut Default::default());
             assert_eq!((scene.drawn, scene.culled), (1, usize::from(roof)));
             look(&world, [[50, 50]])[0]
         };
