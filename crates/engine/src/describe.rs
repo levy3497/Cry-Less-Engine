@@ -701,7 +701,10 @@ mod tests {
             }
             let data = run(&w, &mut None, json!({}));
             assert_eq!(codes(&data), [code]);
-            assert_eq!(data["texts"][1]["text"], lines[1]);
+            // An empty line is not listed.
+            let texts = data["texts"].as_array().unwrap();
+            assert_eq!(texts.len(), lines.iter().filter(|l| !l.is_empty()).count());
+            assert_eq!(texts.last().unwrap()["text"], lines[1]);
         }
         // Half in frame is still on camera.
         let data = run(&scene([6.0, 0.0, 0.0]), &mut None, json!({}));
