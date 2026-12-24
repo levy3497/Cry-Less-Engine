@@ -223,10 +223,11 @@ fn clicked(w: &World) -> Option<Id> {
 - Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `alt`, `insert`, `pageup`, `pagedown`, `f1` a `f12`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio), `mouse4` e `mouse5` (laterais). Outra tecla não chega ao jogo.
 - O nome é a letra sem Shift: Shift e `1` é `1`. Para andar, use a posição no teclado americano, `at:w`, `at:a`, `at:s`, `at:d` (também `at:1`): não muda em teclado francês ou outro.
 - `w.just_released(nome)` diz que soltou (arco, carregar golpe). `w.presses()` lista o que foi apertado neste passo, para a tela de trocar teclas.
-- `w.set_cursor_shape(Cursor::Hand)`: `Arrow`, `Hand`, `Crosshair`, `Text`, `Move`, `Hidden`.
+- `w.set_cursor_shape(Cursor::Hand)`: `Arrow`, `Hand`, `Crosshair`, `Text`, `Move`, `Hidden`. Imagem própria: `w.set_cursor_image(png, [x, y])`, onde `[x, y]` é o pixel que aponta.
+- `w.set_frame_limit(30)`: menos quadros; 0 segue a tela.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
 
-`Camera::orthographic(12.0)` é a câmera reta, sem perspectiva, para jogo visto de cima, de lado ou isométrico: cabem 12 m de baixo a cima do quadro, e o que está longe não encolhe. `eye` e `target` valem igual; mude o tamanho com `camera.span`.
+`Camera::orthographic(12.0)` é a câmera reta, sem perspectiva, para vista de cima, de lado ou isométrica: cabem 12 m de baixo a cima do quadro (`camera.span` muda).
 
 ## Física
 
@@ -382,6 +383,8 @@ fn once(model: Model) -> Model {
 }
 ```
 
+`stretch: [1.0, 2.0, 1.0]` estica o modelo por eixo, e o `Collider::mesh` ou `hull` feito dele.
+
 `query` lista os clipes de cada modelo em `models`; pedir um que não existe deixa o modelo parado, e `describe` avisa `no_clip` com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
 
 `Color` no objeto tinge o modelo.
@@ -437,7 +440,7 @@ fn scene(w: &mut World) {
 }
 ```
 
-O texto usa a fonte do `egui`, a mesma dos menus, com sombra. As letras têm `16 * size` de altura numa tela de 540, qualquer que seja a janela; a linha que não cabe na largura diminui.
+As letras têm `16 * size` de altura numa tela de 540, qualquer que seja a janela; a linha que não cabe na largura diminui.
 
 ## Som
 
@@ -522,6 +525,6 @@ fn pause_menu(w: &mut World) {
 ```
 
 - A pausa para a física, as rotas, a animação e o som. `tick` e `w.tick()` continuam, para o menu funcionar; o que move ou lê a entrada do jogo entra com `.tick_unpaused(f)`, e relógio soma `w.delta()`.
-- `quit` fecha a janela no fim do passo. Sem janela, só aparece em `query`, e os passos continuam.
+- `quit` fecha a janela no fim do passo.
 - `egui::Window` aceita `.collapsible(false)`, `.resizable(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`, para um menu fixo no centro.
 - Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.

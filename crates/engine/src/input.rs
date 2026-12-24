@@ -16,19 +16,69 @@ pub enum Cursor {
     Text,
     Move,
     Hidden,
+    /// The image of `World::set_cursor_image`.
+    Image,
 }
 
 impl Cursor {
     pub(crate) fn icon(self) -> winit::window::CursorIcon {
         use winit::window::CursorIcon as Icon;
         match self {
-            Self::Arrow | Self::Hidden => Icon::Default,
+            Self::Arrow | Self::Hidden | Self::Image => Icon::Default,
             Self::Hand => Icon::Pointer,
             Self::Crosshair => Icon::Crosshair,
             Self::Text => Icon::Text,
             Self::Move => Icon::Move,
         }
     }
+}
+
+/// A cursor of the game's own.
+pub(crate) struct CursorImage {
+    /// As the game gave it, to tell when it changes.
+    png: Vec<u8>,
+    /// Four bytes a pixel, row by row.
+    pub rgba: Vec<u8>,
+    pub size: [u16; 2],
+    /// The pixel that points.
+    pub hot: [u16; 2],
+}
+
+/// The largest side of a cursor image; systems refuse or shrink larger ones.
+const LARGEST: u32 = 256;
+
+fn read_cursor(bytes: &[u8], hot: [u16; 2]) -> Result<CursorImage, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    if width > LARGEST || height > LARGEST {
+        return Err(format!("it is larger than {LARGEST} pixels"));
+    }
+    if u32::from(hot[0]) >= width || u32::from(hot[1]) >= height {
+        return Err("the pixel that points is outside it".into());
+    }
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or("it is too large")?];
+    let info = reader.next_frame(&mut pixels).map_err(|e| e.to_string())?;
+    pixels.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => pixels,
+        // Gray with its alpha.
+        _ => pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+    };
+    Ok(CursorImage {
+        png: bytes.to_vec(),
+        rgba,
+        size: [width as u16, height as u16],
+        hot,
+    })
 }
 
 #[derive(Default)]
@@ -42,6 +92,9 @@ pub(crate) struct Input {
     wheel: f32,
     cursor: Option<[f32; 2]>,
     pub shape: Cursor,
+    pub image: Option<std::sync::Arc<CursorImage>>,
+    /// Frames a second at most; 0 has no limit but the screen's.
+    pub frame_limit: u32,
     /// The game wants the cursor captured.
     capture: bool,
     /// The player took it back, until the next click.
@@ -258,6 +311,37 @@ impl World {
         self.input.shape = shape;
     }
 
+    /// Shows a PNG of the game's own as the cursor, up to 256 pixels wide and
+    /// tall. `hot` is the pixel that points, from the top left.
+    /// `set_cursor_shape` goes back to the system's. It may be called on every
+    /// step.
+    #[track_caller]
+    pub fn set_cursor_image(&mut self, png: &[u8], hot: [u16; 2]) {
+        let same = self
+            .input
+            .image
+            .as_ref()
+            .is_some_and(|image| image.png == png && image.hot == hot);
+        if !same {
+            match read_cursor(png, hot) {
+                Ok(image) => self.input.image = Some(image.into()),
+                Err(error) => panic!("cannot use the cursor image: {error}"),
+            }
+        }
+        self.input.shape = Cursor::Image;
+    }
+
+    /// Draws at most this many frames a second, such as 30 to spare a battery; 0,
+    /// the start, follows the screen, which a limit never goes above. The game
+    /// still runs 60 steps a second. Below 10 counts as 10.
+    pub fn set_frame_limit(&mut self, fps: u32) {
+        self.input.frame_limit = if fps == 0 { 0 } else { fps.max(10) };
+    }
+
+    pub fn frame_limit(&self) -> u32 {
+        self.input.frame_limit
+    }
+
     /// How far the mouse moved in this step, about in pixels: right and down.
     pub fn mouse_moved(&self) -> [f32; 2] {
         self.input.moved
@@ -433,6 +517,34 @@ mod tests {
         held(&mut g, "m");
         g.handle(&step(1));
         assert_eq!(window(&mut g)["captured"], false);
+    }
+
+    #[test]
+    fn a_cursor_image_and_a_frame_limit_are_kept() {
+        let mut png = vec![];
+        let mut encoder = png::Encoder::new(&mut png, 2, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 255]).unwrap();
+        writer.finish().unwrap();
+        let mut w = World::default();
+        w.set_cursor_image(&png, [1, 0]);
+        let first = w.input.image.clone().unwrap();
+        assert_eq!(first.rgba, [0, 0, 0, 255, 255, 255, 255, 255]);
+        assert_eq!((first.size, w.input.shape), ([2, 1], Cursor::Image));
+        w.set_cursor_shape(Cursor::Hand);
+        w.set_cursor_image(&png, [1, 0]);
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            w.input.image.as_ref().unwrap()
+        ));
+        assert_eq!(w.input.shape, Cursor::Image);
+        assert!(crate::input::read_cursor(&png, [2, 0]).is_err());
+
+        w.set_frame_limit(1);
+        assert_eq!(w.frame_limit(), 10);
+        w.set_frame_limit(0);
+        assert_eq!(w.frame_limit(), 0);
     }
 
     #[test]

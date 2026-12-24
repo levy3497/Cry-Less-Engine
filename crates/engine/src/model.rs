@@ -43,6 +43,10 @@ pub struct Model {
     pub speed: f32,
     pub playback: Playback,
     pub scale: f32,
+    /// Times `scale` on each of its own axes, such as `[1.0, 2.0, 1.0]` to be
+    /// twice as tall. `Collider::mesh` and `hull` take it too.
+    #[serde(default = "whole")]
+    pub stretch: [f32; 3],
     /// From `Pos` to the model's origin, usually its feet.
     pub offset: [f32; 3],
     /// The clip that is giving way to the current one.
@@ -58,7 +62,22 @@ pub struct Fade {
     pub seconds: f32,
 }
 
+/// The `stretch` that changes nothing.
+pub(crate) fn whole() -> [f32; 3] {
+    [1.0; 3]
+}
+
 impl Model {
+    /// How large it is on each axis.
+    pub(crate) fn size(&self) -> Vec3 {
+        Vec3::from(self.stretch) * self.scale
+    }
+
+    /// Whether it is turned inside out.
+    pub(crate) fn mirrored(&self) -> bool {
+        self.size().element_product() < 0.0
+    }
+
     pub(crate) fn new(asset: usize) -> Self {
         Self {
             asset,
@@ -67,6 +86,7 @@ impl Model {
             speed: 1.0,
             playback: Playback::default(),
             scale: 1.0,
+            stretch: whole(),
             offset: [0.0; 3],
             fade: None,
         }
@@ -691,7 +711,7 @@ impl Asset {
                 // A mirrored part would show its back: turn its triangles around.
                 let first = part.indices.first().map(|&i| &part.vertices[i as usize]);
                 let mirrored = first.is_some_and(|v| matrix(v).determinant() < 0.0);
-                (posed, mirrored != (model.scale < 0.0))
+                (posed, mirrored != model.mirrored())
             })
             .collect()
     }
@@ -771,7 +791,7 @@ impl crate::World {
         let crate::Pos(at) = self.get(id).unwrap_or_default();
         let turn = self.get::<crate::Rotation>(id).unwrap_or_default().quat();
         glam::Mat4::from_scale_rotation_translation(
-            glam::Vec3::splat(model.scale),
+            model.size(),
             turn,
             glam::Vec3::from(at) + turn * glam::Vec3::from(model.offset),
         )
