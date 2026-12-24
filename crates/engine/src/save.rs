@@ -9,10 +9,15 @@
 //! models and sound files (kept by load order, so load the same ones in `setup`);
 //! sounds that do not repeat; and variables that a system closure captured.
 //! Music that repeats starts again from its beginning.
+//!
+//! Values are written with their field names (CBOR), so an old file still loads
+//! after the game changes: a field that is gone is ignored, and a new one is
+//! filled in when it has `#[serde(default)]` or is an `Option`.
 
 use crate::{
     Camera, Component, Game, Id, Model, Sky, World, audio::Started, changes::Marks, random::Random,
 };
+use ciborium::Value as Saved;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
 use std::collections::BTreeMap;
@@ -21,10 +26,11 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 16 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x05";
+const HEAD: [u8; 4] = *b"CLE\x06";
 
-type Values = Vec<(Id, Vec<u8>)>;
+type Values = Vec<(Id, Saved)>;
 
+/// A field added here needs `#[serde(default)]`, or older files stop loading.
 #[derive(Serialize, Deserialize)]
 struct File {
     game: String,
@@ -40,9 +46,9 @@ struct File {
     /// The last voice number and the loops playing.
     audio: (u64, Vec<Started>),
     objects: Vec<Id>,
-    /// By type name; each value is encoded on its own.
+    /// By type name.
     components: Vec<(String, Values)>,
-    globals: Vec<(String, Vec<u8>)>,
+    globals: Vec<(String, Saved)>,
     /// What the next step will read with `World::added` and the like.
     changes: Vec<(String, Marks)>,
     despawned: Vec<Id>,
@@ -85,8 +91,8 @@ impl Game {
 /// Reads and writes one component type.
 pub(crate) struct Codec {
     pub id: TypeId,
-    write: fn(&hecs::World, hecs::Entity) -> Option<postcard::Result<Vec<u8>>>,
-    read: fn(&mut hecs::World, hecs::Entity, &[u8]) -> bool,
+    write: fn(&hecs::World, hecs::Entity) -> Option<Result<Saved, String>>,
+    read: fn(&mut hecs::World, hecs::Entity, &Saved) -> Result<(), String>,
     /// From the JSON of the tool.
     pub set: fn(&mut hecs::World, hecs::Entity, serde_json::Value) -> Result<(), String>,
 }
@@ -96,16 +102,14 @@ impl Codec {
         Self {
             id: TypeId::of::<T>(),
             write: |ecs, entity| {
-                let bytes = postcard::to_stdvec(&*ecs.get::<&T>(entity).ok()?);
+                let value = Saved::serialized(&*ecs.get::<&T>(entity).ok()?);
                 // Some serde attributes write what cannot be read back: refuse now.
-                Some(bytes.and_then(|b| postcard::from_bytes::<T>(&b).map(|_| b)))
+                let checked = value.and_then(|v| v.deserialized::<T>().map(|_| v));
+                Some(checked.map_err(|e| e.to_string()))
             },
-            // shortcut: a changed type that still fits the old bytes, such as two
-            // swapped numbers, is not noticed; save field names if it happens.
-            read: |ecs, entity, bytes| {
-                postcard::take_from_bytes::<T>(bytes).is_ok_and(|(value, rest)| {
-                    rest.is_empty() && ecs.insert_one(entity, value).is_ok()
-                })
+            read: |ecs, entity, value| {
+                let value: T = value.deserialized().map_err(|e| e.to_string())?;
+                ecs.insert_one(entity, value).map_err(|e| e.to_string())
             },
             set: |ecs, entity, value| {
                 let value: T = serde_json::from_value(value).map_err(|e| e.to_string())?;
@@ -230,7 +234,8 @@ impl Store {
 }
 
 fn pack(file: &File) -> Result<Vec<u8>, String> {
-    let body = postcard::to_stdvec(file).map_err(|e| e.to_string())?;
+    let mut body = vec![];
+    ciborium::into_writer(file, &mut body).map_err(|e| e.to_string())?;
     let sum = crc32fast::hash(&body).to_le_bytes();
     let bytes = [&HEAD[..], &sum, &body].concat();
     if bytes.len() > MAX_BYTES {
@@ -257,7 +262,7 @@ fn unpack(bytes: &[u8], game: &str) -> Result<File, &'static str> {
     if crc32fast::hash(body).to_le_bytes() != *sum {
         return Err(DAMAGED);
     }
-    let file: File = postcard::from_bytes(body).map_err(|_| DAMAGED)?;
+    let file: File = ciborium::from_reader(body).map_err(|_| DAMAGED)?;
     if file.game != game {
         return Err("the file belongs to another game");
     }
@@ -291,8 +296,8 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     for (kind, _, codec) in &game.types {
         let mut values = vec![];
         for (id, entity) in &w.ids {
-            if let Some(bytes) = (codec.write)(&w.ecs, *entity) {
-                values.push((*id, bytes.map_err(|e| format!("`{kind}`: {e}"))?));
+            if let Some(value) = (codec.write)(&w.ecs, *entity) {
+                values.push((*id, value.map_err(|e| format!("`{kind}`: {e}"))?));
             }
         }
         if !values.is_empty() {
@@ -302,8 +307,8 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     let mut globals = vec![];
     let mut changes = vec![];
     for (kind, _, codec) in &game.types {
-        if let Some(bytes) = w.global.and_then(|e| (codec.write)(&w.ecs, e)) {
-            globals.push((kind.clone(), bytes.map_err(|e| format!("`{kind}`: {e}"))?));
+        if let Some(value) = w.global.and_then(|e| (codec.write)(&w.ecs, e)) {
+            globals.push((kind.clone(), value.map_err(|e| format!("`{kind}`: {e}"))?));
         }
         if let Some(marks) = w.changes.now.marks.get(&codec.id) {
             changes.push((kind.clone(), marks.clone()));
@@ -332,6 +337,10 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     game.store.write(name, bytes?)
 }
 
+fn changed(kind: &str, why: &str) -> String {
+    format!("`{kind}` changed since this game was saved: {why}")
+}
+
 /// Changes the world only after everything was read.
 fn load(game: &mut Game, name: &str) -> Result<(), String> {
     let file = game.store.read(name)?.ok_or("there is no such save")?;
@@ -344,11 +353,9 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let codec = game.types.iter().find(|(known, ..)| *known == kind);
         let (.., codec) =
             codec.ok_or_else(|| format!("this version of the game has no component `{kind}`"))?;
-        for (id, bytes) in values {
-            let entity = fresh.ids.get(&id);
-            if !entity.is_some_and(|e| (codec.read)(&mut fresh.ecs, *e, &bytes)) {
-                return Err(format!("`{kind}` changed since this game was saved"));
-            }
+        for (id, value) in values {
+            let entity = *fresh.ids.get(&id).ok_or("the file is damaged")?;
+            (codec.read)(&mut fresh.ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
         }
     }
     let find = |kind: &str| {
@@ -356,13 +363,11 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let missing = || format!("this version of the game has no component `{kind}`");
         found.map(|(.., codec)| codec).ok_or_else(missing)
     };
-    for (kind, bytes) in file.globals {
+    for (kind, value) in file.globals {
         let codec = find(&kind)?;
         let ecs = &mut fresh.ecs;
         let entity = *fresh.global.get_or_insert_with(|| ecs.spawn(()));
-        if !(codec.read)(ecs, entity, &bytes) {
-            return Err(format!("`{kind}` changed since this game was saved"));
-        }
+        (codec.read)(ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
     }
     let mut marks = BTreeMap::new();
     for (kind, kind_marks) in file.changes {
@@ -772,6 +777,59 @@ mod tests {
         g.world.save("a");
         run(&mut g, 1);
         assert!(g.world.save_error().unwrap().contains("Game::saves"));
+    }
+
+    #[test]
+    fn an_old_file_loads_into_a_changed_game() {
+        mod old {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life {
+                pub points: u32,
+                pub gone: u32,
+            }
+        }
+        mod new {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life {
+                #[serde(default)]
+                pub armor: u32,
+                pub points: u32,
+            }
+        }
+        mod strict {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life {
+                pub points: u32,
+                pub armor: u32,
+            }
+        }
+        fn blank() -> Game {
+            Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .saves("test")
+        }
+        let mut g = blank().register::<old::Life>();
+        let life = old::Life { points: 3, gone: 9 };
+        let id = g.world.spawn((life,));
+        g.world.save("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+
+        let mut newer = blank().register::<new::Life>();
+        newer.store = g.store;
+        newer.world.load("a");
+        run(&mut newer, 1);
+        assert_eq!(newer.world.save_error(), None);
+        let life = newer.world.get::<new::Life>(id).unwrap();
+        assert_eq!((life.points, life.armor), (3, 0));
+
+        let mut without_default = blank().register::<strict::Life>();
+        without_default.store = newer.store;
+        without_default.world.load("a");
+        run(&mut without_default, 1);
+        let error = without_default.world.save_error().unwrap();
+        assert!(error.contains("`Life` changed"), "{error}");
+        assert!(error.contains("armor"), "{error}");
     }
 
     #[test]
