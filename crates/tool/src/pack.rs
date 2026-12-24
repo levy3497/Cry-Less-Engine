@@ -164,7 +164,7 @@ pub fn pack(project: &Path) -> Result<String, String> {
             .args(["--release", "--target", host])
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     })?;
-    Game::spawn(&exe)?.call(&json!({"op": "step", "n": 1}))?;
+    Game::spawn(&exe, project)?.call(&json!({"op": "step", "n": 1}))?;
 
     let binary = fs::read(&exe).map_err(|e| format!("cannot read the executable: {e}"))?;
     // The separator keeps a short home such as /root from matching other text.
@@ -194,12 +194,36 @@ pub fn pack(project: &Path) -> Result<String, String> {
         files.push((part(path.file_name()), bytes));
     }
 
+    for path in within(&project.join("resources"))? {
+        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let inside = path.strip_prefix(project).map_err(|e| e.to_string())?;
+        files.push((inside.display().to_string().replace('\\', "/"), bytes));
+    }
+
     let dist = project.join("dist");
     write(&dist, &name, &files).map_err(|e| format!("cannot write dist/{name}: {e}"))?;
     let names: Vec<&String> = files.iter().map(|(name, _)| name).collect();
     Ok(format!(
         "wrote dist/{name}/ and dist/{name}.zip with {names:?}"
     ))
+}
+
+/// Every file under a folder, in the same order everywhere; none without it.
+fn within(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = vec![];
+    if !folder.is_dir() {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(folder).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_dir() {
+            files.extend(within(&path)?);
+        } else {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn write(dist: &Path, name: &str, files: &[(String, Vec<u8>)]) -> std::io::Result<()> {
@@ -212,6 +236,9 @@ fn write(dist: &Path, name: &str, files: &[(String, Vec<u8>)]) -> std::io::Resul
     fs::create_dir(&folder)?;
     let mut zip = zip::ZipWriter::new(fs::File::create(dist.join(format!("{name}.zip")))?);
     for (index, (file, bytes)) in files.iter().enumerate() {
+        if let Some(parent) = folder.join(file).parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::write(folder.join(file), bytes)?;
         let mode = if index == 0 { 0o755 } else { 0o644 };
         #[cfg(unix)]

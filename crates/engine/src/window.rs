@@ -330,6 +330,12 @@ impl ApplicationHandler for App {
                 if self.game.world.quit {
                     return events.exit();
                 }
+                // While making the game, a file saved on disk shows at once.
+                if cfg!(debug_assertions) && self.frames.is_multiple_of(60) {
+                    for error in self.game.world.reload_files().1 {
+                        eprintln!("cannot reload {error}");
+                    }
+                }
                 self.speakers.follow(&self.game.world);
                 screen.follow(&self.game.world.input);
                 match screen.draw(&self.game) {

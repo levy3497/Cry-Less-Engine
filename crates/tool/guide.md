@@ -362,6 +362,35 @@ fn once(model: Model) -> Model {
 
 `query` lista os clipes de cada modelo em `models`; pedir um que não existe deixa o modelo parado, e `describe` avisa `no_clip` com a lista dos que há. Um clipe sem nome é o seu número: `"0"`.
 
+## Arquivos
+
+Modelo e som também vêm da pasta `resources/` do jogo, lidos em outra thread enquanto o jogo roda.
+
+```rust
+use cryless::{Model, Pos, Sound, World};
+
+/// Entra numa fase. Pedir o mesmo nome de novo devolve o mesmo modelo: nada acumula.
+fn enter(w: &mut World) -> (Model, Sound) {
+    let tree = w.model_file("forest/tree.glb"); // resources/forest/tree.glb
+    let birds = w.sound_file("forest/birds.ogg");
+    w.finish_loading(); // espera o que falta; só depois aparece e toca
+    w.spawn((Pos::default(), tree.clone()));
+    w.play(Sound { looped: true, ..birds });
+    (tree, birds)
+}
+
+fn leave(w: &mut World, tree: &Model, birds: &Sound) {
+    w.unload_model(tree); // solta da memória
+    w.unload_sound(birds); // e para de tocar
+}
+```
+
+- O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
+- Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
+- Trocar o arquivo com o jogo aberto: na janela de um build de desenvolvimento aparece sozinho em um segundo; pelo `cle`, chame `files`. Um arquivo quebrado fica como estava. Casos não usam.
+- `pack` leva a pasta `resources/` junto do executável.
+- `include_bytes!` continua valendo para o que cabe dentro do executável.
+
 ## Luz, materiais e texto
 
 ```rust

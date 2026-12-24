@@ -235,8 +235,8 @@ fn diverges(first: &[Value], second: &[Value]) -> Option<String> {
 
 /// What `query` told after each step of the case, and at the end also the menus and
 /// the sounds.
-fn play(exe: &Path, case: &Case) -> Result<Vec<Value>, String> {
-    let mut game = Game::spawn(exe)?;
+fn play(exe: &Path, project: &Path, case: &Case) -> Result<Vec<Value>, String> {
+    let mut game = Game::spawn(exe, project)?;
     let mut states = vec![];
     for step in &case.steps {
         let mut input = json!({
@@ -267,8 +267,8 @@ fn play(exe: &Path, case: &Case) -> Result<Vec<Value>, String> {
     Ok(states)
 }
 
-fn run(exe: &Path, case: &Case) -> Vec<String> {
-    let (first, second) = match (play(exe, case), play(exe, case)) {
+fn run(exe: &Path, project: &Path, case: &Case) -> Vec<String> {
+    let (first, second) = match (play(exe, project, case), play(exe, project, case)) {
         (Ok(first), Ok(second)) => (first, second),
         (Err(error), _) | (_, Err(error)) => return vec![error],
     };
@@ -322,7 +322,7 @@ pub fn test(project: &Path) -> Result<String, String> {
     let mut report = String::new();
     let mut failed = 0;
     for (name, case) in &cases {
-        let failures = run(&exe, case);
+        let failures = run(&exe, project, case);
         report += &format!(
             "{} {name}\n",
             if failures.is_empty() { "ok  " } else { "FAIL" }

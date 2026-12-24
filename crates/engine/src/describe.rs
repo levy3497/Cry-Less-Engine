@@ -305,6 +305,7 @@ pub(crate) fn describe(
     // Once per file, by its place in the models of `query`.
     let ignored = world.parts.models.iter().enumerate();
     let ignored = ignored
+        .filter_map(|(i, asset)| Some((i, asset.as_ref()?)))
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
     let mut told = vec![];

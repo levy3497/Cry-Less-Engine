@@ -218,6 +218,8 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
 
     std::fs::write(&main, &good).unwrap();
     std::fs::write(project.join("LICENSE"), "mine").unwrap();
+    std::fs::create_dir_all(project.join("resources/forest")).unwrap();
+    std::fs::write(project.join("resources/forest/tree.glb"), "leaves").unwrap();
     cle(&["pack"], &project).unwrap();
     // A second package replaces the first.
     cle(&["pack"], &project).unwrap();
@@ -231,10 +233,11 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
         .map(|name| name.unwrap().into_owned())
         .collect();
     names.sort();
-    let mut expected = [&exe, "LICENSE", "THIRD-PARTY.txt"].map(|f| format!("new-game/{f}"));
+    let tree = "resources/forest/tree.glb";
+    let mut expected = [&exe, "LICENSE", "THIRD-PARTY.txt", tree].map(|f| format!("new-game/{f}"));
     expected.sort();
     assert_eq!(names, expected);
-    for file in [&exe, "LICENSE", "THIRD-PARTY.txt"] {
+    for file in [&exe, "LICENSE", "THIRD-PARTY.txt", tree] {
         let mut bytes = vec![];
         let mut entry = zip.by_name(&format!("new-game/{file}")).unwrap();
         entry.read_to_end(&mut bytes).unwrap();
@@ -369,8 +372,8 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "describe", "guide", "input", "new", "pack", "query", "reload", "set", "shot", "start",
-            "step", "test"
+            "describe", "files", "guide", "input", "new", "pack", "query", "reload", "set", "shot",
+            "start", "step", "test"
         ]
     );
 }
