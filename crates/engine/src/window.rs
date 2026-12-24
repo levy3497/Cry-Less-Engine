@@ -285,6 +285,8 @@ struct App {
     owed: f64,
     /// Presented so far.
     frames: u64,
+    #[cfg(feature = "gamepad")]
+    pads: crate::gamepad::Pads,
     error: Option<String>,
 }
 
@@ -387,6 +389,9 @@ impl ApplicationHandler for App {
                 self.owed += now.duration_since(self.last).as_secs_f64();
                 self.owed = self.owed.min(f64::from(MAX_CATCH_UP) * STEP);
                 self.last = now;
+                #[cfg(feature = "gamepad")]
+                self.pads
+                    .read(&mut self.game.world.input, screen.window.has_focus());
                 while self.owed >= STEP && !self.game.world.quit {
                     self.game.step();
                     self.owed -= STEP;
@@ -400,6 +405,11 @@ impl ApplicationHandler for App {
                         eprintln!("cannot reload {error}");
                     }
                 }
+                #[cfg(feature = "gamepad")]
+                self.pads.shake(match self.game.world.paused() {
+                    true => 0.0,
+                    false => self.game.world.input.rumble(),
+                });
                 #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
                 screen.follow(events, &self.game.world.input);
@@ -443,6 +453,8 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         last: Instant::now(),
         owed: 0.0,
         frames: 0,
+        #[cfg(feature = "gamepad")]
+        pads: crate::gamepad::Pads::open(),
         error: None,
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;

@@ -31,6 +31,8 @@ mod changes;
 mod describe;
 mod events;
 mod files;
+#[cfg(feature = "gamepad")]
+mod gamepad;
 mod input;
 mod light;
 mod lines;
@@ -526,6 +528,7 @@ impl Game {
                     "fullscreen": self.world.fullscreen(),
                     "cursor_shape": self.world.input.shape,
                     "frame_limit": self.world.frame_limit(),
+                    "rumble": self.world.input.rumble(),
                 });
                 let mut reply = json!({
                     "tick": self.world.tick,
