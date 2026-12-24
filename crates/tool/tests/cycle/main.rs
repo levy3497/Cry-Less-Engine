@@ -255,7 +255,9 @@ fn a_new_game_passes_its_case_fails_with_a_defect_and_is_packed() {
     )
     .unwrap();
     let output = game.wait_with_output().unwrap();
-    assert_eq!(output.stdout.trim_ascii(), b"@cle {\"tick\":2}");
+    let reply = output.stdout.trim_ascii().strip_prefix(b"@cle ").unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(reply).unwrap();
+    assert_eq!(reply["tick"], 2);
 }
 
 #[test]
