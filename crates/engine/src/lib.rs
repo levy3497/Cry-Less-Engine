@@ -187,6 +187,8 @@ pub struct World {
     changes: changes::Changes,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
+    /// For errors that must say which global.
+    global_names: BTreeMap<TypeId, &'static str>,
     save_error: Option<String>,
     events: events::Events,
     paused: bool,
@@ -286,6 +288,8 @@ impl World {
     /// Data of the whole game, one value of each type, such as a score. A
     /// registered type shows in `query` and is saved.
     pub fn set_global<T: Component>(&mut self, value: T) {
+        self.global_names
+            .insert(TypeId::of::<T>(), std::any::type_name::<T>());
         let ecs = &mut self.ecs;
         let entity = *self.global.get_or_insert_with(|| ecs.spawn(()));
         let _ = ecs.insert_one(entity, value);
@@ -584,6 +588,9 @@ impl Game {
             .map(|(stage, time)| (format!("{stage:?}"), json!(per_step(time))))
             .collect();
         let mut reply = self.stepped();
+        if let Some(reply) = reply.as_object_mut() {
+            reply.retain(|key, _| key != "events" && key != "events_dropped");
+        }
         reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
         reply["stages_ms"] = Value::Object(stages);
         reply["build"] = json!(if cfg!(debug_assertions) {

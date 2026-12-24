@@ -362,8 +362,11 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     }
     if let Some(entity) = w.global {
         let global = w.ecs.entity(entity).map_err(|e| e.to_string())?;
-        if !global.component_types().all(known) {
-            return Err("a global was not registered; call `Game::register`".into());
+        if let Some(kind) = global.component_types().find(|&t| !known(t)) {
+            let name = w.global_names.get(&kind).copied().unwrap_or("?");
+            return Err(format!(
+                "the global `{name}` was not registered; call `Game::register`"
+            ));
         }
     }
     let mut components = vec![];
@@ -1114,6 +1117,15 @@ mod tests {
         run(&mut without, 1);
         let error = without.world.save_error().unwrap();
         assert!(error.contains("not registered"), "{error}");
+        let ids: Vec<_> = without.world.ids.keys().copied().collect();
+        for id in ids {
+            without.world.despawn(id);
+        }
+        without.world.set_global(old::Life(1));
+        without.world.save("c");
+        run(&mut without, 1);
+        let error = without.world.save_error().unwrap();
+        assert!(error.contains("old::Life` was not registered"), "{error}");
 
         // The model of the save is not loaded in this game.
         let mut g = game();

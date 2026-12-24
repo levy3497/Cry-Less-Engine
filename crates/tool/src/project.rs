@@ -36,11 +36,21 @@ pub fn create(folder: &Path) -> Result<String, String> {
     workspace.retain(|key, _| key == "patch");
     // Relative, so that the game still builds where both folders move together.
     fs::create_dir_all(folder).map_err(failed)?;
-    let path = match (fs::canonicalize(folder), fs::canonicalize(&engine)) {
-        (Ok(from), Ok(to)) => relative(&from, &to),
-        _ => None,
+    let from_game = |to: &Path| {
+        let path = match (fs::canonicalize(folder), fs::canonicalize(to)) {
+            (Ok(from), Ok(to)) => relative(&from, &to),
+            _ => None,
+        };
+        path.unwrap_or_else(|| to.display().to_string())
     };
-    let path = toml::Value::from(path.unwrap_or_else(|| engine.display().to_string()));
+    let path = toml::Value::from(from_game(&engine));
+    // One build folder for every game: the engine compiles once, not once per game.
+    let shared = format!("{}/target/games", from_game(&root));
+    let config = format!("[build]\ntarget-dir = {}\n", toml::Value::from(shared));
+    // So that a session opened in the game has the tool. It names a file of this
+    // computer, so git leaves it out.
+    let cle = std::env::current_exe().map_err(|e| format!("cannot find the tool: {e}"))?;
+    let mcp = serde_json::json!({"mcpServers": {"cle": {"command": cle}}}).to_string();
     let manifest = format!(
         r#"[package]
 name = "{name}"
@@ -65,7 +75,12 @@ opt-level = 3
     let files = [
         ("Cargo.toml", manifest.as_str()),
         ("Cargo.lock", &read("Cargo.lock")?),
-        (".gitignore", "/target/\n/dist/\n"),
+        (
+            ".gitignore",
+            "/target/\n/dist/\n/.mcp.json\n/.cargo/config.toml\n",
+        ),
+        (".cargo/config.toml", &config),
+        (".mcp.json", &mcp),
         ("src/main.rs", include_str!("../template/main.rs")),
         ("src/tests.rs", include_str!("../template/tests.rs")),
         ("assets/.gitkeep", ""),
