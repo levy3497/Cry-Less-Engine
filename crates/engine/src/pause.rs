@@ -30,18 +30,37 @@ mod tests {
     /// "escape" leaves, "v" changes the options, "s" saves and "l" loads.
     fn game() -> Game {
         Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
             .saves("test")
             .setup(|w| {
                 let floor = Shape::Box([20.0, 1.0, 20.0]);
-                w.spawn((Pos([0.0, -0.5, 0.0]), floor, Solid));
-                let ball = (Pos([5.0, 90.0, 0.0]), Shape::Sphere(0.5), Body::default());
+                w.spawn((Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Solid));
+                let ball = (
+                    Pos([5.0, 90.0, 0.0]),
+                    Shape::Sphere(0.5),
+                    Collider::from(Shape::Sphere(0.5)),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                );
                 w.spawn(ball);
                 let shape = Shape::Capsule {
                     radius: 0.4,
                     height: 1.8,
                 };
                 let follow = Follow::new([0.0, 0.9, 8.0], 1.0);
-                w.spawn((Pos([0.0, 0.9, 0.0]), shape, Walker::default(), follow));
+                w.spawn((
+                    Pos([0.0, 0.9, 0.0]),
+                    shape,
+                    Collider::from(shape),
+                    Walker {
+                        step: 0.3,
+                        slope: 45.0,
+                        ..Walker::new(80.0)
+                    },
+                    follow,
+                ));
                 let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
                 w.spawn((Pos::default(), model.play("reach")));
             })

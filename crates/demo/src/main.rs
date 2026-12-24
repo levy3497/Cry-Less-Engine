@@ -3,8 +3,8 @@
 //! and opens a menu.
 
 use cryless::{
-    Body, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid, Sound, Text,
-    Walker, World, egui,
+    Body, Collider, Color, Follow, Game, Id, Model, Name, Pos, Rotation, Sensor, Shape, Solid,
+    Sound, Text, Walker, World, egui,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,12 +22,14 @@ struct Plate {
 }
 
 fn setup(w: &mut World) {
+    w.gravity = [0.0, -9.81, 0.0];
     w.camera.eye = [0.0, 9.0, -7.0];
     w.camera.target = [0.0, 0.0, 3.0];
     w.spawn((
         Name("floor".into()),
         Pos([0.0, -0.1, 3.0]),
         Shape::Box([8.0, 0.2, 10.0]),
+        Collider::from(Shape::Box([8.0, 0.2, 10.0])),
         Color([0.35, 0.4, 0.45]),
         Solid,
     ));
@@ -35,6 +37,7 @@ fn setup(w: &mut World) {
         Name("gate".into()),
         Pos([0.0, 1.0, 5.0]),
         Shape::Box([8.0, 2.0, 0.3]),
+        Collider::from(Shape::Box([8.0, 2.0, 0.3])),
         Color([0.85, 0.35, 0.25]),
         Solid,
     ));
@@ -52,6 +55,7 @@ fn setup(w: &mut World) {
         },
         Pos([0.0, 0.0, 2.0]),
         Shape::Box([1.0, 0.1, 1.0]),
+        Collider::from(Shape::Box([1.0, 0.1, 1.0])),
         Color([0.95, 0.8, 0.2]),
         Sensor,
     ));
@@ -59,8 +63,12 @@ fn setup(w: &mut World) {
         Name("crate".into()),
         Pos([2.0, 0.5, 2.0]),
         Shape::Box([1.0; 3]),
+        Collider::from(Shape::Box([1.0; 3])),
         Color([0.6, 0.45, 0.3]),
-        Body::default(),
+        Body {
+            friction: 0.5,
+            ..Body::new(10.0)
+        },
     ));
     let bear = w.load_model(include_bytes!("../assets/bear.glb"));
     w.spawn((
@@ -71,7 +79,15 @@ fn setup(w: &mut World) {
             radius: 0.4,
             height: 1.8,
         },
-        Walker::default(),
+        Collider::from(Shape::Capsule {
+            radius: 0.4,
+            height: 1.8,
+        }),
+        Walker {
+            step: 0.3,
+            slope: 45.0,
+            ..Walker::new(80.0)
+        },
         Model {
             offset: [0.0, -0.9, 0.0],
             ..bear.play("0")
@@ -87,8 +103,16 @@ fn setup(w: &mut World) {
             radius: 0.4,
             height: 1.6,
         },
+        Collider::from(Shape::Capsule {
+            radius: 0.4,
+            height: 1.6,
+        }),
         Color([0.6, 0.2, 0.7]),
-        Walker::default(),
+        Walker {
+            step: 0.3,
+            slope: 45.0,
+            ..Walker::new(80.0)
+        },
         Follow::new(start, 2.0),
     ));
 }

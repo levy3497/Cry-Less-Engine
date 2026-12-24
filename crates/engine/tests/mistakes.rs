@@ -5,7 +5,9 @@ use cryless_engine::*;
 use serde_json::{Value, json};
 
 fn told(setup: impl FnOnce(&mut World) + 'static) -> Vec<Value> {
-    let mut g = Game::new().setup(setup);
+    let mut g = Game::new()
+        .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+        .setup(setup);
     g.handle(&json!({"op": "step", "n": 5}));
     let seen = g.handle(&json!({"op": "describe"}));
     assert_eq!(seen["error"], Value::Null, "{seen}");
@@ -22,11 +24,48 @@ struct Forgotten;
 fn every_mistake_is_told_and_none_stops_the_game() {
     type Case = (&'static str, fn(&mut World));
     let cases: &[Case] = &[
-        ("no_shape", |w| {
-            w.spawn((UP, Body::default()));
+        ("no_role", |w| {
+            w.spawn((UP, Collider::from(BALL)));
+        }),
+        ("no_solid", |w| {
+            w.spawn((UP, Collider::from(BALL), Sensor, Carry));
+        }),
+        ("mesh_body", |w| {
+            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+            w.spawn((UP, Collider::mesh(&model), Body::new(1.0)));
+        }),
+        ("bad_gravity", |w| w.gravity = [f32::NAN; 3]),
+        ("no_owner", |w| {
+            w.spawn((UP, Attach::to(Id(999))));
+        }),
+        ("attach_cycle", |w| {
+            let a = w.spawn((UP,));
+            let b = w.spawn((UP, Attach::to(a)));
+            w.set(a, Attach::to(b));
+        }),
+        ("attached_physics", |w| {
+            let owner = w.spawn((UP,));
+            w.spawn((UP, Collider::from(BALL), Body::new(1.0), Attach::to(owner)));
+        }),
+        ("no_collider", |w| {
+            w.spawn((
+                UP,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+            ));
         }),
         ("no_position", |w| {
-            w.spawn((BALL, WHITE, Body::default()));
+            w.spawn((
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+            ));
         }),
         ("no_position", |w| {
             w.spawn((BALL, WHITE));
@@ -36,10 +75,12 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             w.spawn((
                 UP,
                 BALL,
+                Collider::from(BALL),
                 WHITE,
                 Body {
                     mass,
-                    ..Body::default()
+                    friction: 0.5,
+                    ..Body::new(10.0)
                 },
             ));
         }),
@@ -48,41 +89,104 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             w.spawn((
                 UP,
                 BALL,
+                Collider::from(BALL),
                 WHITE,
                 Body {
                     mass,
-                    ..Body::default()
+                    friction: 0.5,
+                    ..Body::new(10.0)
                 },
             ));
         }),
         ("bad_value", |w| {
-            w.spawn((UP, Shape::Sphere(0.0), WHITE, Body::default()));
+            w.spawn((
+                UP,
+                Shape::Sphere(0.0),
+                Collider::from(Shape::Sphere(0.0)),
+                WHITE,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+            ));
         }),
         ("bad_value", |w| {
-            w.spawn((UP, Shape::Box([1.0, -1.0, 1.0]), WHITE, Solid));
+            w.spawn((
+                UP,
+                Shape::Box([1.0, -1.0, 1.0]),
+                Collider::from(Shape::Box([1.0, -1.0, 1.0])),
+                WHITE,
+                Solid,
+            ));
         }),
         ("bad_value", |w| {
-            w.spawn((Pos([f32::NAN; 3]), BALL, WHITE, Body::default()));
+            w.spawn((
+                Pos([f32::NAN; 3]),
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+            ));
         }),
         ("bad_value", |w| {
             let walker = Walker {
                 velocity: [f32::NAN, 0.0, 0.0],
-                ..Walker::default()
+                step: 0.3,
+                slope: 45.0,
+                ..Walker::new(80.0)
             };
-            w.spawn((UP, BALL, WHITE, walker));
+            w.spawn((UP, BALL, Collider::from(BALL), WHITE, walker));
         }),
         ("conflict", |w| {
-            w.spawn((UP, BALL, WHITE, Body::default(), Solid));
+            w.spawn((
+                UP,
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+                Solid,
+            ));
         }),
         ("conflict", |w| {
-            w.spawn((UP, BALL, WHITE, Body::default(), Walker::default()));
+            w.spawn((
+                UP,
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Body {
+                    friction: 0.5,
+                    ..Body::new(10.0)
+                },
+                Walker {
+                    step: 0.3,
+                    slope: 45.0,
+                    ..Walker::new(80.0)
+                },
+            ));
         }),
         ("conflict", |w| {
-            w.spawn((UP, BALL, WHITE, Solid, Sensor));
+            w.spawn((UP, BALL, Collider::from(BALL), WHITE, Solid, Sensor));
         }),
         ("tilted_walker", |w| {
             let lying = Rotation([90.0, 0.0, 0.0]);
-            w.spawn((UP, BALL, WHITE, lying, Walker::default()));
+            w.spawn((
+                UP,
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                lying,
+                Walker {
+                    step: 0.3,
+                    slope: 45.0,
+                    ..Walker::new(80.0)
+                },
+            ));
         }),
         ("no_walker", |w| {
             w.spawn((UP, BALL, WHITE, Follow::new([3.0, 0.0, 0.0], 1.0)));
@@ -90,7 +194,18 @@ fn every_mistake_is_told_and_none_stops_the_game() {
         ("no_path", |w| {
             // No ground to walk on.
             let follow = Follow::new([3.0, 0.0, 0.0], 1.0);
-            w.spawn((UP, BALL, WHITE, Walker::default(), follow));
+            w.spawn((
+                UP,
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Walker {
+                    step: 0.3,
+                    slope: 45.0,
+                    ..Walker::new(80.0)
+                },
+                follow,
+            ));
         }),
         ("no_light", |w| {
             w.sky.sun_color = [0.0; 3];
@@ -146,11 +261,25 @@ fn every_mistake_is_told_and_none_stops_the_game() {
 
 #[test]
 fn a_good_scene_has_no_warnings_and_says_what_hides() {
-    let mut g = Game::new().setup(|w| {
-        w.camera.eye = [0.0, 0.0, -10.0];
-        w.spawn((Pos::default(), Shape::Box([4.0; 3]), WHITE, Solid));
-        w.spawn((Pos([0.0, 0.0, 5.0]), BALL, WHITE, Solid));
-    });
+    let mut g = Game::new()
+        .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+        .setup(|w| {
+            w.camera.eye = [0.0, 0.0, -10.0];
+            w.spawn((
+                Pos::default(),
+                Shape::Box([4.0; 3]),
+                Collider::from(Shape::Box([4.0; 3])),
+                WHITE,
+                Solid,
+            ));
+            w.spawn((
+                Pos([0.0, 0.0, 5.0]),
+                BALL,
+                Collider::from(BALL),
+                WHITE,
+                Solid,
+            ));
+        });
     g.handle(&json!({"op": "step", "n": 1}));
     let seen = g.handle(&json!({"op": "describe"}));
     assert_eq!(seen["warnings"], json!([]));

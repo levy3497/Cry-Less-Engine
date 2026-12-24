@@ -72,12 +72,26 @@ mod tests {
     fn a_step_answers_with_what_happened_in_it() {
         let play = || {
             let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
                 .setup(|w| {
                     let floor = Shape::Box([9.0, 1.0, 9.0]);
-                    w.spawn((Pos([0.0, -0.5, 0.0]), floor, Solid));
-                    let ball = (Pos([0.0, 3.0, 0.0]), Shape::Sphere(0.5), Body::default());
+                    w.spawn((Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Solid));
+                    let ball = (
+                        Pos([0.0, 3.0, 0.0]),
+                        Shape::Sphere(0.5),
+                        Collider::from(Shape::Sphere(0.5)),
+                        Body {
+                            friction: 0.5,
+                            ..Body::new(10.0)
+                        },
+                    );
                     w.spawn(ball);
-                    w.spawn((Pos([0.0, 1.8, 0.0]), Shape::Box([1.0, 0.2, 1.0]), Sensor));
+                    w.spawn((
+                        Pos([0.0, 1.8, 0.0]),
+                        Shape::Box([1.0, 0.2, 1.0]),
+                        Collider::from(Shape::Box([1.0, 0.2, 1.0])),
+                        Sensor,
+                    ));
                 })
                 .tick(|w| {
                     if w.tick() == 5 {
@@ -109,7 +123,9 @@ mod tests {
 
     #[test]
     fn only_the_newest_are_kept_and_the_rest_counted() {
-        let mut g = Game::new().tick(|w| w.tell(&w.tick().to_string()));
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .tick(|w| w.tell(&w.tick().to_string()));
         let reply = step(&mut g, 100);
         let events = reply["events"].as_array().unwrap();
         assert_eq!((events.len(), &events[0]["tell"]), (64, &json!("37")));

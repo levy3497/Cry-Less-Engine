@@ -43,6 +43,7 @@ impl Game {
             .with(ui)
             .with(paths)
             .with(physics)
+            .with(attach)
             .with(animation)
             .with(sound)
             .with(drawing)
@@ -72,10 +73,20 @@ pub fn physics(game: Game) -> Game {
         .register::<Walker>()
         .register::<Sensor>()
         .register::<Groups>()
+        .register::<Collider>()
+        .register::<Carry>()
+        .register::<Fall>()
         .system_if(Stage::Physics, running, physics::step)
         .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
         .on_load(physics::rebuild)
         .on_warn(physics::check)
+}
+
+/// `Attach`: objects that follow another, after physics.
+pub fn attach(game: Game) -> Game {
+    game.register::<Attach>()
+        .system_if(Stage::After, running, attach::step)
+        .on_warn(attach::check)
 }
 
 /// Advances the clips of the models.
@@ -230,31 +241,52 @@ mod tests {
 
     /// A walker on a floor, going toward a wall; a box dropped into a sensor.
     fn yard(wall: bool) -> Game {
-        Game::new().setup(move |w| {
-            let still = |at, size| (Pos(at), Shape::Box(size), Solid);
-            w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
-            if wall {
-                w.spawn(still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]));
-            }
-            let walker = Walker {
-                velocity: [0.0, 0.0, 3.0],
-                ..Walker::default()
-            };
-            w.spawn((
-                Name("walker".into()),
-                Pos([0.0, 0.4, 0.0]),
-                Shape::Sphere(0.4),
-                walker,
-            ));
-            let size = Shape::Box([1.0; 3]);
-            w.spawn((
-                Name("crate".into()),
-                Pos([5.0, 3.0, 0.0]),
-                size,
-                Body::default(),
-            ));
-            w.spawn((Pos([5.0, 0.5, 0.0]), Shape::Box([1.0; 3]), Sensor));
-        })
+        Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(move |w| {
+                let still = |at, size| {
+                    (
+                        Pos(at),
+                        Shape::Box(size),
+                        Collider::from(Shape::Box(size)),
+                        Solid,
+                    )
+                };
+                w.spawn(still([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]));
+                if wall {
+                    w.spawn(still([0.0, 1.0, 3.0], [4.0, 2.0, 0.2]));
+                }
+                let walker = Walker {
+                    velocity: [0.0, 0.0, 3.0],
+                    step: 0.3,
+                    slope: 45.0,
+                    ..Walker::new(80.0)
+                };
+                w.spawn((
+                    Name("walker".into()),
+                    Pos([0.0, 0.4, 0.0]),
+                    Shape::Sphere(0.4),
+                    Collider::from(Shape::Sphere(0.4)),
+                    walker,
+                ));
+                let size = Shape::Box([1.0; 3]);
+                w.spawn((
+                    Name("crate".into()),
+                    Pos([5.0, 3.0, 0.0]),
+                    size,
+                    Collider::from(size),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                ));
+                w.spawn((
+                    Pos([5.0, 0.5, 0.0]),
+                    Shape::Box([1.0; 3]),
+                    Collider::from(Shape::Box([1.0; 3])),
+                    Sensor,
+                ));
+            })
     }
 
     fn at(g: &mut Game, name: &str) -> Vec<f64> {
@@ -273,7 +305,8 @@ mod tests {
         let fallen = at(&mut g, "crate");
         assert!((0.45..0.55).contains(&fallen[1]), "{fallen:?}");
         let sensor = Id(5);
-        assert_eq!(g.world.touching(sensor), [Id(4)]);
+        // The floor, then the crate that fell in.
+        assert_eq!(g.world.touching(sensor), [Id(1), Id(4)]);
 
         let mut open = yard(false);
         open.handle(&json!({"op":"step","n":120}));
@@ -292,10 +325,12 @@ mod tests {
 
     #[test]
     fn a_skinned_model_moves_with_its_clip() {
-        let mut g = Game::new().setup(|w| {
-            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
-            w.spawn((Name("m".into()), Pos([2.0, 0.0, 0.0]), model.play("reach")));
-        });
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+                w.spawn((Name("m".into()), Pos([2.0, 0.0, 0.0]), model.play("reach")));
+            });
         let start = g.handle(&json!({"op":"query"}));
         assert_eq!(start["models"][0]["clips"][1]["name"], "reach");
         g.handle(&json!({"op":"step","n":20}));
@@ -320,7 +355,14 @@ mod tests {
             .register::<Pos>()
             .with(sink)
             .setup(|w| {
-                w.spawn((Name("a".into()), Pos::default(), Body::default()));
+                w.spawn((
+                    Name("a".into()),
+                    Pos::default(),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                ));
             });
         g.handle(&json!({"op":"step","n":3}));
         assert_eq!(at(&mut g, "a"), [0.0, -3.0, 0.0]);

@@ -40,7 +40,12 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `text_overlap`, `text_shrunk`, `text_not_drawable` | textos um sobre o outro, texto reduzido para caber, letra que a fonte não tem |
 | `model_ignored` | o arquivo do modelo tem recursos que a engine não mostra. Sai uma vez por modelo carregado; `model` é a posição dele em `models` de `query` |
 | `no_color` | o objeto não tem `Color` |
-| `no_position`, `no_shape` | falta `Pos`, ou `Shape` em quem tem física |
+| `no_position`, `no_collider` | falta `Pos`, ou `Collider` em quem tem física |
+| `no_role` | `Collider` sem `Body`, `Walker`, `Solid` ou `Sensor` |
+| `no_solid` | `Carry` sem `Solid` |
+| `mesh_body` | `Collider` de malha em `Body` ou `Walker` |
+| `bad_gravity` | `gravity` do mundo com número que não serve |
+| `no_owner`, `attach_cycle`, `attached_physics` | `Attach` a um objeto que não existe, em círculo, ou em quem tem `Body` ou `Walker` |
 | `bad_value` | número que não serve: massa ou tamanho 0 ou negativo, `NaN`. O objeto fica fora da física, ou o `Walker` não anda |
 | `conflict` | duas peças que brigam em `parts`; vale a de `used` |
 | `tilted_walker` | `Walker` com `Rotation` em X ou Z: a forma fica deitada |

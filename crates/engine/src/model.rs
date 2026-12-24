@@ -186,6 +186,18 @@ pub(crate) struct Asset {
     pub clips: Vec<Clip>,
     /// What the file has and the engine does not show, for `describe`.
     pub ignored: Vec<String>,
+    /// The triangles at rest, for colliders; made when first asked for.
+    solid: std::sync::OnceLock<Geometry>,
+}
+
+/// Equal only when it is the same model: comparing triangles each step would cost.
+#[derive(Clone)]
+pub(crate) struct Geometry(pub Arc<Vec<[Vec3; 3]>>);
+
+impl PartialEq for Geometry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Names what `load` leaves out. It reads the text of the file, because the `gltf`
@@ -552,10 +564,20 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         textures,
         clips,
         ignored,
+        solid: Default::default(),
     }))
 }
 
 impl Asset {
+    pub fn geometry(&self) -> Geometry {
+        let make = || {
+            let rest = self.pose(&Model::new(0));
+            let corners: Vec<Vec3> = rest.iter().flatten().map(|v| v.position).collect();
+            Geometry(Arc::new(corners.as_chunks::<3>().0.to_vec()))
+        };
+        self.solid.get_or_init(make).clone()
+    }
+
     pub fn clip(&self, name: &str) -> Option<&Clip> {
         self.clips.iter().find(|c| c.name == name)
     }

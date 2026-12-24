@@ -351,7 +351,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Game, Name, Shape, Walker};
+    use crate::{Body, Collider, Game, Name, Shape, Walker};
     use serde_json::json;
 
     /// A steep and small land, off the origin, so every sign and axis matters.
@@ -367,10 +367,12 @@ mod tests {
     const AT: [f32; 3] = [5.0, -2.0, 11.0];
 
     fn game(more: impl FnOnce(&mut World)) -> Game {
-        Game::new().setup(|w| {
-            w.spawn((Name("land".into()), Pos(AT), LAND));
-            more(w);
-        })
+        Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                w.spawn((Name("land".into()), Pos(AT), LAND));
+                more(w);
+            })
     }
 
     fn run(g: &mut Game, steps: u32) {
@@ -583,8 +585,16 @@ mod tests {
             let walker = Walker {
                 velocity: [3.0, 0.0, 0.0],
                 grounded: false,
+                step: 0.3,
+                slope: 45.0,
+                mass: 80.0,
             };
-            w.spawn((Pos([start[0], y, start[1]]), shape, walker));
+            w.spawn((
+                Pos([start[0], y, start[1]]),
+                shape,
+                Collider::from(shape),
+                walker,
+            ));
         });
         run(&mut g, 30);
         let (mut up, mut down, mut last, mut airborne) = (0.0, 0.0, None, 0);
@@ -614,8 +624,15 @@ mod tests {
         let play = || {
             let mut g = game(|w| {
                 let y = w.ground(AT[0] + 6.0, AT[2] - 4.0).unwrap() + 0.6;
-                let ball = (Shape::Sphere(0.5), Body::default());
-                w.spawn((Pos([AT[0] + 6.0, y, AT[2] - 4.0]), ball.0, ball.1));
+                let ball = (
+                    Shape::Sphere(0.5),
+                    Collider::from(Shape::Sphere(0.5)),
+                    Body {
+                        friction: 0.5,
+                        ..Body::new(10.0)
+                    },
+                );
+                w.spawn((Pos([AT[0] + 6.0, y, AT[2] - 4.0]), ball.0, ball.1, ball.2));
             });
             let before = g.world.get::<Pos>(Id(2)).unwrap().0;
             run(&mut g, 120);
