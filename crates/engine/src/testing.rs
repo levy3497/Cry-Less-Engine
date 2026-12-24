@@ -521,4 +521,19 @@ mod tests {
             assert_eq!(p.played("gate"), 1);
         });
     }
+
+    #[test]
+    fn an_object_is_clicked_by_its_name() {
+        let mut g = Game::new().setup(|w| {
+            w.camera.eye = [0.0, 0.0, 5.0];
+            w.camera.fov_degrees = 60.0;
+            w.spawn((Name("tile".into()), Pos([1.0, 0.0, 0.0])));
+        });
+        g.handle(&serde_json::json!({"op": "step", "n": 1}));
+        let aimed = g.world.screen_point([1.0, 0.0, 0.0]).unwrap();
+        click(&mut g, |g| g, Game::step, "tile").unwrap();
+        assert_eq!(g.world.cursor(), aimed);
+        let error = click(&mut g, |g| g, Game::step, "door").unwrap_err();
+        assert!(error.contains("click `door`"), "{error}");
+    }
 }

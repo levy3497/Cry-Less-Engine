@@ -96,7 +96,7 @@ fn cylinder() -> Vec<f32> {
 /// The two round faces that close a cylinder.
 fn caps() -> Vec<f32> {
     let mut out = vec![];
-    for side in cylinder().chunks_exact(6 * VERTEX_FLOATS) {
+    for side in cylinder().as_chunks::<{ 6 * VERTEX_FLOATS }>().0 {
         // The first two corners of each side are on the bottom edge.
         let [x0, z0] = [side[0], side[2]];
         let [x1, z1] = [side[2 * VERTEX_FLOATS], side[2 * VERTEX_FLOATS + 2]];

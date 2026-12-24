@@ -86,7 +86,7 @@ impl View {
 
     pub(crate) fn point(&self, world: Vec3) -> Option<[f32; 2]> {
         let p = self.local(world);
-        if !(p.z >= NEAR) {
+        if p.z < NEAR || p.z.is_nan() {
             return None;
         }
         let [x, y] = self.screen(p);

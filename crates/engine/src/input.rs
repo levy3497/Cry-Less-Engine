@@ -97,6 +97,8 @@ pub(crate) struct Input {
     pub frame_limit: u32,
     /// Left and right sticks of the controller: right and up.
     pub sticks: [[f32; 2]; 2],
+    /// The last thing the player touched was a controller.
+    pad: bool,
     /// How strong the controller shakes, and for how many more steps.
     rumble: (f32, u32),
     /// The game wants the cursor captured.
@@ -133,6 +135,7 @@ impl Input {
         if self.captured() && !captured {
             self.leave_ui();
         }
+        self.pad = name.starts_with("pad_");
         self.just.insert(name.clone());
         self.held.insert(name.clone());
         self.tell_ui(&name, true);
@@ -209,6 +212,9 @@ impl Input {
     }
 
     pub fn move_by(&mut self, [x, y]: [f32; 2]) {
+        if x != 0.0 || y != 0.0 {
+            self.pad = false;
+        }
         // A freed cursor is on its way elsewhere and must not turn the camera.
         if !self.freed {
             self.moved = [self.moved[0] + x, self.moved[1] + y];
@@ -216,6 +222,9 @@ impl Input {
     }
 
     pub fn move_to(&mut self, at: [f32; 2]) {
+        if self.cursor != Some(at) {
+            self.pad = false;
+        }
         self.cursor = Some(at.map(|v| v.clamp(0.0, 1.0)));
         if !self.captured() {
             self.ui.push(egui::Event::PointerMoved(self.point()));
@@ -246,6 +255,13 @@ impl Input {
 
     pub fn captured(&self) -> bool {
         self.capture && !self.freed
+    }
+
+    /// A stick away from rest counts as touching the controller.
+    pub fn touched_sticks(&mut self) {
+        if self.sticks.as_flattened().iter().any(|v| v.abs() > 0.3) {
+            self.pad = true;
+        }
     }
 
     /// Forgets what belongs to a single step.
@@ -306,6 +322,7 @@ impl Input {
         for (stick, at) in self.sticks.iter_mut().zip([r.left_stick, r.right_stick]) {
             *stick = at.unwrap_or(*stick);
         }
+        self.touched_sticks();
         self.move_by(r.moved.unwrap_or_default());
         self.scroll(r.wheel.unwrap_or_default());
         Ok(())
@@ -360,6 +377,12 @@ impl World {
     /// the player chooses their keys.
     pub fn presses(&self) -> Vec<String> {
         self.input.just.iter().cloned().collect()
+    }
+
+    /// Whether the player last used a controller, not the keyboard or mouse:
+    /// which button names to show, and whether the cursor still aims.
+    pub fn using_gamepad(&self) -> bool {
+        self.input.pad
     }
 
     pub fn set_cursor_shape(&mut self, shape: Cursor) {
@@ -607,6 +630,35 @@ mod tests {
         assert_eq!(w.frame_limit(), 10);
         w.set_frame_limit(0);
         assert_eq!(w.frame_limit(), 0);
+    }
+
+    #[test]
+    fn the_last_device_is_known_and_a_point_maps_back_to_its_ray() {
+        let mut g = game();
+        let mut after = |request: Value| {
+            g.handle(&request);
+            g.world.using_gamepad()
+        };
+        assert!(after(json!({"op":"input","held":["pad_south"]})));
+        assert!(!after(json!({"op":"input","held":["w"]})));
+        assert!(after(
+            json!({"op":"input","held":[],"left_stick":[1.0, 0.0]})
+        ));
+        assert!(!after(
+            json!({"op":"input","moved":[1.0, 0.0],"left_stick":[0.0, 0.0]})
+        ));
+
+        let mut g = game();
+        g.handle(&json!({"op": "step", "n": 1}));
+        (g.world.camera.eye, g.world.camera.target) = ([0.0, 5.0, 5.0], [0.0; 3]);
+        g.world.camera.fov_degrees = 60.0;
+        let at = g.world.screen_point([1.0, 0.0, -1.0]).unwrap();
+        let (from, to) = g.world.camera_ray(at);
+        let (from, to) = (glam::Vec3::from(from), glam::Vec3::from(to));
+        let toward = (to - from).normalize();
+        let point = glam::Vec3::new(1.0, 0.0, -1.0) - from;
+        assert!(point.cross(toward).length() < 0.001);
+        assert_eq!(g.world.screen_point([0.0, 5.0, 9.0]), None, "behind");
     }
 
     #[test]
