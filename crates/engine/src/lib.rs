@@ -115,12 +115,14 @@ impl Rotation {
 }
 
 /// What an object looks like and collides as: full sizes of a box, the radius of
-/// a sphere, or an upright capsule with its full height.
+/// a sphere, or an upright capsule or cylinder with its full height. A low
+/// cylinder is a disc.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub enum Shape {
     Box([f32; 3]),
     Sphere(f32),
     Capsule { radius: f32, height: f32 },
+    Cylinder { radius: f32, height: f32 },
 }
 
 /// Red, green and blue from 0 to 1.

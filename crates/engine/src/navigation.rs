@@ -6,7 +6,7 @@
 use crate::physics::{Collider, EDGE, Form, Kind, STEP, form, kind};
 use crate::{Pos, Rotation, Terrain, Walker, World};
 use glam::{Mat3, Vec3, Vec3Swizzles};
-use rapier3d::parry::shape::{Ball, Capsule, Cuboid};
+use rapier3d::parry::shape::{Ball, Capsule, Cuboid, Cylinder};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -200,6 +200,9 @@ fn local(form: &Form) -> [Vec3; 2] {
         &Form::Collider(Collider::Capsule { radius, height }) => {
             Vec3::new(radius, radius.max(height / 2.0), radius)
         }
+        &Form::Collider(Collider::Cylinder { radius, height }) => {
+            Vec3::new(radius, height / 2.0, radius)
+        }
         &Form::Model {
             ref triangles,
             scale,
@@ -241,6 +244,9 @@ fn triangles((form, pos, turn): &Wall) -> Vec<[Vec3; 3]> {
         &Form::Collider(Collider::Sphere(radius)) => Ball::new(radius).to_trimesh(20, 20),
         &Form::Collider(Collider::Capsule { radius, height }) => {
             Capsule::new_y((height / 2.0 - radius).max(0.0), radius).to_trimesh(20, 20)
+        }
+        &Form::Collider(Collider::Cylinder { radius, height }) => {
+            Cylinder::new(height / 2.0, radius).to_trimesh(20)
         }
         Form::Collider(_) => return vec![],
     };

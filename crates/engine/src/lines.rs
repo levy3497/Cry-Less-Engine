@@ -80,6 +80,14 @@ fn edges(form: &Form) -> Vec<[Vec3; 2]> {
                 out.push([top + side * radius, -top + side * radius]);
             }
         }
+        &Form::Collider(Collider::Cylinder { radius, height }) => {
+            let top = y * (height * 0.5);
+            arc(&mut out, top, x, z, radius, 0.0, TAU);
+            arc(&mut out, -top, x, z, radius, 0.0, TAU);
+            for side in [x, -x, z, -z] {
+                out.push([top + side * radius, -top + side * radius]);
+            }
+        }
         Form::Model {
             triangles,
             scale,

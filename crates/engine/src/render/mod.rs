@@ -69,7 +69,7 @@ pub(crate) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
-    sizes: [u32; 3],
+    sizes: [u32; 4],
     texts: menus::Texts,
     uniform: wgpu::Buffer,
     shadows: Shadows,
@@ -137,7 +137,7 @@ impl Renderer {
         let caster = pipeline("shadow", "cut", shadow::FORMAT, None);
         let pipeline = pipeline("vs", "fs", DEPTH, Some(format));
         let meshes = meshes();
-        let sizes = [0, 1, 2].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
+        let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,

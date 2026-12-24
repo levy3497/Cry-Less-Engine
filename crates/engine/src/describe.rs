@@ -84,6 +84,16 @@ impl View {
         radius * self.size[1] / (far * self.half[1])
     }
 
+    pub(crate) fn point(&self, world: Vec3) -> Option<[f32; 2]> {
+        let p = self.local(world);
+        if p.z < NEAR || p.z.is_nan() {
+            return None;
+        }
+        let [x, y] = self.screen(p);
+        let at = [x / self.size[0], y / self.size[1]];
+        at.iter().all(|v| (0.0..=1.0).contains(v)).then_some(at)
+    }
+
     fn screen(&self, p: Vec3) -> [f32; 2] {
         let far = if self.straight { 1.0 } else { p.z };
         let ndc = [p.x / (far * self.half[0]), p.y / (far * self.half[1])];

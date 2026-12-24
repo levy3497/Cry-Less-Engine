@@ -44,6 +44,11 @@ pub enum Collider {
     },
     Mesh(MeshOf),
     Hull(MeshOf),
+    /// Upright, with flat ends.
+    Cylinder {
+        radius: f32,
+        height: f32,
+    },
 }
 
 /// The triangles of a model at rest, as it was scaled and offset.
@@ -95,6 +100,7 @@ impl From<Shape> for Collider {
             Shape::Box(size) => Self::Box(size),
             Shape::Sphere(radius) => Self::Sphere(radius),
             Shape::Capsule { radius, height } => Self::Capsule { radius, height },
+            Shape::Cylinder { radius, height } => Self::Cylinder { radius, height },
         }
     }
 }
@@ -245,7 +251,7 @@ pub(crate) fn form(w: &World, collider: Collider) -> Option<Form> {
                 .then_some(Form::Collider(collider));
         }
         Collider::Sphere(radius) => return size(radius).then_some(Form::Collider(collider)),
-        Collider::Capsule { radius, height } => {
+        Collider::Capsule { radius, height } | Collider::Cylinder { radius, height } => {
             return (size(radius) && size(height)).then_some(Form::Collider(collider));
         }
         Collider::Mesh(of) => (of, false),
@@ -291,6 +297,9 @@ impl Form {
             &Form::Collider(Collider::Sphere(r)) => ColliderBuilder::ball(r),
             &Form::Collider(Collider::Capsule { radius, height }) => {
                 ColliderBuilder::capsule_y((height / 2.0 - radius).max(0.0), radius)
+            }
+            &Form::Collider(Collider::Cylinder { radius, height }) => {
+                ColliderBuilder::cylinder(height / 2.0, radius)
             }
             Form::Collider(_) => return None,
             &Form::Model {
@@ -1734,6 +1743,23 @@ mod tests {
         assert!(started.values().all(|n| *n <= 3), "{started:?}");
         assert!(nearest > 0.55, "{nearest}");
         assert_eq!((started, nearest, paths), play());
+    }
+
+    #[test]
+    fn a_walker_stands_on_the_flat_end_of_a_cylinder() {
+        let mut g = Game::new()
+            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+            .setup(|w| {
+                let disc = Shape::Cylinder {
+                    radius: 2.0,
+                    height: 0.5,
+                };
+                w.spawn((Pos::default(), disc, Collider::from(disc), Solid));
+                person(w, [1.0, 2.0, 0.0], [0.0; 3]);
+            });
+        run(&mut g, 120);
+        let Pos([_, y, _]) = g.world.get(Id(2)).unwrap();
+        assert!((y - 1.15).abs() < 0.05, "{y}");
     }
 
     #[test]

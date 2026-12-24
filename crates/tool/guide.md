@@ -62,7 +62,7 @@ fn main() {
 
 ### Módulos e etapas
 
-Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As partes da engine entram pela mesma porta (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()` não põe nenhuma, para escolher ou trocar. Cada uma é uma feature do Cargo (`default-features = false` e liste as que quer).
+Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As da engine também (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()`, nenhuma. Cada uma é feature do Cargo (`default-features = false`).
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
@@ -215,16 +215,17 @@ fn control(w: &mut World, player: Id) {
 
 /// O que está sob o cursor quando o jogador clica.
 fn clicked(w: &World) -> Option<Id> {
-    let (from, to) = w.camera_ray(w.cursor());
+    let (from, to) = w.camera_ray(w.cursor()); // inverso: `screen_point`
     w.just_pressed("mouse1").then(|| w.ray(from, to, None))?.map(|hit| hit.id)
 }
 ```
 
-- Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `alt`, `insert`, `pageup`, `pagedown`, `f1` a `f12`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio), `mouse4` e `mouse5` (laterais). Outra tecla não chega ao jogo.
+- Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `alt`, `insert`, `pageup`, `pagedown`, `f1` a `f12`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio), `mouse4` e `mouse5` (laterais). Outras não chegam.
+- `click("nome")` também clica num objeto da cena.
 - O nome é a letra sem Shift. Para andar, use `at:w`, `at:a`, `at:s`, `at:d` (posição no teclado americano).
-- `w.just_released(nome)` diz que soltou (arco, carregar golpe). `w.presses()` lista o que foi apertado neste passo, para a tela de trocar teclas.
+- `w.just_released(nome)` diz que soltou (arco). `w.presses()` lista o apertado neste passo, para trocar teclas.
 - `w.set_cursor_shape(Cursor::Hand)`: `Arrow`, `Hand`, `Crosshair`, `Text`, `Move`, `Hidden`. Imagem própria: `w.set_cursor_image(png, [x, y])`, onde `[x, y]` é o pixel que aponta.
-- Controle: `features = ["gamepad"]` no `cryless` do `Cargo.toml`. `pressed("pad_south")` (o A), `pad_east`, `pad_west`, `pad_north`, `pad_up/down/left/right`, `pad_l1/l2/l3`, `pad_r1/r2/r3`, `pad_start`, `pad_select`; `w.left_stick()`, `w.right_stick()` (direita e cima); `w.rumble(força, segundos)`.
+- Controle: `features = ["gamepad"]` no `cryless` do `Cargo.toml`. `pressed("pad_south")` (o A), `pad_east`, `pad_west`, `pad_north`, `pad_up/down/left/right`, `pad_l1/l2/l3`, `pad_r1/r2/r3`, `pad_start`, `pad_select`; `w.left_stick()`, `w.right_stick()` (direita e cima); `w.rumble(força, segundos)`, `w.using_gamepad()`.
 - `w.set_frame_limit(30)`: menos quadros; 0 segue a tela.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
 
@@ -259,7 +260,7 @@ const SHOT: u32 = 1 << 2;
 struct Life(f32);
 
 fn setup(w: &mut World) {
-    let shape = Shape::Capsule { radius: 0.4, height: 1.8 }; // `Pos` é o centro, não os pés
+    let shape = Shape::Capsule { radius: 0.4, height: 1.8 }; // `Pos` no centro; há `Shape::Cylinder`, disco se baixo
     let hero = Groups { group: HERO, ..Groups::default() };
     let walker = Walker { step: 0.3, slope: 45.0, ..Walker::new(80.0) };
     w.spawn((Pos([0.0, 0.9, 0.0]), shape, Collider::from(shape), walker, hero, Life(100.0)));
@@ -364,6 +365,7 @@ fn dunes(w: &mut World) {
 use cryless::{Collider, Id, Model, Playback, Pos, Walker, World};
 
 /// `glb` é `include_bytes!("../assets/hero.glb")`, em `src/main.rs`.
+/// Modelo próprio: Blender (`blender -b -P criar.py` exporta o `.glb`).
 fn hero(w: &mut World, glb: &[u8]) -> Id {
     let model = w.load_model(glb); // uma vez, no `setup`; clone para usar em vários objetos
     let model = Model { offset: [0.0, -0.9, 0.0], scale: 1.0, ..model.play("idle") };
@@ -489,9 +491,9 @@ Salva componentes e globais (todos registrados, senão falha), as mudanças que 
 
 `w.has_save("slot-1")`, num `tick`, diz se há o save, para mostrar "Continuar".
 
-`Game::new().saves("meu-jogo").options::<Opcoes>()` lembra entre uma execução e outra o volume geral, a tela cheia e o global `Opcoes` (seu: teclas, dificuldade; precisa de `Default`). Carregar um save não mexe neles. Na ferramenta e nos testes nada vai para o disco.
+`Game::new().saves("meu-jogo").options::<Opcoes>()` lembra o volume geral, a tela cheia e o global `Opcoes` (seu: teclas, dificuldade; precisa de `Default`). Save não mexe neles; ferramenta e testes não gravam disco.
 
-O arquivo antigo continua carregando quando o jogo muda: campo removido é ignorado, e campo novo entra em 0 (ou vazio) se tiver `#[serde(default)]` ou for `Option`. Sem isso, `save_error` diz o componente e o campo. Componente removido ou renomeado recusa o arquivo; para renomear um campo, use `#[serde(alias = "nome_antigo")]`.
+O arquivo antigo continua carregando quando o jogo muda: campo removido é ignorado, e campo novo entra em 0 (ou vazio) se tiver `#[serde(default)]` ou for `Option`. Sem isso, `save_error` diz qual. Remover ou renomear componente recusa o arquivo; para renomear um campo, use `#[serde(alias = "nome_antigo")]`.
 
 ## Pausa e menus
 
