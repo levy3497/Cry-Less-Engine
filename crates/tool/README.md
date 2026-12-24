@@ -23,6 +23,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Casos não usam |
+| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando. Casos não usam |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto |
 | `test` | roda os casos de `tests/*.toml` e diz qual condição falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
@@ -136,6 +137,6 @@ fn menu(w: &mut World) {
 
 ## Pacote
 
-- O pacote leva o executável, `THIRD-PARTY.txt` e os arquivos `LICENSE*` do projeto. Os assets precisam estar no executável, com `include_bytes!`.
+- O pacote leva o executável, `THIRD-PARTY.txt` e os arquivos `LICENSE*` do projeto. Vai junto a pasta `resources/`, se houver; o resto precisa estar no executável, com `include_bytes!`.
 - `pack` recusa um executável que contenha um caminho deste computador.
 - `Cargo.toml` aponta para a pasta da engine neste computador. Troque o caminho se mover a engine.

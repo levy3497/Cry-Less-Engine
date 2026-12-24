@@ -738,7 +738,7 @@ impl crate::World {
     #[track_caller]
     pub fn load_model(&mut self, glb: &[u8]) -> Model {
         match load(glb) {
-            Ok(asset) => self.parts.models.push(asset),
+            Ok(asset) => self.parts.models.push(Some(asset)),
             Err(error) => panic!("cannot load the model: {error}"),
         }
         Model::new(self.parts.models.len() - 1)
@@ -746,7 +746,7 @@ impl crate::World {
 
     /// The file of a model; none when the game made up `asset`.
     pub(crate) fn asset(&self, model: &Model) -> Option<&std::sync::Arc<Asset>> {
-        self.parts.models.get(model.asset)
+        self.parts.models.get(model.asset)?.as_ref()
     }
 
     /// Advances clips by one step.

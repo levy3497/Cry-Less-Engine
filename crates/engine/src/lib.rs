@@ -13,6 +13,7 @@ mod audio;
 mod changes;
 mod describe;
 mod events;
+mod files;
 mod input;
 mod light;
 mod lines;
@@ -500,13 +501,17 @@ impl Game {
                 }
                 reply
             }
+            Some("files") => {
+                let (reloaded, failed) = self.world.reload_files();
+                json!({"tick": self.world.tick, "reloaded": reloaded, "failed": failed})
+            }
             Some("set") => self
                 .change(request)
                 .unwrap_or_else(|error| json!({"error": error})),
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names = vec!["step", "input", "query", "set"];
+                    let mut names = vec!["step", "input", "query", "set", "files"];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");

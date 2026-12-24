@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 pub(crate) struct State {
     pub(crate) physics: physics::Physics,
     pub(crate) navigation: navigation::Navigation,
-    pub(crate) models: Vec<std::sync::Arc<model::Asset>>,
+    /// None while its file is loading, or after it was unloaded.
+    pub(crate) models: Vec<Option<std::sync::Arc<model::Asset>>>,
+    pub(crate) files: files::Files,
     pub(crate) audio: audio::Audio,
     pub(crate) ui: ui::Ui,
     /// What each part says is wrong, asked by `describe`.
@@ -203,7 +205,13 @@ fn drawing_check(w: &World, out: &mut Vec<Value>) {
         }
         if let Some(model) = model {
             if w.asset(&model).is_none() {
-                out.push(json!({"code": "no_model", "id": id}));
+                let known = model.asset < w.parts.models.len();
+                let code = if known {
+                    "model_not_loaded"
+                } else {
+                    "no_model"
+                };
+                out.push(json!({"code": code, "id": id}));
             }
             if w.has::<Color>(id) {
                 out.push(json!({"code": "color_ignored", "id": id}));
@@ -239,13 +247,23 @@ fn model_query(w: &World, reply: &mut Value) {
         .parts
         .models
         .iter()
-        .map(|m| {
+        .enumerate()
+        .map(|(i, m)| {
+            let mut entry = match m {
+                Some(_) => json!({}),
+                None => json!({"loaded": false}),
+            };
+            if let Some(name) = w.model_name(i) {
+                entry["file"] = json!(name);
+            }
+            let Some(m) = m else { return entry };
             let clips: Vec<Value> = m
                 .clips
                 .iter()
                 .map(|c| json!({"name": c.name, "seconds": c.duration}))
                 .collect();
-            json!({"clips": clips})
+            entry["clips"] = json!(clips);
+            entry
         })
         .collect();
     reply["models"] = json!(models);

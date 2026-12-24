@@ -163,7 +163,7 @@ mod tests {
         let play = |whole: bool| {
             let mut g = bear([0.0, 0.0, 30.0]).tick(|w| w.camera.eye[2] += 0.5);
             if whole {
-                let asset = Arc::get_mut(&mut g.world.parts.models[0]).unwrap();
+                let asset = Arc::get_mut(g.world.parts.models[0].as_mut().unwrap()).unwrap();
                 for part in &mut asset.parts {
                     part.coarser = std::array::from_fn(|_| part.indices.clone());
                 }

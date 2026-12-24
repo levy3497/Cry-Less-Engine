@@ -9,7 +9,7 @@ mod terrain;
 pub(crate) use scene::{Scene, meshes, pieces};
 
 use crate::describe::{FAR, NEAR, lamps};
-use crate::model::Image;
+use crate::model::{Asset, Image};
 use crate::overlay::Overlay;
 use crate::{Text, World};
 use glam::Mat4;
@@ -17,6 +17,7 @@ use glam::camera::rh::proj::directx::perspective;
 use glam::camera::rh::view::look_to_mat4;
 use shadow::Shadows;
 use std::ops::Range;
+use std::sync::{Arc, Weak};
 use terrain::Lands;
 use wgpu::util::DeviceExt;
 
@@ -68,8 +69,8 @@ pub(crate) struct Renderer {
     uniform: wgpu::Buffer,
     shadows: Shadows,
     white: Skin,
-    /// Textures of each loaded model, uploaded on first use.
-    images: Vec<Vec<Skin>>,
+    /// Textures of each loaded model, uploaded on first use, and of which file.
+    images: Vec<(Option<Weak<Asset>>, Vec<Skin>)>,
     lands: Lands,
     poses: scene::Poses,
     menus: menus::Menus,
@@ -235,21 +236,32 @@ impl Renderer {
             .collect();
         self.overlay
             .update(&self.device, &self.queue, &texts, (width, height));
-        for asset in world.parts.models.iter().skip(self.images.len()) {
-            let images: Vec<_> = asset
-                .images
-                .iter()
-                .map(|i| upload(&self.device, &self.queue, i))
-                .collect();
-            let groups = asset
-                .textures
-                .iter()
-                .map(|t| {
-                    [&self.pipeline, &self.shadows.pipeline]
-                        .map(|p| texture_group(&self.device, p, &images[t.image], t.wrap))
-                })
-                .collect();
-            self.images.push(groups);
+        for (i, asset) in world.parts.models.iter().enumerate() {
+            let now = asset.as_ref().map(Arc::as_ptr);
+            let was = self.images.get(i);
+            if was.is_some_and(|(was, _)| was.as_ref().map(Weak::as_ptr) == now) {
+                continue;
+            }
+            let groups = asset.as_ref().map_or_else(Vec::new, |asset| {
+                let images: Vec<_> = asset
+                    .images
+                    .iter()
+                    .map(|i| upload(&self.device, &self.queue, i))
+                    .collect();
+                asset
+                    .textures
+                    .iter()
+                    .map(|t| {
+                        [&self.pipeline, &self.shadows.pipeline]
+                            .map(|p| texture_group(&self.device, p, &images[t.image], t.wrap))
+                    })
+                    .collect()
+            });
+            let entry = (asset.as_ref().map(Arc::downgrade), groups);
+            match self.images.get_mut(i) {
+                Some(old) => *old = entry,
+                None => self.images.push(entry),
+            }
         }
         let mut lights: Vec<f32> = lamps
             .iter()
@@ -313,7 +325,7 @@ impl Renderer {
                 let Some(vertices) = part.mesh.buffer.get() else {
                     continue;
                 };
-                let texture = part.texture.map(|t| &self.images[part.asset][t]);
+                let texture = part.texture.map(|t| &self.images[part.asset].1[t]);
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
@@ -767,6 +779,35 @@ mod tests {
                 "{mode:?} {seen:?}"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_file_swapped_on_disk_is_drawn_with_its_new_texture() {
+        let name = format!("cle-swap-{}.glb", std::process::id());
+        let path = std::env::temp_dir().join(name).display().to_string();
+        let sheet = |mode| crate::model::sheet(mode, false, [1.0; 3], None);
+        std::fs::write(&path, sheet(WrappingMode::Repeat)).unwrap();
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            let model = w.model_file(&path);
+            w.finish_loading();
+            w.spawn((Pos::default(), model));
+        });
+        // One renderer for both frames, as a window has.
+        let mut image = Camera2Image::new().unwrap();
+        let mut seen = |world: &World| {
+            let pixels = decode(image.png(world, EDGE, EDGE, &[]).unwrap());
+            let i = (50 * EDGE as usize + 55) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        assert!(near(seen(&world), [255, 0, 0], 15));
+        std::fs::write(&path, sheet(WrappingMode::ClampToEdge)).unwrap();
+        assert_eq!(world.reload_files().0, std::slice::from_ref(&path));
+        assert!(near(seen(&world), [0, 0, 255], 15));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

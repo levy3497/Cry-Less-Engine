@@ -167,6 +167,13 @@ impl Server {
     }
 
     #[tool(
+        description = "Read again the files of resources/ that changed on disk, with the game running"
+    )]
+    fn files(&self) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "files"})))
+    }
+
+    #[tool(
         description = "See the current frame as an image, with help lines if asked, or one object alone"
     )]
     fn shot(&self, Parameters(p): Parameters<Shot>) -> CallToolResult {

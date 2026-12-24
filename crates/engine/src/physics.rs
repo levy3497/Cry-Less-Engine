@@ -249,7 +249,7 @@ pub(crate) fn form(w: &World, collider: Collider) -> Option<Form> {
     if !size(of.scale) || !of.offset.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let triangles = w.parts.models.get(of.asset)?.geometry();
+    let triangles = w.parts.models.get(of.asset)?.as_ref()?.geometry();
     (!triangles.0.is_empty()).then_some(Form::Model {
         triangles,
         scale: of.scale,

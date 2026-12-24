@@ -47,10 +47,22 @@ pub(crate) struct Started {
     waited: u64,
 }
 
+impl Sound {
+    pub(crate) fn new(asset: usize) -> Self {
+        Self {
+            asset,
+            volume: 1.0,
+            looped: false,
+            at: None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Audio {
     // shortcut: sounds are decoded whole at load; stream when long music costs too much memory.
-    sounds: Vec<StaticSoundData>,
+    /// None while its file is loading, or after it was unloaded.
+    sounds: Vec<Option<StaticSoundData>>,
     /// Everything playing, and the last few that ended.
     started: Vec<Started>,
     last: u64,
@@ -69,7 +81,28 @@ impl Audio {
     }
 
     pub(crate) fn has(&self, music: &[Started]) -> bool {
-        music.iter().all(|s| s.sound.asset < self.sounds.len())
+        music.iter().all(|s| self.loaded(s.sound.asset))
+    }
+
+    pub(crate) fn loaded(&self, asset: usize) -> bool {
+        self.sounds.get(asset).is_some_and(Option::is_some)
+    }
+
+    /// A place for a sound that comes later.
+    pub(crate) fn reserve(&mut self) -> usize {
+        self.sounds.push(None);
+        self.sounds.len() - 1
+    }
+
+    pub(crate) fn put(&mut self, asset: usize, data: StaticSoundData) {
+        self.sounds[asset] = Some(data);
+    }
+
+    pub(crate) fn unload(&mut self, asset: usize) {
+        if let Some(slot) = self.sounds.get_mut(asset) {
+            *slot = None;
+            self.started.retain(|s| s.sound.asset != asset);
+        }
     }
 
     /// Plays only these, from their beginning. Voices keep their numbers, so one
@@ -89,7 +122,10 @@ impl Audio {
     /// Ends sounds by their length in steps, so no device is needed to know it.
     pub(crate) fn step(&mut self, tick: u64) {
         for s in &mut self.started {
-            let steps = (self.sounds[s.sound.asset].duration().as_secs_f64() * 60.0).ceil() as u64;
+            let Some(data) = &self.sounds[s.sound.asset] else {
+                continue;
+            };
+            let steps = (data.duration().as_secs_f64() * 60.0).ceil() as u64;
             if s.ended.is_none() && !s.sound.looped && tick - s.tick - s.waited >= steps {
                 s.ended = Some(tick);
             }
@@ -110,7 +146,9 @@ impl Audio {
     }
 }
 
-fn load(bytes: &'static [u8]) -> Result<StaticSoundData, String> {
+pub(crate) fn load(
+    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+) -> Result<StaticSoundData, String> {
     let data = StaticSoundData::from_cursor(std::io::Cursor::new(bytes))
         .map_err(|e| format!("{e}; use WAV (PCM) or OGG Vorbis"))?;
     if data.frames.is_empty() || data.sample_rate == 0 {
@@ -124,19 +162,19 @@ impl World {
     #[track_caller]
     pub fn load_sound(&mut self, file: &'static [u8]) -> Sound {
         match load(file) {
-            Ok(data) => self.parts.audio.sounds.push(data),
+            Ok(data) => self.parts.audio.sounds.push(Some(data)),
             Err(error) => panic!("cannot load the sound: {error}"),
         }
-        Sound {
-            asset: self.parts.audio.sounds.len() - 1,
-            volume: 1.0,
-            looped: false,
-            at: None,
-        }
+        Sound::new(self.parts.audio.sounds.len() - 1)
     }
 
     /// Starts a sound, over any others. Keep the voice to change or stop it.
+    #[track_caller]
     pub fn play(&mut self, sound: Sound) -> Voice {
+        assert!(
+            self.parts.audio.loaded(sound.asset),
+            "the sound is not loaded; call finish_loading first"
+        );
         self.parts.audio.last += 1;
         let voice = Voice(self.parts.audio.last);
         self.parts.audio.started.push(Started {
@@ -290,9 +328,10 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 handle.set_volume(level, Tween::default());
                 handle.set_panning(side, Tween::default());
             } else if s.voice > self.last && !s.stopped && !self.paused {
-                let mut data = world.parts.audio.sounds[s.sound.asset]
-                    .volume(level)
-                    .panning(side);
+                let Some(data) = &world.parts.audio.sounds[s.sound.asset] else {
+                    continue;
+                };
+                let mut data = data.volume(level).panning(side);
                 if s.sound.looped {
                     data = data.loop_region(..);
                 }

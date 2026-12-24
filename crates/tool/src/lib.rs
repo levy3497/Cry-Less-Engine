@@ -56,12 +56,14 @@ fn keep(log: &Log, line: String) {
 
 impl Game {
     /// Runs a copy, so that the next build can overwrite the original on Windows.
-    fn spawn(built: &Path) -> Result<Self, String> {
+    fn spawn(built: &Path, project: &Path) -> Result<Self, String> {
         static COPIES: AtomicU64 = AtomicU64::new(0);
         let number = COPIES.fetch_add(1, Ordering::Relaxed);
         let exe = built.with_extension(format!("run-{}-{number}.exe", std::process::id()));
         std::fs::copy(built, &exe).map_err(|e| format!("cannot copy the game: {e}"))?;
         let mut child = Command::new(&exe)
+            // Where the game finds its `resources/`.
+            .current_dir(project)
             .env("CLE_AGENT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -208,7 +210,7 @@ impl Session {
     pub fn start(&mut self, project: &Path) -> Result<Value, String> {
         let built = build(project, |_| {})?;
         self.game = None;
-        self.game = Some(Game::spawn(&built)?);
+        self.game = Some(Game::spawn(&built, project)?);
         self.project = Some(project.to_owned());
         self.history.clear();
         Ok(json!({"tick": 0}))
@@ -216,8 +218,9 @@ impl Session {
 
     /// Rebuilds and returns to the same point. A build error keeps the old game.
     pub fn reload(&mut self) -> Result<Value, String> {
-        let built = build(self.project.as_deref().ok_or("call start first")?, |_| {})?;
-        let mut game = Game::spawn(&built)?;
+        let project = self.project.as_deref().ok_or("call start first")?;
+        let built = build(project, |_| {})?;
+        let mut game = Game::spawn(&built, project)?;
         let mut tick = json!(0);
         let (mut live, mut lost) = (vec![], vec![]);
         for request in &self.history {
@@ -261,7 +264,7 @@ impl Session {
     pub fn call(&mut self, request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
         let reply = game.call(&request)?;
-        if ["step", "input", "set"]
+        if ["step", "input", "set", "files"]
             .iter()
             .any(|op| request["op"] == *op)
         {
