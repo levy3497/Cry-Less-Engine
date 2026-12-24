@@ -62,6 +62,7 @@ impl World {
         self.events.push(json!({"tick": tick, "tell": text}));
     }
 
+    #[cfg(feature = "physics")]
     /// After a step of physics; `before` is what the sensors held.
     pub(crate) fn tell_physics(&mut self, before: &BTreeMap<Id, Vec<Id>>) {
         let tick = self.tick;

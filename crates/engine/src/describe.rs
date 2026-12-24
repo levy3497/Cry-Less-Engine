@@ -1,8 +1,9 @@
 //! What the camera sees and hears, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
+#[cfg(feature = "physics")]
 use crate::physics::Physics;
-use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, Walker, World};
+use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -250,6 +251,27 @@ pub(crate) fn lamps(world: &World) -> Vec<(Id, [f32; 3], Light)> {
         .collect()
 }
 
+/// Pairs of solid things inside one another.
+fn overlaps(_world: &World) -> Vec<Value> {
+    #[cfg(feature = "physics")]
+    return Physics::overlaps(_world)
+        .into_iter()
+        .map(|(a, b, depth)| {
+            let depth = (f64::from(depth) * 100.0).round() / 100.0;
+            json!({"code": "overlap", "ids": [a, b], "depth": depth})
+        })
+        .collect();
+    #[cfg(not(feature = "physics"))]
+    vec![]
+}
+
+fn walks(_world: &World, _id: Id) -> bool {
+    #[cfg(feature = "physics")]
+    return _world.get::<crate::Walker>(_id).is_some();
+    #[cfg(not(feature = "physics"))]
+    false
+}
+
 fn short(values: [f32; 3]) -> [f64; 3] {
     values.map(|v| (f64::from(v) * 100.0).round() / 100.0)
 }
@@ -282,6 +304,7 @@ pub(crate) fn describe(
         }
         entry.insert("view".into(), json!(placed));
         // Only the centre is tried, and only what has a collider hides.
+        #[cfg(feature = "physics")]
         if matches!(placed, "inside" | "partial")
             && world.get::<Terrain>(id).is_none()
             && let Some(Pos(at)) = world.get(id)
@@ -305,7 +328,7 @@ pub(crate) fn describe(
         } else if placed != "empty" {
             warnings.push(json!({"code": "no_color", "id": id}));
         }
-        if world.get::<Walker>(id).is_some() && matches!(placed, "outside" | "behind") {
+        if walks(world, id) && matches!(placed, "outside" | "behind") {
             // First, so a long list never hides it.
             warnings.insert(0, json!({"code": "walker_off_camera", "id": id}));
         }
@@ -318,15 +341,11 @@ pub(crate) fn describe(
         entries.retain(|(id, entry)| previous.get(id) != Some(entry));
         removed.extend(previous.keys().filter(|id| !now.contains_key(id)));
     }
+    #[cfg(feature = "physics")]
     for id in world.parts.physics.lost() {
         warnings.insert(0, json!({"code": "left_world", "id": id}));
     }
     let (texts, text_warnings) = texts(world, frame);
-    let overlaps = Physics::overlaps(world).into_iter();
-    let overlaps = overlaps.map(|(a, b, depth)| {
-        let depth = (f64::from(depth) * 100.0).round() / 100.0;
-        json!({"code": "overlap", "ids": [a, b], "depth": depth})
-    });
     // Once per file, by its place in the models of `query`.
     let ignored = world.parts.models.iter().enumerate();
     let ignored = ignored
@@ -337,6 +356,7 @@ pub(crate) fn describe(
     for check in &world.parts.checks {
         check(world, &mut told);
     }
+    let overlaps = overlaps(world);
     // These go ahead of the objects that only lack a color.
     let at = warnings
         .iter()
@@ -359,6 +379,7 @@ pub(crate) fn describe(
         .map(|(_, entry)| entry)
         .collect();
     let next = offset + page.len();
+    #[cfg(feature = "sound")]
     let (sounds, total_sounds) = world.sounds();
     let mut data = json!({
         "tick": world.tick,
@@ -397,10 +418,13 @@ pub(crate) fn describe(
     if lamps.len() > MAX_LIGHTS {
         data["lights_total"] = json!(lamps.len());
     }
-    if total_sounds > sounds.len() {
-        data["sounds_total"] = json!(total_sounds);
+    #[cfg(feature = "sound")]
+    {
+        if total_sounds > sounds.len() {
+            data["sounds_total"] = json!(total_sounds);
+        }
+        data["sounds"] = json!(sounds);
     }
-    data["sounds"] = json!(sounds);
     data["ui"] = json!(world.parts.ui.describe(frame.1));
     if next < total {
         data["next_offset"] = json!(next);
@@ -419,7 +443,7 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Body, Camera, Collider, Game, Sensor, Solid};
+    use crate::{Body, Camera, Collider, Game, Sensor, Solid, Walker};
 
     const FRAME: (u32, u32) = (768, 512);
 

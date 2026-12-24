@@ -2,13 +2,29 @@
 //! `Game::run` opens a window, or answers the `cle` tool over stdin with one JSON
 //! object per line when `AGENT` is set.
 
+// With a part left out, what only it used stays unused.
+#![cfg_attr(
+    not(all(
+        feature = "ui",
+        feature = "paths",
+        feature = "physics",
+        feature = "attach",
+        feature = "animation",
+        feature = "sound",
+        feature = "drawing"
+    )),
+    allow(dead_code, unused_imports)
+)]
+
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
+#[cfg(feature = "attach")]
 mod attach;
+#[cfg(feature = "sound")]
 mod audio;
 mod changes;
 mod describe;
@@ -20,8 +36,10 @@ mod lines;
 mod lod;
 mod model;
 pub mod modules;
+#[cfg(feature = "paths")]
 mod navigation;
 mod pause;
+#[cfg(feature = "physics")]
 mod physics;
 mod random;
 mod render;
@@ -33,7 +51,9 @@ mod time;
 mod ui;
 mod window;
 
+#[cfg(feature = "attach")]
 pub use attach::Attach;
+#[cfg(feature = "sound")]
 pub use audio::{Sound, Voice};
 pub use egui;
 pub use events::Level;
@@ -42,7 +62,9 @@ pub use input::Cursor;
 pub use light::{Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
+#[cfg(feature = "paths")]
 pub use navigation::Follow;
+#[cfg(feature = "physics")]
 pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
 };

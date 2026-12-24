@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 /// The state that the parts keep in the world.
 #[derive(Default)]
 pub(crate) struct State {
+    #[cfg(feature = "physics")]
     pub(crate) physics: physics::Physics,
+    #[cfg(feature = "paths")]
     pub(crate) navigation: navigation::Navigation,
     /// None while its file is loading, or after it was unloaded.
     pub(crate) models: Vec<Option<std::sync::Arc<model::Asset>>>,
     pub(crate) files: files::Files,
+    #[cfg(feature = "sound")]
     pub(crate) audio: audio::Audio,
     pub(crate) ui: ui::Ui,
     /// What each part says is wrong, asked by `describe`.
@@ -34,25 +37,34 @@ pub enum Stage {
 }
 
 impl Game {
-    /// A game with every part of the engine.
+    /// A game with every part of the engine that the Cargo features keep.
     pub fn new() -> Self {
-        Self::empty()
+        let game = Self::empty()
             .register::<Name>()
             .register::<Pos>()
             .register::<Shape>()
             .register::<Color>()
-            .register::<Rotation>()
-            .with(ui)
-            .with(paths)
-            .with(physics)
-            .with(attach)
-            .with(animation)
-            .with(sound)
-            .with(drawing)
+            .register::<Rotation>();
+        #[cfg(feature = "ui")]
+        let game = game.with(ui);
+        #[cfg(feature = "paths")]
+        let game = game.with(paths);
+        #[cfg(feature = "physics")]
+        let game = game.with(physics);
+        #[cfg(feature = "attach")]
+        let game = game.with(attach);
+        #[cfg(feature = "animation")]
+        let game = game.with(animation);
+        #[cfg(feature = "sound")]
+        let game = game.with(sound);
+        #[cfg(feature = "drawing")]
+        let game = game.with(drawing);
+        game
     }
 }
 
 /// The frame of the menus: open while the `Game` stage runs.
+#[cfg(feature = "ui")]
 pub fn ui(game: Game) -> Game {
     game.system(Stage::Input, |w| {
         let frame = w.input.frame();
@@ -62,6 +74,7 @@ pub fn ui(game: Game) -> Game {
 }
 
 /// `Follow`: walkers find their way.
+#[cfg(feature = "paths")]
 pub fn paths(game: Game) -> Game {
     game.register::<Follow>()
         .system_if(Stage::Paths, running, navigation::step)
@@ -69,6 +82,7 @@ pub fn paths(game: Game) -> Game {
 }
 
 /// Collisions, gravity and sensors.
+#[cfg(feature = "physics")]
 pub fn physics(game: Game) -> Game {
     game.register::<Solid>()
         .register::<Body>()
@@ -85,6 +99,7 @@ pub fn physics(game: Game) -> Game {
 }
 
 /// `Attach`: objects that follow another, after physics.
+#[cfg(feature = "attach")]
 pub fn attach(game: Game) -> Game {
     game.register::<Attach>()
         .system_if(Stage::After, running, attach::step)
@@ -92,11 +107,13 @@ pub fn attach(game: Game) -> Game {
 }
 
 /// Advances the clips of the models.
+#[cfg(feature = "animation")]
 pub fn animation(game: Game) -> Game {
     game.system_if(Stage::Animation, running, World::animate)
         .on_warn(animation_check)
 }
 
+#[cfg(feature = "sound")]
 pub fn sound(game: Game) -> Game {
     game.system_if(Stage::Sound, running, |w| w.parts.audio.step(w.tick))
         .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait())
@@ -104,6 +121,7 @@ pub fn sound(game: Game) -> Game {
 }
 
 /// Models, lights and text: what `describe` and `shot` see.
+#[cfg(feature = "drawing")]
 pub fn drawing(game: Game) -> Game {
     let mut seen = None;
     let mut image = None;
@@ -210,7 +228,7 @@ fn drawing_check(w: &World, out: &mut Vec<Value>) {
         let shown = model.is_some() || w.has::<Shape>(id) || w.has::<Terrain>(id);
         seen |= shown;
         // Physics tells it for its own objects.
-        if (shown || w.has::<Light>(id)) && !w.has::<Pos>(id) && physics::kind(w, id).is_none() {
+        if (shown || w.has::<Light>(id)) && !w.has::<Pos>(id) && !solid(w, id) {
             out.push(json!({"code": "no_position", "id": id}));
         }
         if let Some(model) = model {
@@ -242,6 +260,14 @@ fn drawing_check(w: &World, out: &mut Vec<Value>) {
             out.push(json!({"code": "text_off_screen", "id": id}));
         }
     }
+}
+
+/// Whether physics looks after this object.
+fn solid(_w: &World, _id: Id) -> bool {
+    #[cfg(feature = "physics")]
+    return physics::kind(_w, _id).is_some();
+    #[cfg(not(feature = "physics"))]
+    false
 }
 
 fn model_query(w: &World, reply: &mut Value) {

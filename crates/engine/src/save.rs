@@ -14,9 +14,9 @@
 //! after the game changes: a field that is gone is ignored, and a new one is
 //! filled in when it has `#[serde(default)]` or is an `Option`.
 
-use crate::{
-    Camera, Component, Game, Id, Model, Sky, World, audio::Started, changes::Marks, random::Random,
-};
+#[cfg(feature = "sound")]
+use crate::audio::Started;
+use crate::{Camera, Component, Game, Id, Model, Sky, World, changes::Marks, random::Random};
 use ciborium::Value as Saved;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::any::TypeId;
@@ -53,6 +53,7 @@ struct File {
     slow: Option<f32>,
     random: Random,
     /// The last voice number and the loops playing.
+    #[cfg(feature = "sound")]
     audio: (u64, Vec<Started>),
     objects: Vec<Id>,
     /// By type name.
@@ -376,6 +377,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         gravity: w.gravity,
         slow: w.slow,
         random: std::mem::take(&mut w.random),
+        #[cfg(feature = "sound")]
         audio: w.parts.audio.saved(),
         objects: w.ids.keys().copied().collect(),
         components,
@@ -435,6 +437,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
             return Err("it uses a model or clip that this version of the game has not".into());
         }
     }
+    #[cfg(feature = "sound")]
     if !w.parts.audio.has(&file.audio.1) {
         return Err("it uses a sound that this version of the game has not".into());
     }
@@ -457,6 +460,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
     (w.shadows, w.detail) = (file.shadows, file.detail);
     (w.gravity, w.slow) = (file.gravity, file.slow);
+    #[cfg(feature = "sound")]
     w.parts.audio.restore(file.audio);
     for loaded in &game.loaded {
         loaded(&mut game.world);
@@ -470,7 +474,10 @@ fn current_options(game: &Game) -> Option<Vec<u8>> {
     let w = &game.world;
     let (.., codec) = game.types.iter().find(|t| t.2.id == kind)?;
     let options = Options {
+        #[cfg(feature = "sound")]
         volume: w.master_volume(),
+        #[cfg(not(feature = "sound"))]
+        volume: 1.0,
         fullscreen: w.input.fullscreen,
         game: (codec.write)(&w.ecs, w.global?)?.ok()?,
     };
@@ -506,6 +513,7 @@ pub(crate) fn load_options(game: &mut Game) {
         let options: Options =
             ciborium::from_reader(bytes.as_slice()).map_err(|_| "the file is damaged")?;
         let w = &mut game.world;
+        #[cfg(feature = "sound")]
         w.set_master_volume(options.volume);
         w.input.fullscreen = options.fullscreen;
         let found = game.types.iter().find(|t| t.2.id == kind);

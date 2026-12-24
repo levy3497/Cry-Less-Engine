@@ -5,6 +5,17 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+# One per part of `Game::new`. A game picks with `default-features = false`.
+[features]
+default = ["ui", "paths", "physics", "attach", "animation", "sound", "drawing"]
+ui = []
+paths = ["physics", "dep:rerecast"]
+physics = ["dep:rapier3d"]
+attach = []
+animation = []
+sound = ["dep:kira"]
+drawing = []
+
 [dependencies]
 ciborium = "0.2"
 crc32fast = "1.5"
@@ -16,13 +27,13 @@ hecs = "0.11.4"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 noise-functions = "0.8.5"
-glam = { version = "0.34.3", default-features = false, features = ["std"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "i32"] }
 png = "0.18.1"
 pollster = "0.4"
 rand = { version = "0.10.5", default-features = false }
 rand_chacha = { version = "0.10.1", features = ["serde"] }
-rapier3d = { git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+rapier3d = { optional = true, git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
-kira = { version = "0.12.6", default-features = false, features = ["cpal", "wav", "ogg", "vorbis", "pcm"] }
-rerecast = { version = "1.0.0", default-features = false, features = ["std"] }
+kira = { optional = true, version = "0.12.6", default-features = false, features = ["cpal", "wav", "ogg", "vorbis", "pcm"] }
+rerecast = { optional = true, version = "1.0.0", default-features = false, features = ["std"] }
