@@ -322,6 +322,7 @@ fn shot(
         Some(image) => image,
         empty => empty.insert(render::Camera2Image::new()?),
     };
+    use serde::Deserialize as _;
     let free = |key: &str| match &request[key] {
         Value::Null => Ok(None),
         value => <[f32; 3]>::deserialize(value)
