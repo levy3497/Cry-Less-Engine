@@ -40,6 +40,19 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `text_overlap`, `text_shrunk`, `text_not_drawable` | textos um sobre o outro, texto reduzido para caber, letra que a fonte não tem |
 | `model_ignored` | o arquivo do modelo tem recursos que a engine não mostra. Sai uma vez por modelo carregado; `model` é a posição dele em `models` de `query` |
 | `no_color` | o objeto não tem `Color` |
+| `no_position`, `no_shape` | falta `Pos`, ou `Shape` em quem tem física |
+| `bad_value` | número que não serve: massa ou tamanho 0 ou negativo, `NaN`. O objeto fica fora da física, ou o `Walker` não anda |
+| `conflict` | duas peças que brigam em `parts`; vale a de `used` |
+| `tilted_walker` | `Walker` com `Rotation` em X ou Z: a forma fica deitada |
+| `no_walker`, `no_path` | `Follow` sem `Walker`, ou sem caminho |
+| `no_light`, `light_off` | nada ilumina a cena; `Light` com `range` 0 |
+| `bad_camera` | `fov_degrees` fora de 0 a 180 |
+| `text_off_screen` | posição de texto fora de 0 a 1 |
+| `no_clip`, `no_model` | clipe que o modelo não tem (`has` lista os que há); `asset` inválido |
+| `color_ignored` | `Color` não pinta `Model` |
+| `not_registered` | componente sem `register`: some de `query` e do jogo salvo |
+
+Em `describe`, um objeto com `hidden_by` tem o centro atrás de outro, mesmo com `view` `inside`. Só conta o que tem colisão.
 
 Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `metalness`, `roughness`, `half_transparency` (recortada no meio), `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cubic_spline` (tocada em linha reta), `cameras` ou o nome de uma extensão glTF. Para brilho e luz própria, use o componente `Material`.
 

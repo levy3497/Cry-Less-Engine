@@ -225,7 +225,9 @@ impl Scene {
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
         for (id, model) in world.each::<Model>() {
-            let asset = &world.parts.models[model.asset];
+            let Some(asset) = world.asset(&model) else {
+                continue;
+            };
             let place = world.place(id, &model);
             let finish = world.get(id).unwrap_or_default();
             let pose = asset.posed(&model);

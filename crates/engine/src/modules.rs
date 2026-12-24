@@ -12,6 +12,10 @@ pub(crate) struct State {
     pub(crate) models: Vec<std::sync::Arc<model::Asset>>,
     pub(crate) audio: audio::Audio,
     pub(crate) ui: ui::Ui,
+    /// What each part says is wrong, asked by `describe`.
+    pub(crate) checks: Vec<fn(&World, &mut Vec<Value>)>,
+    /// The registered components.
+    pub(crate) known: Vec<std::any::TypeId>,
 }
 
 /// When a system runs within a step. Inside a stage, in the order added.
@@ -58,6 +62,7 @@ pub fn ui(game: Game) -> Game {
 pub fn paths(game: Game) -> Game {
     game.register::<Follow>()
         .system_if(Stage::Paths, running, navigation::step)
+        .on_warn(navigation::check)
 }
 
 /// Collisions, gravity and sensors.
@@ -70,11 +75,13 @@ pub fn physics(game: Game) -> Game {
         .system_if(Stage::Physics, running, physics::step)
         .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
         .on_load(physics::rebuild)
+        .on_warn(physics::check)
 }
 
 /// Advances the clips of the models.
 pub fn animation(game: Game) -> Game {
     game.system_if(Stage::Animation, running, World::animate)
+        .on_warn(animation_check)
 }
 
 pub fn sound(game: Game) -> Game {
@@ -93,6 +100,7 @@ pub fn drawing(game: Game) -> Game {
         .register::<Material>()
         .register::<Terrain>()
         .on_query(model_query)
+        .on_warn(drawing_check)
         .op("describe", move |w, request| {
             describe::describe(w, request, FRAME, &mut seen)
                 .unwrap_or_else(|error| json!({"error": error}))
@@ -107,6 +115,67 @@ pub fn drawing(game: Game) -> Game {
 
 fn running(w: &World) -> bool {
     !w.paused()
+}
+
+fn animation_check(w: &World, out: &mut Vec<Value>) {
+    for (id, model) in w.each::<Model>() {
+        let (Some(asset), Some(name)) = (w.asset(&model), &model.clip) else {
+            continue;
+        };
+        if asset.clip(name).is_none() {
+            let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
+            out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
+        }
+    }
+}
+
+/// Lights, texts, the camera, and components that no part knows.
+fn drawing_check(w: &World, out: &mut Vec<Value>) {
+    let fov = w.camera.fov_degrees;
+    if !(fov > 0.0 && fov < 180.0) {
+        out.push(json!({"code": "bad_camera", "fov_degrees": fov}));
+    }
+    let mut seen = false;
+    for (&id, &entity) in &w.ids {
+        let Ok(object) = w.ecs.entity(entity) else {
+            continue;
+        };
+        if object
+            .component_types()
+            .any(|t| !w.parts.known.contains(&t))
+        {
+            out.push(json!({"code": "not_registered", "id": id}));
+        }
+        let model = w.get::<Model>(id);
+        let shown = model.is_some() || w.has::<Shape>(id) || w.has::<Terrain>(id);
+        seen |= shown;
+        // Physics tells it for its own objects.
+        if (shown || w.has::<Light>(id)) && !w.has::<Pos>(id) && physics::kind(w, id).is_none() {
+            out.push(json!({"code": "no_position", "id": id}));
+        }
+        if let Some(model) = model {
+            if w.asset(&model).is_none() {
+                out.push(json!({"code": "no_model", "id": id}));
+            }
+            if w.has::<Color>(id) {
+                out.push(json!({"code": "color_ignored", "id": id}));
+            }
+        }
+        if w.get::<Light>(id)
+            .is_some_and(|l| l.range <= 0.0 || l.range.is_nan())
+        {
+            out.push(json!({"code": "light_off", "id": id}));
+        }
+    }
+    let black = |c: [f32; 3]| c.iter().all(|v| *v <= 0.0);
+    if seen && black(w.sky.sun_color) && black(w.sky.ambient) && describe::lamps(w).is_empty() {
+        out.push(json!({"code": "no_light"}));
+    }
+    for (id, text) in w.each::<Text>() {
+        if !text.position.iter().all(|v| (0.0..=1.0).contains(v)) {
+            out.push(json!({"code": "text_off_screen", "id": id}));
+        }
+    }
 }
 
 fn model_query(w: &World, reply: &mut Value) {

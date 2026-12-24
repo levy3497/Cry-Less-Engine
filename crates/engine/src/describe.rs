@@ -138,7 +138,8 @@ fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     }
     let corners: Vec<Vec3> = if let Some(model) = world.get::<Model>(id) {
         let place = world.place(id, &model);
-        world.parts.models[model.asset]
+        world
+            .asset(&model)?
             .pose(&model)
             .iter()
             .flatten()
@@ -239,6 +240,14 @@ pub(crate) fn describe(
             entry.insert("name".into(), json!(name));
         }
         entry.insert("view".into(), json!(placed));
+        // Only the centre is tried, and only what has a collider hides.
+        if matches!(placed, "inside" | "partial")
+            && world.get::<Terrain>(id).is_none()
+            && let Some(Pos(at)) = world.get(id)
+            && let Some(hit) = world.ray(world.camera.eye, at, Some(id))
+        {
+            entry.insert("hidden_by".into(), json!(hit.id));
+        }
         if let Some(rect) = rect {
             entry.insert("rect".into(), json!(rect));
         }
@@ -282,12 +291,22 @@ pub(crate) fn describe(
     let ignored = ignored
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
+    let mut told = vec![];
+    for check in &world.parts.checks {
+        check(world, &mut told);
+    }
     // These go ahead of the objects that only lack a color.
     let at = warnings
         .iter()
         .take_while(|w| w["code"] == "walker_off_camera" || w["code"] == "left_world")
         .count();
-    warnings.splice(at..at, overlaps.chain(text_warnings).chain(ignored));
+    warnings.splice(
+        at..at,
+        told.into_iter()
+            .chain(overlaps)
+            .chain(text_warnings)
+            .chain(ignored),
+    );
     let total_warnings = warnings.len();
     warnings.truncate(MAX_WARNINGS);
     let total = entries.len();
