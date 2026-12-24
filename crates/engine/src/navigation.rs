@@ -1044,7 +1044,10 @@ pub(crate) fn step(w: &mut World) {
         let toward = follow.path.first().map_or(Vec3::ZERO, |next| {
             let way = (Vec3::from(*next) - here).with_y(0.0);
             // Does not go past the turn.
-            way.normalize_or_zero() * follow.speed.min(way.length() * STEPS_PER_SECOND)
+            way.normalize_or_zero()
+                * follow
+                    .speed
+                    .min(way.length() * STEPS_PER_SECOND / w.time_scale())
         });
         walker.velocity = [toward.x, walker.velocity[1], toward.z];
         w.update(id, walker);

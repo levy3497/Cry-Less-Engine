@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 16 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x04";
+const HEAD: [u8; 4] = *b"CLE\x05";
 
 type Values = Vec<(Id, Vec<u8>)>;
 
@@ -35,6 +35,7 @@ struct File {
     shadows: f32,
     detail: f32,
     gravity: [f32; 3],
+    slow: Option<f32>,
     random: Random,
     /// The last voice number and the loops playing.
     audio: (u64, Vec<Started>),
@@ -317,6 +318,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         shadows: w.shadows,
         detail: w.detail,
         gravity: w.gravity,
+        slow: w.slow,
         random: std::mem::take(&mut w.random),
         audio: w.parts.audio.saved(),
         objects: w.ids.keys().copied().collect(),
@@ -382,7 +384,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
     (w.shadows, w.detail) = (file.shadows, file.detail);
-    w.gravity = file.gravity;
+    (w.gravity, w.slow) = (file.gravity, file.slow);
     w.parts.audio.restore(file.audio);
     for loaded in &game.loaded {
         loaded(&mut game.world);

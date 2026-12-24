@@ -29,6 +29,7 @@ mod save;
 mod terrain;
 mod text;
 mod textures;
+mod time;
 mod ui;
 mod window;
 
@@ -46,6 +47,7 @@ pub use physics::{
 };
 pub use terrain::Terrain;
 pub use text::Text;
+pub use time::{State, Timer};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
@@ -148,6 +150,10 @@ pub struct World {
     events: events::Events,
     paused: bool,
     quit: bool,
+    /// Time scale below 1.
+    slow: Option<f32>,
+    /// Changes of state asked for in this step.
+    going: Vec<Change>,
     /// Help lines of this step.
     lines: Vec<lines::Line>,
     /// The only object drawn, while `shot` shows one.
@@ -295,7 +301,8 @@ parts!(A, B, C, D);
 
 type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
 type System = Box<dyn FnMut(&mut World)>;
-type Condition = fn(&World) -> bool;
+type Change = Box<dyn FnOnce(&mut World)>;
+type Condition = Box<dyn Fn(&World) -> bool>;
 type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
 
 #[derive(Default)]
@@ -377,10 +384,10 @@ impl Game {
     pub fn system_if(
         self,
         stage: Stage,
-        when: fn(&World) -> bool,
+        when: impl Fn(&World) -> bool + 'static,
         f: impl FnMut(&mut World) + 'static,
     ) -> Self {
-        self.add(stage, Some(when), Box::new(f))
+        self.add(stage, Some(Box::new(when)), Box::new(f))
     }
 
     fn add(mut self, stage: Stage, when: Option<Condition>, f: System) -> Self {
@@ -485,6 +492,9 @@ impl Game {
                     "paused": self.world.paused,
                     "quit": self.world.quit,
                 });
+                if let Some(scale) = self.world.slow {
+                    reply["time_scale"] = json!(scale);
+                }
                 for add in &self.queries {
                     add(&self.world, &mut reply);
                 }
@@ -560,11 +570,14 @@ impl Game {
         self.world.lines.clear();
         self.world.changes.turn();
         for (_, when, run) in &mut self.systems {
-            if when.is_none_or(|when| when(&self.world)) {
+            if when.as_ref().is_none_or(|when| when(&self.world)) {
                 run(&mut self.world);
             }
         }
         self.world.input.end_step();
+        for go in std::mem::take(&mut self.world.going) {
+            go(&mut self.world);
+        }
         save::serve(self);
     }
 
