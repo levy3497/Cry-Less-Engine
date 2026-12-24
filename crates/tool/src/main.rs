@@ -45,6 +45,29 @@ struct Query {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct Set {
+    /// Every object with this name. Give it or `id`.
+    name: Option<String>,
+    /// One object.
+    id: Option<u64>,
+    /// Component and what is inside it, such as "Walker.speed", "Pos.1" or "Pos".
+    field: String,
+    /// The new value, as `query` shows it.
+    value: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Shot {
+    /// Draw help lines over the frame: colliders, paths and `World::line`.
+    #[serde(default)]
+    lines: bool,
+    /// Show only the first object with this name, seen up close.
+    name: Option<String>,
+    /// Show only this object, seen up close.
+    id: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct Describe {
     /// Only what differs from the previous description.
     #[serde(default)]
@@ -132,10 +155,23 @@ impl Server {
         self.with(|s| s.call(json!({"op": "describe", "changes": p.changes, "offset": p.offset})))
     }
 
-    #[tool(description = "See the current frame as an image")]
-    fn shot(&self) -> CallToolResult {
+    #[tool(
+        description = "Change a component of a running game without rebuilding. The code does not change: reload repeats it, start drops it"
+    )]
+    fn set(&self, Parameters(p): Parameters<Set>) -> CallToolResult {
+        self.with(|s| {
+            s.call(json!({
+                "op": "set", "name": p.name, "id": p.id, "field": p.field, "value": p.value,
+            }))
+        })
+    }
+
+    #[tool(
+        description = "See the current frame as an image, with help lines if asked, or one object alone"
+    )]
+    fn shot(&self, Parameters(p): Parameters<Shot>) -> CallToolResult {
         let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match session.shot() {
+        match session.shot(json!({"lines": p.lines, "name": p.name, "id": p.id})) {
             Ok(png) => CallToolResult::success(vec![ContentBlock::image(
                 base64::engine::general_purpose::STANDARD.encode(png),
                 "image/png",

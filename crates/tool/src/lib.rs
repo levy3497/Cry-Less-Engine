@@ -219,17 +219,40 @@ impl Session {
         let built = build(self.project.as_deref().ok_or("call start first")?, |_| {})?;
         let mut game = Game::spawn(&built)?;
         let mut tick = json!(0);
+        let (mut live, mut lost) = (vec![], vec![]);
         for request in &self.history {
-            tick = game.call(request)?["tick"].take();
+            let set = request["op"] == "set";
+            match game.call(request) {
+                Ok(mut reply) => {
+                    tick = reply["tick"].take();
+                    if set {
+                        live.push(request.clone());
+                    }
+                }
+                // The new code may not have the component any more.
+                Err(error) if set => lost.push(json!({"change": request, "error": error})),
+                Err(error) => return Err(error),
+            }
         }
         self.game = Some(game);
-        Ok(json!({"tick": tick, "replayed": self.history.len()}))
+        let mut reply = json!({"tick": tick, "replayed": self.history.len()});
+        if !live.is_empty() {
+            reply["live_changes"] = json!(live);
+            reply["note"] = json!("live changes are not in the code; `start` drops them");
+        }
+        if !lost.is_empty() {
+            reply["lost"] = json!(lost);
+        }
+        Ok(reply)
     }
 
-    /// The current frame as PNG bytes.
-    pub fn shot(&mut self) -> Result<Vec<u8>, String> {
+    /// The current frame as PNG bytes. `request` may ask for `lines` and for one
+    /// object, by `name` or `id`.
+    pub fn shot(&mut self, mut request: Value) -> Result<Vec<u8>, String> {
         let path = std::env::temp_dir().join(format!("cle-shot-{}.png", std::process::id()));
-        self.call(json!({"op": "shot", "path": path.display().to_string()}))?;
+        request["op"] = json!("shot");
+        request["path"] = json!(path.display().to_string());
+        self.call(request)?;
         let png = std::fs::read(&path).map_err(|e| format!("cannot read the image: {e}"));
         let _ = std::fs::remove_file(&path);
         png
@@ -238,7 +261,10 @@ impl Session {
     pub fn call(&mut self, request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
         let reply = game.call(&request)?;
-        if request["op"] == "step" || request["op"] == "input" {
+        if ["step", "input", "set"]
+            .iter()
+            .any(|op| request["op"] == *op)
+        {
             self.history.push(request);
         }
         Ok(reply)

@@ -84,7 +84,7 @@ mod tests {
 
     impl Frame {
         fn new(camera: &mut Camera2Image, g: &Game, (width, height): (u32, u32)) -> Self {
-            let png = camera.png(&g.world, width, height).unwrap();
+            let png = camera.png(&g.world, width, height, &[]).unwrap();
             Self(decode(png), width as usize)
         }
 

@@ -144,6 +144,20 @@ fn edit_rebuild_and_return_to_the_same_point() {
     std::fs::write(&main, &good).unwrap();
     session.reload().unwrap();
     assert!(gate_is_open(&mut session));
+
+    // A live change is repeated by `reload`, which says it is not in the code.
+    let set = json!({"op": "set", "name": "mark", "field": "Pos.0", "value": 9.0});
+    session.call(set).unwrap();
+    let reply = session.reload().unwrap();
+    assert_eq!(
+        reply["live_changes"].as_array().unwrap().len(),
+        1,
+        "{reply}"
+    );
+    let marked = session
+        .call(json!({"op": "query", "name": "mark"}))
+        .unwrap();
+    assert_eq!(marked["objects"][0]["Pos"][0], 9.0);
 }
 
 #[test]
@@ -355,7 +369,7 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "describe", "guide", "input", "new", "pack", "query", "reload", "shot", "start",
+            "describe", "guide", "input", "new", "pack", "query", "reload", "set", "shot", "start",
             "step", "test"
         ]
     );
@@ -368,11 +382,15 @@ fn the_image_shows_the_gate_leaving() {
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo");
     let mut session = Session::default();
     session.start(&demo).unwrap();
-    let before = session.shot().unwrap();
+    let before = session.shot(json!({})).unwrap();
     assert!(before.starts_with(b"\x89PNG"));
-    assert_eq!(before, session.shot().unwrap(), "same state, same image");
+    assert_eq!(
+        before,
+        session.shot(json!({})).unwrap(),
+        "same state, same image"
+    );
     walk_to_the_plate(&mut session);
-    let after = session.shot().unwrap();
+    let after = session.shot(json!({})).unwrap();
     assert_ne!(before, after);
     if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
         std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();

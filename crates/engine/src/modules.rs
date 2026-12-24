@@ -124,6 +124,43 @@ pub fn drawing(game: Game) -> Game {
         })
 }
 
+/// The object that `shot` is asked to show alone, by `id` or `name`.
+fn subject(w: &World, request: &Value) -> Result<Option<Id>, String> {
+    let found = match (request["id"].as_u64(), request["name"].as_str()) {
+        (Some(id), _) => Some(Id(id)).filter(|id| w.ids.contains_key(id)),
+        (None, Some(name)) => w
+            .each::<Name>()
+            .into_iter()
+            .find(|(_, n)| n.0 == name)
+            .map(|(id, _)| id),
+        (None, None) => return Ok(None),
+    };
+    found.map(Some).ok_or_else(|| "no such object".into())
+}
+
+/// Turns the camera to one object, from the side it looks at the scene now.
+fn frame_one(w: &mut World, id: Id) -> Result<(), String> {
+    let triangles = describe::triangles(w, id).ok_or("that object draws nothing")?;
+    let points = triangles.iter().flatten();
+    let (low, high) = points.fold(
+        (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY),
+        |(low, high), &p| (low.min(p), high.max(p)),
+    );
+    let center = (low + high) * 0.5;
+    let radius = ((high - low).length() * 0.5).max(0.05);
+    let fov = w.camera.fov_degrees;
+    let mut camera = Camera::perspective(if fov > 0.0 { fov } else { 50.0 });
+    let from = glam::Vec3::from(w.camera.eye) - glam::Vec3::from(w.camera.target);
+    let from = from
+        .try_normalize()
+        .unwrap_or(glam::Vec3::new(0.0, 0.6, -0.8));
+    let distance = radius / (camera.fov_degrees.to_radians() * 0.5).sin();
+    camera.eye = (center + from * distance * 1.1).to_array();
+    camera.target = center.to_array();
+    (w.camera, w.only) = (camera, Some(id));
+    Ok(())
+}
+
 fn running(w: &World) -> bool {
     !w.paused()
 }
@@ -216,7 +253,7 @@ fn model_query(w: &World, reply: &mut Value) {
 
 /// Writes the current frame as a PNG file at `path`.
 fn shot(
-    world: &World,
+    world: &mut World,
     request: &Value,
     image: &mut Option<render::Camera2Image>,
 ) -> Result<(), String> {
@@ -231,7 +268,20 @@ fn shot(
         Some(image) => image,
         empty => empty.insert(render::Camera2Image::new()?),
     };
-    let png = image.png(world, width, height)?;
+    let kept = world.camera;
+    if let Some(id) = subject(world, request)? {
+        frame_one(world, id)?;
+    }
+    let camera = describe::View::new(world, (width, height));
+    let mut drawn = vec![];
+    if request["lines"] == true {
+        for (ends, color) in lines::help(world) {
+            drawn.extend(camera.segment(ends).map(|ends| (ends, color)));
+        }
+    }
+    let png = image.png(world, width, height, &drawn);
+    (world.camera, world.only) = (kept, None);
+    let png = png?;
     std::fs::write(path, png).map_err(|e| format!("cannot write {path}: {e}"))
 }
 

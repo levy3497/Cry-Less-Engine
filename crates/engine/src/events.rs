@@ -3,6 +3,7 @@
 use crate::{Id, World};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
+use std::panic::Location;
 
 /// The newest that are kept.
 const KEPT: usize = 64;
@@ -31,7 +32,28 @@ impl Events {
     }
 }
 
+/// How serious a line of `World::log` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
 impl World {
+    /// Writes down what happened, with the line of code it came from. It goes to
+    /// stderr and into the reply to `step`.
+    #[track_caller]
+    pub fn log(&mut self, level: Level, text: &str) {
+        let from = Location::caller();
+        let at = format!("{}:{}", from.file().replace('\\', "/"), from.line());
+        let level = format!("{level:?}").to_lowercase();
+        eprintln!("{level} {at}: {text}");
+        let tick = self.tick;
+        self.events
+            .push(json!({"tick": tick, "log": level, "at": at, "text": text}));
+    }
+
     /// Tells the agent that something happened, such as `w.tell("wave 2")`: the reply
     /// to `step` lists it with its tick, next to hits and to who entered or left a
     /// `Sensor`. A player never sees it.

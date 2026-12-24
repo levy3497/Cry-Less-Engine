@@ -69,6 +69,22 @@ impl View {
         ]
     }
 
+    /// Where a segment falls on the frame, cut at the near plane.
+    pub(crate) fn segment(&self, [a, b]: [Vec3; 2]) -> Option<[[f32; 2]; 2]> {
+        let (a, b) = (self.local(a), self.local(b));
+        if a.z < NEAR && b.z < NEAR {
+            return None;
+        }
+        let cut = |p: Vec3, to: Vec3| {
+            if p.z < NEAR {
+                p.lerp(to, (NEAR - p.z) / (to.z - p.z))
+            } else {
+                p
+            }
+        };
+        Some([self.screen(cut(a, b)), self.screen(cut(b, a))])
+    }
+
     /// From the eye to the far plane, through a fraction of the frame.
     pub(crate) fn ray(&self, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
         let [right, up, forward] = self.basis;
@@ -121,7 +137,7 @@ impl View {
 }
 
 /// World triangles of one object, as posed now.
-fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
+pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     if let Some(terrain) = world.get::<Terrain>(id) {
         let at = Vec3::from(world.get::<Pos>(id)?.0);
         // The edges of the boxes around its blocks, which are all that `bounds` reads.
