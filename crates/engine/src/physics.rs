@@ -203,8 +203,20 @@ pub(crate) fn step(w: &mut World) {
     let mut p = std::mem::take(&mut w.physics);
     let movers = p.sync(w);
     for made in p.made.values_mut() {
-        let body = &p.rapier.bodies[made.handle];
+        let body = &mut p.rapier.bodies[made.handle];
         (made.before, made.speed) = (*body.position(), body.linvel());
+        if made.kind == Kind::Walker {
+            // To one another they are solids while they walk: Rapier's controller goes
+            // along with a kinematic body, at its speed of the previous step.
+            body.set_body_type(RigidBodyType::Fixed, false);
+        }
+    }
+    let dt = p.rapier.integration_parameters.dt;
+    for mover in &movers {
+        let id = Id(p.rapier.colliders[mover.collider].user_data as u64);
+        if let Some(made) = p.made.get_mut(&id) {
+            made.speed = (mover.to.translation - mover.from.translation) / dt;
+        }
     }
     let pairs = p.walk(w, &movers);
     p.rapier.step();
@@ -286,7 +298,7 @@ impl Physics {
                 continue;
             }
             let rigid = match kind {
-                Kind::Walker => RigidBodyBuilder::kinematic_position_based(),
+                Kind::Walker => RigidBodyBuilder::kinematic_velocity_based(),
                 Kind::Body => RigidBodyBuilder::dynamic()
                     .can_sleep(false)
                     .ccd_enabled(true),
@@ -494,9 +506,6 @@ impl Physics {
             }
             walker.grounded = !rising && moved.grounded;
             let next = start.translation + moved.translation;
-            if next.abs().max_element() <= EDGE {
-                self.rapier.bodies[made.handle].set_next_kinematic_translation(next);
-            }
             let r = &mut self.rapier;
             let mut queries = r.broad_phase.as_query_pipeline_mut(
                 r.narrow_phase.query_dispatcher(),
@@ -511,7 +520,27 @@ impl Physics {
                 WALKER_MASS,
                 &hits,
             );
+            // The next walkers must see this one where it is now, or two that push each
+            // other both take the same place.
+            if next.abs().max_element() <= EDGE {
+                let collider = &mut r.colliders[made.collider];
+                collider.set_position(end);
+                r.broad_phase.set_aabb(
+                    &r.integration_parameters,
+                    made.collider,
+                    collider.compute_aabb(),
+                );
+            }
             w.set(*id, walker);
+        }
+        // The solver moves them again, from where they were, to push the bodies.
+        for made in self.made.values().filter(|m| m.kind == Kind::Walker) {
+            let body = &mut self.rapier.bodies[made.handle];
+            let collider = &mut self.rapier.colliders[made.collider];
+            let from = *body.position();
+            body.set_body_type(RigidBodyType::KinematicVelocityBased, true);
+            body.set_linvel((collider.translation() - from.translation) / dt, true);
+            collider.set_position(from);
         }
         pairs
     }
@@ -1090,6 +1119,135 @@ mod tests {
         };
         near(0, 80.0 * 6.3);
         near(1, 2.0 * 6.3);
+    }
+
+    /// Runs walkers, from `Id(2)` on, and tells how often each pair started to touch,
+    /// how near two of them came, and how far each went in the last second.
+    fn meet(g: &mut Game, count: u64, steps: u32) -> (BTreeMap<(u64, u64), u32>, f32, Vec<f32>) {
+        let (mut started, mut nearest) = (BTreeMap::new(), f32::MAX);
+        let mut paths = vec![0.0; count as usize];
+        let places = |g: &Game| -> Vec<glam::Vec3> {
+            let place = |i| g.world.get::<Pos>(Id(i)).unwrap().0.into();
+            (2..2 + count).map(place).collect()
+        };
+        let mut last = places(g);
+        for step in 0..steps {
+            run(g, 1);
+            let now = places(g);
+            for (i, a) in now.iter().enumerate() {
+                let others = now[i + 1..].iter().map(|b| a.distance(*b));
+                nearest = others.fold(nearest, f32::min);
+                if step + 60 >= steps {
+                    paths[i] += a.distance(last[i]);
+                }
+                let id = i as u64 + 2;
+                for hit in g.world.contacts(Id(id)) {
+                    if hit.id.0 > id {
+                        *started.entry((id, hit.id.0)).or_default() += 1;
+                    }
+                }
+            }
+            last = now;
+        }
+        (started, nearest, paths)
+    }
+
+    #[test]
+    fn walkers_that_push_each_other_touch_once_and_do_not_shake() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 1.0]);
+            person(w, [0.0, 0.9, 2.0], [0.0, 0.0, -1.0]);
+        });
+        let (started, nearest, _) = meet(&mut g, 2, 300);
+        assert_eq!(started, [((2, 3), 1)].into());
+        assert!(nearest > 0.59, "{nearest}");
+
+        // Three push a wall, whoever was made first.
+        for order in [[0.0, 1.0, 2.0], [2.0, 1.0, 0.0]] {
+            let mut g = Game::new().setup(move |w| {
+                floor(w);
+                for z in order {
+                    person(w, [0.0, 0.9, z], [0.0, 0.0, 2.0]);
+                }
+                w.spawn((Pos([0.0, 1.0, 4.0]), Shape::Box([9.0, 2.0, 0.2]), Solid));
+            });
+            let (started, nearest, paths) = meet(&mut g, 3, 400);
+            assert!(started.values().all(|n| *n == 1), "{started:?}");
+            assert!(nearest > 0.59, "{nearest}");
+            assert!(paths.iter().all(|p| *p < 0.02), "{paths:?}");
+        }
+    }
+
+    #[test]
+    fn who_walks_away_is_not_held_by_who_follows() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+            person(w, [0.0, 0.9, 1.0], [0.0, 0.0, 1.0]);
+            // Too narrow to pass.
+            for x in [-0.85, 0.85] {
+                w.spawn((Pos([x, 1.0, 5.0]), Shape::Box([1.0, 2.0, 14.0]), Solid));
+            }
+        });
+        let (started, nearest, _) = meet(&mut g, 2, 300);
+        assert_eq!(started[&(2, 3)], 1);
+        assert!(nearest > 0.59, "{nearest}");
+        let [behind, ahead] = [2, 3].map(|i| g.world.get::<Pos>(Id(i)).unwrap().0[2]);
+        assert!((5.7..6.1).contains(&ahead), "{ahead}");
+        assert!(ahead - behind < 0.65, "{behind} {ahead}");
+    }
+
+    #[test]
+    fn a_crowd_around_one_point_keeps_apart_and_repeats_exactly() {
+        let play = || {
+            let mut g = Game::new()
+                .setup(|w| {
+                    floor(w);
+                    for i in 0..12 {
+                        let (z, x) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+                        person(w, [4.0 * x, 0.9, 4.0 * z], [0.0; 3]);
+                    }
+                })
+                .tick(|w| {
+                    for (id, mut walker) in w.each::<Walker>() {
+                        let Pos([x, _, z]) = w.get(id).unwrap();
+                        let away = x.hypot(z).max(0.1);
+                        walker.velocity[0] = -2.0 * x / away;
+                        walker.velocity[2] = -2.0 * z / away;
+                        w.set(id, walker);
+                    }
+                });
+            meet(&mut g, 12, 400)
+        };
+        let (started, nearest, paths) = play();
+        // Before, a pair could start again every few steps.
+        assert!(started.values().all(|n| *n <= 3), "{started:?}");
+        assert!(nearest > 0.55, "{nearest}");
+        assert_eq!((started, nearest, paths), play());
+    }
+
+    #[test]
+    fn a_solid_that_the_game_moves_hits_with_its_speed() {
+        let mut g = Game::new()
+            .setup(|w| {
+                floor(w);
+                person(w, [0.0, 0.9, 0.0], [0.0; 3]);
+                w.spawn((Pos([0.0, 1.0, 2.0]), Shape::Box([1.0, 2.0, 1.0]), Solid));
+            })
+            .tick(|w| {
+                let Pos([x, y, z]) = w.get(Id(3)).unwrap();
+                w.set(Id(3), Pos([x, y, z - 0.05]));
+            });
+        let mut hits = vec![];
+        for _ in 0..40 {
+            run(&mut g, 1);
+            let new = g.world.contacts(Id(2));
+            hits.extend(new.into_iter().filter(|c| c.id == Id(3)));
+        }
+        // 80 kg at 3 metres per second, once.
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((hits[0].impulse - 240.0).abs() < 5.0, "{hits:?}");
     }
 
     #[test]
