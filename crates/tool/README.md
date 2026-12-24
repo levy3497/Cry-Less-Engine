@@ -57,7 +57,7 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `tilted_walker` | `Walker` com `Rotation` em X ou Z: a forma fica deitada |
 | `no_walker`, `no_path` | `Follow` sem `Walker`, ou sem caminho |
 | `no_light`, `light_off` | nada ilumina a cena; `Light` com `range` 0 |
-| `bad_camera` | sem câmera (`fov_degrees` 0, como o mundo nasce) ou fora de 0 a 180 |
+| `bad_camera` | sem câmera (`fov_degrees` e `span` 0, como o mundo nasce), abertura fora de 0 a 180 ou `span` negativo |
 | `text_off_screen` | posição de texto fora de 0 a 1 |
 | `no_clip`, `no_model` | clipe que o modelo não tem (`has` lista os que há); `asset` inválido |
 | `color_ignored` | `Color` não pinta `Model` |

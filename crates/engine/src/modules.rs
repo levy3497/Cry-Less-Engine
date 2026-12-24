@@ -159,6 +159,11 @@ fn frame_one(w: &mut World, id: Id) -> Result<(), String> {
     let distance = radius / (camera.fov_degrees.to_radians() * 0.5).sin();
     camera.eye = (center + from * distance * 1.1).to_array();
     camera.target = center.to_array();
+    if w.camera.span != 0.0 {
+        camera.span = radius * 2.2;
+        // Any distance serves a straight view, as long as nothing is cut.
+        camera.eye = (center + from * radius * 3.0).to_array();
+    }
     (w.camera, w.only) = (camera, Some(id));
     Ok(())
 }
@@ -181,9 +186,14 @@ fn animation_check(w: &World, out: &mut Vec<Value>) {
 
 /// Lights, texts, the camera, and components that no part knows.
 fn drawing_check(w: &World, out: &mut Vec<Value>) {
-    let fov = w.camera.fov_degrees;
-    if !(fov > 0.0 && fov < 180.0) {
-        out.push(json!({"code": "bad_camera", "fov_degrees": fov}));
+    let (fov, span) = (w.camera.fov_degrees, w.camera.span);
+    let good = if span == 0.0 {
+        fov > 0.0 && fov < 180.0
+    } else {
+        span > 0.0 && span.is_finite()
+    };
+    if !good {
+        out.push(json!({"code": "bad_camera", "fov_degrees": fov, "span": span}));
     }
     let mut seen = false;
     for (&id, &entity) in &w.ids {

@@ -223,6 +223,8 @@ fn clicked(w: &World) -> Option<Id> {
 - Nomes: letras e números, `space`, `enter`, `escape`, `tab`, `backspace`, `delete`, `home`, `end`, `shift`, `control`, `f11`, `up`, `down`, `left`, `right`, `mouse1` (esquerdo), `mouse2` (direito), `mouse3` (meio). Outra tecla não chega ao jogo.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda.
 
+`Camera::orthographic(12.0)` é a câmera reta, sem perspectiva, para jogo visto de cima, de lado ou isométrico: cabem 12 m de baixo a cima do quadro, e o que está longe não encolhe. `eye` e `target` valem igual; mude o tamanho com `camera.span`.
+
 ## Física
 
 `Shape` só desenha. Quem colide tem `Collider` (e `Pos`) mais um destes componentes, que diz como:
@@ -334,6 +336,22 @@ fn land(w: &mut World) {
 }
 ```
 
+Para um chão do jogo, com mapa próprio ou de outro planeta, dê `map`: uma altura por canto das células, `cells + 1` em cada lado, primeiro ao longo de +Z e depois de +X, de 0 a 500 m. Desenho, física, caminhos e `ground` usam essas alturas.
+
+```rust
+use cryless::{Map, Pos, Terrain, World};
+
+fn dunes(w: &mut World) {
+    let side = 65; // cells + 1
+    let at = |i: usize| ((i % side) as f32 * 0.3).sin() + 1.0;
+    let map = Map { heights: (0..side * side).map(at).collect(), colors: vec![[0.8, 0.7, 0.4]; side * side] };
+    let sand = Terrain { size: 64.0, cells: 64, map: Some(map.into()), ..Terrain::default() };
+    w.spawn((Pos::default(), sand));
+}
+```
+
+`colors` vazio usa as cores de sempre; `Map::new(heights)` faz isso.
+
 ## Modelos
 
 ```rust
@@ -413,6 +431,8 @@ fn scene(w: &mut World) {
     w.spawn((score,)); // um componente só ainda precisa da vírgula
 }
 ```
+
+O texto usa a fonte do `egui`, a mesma dos menus, com sombra. As letras têm `16 * size` de altura numa tela de 540, qualquer que seja a janela; a linha que não cabe na largura diminui.
 
 ## Som
 

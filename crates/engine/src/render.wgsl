@@ -6,6 +6,8 @@ struct Frame {
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
+    // Which way a straight view looks; 1 in w when the view is straight.
+    look: vec4f,
 }
 // The range is in place.w.
 struct Lamp { place: vec4f, color: vec4f }
@@ -117,7 +119,7 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
     if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
     let base = lit(patterned(v, texel.rgb));
     let normal = normalize(v.normal) * select(-1.0, 1.0, front);
-    let to_eye = normalize(frame.eye.xyz - v.world);
+    let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
 
     let open = sunlit(v.world, normalize(v.normal));
     var light = base * frame.ambient.rgb
