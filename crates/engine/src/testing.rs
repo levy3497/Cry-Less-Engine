@@ -221,14 +221,8 @@ impl Play {
         self.game.world.parts.ui.describe(FRAME.1)
     }
 
-    /// The labels of the menu items and the texts of the last step.
     fn labels(&self) -> Vec<String> {
-        let items = self.ui();
-        let words = items.iter().filter_map(|i| {
-            let text = i["value"].as_str().filter(|_| i["role"] == "Label");
-            i["label"].as_str().or(text)
-        });
-        words.map(str::to_owned).collect()
+        labels(&self.ui())
     }
 
     /// Whether a menu item or a text of a menu says exactly this.
@@ -240,20 +234,9 @@ impl Play {
     /// to stay in place. Takes 2 steps more.
     #[track_caller]
     pub fn click(&mut self, label: &str) {
-        let mut last = None;
-        let mut why = String::new();
-        for _ in 0..CLICK_WAIT {
-            match middle(&self.ui(), label) {
-                Ok(at) if last == Some(at) => {
-                    self.game.world.input.move_to(at);
-                    return self.press("mouse1");
-                }
-                Ok(at) => last = Some(at),
-                Err(error) => (last, why) = (None, error),
-            }
-            self.one();
+        if let Err(error) = click(self, |p| &mut p.game, Play::one, label) {
+            panic!("{error}");
         }
-        panic!("click `{label}`: {why}; the labels are {:?}", self.labels());
     }
 
     /// What happened since the last call, as `step` of the tool tells it.
@@ -305,6 +288,47 @@ impl Play {
             .saved(name)
             .unwrap_or_else(|e| panic!("saved: {e}"))
     }
+}
+
+/// The labels of the menu items and the texts.
+fn labels(ui: &[Value]) -> Vec<String> {
+    let words = ui.iter().filter_map(|i| {
+        let text = i["value"].as_str().filter(|_| i["role"] == "Label");
+        i["label"].as_str().or(text)
+    });
+    words.map(str::to_owned).collect()
+}
+
+/// Waits for the only enabled item with this label to stay in place, then
+/// presses and lets go of the left button on it. `step` advances one step.
+pub(crate) fn click<T>(
+    target: &mut T,
+    game: fn(&mut T) -> &mut Game,
+    step: fn(&mut T),
+    label: &str,
+) -> Result<(), String> {
+    let ui = |world: &World| world.parts.ui.describe(FRAME.1);
+    let mut last = None;
+    let mut why = String::new();
+    for _ in 0..CLICK_WAIT {
+        match middle(&ui(&game(target).world), label) {
+            Ok(at) if last == Some(at) => {
+                let input = &mut game(target).world.input;
+                input.move_to(at);
+                input.release("mouse1");
+                input.press("mouse1".into());
+                step(target);
+                game(target).world.input.release("mouse1");
+                step(target);
+                return Ok(());
+            }
+            Ok(at) => last = Some(at),
+            Err(error) => (last, why) = (None, error),
+        }
+        step(target);
+    }
+    let labels = labels(&ui(&game(target).world));
+    Err(format!("click `{label}`: {why}; the labels are {labels:?}"))
 }
 
 /// The middle of a menu item, as fractions of the screen.
@@ -441,6 +465,14 @@ mod tests {
                 p.load(save);
                 assert_eq!(count(p), 1);
             }
+            // The same click, as the tool asks for it.
+            let click = |label| json!({"op": "click", "label": label});
+            let reply = p.game.handle(&click("Add"));
+            assert!(reply["tick"].is_u64(), "{reply}");
+            assert_eq!(count(p), 2);
+            let reply = p.game.handle(&click("No"));
+            assert!(reply["error"].as_str().unwrap().contains("0 items"));
+            p.load(&here);
             // A load is not a new play of the sound.
             p.step(2);
             assert_eq!(p.played("gate"), 1);

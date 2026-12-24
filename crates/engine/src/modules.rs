@@ -322,10 +322,22 @@ fn shot(
         Some(image) => image,
         empty => empty.insert(render::Camera2Image::new()?),
     };
+    let free = |key: &str| match &request[key] {
+        Value::Null => Ok(None),
+        value => <[f32; 3]>::deserialize(value)
+            .ok()
+            .filter(|at| at.iter().all(|v| v.is_finite()))
+            .map(Some)
+            .ok_or_else(|| format!("`{key}` must be three numbers")),
+    };
+    let (eye, target) = (free("eye")?, free("target")?);
     let kept = world.camera;
     if let Some(id) = subject(world, request)? {
         frame_one(world, id)?;
     }
+    // A free camera, for this image only.
+    world.camera.eye = eye.unwrap_or(world.camera.eye);
+    world.camera.target = target.unwrap_or(world.camera.target);
     let camera = describe::View::new(world, (width, height));
     let mut drawn = vec![];
     if request["lines"] == true {
