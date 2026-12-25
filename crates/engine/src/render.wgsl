@@ -8,6 +8,8 @@ struct Frame {
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
     // Which way a straight view looks; 1 in w when the view is straight.
     look: vec4f,
+    // Its color, then in w where it starts; where it ends, 0 without fog.
+    fog: vec4f, fog_end: vec4f,
 }
 // The range is in place.w.
 struct Lamp { place: vec4f, color: vec4f }
@@ -31,14 +33,15 @@ struct In {
     // Size, then line width.
     @location(11) measure: vec4f,
     // x: 0 when the back of each face is not drawn. y: alpha under this is not.
-    @location(12) sides: vec2f,
+    // z: how much of what is behind it hides.
+    @location(12) sides: vec3f,
 }
 struct Out {
     @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f,
     @location(2) normal: vec3f, @location(3) world: vec3f,
     @location(4) local: vec3f, @location(5) local_normal: vec3f,
     @location(6) @interpolate(flat) glow: vec4f, @location(7) @interpolate(flat) pattern: vec4f,
-    @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec2f,
+    @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec3f,
 }
 @vertex fn vs(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
@@ -132,5 +135,11 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
         light += answer(base, v.glow.w, normal, to_eye, away / distance)
             * lamps[i].color.rgb * fade * fade;
     }
-    return vec4f(shown(light + lit(v.glow.rgb)), 1.0);
+    var color = shown(light + lit(v.glow.rgb));
+    if frame.fog_end.x > 0.0 {
+        let away = distance(v.world, frame.eye.xyz) - frame.fog.w;
+        let span = max(frame.fog_end.x - frame.fog.w, 0.001);
+        color = mix(color, frame.fog.rgb, clamp(away / span, 0.0, 1.0));
+    }
+    return vec4f(color, v.sides.z);
 }

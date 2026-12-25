@@ -30,11 +30,11 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
 const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
-    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x2];
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x3];
 pub(crate) const VERTEX_FLOATS: usize = 12;
-const INSTANCE_FLOATS: usize = 34;
-/// The view, a matrix and a vector for each cascade, and five vectors.
-const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 80;
+const INSTANCE_FLOATS: usize = 35;
+/// The view, a matrix and a vector for each cascade, and seven vectors.
+const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 112;
 const LAMP_FLOATS: usize = 8;
 const SHADER: &str = include_str!("../render.wgsl");
 
@@ -70,6 +70,7 @@ pub(crate) struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    clear: wgpu::RenderPipeline,
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 4],
@@ -108,39 +109,50 @@ impl Renderer {
                 attributes: &INSTANCE,
             }),
         ];
-        let pipeline =
-            |entry, fragment, format: wgpu::TextureFormat, target: Option<wgpu::TextureFormat>| {
-                let targets = [target.map(Into::into)];
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: None,
-                    layout: None,
-                    vertex: wgpu::VertexState {
-                        module: &module,
-                        entry_point: Some(entry),
-                        buffers: &buffers,
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &module,
-                        entry_point: Some(fragment),
-                        targets: if target.is_some() { &targets } else { &[] },
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: Default::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let caster = pipeline("shadow", "cut", shadow::FORMAT, None);
-        let pipeline = pipeline("vs", "fs", DEPTH, Some(format));
+        let pipeline = |entry,
+                        fragment,
+                        format: wgpu::TextureFormat,
+                        target: Option<wgpu::TextureFormat>,
+                        // What is half seen through mixes with what is behind and does not hide it.
+                        clear: bool,
+                        layout: Option<&wgpu::PipelineLayout>| {
+            let targets = [target.map(|format| wgpu::ColorTargetState {
+                blend: clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                ..format.into()
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    buffers: &buffers,
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    targets: if target.is_some() { &targets } else { &[] },
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format,
+                    depth_write_enabled: Some(!clear),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let caster = pipeline("shadow", "cut", shadow::FORMAT, None, false, None);
+        // Both draw with the same bind groups, so the layout is written once.
+        let layout = layout(&device);
+        let [pipeline, clear] = [false, true]
+            .map(|clear| pipeline("vs", "fs", DEPTH, Some(format), clear, Some(&layout)));
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -168,6 +180,7 @@ impl Renderer {
             device,
             queue,
             pipeline,
+            clear,
             mesh,
             sizes,
             #[cfg(feature = "ui")]
@@ -245,6 +258,9 @@ impl Renderer {
         let [.., forward] = world.camera.basis();
         frame.extend(forward.to_array());
         frame.push(f32::from(u8::from(world.camera.span != 0.0)));
+        frame.extend(sky.fog.color);
+        frame.push(sky.fog.start);
+        frame.extend([sky.fog.end, 0.0, 0.0, 0.0]);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
         for (i, asset) in world.parts.models.iter().enumerate() {
             let now = asset.as_ref().map(Arc::as_ptr);
@@ -295,7 +311,8 @@ impl Renderer {
         );
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
-        for part in &scene.posed {
+        let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
+        for part in scene.posed.iter().chain(see_through) {
             part.mesh.buffer.get_or_init(|| {
                 buffer(
                     &self.device,
@@ -386,6 +403,31 @@ impl Renderer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
+        // From the farthest, so that the nearer ones mix over them.
+        if let Some(placed) = placed.as_ref().filter(|_| !scene.clear.is_empty()) {
+            pass.set_pipeline(&self.clear);
+            pass.set_vertex_buffer(1, placed.slice(..));
+            for one in &scene.clear {
+                let (vertices, texture) = match &one.part {
+                    Some(part) => {
+                        let Some(buffer) = part.mesh.buffer.get() else {
+                            continue;
+                        };
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
+                        let texture = part.texture.map(|t| &self.images[part.asset].1[t]);
+                        (0..size, texture)
+                    }
+                    None => {
+                        pass.set_vertex_buffer(0, self.mesh.slice(..));
+                        let first: u32 = self.sizes[..one.shape].iter().sum();
+                        (first..first + self.sizes[one.shape], None)
+                    }
+                };
+                pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
+                pass.draw(vertices, one.instance..one.instance + 1);
+            }
+        }
         #[cfg(feature = "ui")]
         self.texts.draw(&mut pass);
         #[cfg(feature = "ui")]
@@ -393,6 +435,57 @@ impl Renderer {
             self.menus.draw(&mut pass, &menus);
         }
     }
+}
+
+/// What `vs` and `fs` of the shader bind: the frame, then the image.
+fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
+    use wgpu::{BindingType as Type, BufferBindingType as Buffer, ShaderStages as Stages};
+    let group = |entries: &[(Stages, Type)]| {
+        let entries: Vec<_> = (0..)
+            .zip(entries)
+            .map(|(binding, &(visibility, ty))| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty,
+                count: None,
+            })
+            .collect();
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        })
+    };
+    let buffer = |ty| Type::Buffer {
+        ty,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let texture = |sample_type, view_dimension| Type::Texture {
+        sample_type,
+        view_dimension,
+        multisampled: false,
+    };
+    use wgpu::TextureViewDimension as Shape;
+    use wgpu::{SamplerBindingType as Sampler, TextureSampleType as Sample};
+    let frame = group(&[
+        (Stages::VERTEX_FRAGMENT, buffer(Buffer::Uniform)),
+        (Stages::FRAGMENT, texture(Sample::Depth, Shape::D2Array)),
+        (Stages::FRAGMENT, Type::Sampler(Sampler::Comparison)),
+        (
+            Stages::FRAGMENT,
+            buffer(Buffer::Storage { read_only: true }),
+        ),
+    ]);
+    let float = Sample::Float { filterable: true };
+    let image = group(&[
+        (Stages::FRAGMENT, texture(float, Shape::D2)),
+        (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
+    ]);
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(&frame), Some(&image)],
+        immediate_size: 0,
+    })
 }
 
 /// Clears the depth and keeps what the pass writes.
@@ -683,6 +776,33 @@ mod tests {
         let strip = look(&world, strip);
         assert!(strip.iter().any(|c| c[0] > 180 && c[1] < 30), "{strip:?}");
         assert_eq!(look(&world, [[50, 1]]), [[0; 3]]);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn fog_hides_what_is_far_and_opacity_mixes() {
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            w.sky.background = [0.0; 3];
+            w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3])));
+        });
+        world.spawn((
+            Pos([0.0, 0.0, 1.0]),
+            Shape::Box([1.0, 1.0, 0.1]),
+            Color([1.0, 0.0, 0.0]),
+            crate::Opacity(0.5),
+        ));
+        let [mixed] = look(&world, [[50, 50]]);
+        assert!(near(mixed, [255, 128, 128], 3), "{mixed:?}");
+        world.sky.fog = crate::Fog {
+            color: [0.0, 0.0, 1.0],
+            start: 0.0,
+            end: 0.5,
+        };
+        let [far] = look(&world, [[50, 50]]);
+        assert!(near(far, [0, 0, 255], 3), "{far:?}");
     }
 
     #[test]

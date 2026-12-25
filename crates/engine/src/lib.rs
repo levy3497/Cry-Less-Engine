@@ -70,7 +70,7 @@ pub use egui;
 pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
-pub use light::{Light, Material, Pattern, Sky};
+pub use light::{Fog, Light, Material, Pattern, Sky};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
@@ -136,6 +136,31 @@ pub enum Shape {
 /// Red, green and blue from 0 to 1.
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
 pub struct Color(pub [f32; 3]);
+
+/// How much a `Shape` or `Model` hides what is behind it, from 0 to 1. Below 1 it
+/// is drawn after everything else and casts no shadow. Without one it is solid.
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+pub struct Opacity(pub f32);
+
+/// Small glowing cubes that leave the object's `Pos` without stopping: sparks,
+/// smoke, snow. They are only drawn: nothing collides with them or is saved of each.
+// shortcut: a steady stream, so it shows whole as soon as it is added; a single
+// burst needs the step it began on.
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+pub struct Particles {
+    /// How many leave each second.
+    pub rate: f32,
+    /// Seconds that each one lasts, shrinking to nothing.
+    pub life: f32,
+    /// Metres per second.
+    pub velocity: [f32; 3],
+    /// How much each one differs from `velocity`, along every axis.
+    pub spread: f32,
+    /// Metres that each one is pulled down, per second, every second. Below 0 it rises.
+    pub fall: f32,
+    pub size: f32,
+    pub color: [f32; 3],
+}
 
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
 pub struct Camera {
@@ -230,6 +255,10 @@ pub struct World {
     /// stands on another, and they may overlap a little when pressed. Off by default and
     /// not part of a save.
     pub light_crowd: bool,
+    /// Poses per second of an animated model. Models in the same pose share one
+    /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
+    /// default and not part of a save.
+    pub pose_rate: f32,
 }
 
 impl World {
