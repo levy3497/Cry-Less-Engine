@@ -30,6 +30,7 @@ mod attach;
 mod audio;
 mod changes;
 mod describe;
+mod effect;
 mod events;
 mod files;
 #[cfg(feature = "gamepad")]
@@ -262,7 +263,7 @@ pub struct World {
     /// A screen effect of the game's own, in WGSL, run over the finished image and
     /// under text and menus. It defines `fn effect(uv: vec2f) -> vec3f` and may call
     /// `color(uv)`, `time()` and `size()`. Empty runs none, and so does one that does
-    /// not compile, which is said once on stderr. Not part of a save.
+    /// not compile, which `describe` warns about. Not part of a save.
     pub effect: String,
     /// See `set_panorama`.
     panorama: Option<std::sync::Arc<model::Image>>,

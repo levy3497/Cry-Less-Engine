@@ -539,6 +539,9 @@ pub(crate) fn describe(
     if effects_off(world) {
         told.push(json!({"code": "effects_off"}));
     }
+    if let Err(error) = crate::effect::check(&world.effect) {
+        told.push(json!({"code": "bad_effect", "error": error}));
+    }
     for check in &world.parts.checks {
         check(world, &mut told);
     }
@@ -702,6 +705,13 @@ mod tests {
         let mut g = crate::Game::new().setup(|w| w.sky.bloom = 1.0);
         let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
         assert!(told.contains("effects_off"), "{told}");
+    }
+
+    #[test]
+    fn a_broken_effect_of_the_code_is_told() {
+        let mut g = Game::new().setup(|w| w.effect = "fn effect() {}".into());
+        let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
+        assert!(told.contains("bad_effect"), "{told}");
     }
 
     #[test]

@@ -41,6 +41,7 @@ Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]
 - `describe` mostra os valores atuais com esses mesmos nomes: leia, mude e confira sem imagem.
 - A resposta traz `was` e `now`; para desfazer, mande o `was`.
 - Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
+- `effect` recebe o WGSL (veja a página `visual`). Se não compilar, a resposta traz o erro com a linha, e o efeito de antes continua. `""` tira o efeito.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
 - `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos o `effect`; carregar um save traz o dele, e `step` avisa.
 - Achou o valor bom? Escreva no `main.rs`: `start` esquece tudo.

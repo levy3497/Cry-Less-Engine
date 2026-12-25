@@ -1105,8 +1105,15 @@ mod tests {
         });
         world.effect = "fn effect(uv: vec2f) -> vec3f { return 1.0 - color(uv); }".into();
         assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
-        world.effect = "fn effect(uv: vec2f) -> vec3f { return nothing; }".into();
-        assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
+        // The second one compiles, but nothing fills its texture.
+        for bad in [
+            "fn effect(uv: vec2f) -> vec3f { return nothing; }",
+            "@group(0) @binding(3) var t: texture_2d<f32>;
+            fn effect(uv: vec2f) -> vec3f { return textureLoad(t, vec2i(), 0).rgb; }",
+        ] {
+            world.effect = bad.into();
+            assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
+        }
     }
 
     #[cfg(feature = "effects")]

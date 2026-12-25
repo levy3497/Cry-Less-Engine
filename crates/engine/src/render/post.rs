@@ -153,20 +153,27 @@ impl Post {
     /// Compiles the game's effect, once for each source. True when there is one to run.
     pub fn effect(&mut self, device: &wgpu::Device, source: &str) -> bool {
         if source != self.effect.0 {
+            let failed = |error: &dyn std::fmt::Display| {
+                eprintln!("World::effect does not compile: {error}");
+                None
+            };
             let compiled = (!source.is_empty()).then(|| {
-                let code = format!("{}\n{source}", include_str!("../effect.wgsl"));
+                if let Err(error) = crate::effect::check(source) {
+                    return failed(&error);
+                }
+                let code = crate::effect::whole(source);
+                // What is right may still be refused by the driver.
+                let inner = device.push_error_scope(wgpu::ErrorFilter::Internal);
                 let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("World::effect"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
                 });
                 let made = pipeline(device, &module, "show", None, self.format);
-                match pollster::block_on(scope.pop()) {
+                let refused = pollster::block_on(scope.pop());
+                match refused.or(pollster::block_on(inner.pop())) {
                     None => Some(made),
-                    Some(error) => {
-                        eprintln!("World::effect does not compile: {error}");
-                        None
-                    }
+                    Some(error) => failed(&error),
                 }
             });
             self.effect = (source.to_owned(), compiled.flatten());

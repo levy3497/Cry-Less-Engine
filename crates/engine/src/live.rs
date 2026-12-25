@@ -59,6 +59,9 @@ impl Game {
         if !fits(value) {
             return Err(format!("`{field}`: a number is too large"));
         }
+        if let ("effect", Some(source)) = (field, value.as_str()) {
+            crate::effect::check(source).map_err(|e| format!("`effect` does not compile: {e}"))?;
+        }
         let was = std::mem::replace(slot, value.clone());
         let (whole, w) = (all[head].take(), &mut self.world);
         match head {
@@ -211,6 +214,7 @@ mod tests {
         for (field, value, why) in [
             ("sky.blom", json!(1), "background, bloom"),
             ("Pos", json!([0, 0, 0]), "`name` or `id`"),
+            ("effect", json!("fn effect() {}"), "does not compile"),
             ("sky.bloom", json!("much"), "expected f32"),
             ("sky.bloom", json!(1e300), "too large"),
             ("sky.bloom", json!(null), "expected f32"),
