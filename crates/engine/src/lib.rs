@@ -53,6 +53,7 @@ mod testing;
 #[cfg(feature = "ui")]
 mod text;
 mod textures;
+mod threads;
 mod time;
 #[cfg(feature = "ui")]
 mod ui;
@@ -219,6 +220,9 @@ pub struct World {
     pub detail: f32,
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
+    /// Poses of models, floors for paths and the paths of `Follow` are made on every
+    /// core. The game plays the same. Off by default and not part of a save.
+    pub multithread: bool,
 }
 
 impl World {

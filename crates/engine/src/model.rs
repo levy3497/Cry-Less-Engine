@@ -1068,4 +1068,37 @@ mod tests {
         assert!(fading.fade.is_none() && same(&points(&fading), &points(&new)));
         assert!(fading.fade_to("reach", 0.5).fade.is_none());
     }
+
+    #[test]
+    #[ignore = "a measure, not a check: run with --release --nocapture"]
+    fn skin_time() {
+        let mut asset = load(include_bytes!("../fixtures/clips.glb")).unwrap();
+        for part in &mut Arc::get_mut(&mut asset).unwrap().parts {
+            let one = part.indices.clone();
+            while part.indices.len() < 15_000 {
+                part.indices.extend_from_slice(&one);
+            }
+            let one = part.vertices.clone();
+            while part.vertices.len() < 5_000 {
+                part.vertices.extend_from_slice(&one);
+            }
+        }
+        for count in [2, 10, 50] {
+            let models: Vec<_> = (0..count)
+                .map(|i| {
+                    let mut model = Model::new(0).play("turn");
+                    model.time = f64::from(i) * 0.01;
+                    model
+                })
+                .collect();
+            for on in [false, true] {
+                let start = std::time::Instant::now();
+                for _ in 0..50 {
+                    std::hint::black_box(crate::threads::map(on, &models, |m| asset.pose(m)));
+                }
+                let each = start.elapsed().as_secs_f64() * 20.0;
+                println!("{count} models, every core {on}: {each:.2} ms a frame");
+            }
+        }
+    }
 }
