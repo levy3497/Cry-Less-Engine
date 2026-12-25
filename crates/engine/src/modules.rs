@@ -126,8 +126,9 @@ pub fn sound(game: Game) -> Game {
 #[cfg(feature = "drawing")]
 pub fn drawing(game: Game) -> Game {
     let mut seen = None;
-    let mut image = None;
-    let mut timed = None;
+    // One renderer for both: egui sends each texture once, to whoever draws first.
+    let image = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let timed = image.clone();
     game.register::<Model>()
         .register::<Light>()
         .register::<Material>()
@@ -139,10 +140,10 @@ pub fn drawing(game: Game) -> Game {
                 .unwrap_or_else(|error| json!({"error": error}))
         })
         .op("draw_time", move |w, _| {
-            draw_time(w, &mut timed).unwrap_or_else(|error| json!({"error": error}))
+            draw_time(w, &mut timed.borrow_mut()).unwrap_or_else(|error| json!({"error": error}))
         })
         .op("shot", move |w, request| {
-            match shot(w, request, &mut image) {
+            match shot(w, request, &mut image.borrow_mut()) {
                 Ok(()) => json!({"tick": w.tick}),
                 Err(error) => json!({"error": error}),
             }
