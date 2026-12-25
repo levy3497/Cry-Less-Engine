@@ -142,18 +142,19 @@ pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
     }
 }
 
-/// The pieces of every `Lightning`, as thin boxes that only shine.
-fn bolts(world: &World, lists: &mut [Vec<f32>; 2], masks: &mut [Vec<[bool; PASSES]>; 2]) {
-    for (id, bolt) in world.each::<crate::Lightning>() {
+/// The pieces of every `Beam`, as thin boxes that only shine.
+fn beams(world: &World, lists: &mut [Vec<f32>; 2], masks: &mut [Vec<[bool; PASSES]>; 2]) {
+    let time = world.tick as f64 / 60.0;
+    for (id, beam) in world.each::<crate::Beam>() {
         let Some(Pos(from)) = world.get(id).filter(|_| !world.hides(id)) else {
             continue;
         };
         let Color(color) = world.get(id).unwrap_or(Color([0.7, 0.8, 1.0]));
         let finish = Material {
-            glow: color.map(|c| c * 3.0),
+            glow: color.map(|c| c * beam.glow),
             ..Default::default()
         };
-        for (a, b, width) in bolt.pieces(from.into()) {
+        for (a, b, width) in beam.pieces(from.into(), time) {
             let along = b - a;
             let turn = Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y));
             let size = Vec3::new(width, along.length() + width / 2.0, width);
@@ -580,9 +581,9 @@ impl Scene {
                 masks[mesh][hidden].push(caught);
             }
         }
-        // Not in what stands still: a bolt that comes and goes would remake probes.
+        // Not in what stands still: a beam that moves would remake probes.
         if !all {
-            bolts(world, &mut lists[0], &mut masks[0]);
+            beams(world, &mut lists[0], &mut masks[0]);
         }
         let before_particles = lists[0][0].len();
         if !all {

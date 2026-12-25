@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 mod attach;
 #[cfg(feature = "sound")]
 mod audio;
+mod beam;
 mod changes;
 mod describe;
 mod effect;
@@ -37,7 +38,6 @@ mod files;
 mod gamepad;
 mod input;
 mod light;
-mod lightning;
 mod lines;
 mod live;
 mod lod;
@@ -67,13 +67,13 @@ mod window;
 pub use attach::Attach;
 #[cfg(feature = "sound")]
 pub use audio::{Sound, Voice};
+pub use beam::Beam;
 #[cfg(feature = "ui")]
 pub use egui;
 pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
 pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky};
-pub use lightning::Lightning;
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
