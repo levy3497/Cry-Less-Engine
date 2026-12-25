@@ -56,6 +56,10 @@ pub struct Sky {
     /// before. Smooths edges and fine detail; what moves by itself may trail.
     /// Needs the `effects` feature.
     pub taa: bool,
+    /// SMAA: edges of the finished image are found and smoothed along their
+    /// length, keeping more detail than `smooth`, which it replaces. Needs the
+    /// `effects` feature.
+    pub smaa: bool,
     /// Color correction of the finished image, 0 leaves it as it is. -1 takes
     /// all color away, 1 doubles it. Needs the `effects` feature, like the four
     /// below.
@@ -106,6 +110,7 @@ impl Sky {
             antialias: 0.0,
             msaa: false,
             taa: false,
+            smaa: false,
             saturation: 0.0,
             contrast: 0.0,
             warmth: 0.0,

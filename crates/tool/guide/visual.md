@@ -41,7 +41,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
-- Os itens abaixo (brilho, bordas, `exposure`, `contact`, `focus`, `reflections`, `bounce`, `antialias`, `msaa`, `taa`, `saturation`, `contrast`, `warmth`,
+- Os itens abaixo (brilho, bordas, `exposure`, `contact`, `focus`, `reflections`, `bounce`, `antialias`, `msaa`, `taa`, `smaa`, `saturation`, `contrast`, `warmth`,
   `shafts`, `motion_blur`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
 - Em `bloom`, `exposure`, `contact` e `soft`, 0 desliga e 1 é o normal: ligue só os que servem à cena, e ache a força com `compare`.
 - Brilho: `w.sky.bloom` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
@@ -52,6 +52,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Luz rebatida: `w.sky.bounce` leva a luz e a cor de uma superfície para as vizinhas (até 2 m, só do que aparece na tela).
 - MSAA: `w.sky.msaa = true` amostra 4 vezes a borda de cada objeto; mais barato que `antialias`.
 - TAA: `w.sky.taa = true` mistura quadros seguidos; alisa borda e detalhe fino. O que se mexe sozinho pode deixar rastro.
+- SMAA: `w.sky.smaa = true` acha as bordas da imagem pronta e alisa ao longo delas; melhor que `smooth`, que ele substitui.
 - Bordas que não tremem: `w.sky.antialias` (até 1) desenha a cena maior e reduz. Custa caro: 1 desenha quatro vezes os pixels. `smooth` é o barato.
 - Correção de cor: `w.sky.saturation`, `contrast` e `warmth` (-1 a 1; 0 não muda).
 - Feixes de luz no ar: `w.sky.shafts` mostra o sol recortado pelas sombras e um halo nas lâmpadas. Só na frente de objetos, não contra o fundo.
