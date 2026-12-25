@@ -268,6 +268,32 @@ mod tests {
 
     use crate::*;
 
+    #[test]
+    fn a_game_may_bring_its_own_font() {
+        fn width(own: bool) -> f64 {
+            let mut g = Game::new()
+                .setup(move |w| {
+                    // Hack stands for the file of a game: it comes with egui.
+                    let mut fonts = egui::FontDefinitions::default();
+                    let family = egui::FontFamily::Name("game".into());
+                    let name = if own { "Hack" } else { "Ubuntu-Light" };
+                    fonts.families.insert(family, vec![name.into()]);
+                    w.ui().set_fonts(fonts);
+                })
+                .tick(|w| {
+                    egui::Area::new(egui::Id::unique("a")).show(&w.ui(), |ui| {
+                        let family = egui::FontFamily::Name("game".into());
+                        let text = egui::RichText::new("iiiiiiiiii").family(family);
+                        ui.label(text);
+                    });
+                });
+            g.handle(&serde_json::json!({"op": "step", "n": 2}));
+            let seen = g.handle(&serde_json::json!({"op": "describe"}));
+            seen["ui"][0]["rect"][2].as_f64().unwrap()
+        }
+        assert!(width(true) > width(false) * 1.5);
+    }
+
     #[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
     struct Menu {
         clicks: u32,
