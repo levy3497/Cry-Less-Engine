@@ -1,9 +1,11 @@
 //! What the camera sees and hears, as text, so an agent needs no image. It projects the
 //! world with the renderer's camera. Occlusion is ignored.
 
+#[cfg(feature = "ui")]
+use crate::Text;
 #[cfg(feature = "physics")]
 use crate::physics::Physics;
-use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, Text, World};
+use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, World};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -352,6 +354,12 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
     Some(corners.as_chunks::<3>().0.to_vec())
 }
 
+#[cfg(not(feature = "ui"))]
+fn texts(_: &World, _: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
+    Default::default()
+}
+
+#[cfg(feature = "ui")]
 /// The lines on screen with their rectangles, and what is wrong with them.
 fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     let lines: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
@@ -595,7 +603,10 @@ pub(crate) fn describe(
         }
         data["sounds"] = json!(sounds);
     }
-    data["ui"] = json!(world.parts.ui.describe(frame.1));
+    #[cfg(feature = "ui")]
+    {
+        data["ui"] = json!(world.parts.ui.describe(frame.1));
+    }
     if next < total {
         data["next_offset"] = json!(next);
     }

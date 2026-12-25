@@ -1,7 +1,9 @@
 //! Keys and mouse. The window and the `input` request feed the same functions,
 //! so a test through `Game::handle` covers what a player does.
 
-use crate::{FRAME, World, describe, ui};
+#[cfg(feature = "ui")]
+use crate::ui;
+use crate::{FRAME, World, describe};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -109,6 +111,7 @@ pub(crate) struct Input {
     /// Window size in pixels; none without a window.
     pub frame: Option<(u32, u32)>,
     /// The same input, on its way to the menus.
+    #[cfg(feature = "ui")]
     pub ui: ui::Events,
 }
 
@@ -161,20 +164,24 @@ impl Input {
     /// A key or button goes to the menus. Also for the repetition of a held key,
     /// which only they want.
     pub fn tell_ui(&mut self, name: &str, pressed: bool) {
-        if name.starts_with("mouse") && self.captured() {
-            return;
+        #[cfg(feature = "ui")]
+        if !(name.starts_with("mouse") && self.captured()) {
+            let event = ui::button(name, pressed, self.point(), self.modifiers());
+            event.into_iter().for_each(|e| self.ui.push(e));
         }
-        let event = ui::button(name, pressed, self.point(), self.modifiers());
-        event.into_iter().for_each(|e| self.ui.push(e));
     }
 
     fn leave_ui(&mut self) {
-        let (at, modifiers) = (self.point(), self.modifiers());
-        let mouse = self.held.iter().filter(|name| name.starts_with("mouse"));
-        self.ui
-            .leave(mouse.filter_map(|name| ui::button(name, false, at, modifiers)));
+        #[cfg(feature = "ui")]
+        {
+            let (at, modifiers) = (self.point(), self.modifiers());
+            let mouse = self.held.iter().filter(|name| name.starts_with("mouse"));
+            self.ui
+                .leave(mouse.filter_map(|name| ui::button(name, false, at, modifiers)));
+        }
     }
 
+    #[cfg(feature = "ui")]
     fn modifiers(&self) -> egui::Modifiers {
         let control = self.held.contains("control");
         egui::Modifiers {
@@ -186,6 +193,7 @@ impl Input {
         }
     }
 
+    #[cfg(feature = "ui")]
     fn point(&self) -> egui::Pos2 {
         ui::point(self.cursor.unwrap_or([0.5; 2]), self.frame())
     }
@@ -198,6 +206,7 @@ impl Input {
     /// like, and shortcuts with Control, are keys and not text.
     pub fn type_text(&mut self, text: &str) {
         if !text.contains(char::is_control) && !self.held.contains("control") {
+            #[cfg(feature = "ui")]
             self.ui.push(egui::Event::Text(text.into()));
         }
     }
@@ -205,6 +214,7 @@ impl Input {
     /// Releases would go to another window, so nothing stays held.
     pub fn lose_focus(&mut self) {
         self.leave_ui();
+        #[cfg(feature = "ui")]
         self.ui.push(egui::Event::WindowFocused(false));
         self.released.append(&mut self.held);
         self.sticks = Default::default();
@@ -227,6 +237,7 @@ impl Input {
         }
         self.cursor = Some(at.map(|v| v.clamp(0.0, 1.0)));
         if !self.captured() {
+            #[cfg(feature = "ui")]
             self.ui.push(egui::Event::PointerMoved(self.point()));
         }
     }
@@ -234,6 +245,7 @@ impl Input {
     pub fn scroll(&mut self, notches: f32) {
         self.wheel += notches;
         if notches != 0.0 && !self.captured() {
+            #[cfg(feature = "ui")]
             self.ui.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
                 delta: egui::vec2(0.0, notches),

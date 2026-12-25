@@ -70,13 +70,14 @@ Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `m
 
 ## Pausa, saída e opções
 
-- `World::pause(true)` para a física, as rotas, a animação e os sons. As funções do jogo continuam, para o menu funcionar; as que movem coisas devem ficar em um estado (`Game::tick_in`, no guia) ou perguntar `paused()` antes.
-- Esc é uma tecla comum, que também solta o cursor preso. Quem fecha o jogo é `World::quit()` ou o botão da janela: dê sempre ao jogador um jeito de sair.
+- `World::pause(true)` para a física, as rotas, a animação e os sons. As funções do jogo continuam, para o menu funcionar; as que movem coisas ou leem a entrada do jogo entram com `tick_unpaused` ou num estado (`tick_in`), e relógio soma `w.delta()`.
+- Esc é uma tecla comum, que também solta o cursor preso. Quem fecha o jogo é `World::quit()` (vale no fim do passo) ou o botão da janela: dê sempre ao jogador um jeito de sair.
 - `set_master_volume` e `set_fullscreen` servem à tela de opções; `master_volume` e `fullscreen` leem.
-- `query` mostra `paused`, `quit`, `volume` e `window.fullscreen`. Sem janela, `quit` só aparece ali e os passos continuam.
 - Um jogo salvo não guarda nada disso. Ao carregar pelo menu de pausa, chame também `pause(false)`.
 
 ## Testes
+
+Use `cle test`, sem `--release`: compila mais rápido.
 
 Em Rust, no projeto do jogo: `#[cfg(test)] mod tests;` em `src/main.rs`, uma `fn game() -> Game` que o `main` também usa, e `src/tests.rs`:
 
@@ -116,23 +117,11 @@ fn the_door_opens() {
 
 ## Menus
 
-O jogo usa os widgets do [`egui`](https://docs.rs/egui/0.38.1), que a engine reexporta. Eles são refeitos em todo passo, dentro de um `tick`:
-
-```rust
-use cryless::{World, egui};
-
-fn menu(w: &mut World) {
-    let ui = w.ui();
-    egui::Window::new("Pausa").show(&ui, |ui| {
-        if ui.button("Jogar").clicked() { /* ... */ }
-    });
-}
-```
+Menus são do [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), refeitos em todo passo dentro de um `tick`: `egui::Area::new(..).show(&w.ui(), ..)`. Veja "Pausa e menus".
 
 - Os menus aparecem na janela e no `shot`, por cima da cena e dos `Text`.
-- `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique. Um item rolado para fora da área visível pode aparecer com o retângulo de onde estaria.
+- `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique.
 - Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
-- Para clicar, use `click` com o rótulo, na ferramenta ou no teste.
 - A tela tem sempre 540 pontos de altura, em qualquer janela.
 - O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
 - Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.
@@ -140,5 +129,5 @@ fn menu(w: &mut World) {
 ## Pacote
 
 - O pacote leva o executável, `THIRD-PARTY.txt` e os arquivos `LICENSE*` do projeto. Vai junto a pasta `resources/`, se houver; o resto precisa estar no executável, com `include_bytes!`.
-- `pack` recusa um executável que contenha um caminho deste computador.
+- `pack` recusa um executável com caminho deste computador.
 - `Cargo.toml` aponta para a pasta da engine neste computador. Troque o caminho se mover a engine.

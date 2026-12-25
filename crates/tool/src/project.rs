@@ -46,7 +46,11 @@ pub fn create(folder: &Path) -> Result<String, String> {
     let path = toml::Value::from(from_game(&engine));
     // One build folder for every game: the engine compiles once, not once per game.
     let shared = format!("{}/target/games", from_game(&root));
-    let config = format!("[build]\ntarget-dir = {}\n", toml::Value::from(shared));
+    // The linker that ships with Rust relinks a game in about half the time.
+    let config = format!(
+        "[build]\ntarget-dir = {}\n\n[target.x86_64-pc-windows-msvc]\nlinker = \"rust-lld\"\n",
+        toml::Value::from(shared)
+    );
     // So that a session opened in the game has the tool. It names a file of this
     // computer, so git leaves it out.
     let cle = std::env::current_exe().map_err(|e| format!("cannot find the tool: {e}"))?;
@@ -58,7 +62,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cryless = {{ package = "cryless-engine", path = {path} }}
+# A new game is empty. Add to `features` only what it uses: "ui" (menus and text),
+# "models" (GLB), "physics", "paths", "sound", "animation", "attach", "gamepad".
+# "drawing" is what `describe` and `shot` see.
+cryless = {{ package = "cryless-engine", path = {path}, default-features = false, features = ["drawing"] }}
 serde = {{ version = "1", features = ["derive"] }}
 
 [workspace]

@@ -2,6 +2,7 @@
 //! over the same vertices, so that posing them is the same.
 
 use crate::model::Vertex;
+#[cfg(feature = "models")]
 use meshopt::{SimplifyOptions, VertexDataAdapter, simplify_with_attributes_and_locks};
 
 /// A model smaller than this many pixels uses the next level, for a
@@ -15,6 +16,7 @@ pub(crate) fn level(pixels: f32, detail: f32) -> usize {
     SIZES.iter().filter(|size| pixels < **size * scale).count()
 }
 
+#[cfg(feature = "models")]
 /// The indices of levels 1 and up. What cannot be made simpler stays as it is.
 pub(crate) fn coarser(vertices: &[Vertex], indices: &[u32]) -> [Vec<u32>; SIZES.len()] {
     let whole = indices.as_chunks::<3>().0.as_flattened();

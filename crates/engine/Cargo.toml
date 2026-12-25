@@ -7,8 +7,10 @@ publish = false
 
 # One per part of `Game::new`. A game picks with `default-features = false`.
 [features]
-default = ["ui", "paths", "physics", "attach", "animation", "sound", "drawing"]
-ui = []
+default = ["ui", "models", "paths", "physics", "attach", "animation", "sound", "drawing"]
+ui = ["dep:egui", "dep:egui-wgpu"]
+# Loading GLB files.
+models = ["dep:gltf", "dep:meshopt"]
 paths = ["physics", "dep:rerecast"]
 physics = ["dep:rapier3d"]
 attach = []
@@ -22,10 +24,10 @@ gamepad = ["dep:gilrs"]
 ciborium = "0.2"
 crc32fast = "1.5"
 gilrs = { optional = true, version = "0.11" }
-egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
-egui-wgpu = { version = "0.38.1", default-features = false }
-gltf = "1.4.1"
-meshopt = "0.7.0"
+egui = { optional = true, version = "0.38.1", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { optional = true, version = "0.38.1", default-features = false }
+gltf = { optional = true, version = "1.4.1" }
+meshopt = { optional = true, version = "0.7.0" }
 hecs = "0.11.4"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

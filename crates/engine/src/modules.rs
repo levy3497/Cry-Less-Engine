@@ -16,6 +16,7 @@ pub(crate) struct State {
     pub(crate) files: files::Files,
     #[cfg(feature = "sound")]
     pub(crate) audio: audio::Audio,
+    #[cfg(feature = "ui")]
     pub(crate) ui: ui::Ui,
     /// What each part says is wrong, asked by `describe`.
     pub(crate) checks: Vec<fn(&World, &mut Vec<Value>)>,
@@ -66,11 +67,12 @@ impl Game {
 /// The frame of the menus: open while the `Game` stage runs.
 #[cfg(feature = "ui")]
 pub fn ui(game: Game) -> Game {
-    game.system(Stage::Input, |w| {
-        let frame = w.input.frame();
-        w.parts.ui.begin(frame, w.input.ui.take());
-    })
-    .system(Stage::Paths, |w| w.parts.ui.end())
+    game.register::<Text>()
+        .system(Stage::Input, |w| {
+            let frame = w.input.frame();
+            w.parts.ui.begin(frame, w.input.ui.take());
+        })
+        .system(Stage::Paths, |w| w.parts.ui.end())
 }
 
 /// `Follow`: walkers find their way.
@@ -127,7 +129,6 @@ pub fn drawing(game: Game) -> Game {
     let mut image = None;
     let mut timed = None;
     game.register::<Model>()
-        .register::<Text>()
         .register::<Light>()
         .register::<Material>()
         .register::<Terrain>()
@@ -268,6 +269,7 @@ fn drawing_check(w: &World, out: &mut Vec<Value>) {
     if seen && black(w.sky.sun_color) && black(w.sky.ambient) && describe::lamps(w).is_empty() {
         out.push(json!({"code": "no_light"}));
     }
+    #[cfg(feature = "ui")]
     for (id, text) in w.each::<Text>() {
         if !text.position.iter().all(|v| (0.0..=1.0).contains(v)) {
             out.push(json!({"code": "text_off_screen", "id": id}));

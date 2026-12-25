@@ -6,6 +6,7 @@
 #![cfg_attr(
     not(all(
         feature = "ui",
+        feature = "models",
         feature = "paths",
         feature = "physics",
         feature = "attach",
@@ -13,7 +14,7 @@
         feature = "sound",
         feature = "drawing"
     )),
-    allow(dead_code, unused_imports)
+    allow(dead_code, unused_imports, unused_variables)
 )]
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -49,9 +50,11 @@ mod render;
 mod save;
 mod terrain;
 mod testing;
+#[cfg(feature = "ui")]
 mod text;
 mod textures;
 mod time;
+#[cfg(feature = "ui")]
 mod ui;
 mod window;
 
@@ -59,6 +62,7 @@ mod window;
 pub use attach::Attach;
 #[cfg(feature = "sound")]
 pub use audio::{Sound, Voice};
+#[cfg(feature = "ui")]
 pub use egui;
 pub use events::Level;
 pub use hecs::Component;
@@ -74,6 +78,7 @@ pub use physics::{
 };
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
+#[cfg(feature = "ui")]
 pub use text::Text;
 pub use time::{State, Timer};
 

@@ -1,6 +1,7 @@
 //! Draws the world's shapes and models, with one sun and its shadows and any
 //! number of lamps, into a window or into an image for the agent.
 
+#[cfg(feature = "ui")]
 mod menus;
 mod scene;
 mod shadow;
@@ -8,9 +9,11 @@ mod terrain;
 
 pub(crate) use scene::{Scene, meshes, pieces};
 
+#[cfg(feature = "ui")]
+use crate::Text;
+use crate::World;
 use crate::describe::{FAR, NEAR, lamps};
 use crate::model::{Asset, Image};
-use crate::{Text, World};
 use glam::Mat4;
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
@@ -70,6 +73,7 @@ pub(crate) struct Renderer {
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 4],
+    #[cfg(feature = "ui")]
     texts: menus::Texts,
     uniform: wgpu::Buffer,
     shadows: Shadows,
@@ -78,6 +82,7 @@ pub(crate) struct Renderer {
     images: Vec<(Option<Weak<Asset>>, Vec<Skin>)>,
     lands: Lands,
     poses: scene::Poses,
+    #[cfg(feature = "ui")]
     menus: menus::Menus,
 }
 
@@ -155,7 +160,9 @@ impl Renderer {
         let blank = upload(&device, &queue, &blank);
         let white =
             [&pipeline, &shadows.pipeline].map(|p| texture_group(&device, p, &blank, repeat));
+        #[cfg(feature = "ui")]
         let texts = menus::Texts::new(&device, format);
+        #[cfg(feature = "ui")]
         let menus = menus::Menus::new(&device, format);
         Ok(Self {
             device,
@@ -163,6 +170,7 @@ impl Renderer {
             pipeline,
             mesh,
             sizes,
+            #[cfg(feature = "ui")]
             texts,
             uniform,
             shadows,
@@ -170,6 +178,7 @@ impl Renderer {
             images: vec![],
             lands: Lands::default(),
             poses: Default::default(),
+            #[cfg(feature = "ui")]
             menus,
         })
     }
@@ -339,16 +348,19 @@ impl Renderer {
             objects(&mut self.shadows.pass(encoder, i), Some(i));
         }
         let size = (width, height);
+        #[cfg(feature = "ui")]
         let menus = self
             .menus
             .update(&self.device, &self.queue, world, size, encoder);
         // The image of a single object has no text.
+        #[cfg(feature = "ui")]
         let lines: Vec<Text> = world
             .each()
             .into_iter()
             .filter(|_| world.only.is_none())
             .map(|(_, text)| text)
             .collect();
+        #[cfg(feature = "ui")]
         self.texts
             .update(&self.device, &self.queue, lines, size, encoder);
         let mut pass = encoder
@@ -374,7 +386,9 @@ impl Renderer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
+        #[cfg(feature = "ui")]
         self.texts.draw(&mut pass);
+        #[cfg(feature = "ui")]
         if world.only.is_none() {
             self.menus.draw(&mut pass, &menus);
         }
