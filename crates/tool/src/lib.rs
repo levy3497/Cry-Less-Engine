@@ -25,12 +25,19 @@ pub const GUIDE: &str = concat!(
     include_str!("../guide.md")
 );
 
-/// The guide and, when this computer has Blender, where it is: it is seldom in `PATH`.
-pub fn guide() -> String {
-    match blender() {
-        Some(path) => format!("{GUIDE}\nBlender: `{}`\n", path.display()),
-        None => GUIDE.into(),
-    }
+/// A page of the guide. Without a name, the guide itself, which lists the pages,
+/// and, when this computer has Blender, where it is: it is seldom in `PATH`.
+pub fn guide(page: Option<&str>) -> Result<String, String> {
+    let Some(name) = page else {
+        return Ok(match blender() {
+            Some(path) => format!("{GUIDE}\nBlender: `{}`\n", path.display()),
+            None => GUIDE.into(),
+        });
+    };
+    let found = PAGES.iter().find(|(page, _)| *page == name);
+    let names: Vec<&str> = PAGES.iter().map(|(page, _)| *page).collect();
+    let missing = || format!("no page `{name}`; there is {}", names.join(", "));
+    found.map(|(_, text)| (*text).into()).ok_or_else(missing)
 }
 
 fn blender() -> Option<PathBuf> {
@@ -75,11 +82,30 @@ fn change(word: &str) -> Option<Value> {
     Some(request)
 }
 
-/// Compiles every example of the guide.
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-#[doc = include_str!("../guide.md")]
-struct Examples;
+/// The pages, served one at a time, and the examples of all the guide, compiled.
+macro_rules! pages {
+    ($($name:literal),*) => {
+        const PAGES: &[(&str, &str)] =
+            &[$(($name, include_str!(concat!("../guide/", $name, ".md")))),*];
+
+        #[cfg(doctest)]
+        #[doc = include_str!("../README.md")]
+        #[doc = include_str!("../guide.md")]
+        $(#[doc = include_str!(concat!("../guide/", $name, ".md"))])*
+        struct Examples;
+    };
+}
+pages!(
+    "componentes",
+    "entrada",
+    "fisica",
+    "modelos",
+    "visual",
+    "menus",
+    "som",
+    "salvar",
+    "avisos"
+);
 
 const REPLY: &str = "@cle ";
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
@@ -454,5 +480,14 @@ mod tests {
         assert_eq!(limit(&json!({"op": "query"})), ANSWER_LIMIT);
         assert!(limit(&json!({"op": "step", "n": 2520})) > Duration::from_secs(200));
         assert_eq!(limit(&json!({"op": "step", "n": u64::MAX})), PROFILE_LIMIT);
+    }
+
+    #[test]
+    fn the_guide_lists_every_page_and_each_fits_one_reading() {
+        for (name, text) in PAGES {
+            assert!(GUIDE.contains(&format!("| `{name}` |")), "{name}");
+            assert!(text.len() < 32_000, "{name}");
+        }
+        assert!(guide(Some("no such page")).unwrap_err().contains("menus"));
     }
 }

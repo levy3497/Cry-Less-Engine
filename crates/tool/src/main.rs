@@ -11,6 +11,13 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct Page {
+    /// A page the guide lists, such as `menus`. Leave it out for the guide itself.
+    #[serde(default)]
+    page: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct Project {
     /// Folder of the game, the one with its Cargo.toml.
     project: String,
@@ -127,10 +134,10 @@ fn answer(result: Result<impl ToString, String>) -> CallToolResult {
 #[tool_router(server_handler)]
 impl Server {
     #[tool(
-        description = "Read this first: how to work with this tool and everything a game can use from the engine, with examples"
+        description = "Read this first: how to work with this tool and what a game can use from the engine. Without `page`, the guide and its list of pages; with `page`, one subject, to read before programming it"
     )]
-    fn guide(&self) -> CallToolResult {
-        answer(Ok(cle::guide()))
+    fn guide(&self, Parameters(p): Parameters<Page>) -> CallToolResult {
+        answer(cle::guide(p.page.as_deref()))
     }
 
     #[tool(
@@ -253,7 +260,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [] => None,
-        ["guide"] => Some(Ok(cle::guide())),
+        ["guide"] => Some(cle::guide(None)),
+        ["guide", page] => Some(cle::guide(Some(page))),
         ["new", folder] => Some(cle::create(folder.as_ref())),
         ["test"] => Some(cle::test(".".as_ref())),
         ["test", folder] => Some(cle::test(folder.as_ref())),
@@ -271,7 +279,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             words,
         )),
         _ => Some(Err(
-            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
+            "usage: cle guide [PAGE] | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
         )),
     };
     match result {

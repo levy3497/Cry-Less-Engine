@@ -2,3 +2,4 @@
 # cle serves these two; CRLF on Windows would push them past the guide size limit
 crates/tool/README.md text eol=lf
 crates/tool/guide.md text eol=lf
+crates/tool/guide/*.md text eol=lf
