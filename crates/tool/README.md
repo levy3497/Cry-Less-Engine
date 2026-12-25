@@ -24,6 +24,8 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
+| `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
+| `keep`, `back` | `keep` guarda este ponto com um nome (em `states/` do jogo); `back` volta a ele, ou a um `tick` anterior, repetindo a mesma entrada. Para comparar dois caminhos: `keep`, tente um, `keep`, `back` |
 | `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |

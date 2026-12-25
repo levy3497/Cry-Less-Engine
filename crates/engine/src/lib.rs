@@ -37,6 +37,7 @@ mod gamepad;
 mod input;
 mod light;
 mod lines;
+mod live;
 mod lod;
 mod model;
 pub mod modules;
@@ -571,11 +572,19 @@ impl Game {
             Some("set") => self
                 .change(request)
                 .unwrap_or_else(|error| json!({"error": error})),
+            Some("spawn") => self
+                .spawn_live(request)
+                .unwrap_or_else(|error| json!({"error": error})),
+            Some("despawn") => self
+                .despawn_live(request)
+                .unwrap_or_else(|error| json!({"error": error})),
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names =
-                        vec!["step", "profile", "click", "input", "query", "set", "files"];
+                    let mut names = vec![
+                        "step", "profile", "click", "input", "query", "set", "spawn", "despawn",
+                        "files",
+                    ];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");

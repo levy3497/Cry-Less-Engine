@@ -18,6 +18,41 @@ struct Page {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct Spawn {
+    /// Registered components by name, such as {"Name": "box", "Pos": [0, 1, 0]}.
+    #[serde(default)]
+    parts: Option<serde_json::Map<String, Value>>,
+    /// Start from the components of this object, by name; `parts` go over them.
+    #[serde(default)]
+    copy: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Despawn {
+    /// Removes every object of this name.
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Keep {
+    /// Letters, numbers, `-` or `_`.
+    name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Back {
+    /// A state saved by `keep`; without it, this run.
+    #[serde(default)]
+    name: Option<String>,
+    /// Stop at this tick.
+    #[serde(default)]
+    tick: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct Project {
     /// Folder of the game, the one with its Cargo.toml.
     project: String,
@@ -230,6 +265,32 @@ impl Server {
                 "op": "set", "name": p.name, "id": p.id, "field": p.field, "value": p.value,
             }))
         })
+    }
+
+    #[tool(
+        description = "Make an object in the running game, new or a copy. The code does not change"
+    )]
+    fn spawn(&self, Parameters(p): Parameters<Spawn>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "spawn", "parts": p.parts, "copy": p.copy})))
+    }
+
+    #[tool(description = "Remove objects from the running game, by name or id")]
+    fn despawn(&self, Parameters(p): Parameters<Despawn>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "despawn", "name": p.name, "id": p.id})))
+    }
+
+    #[tool(
+        description = "Keep this point of the game under a name, to come back with `back`. Stays on disk, in states/ of the game"
+    )]
+    fn keep(&self, Parameters(p): Parameters<Keep>) -> CallToolResult {
+        self.with(|s| s.keep(&p.name))
+    }
+
+    #[tool(
+        description = "Go back to a kept state, or to an earlier tick: the same input is played again, exactly. To try two ways from one point, `keep` it, try one, `keep` that, and `back` to the first"
+    )]
+    fn back(&self, Parameters(p): Parameters<Back>) -> CallToolResult {
+        self.with(|s| s.back(p.name.as_deref(), p.tick))
     }
 
     #[tool(
