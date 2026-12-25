@@ -35,7 +35,7 @@ struct In {
     @location(8) color: vec4f,
     // w: roughness.
     @location(9) glow: vec4f,
-    // w: 0 none, 1 checker, 2 grid.
+    // w: 0 none, 1 checker, 2 grid, 3 a picture, whose x and y say which.
     @location(10) pattern: vec4f,
     // Size, then line width.
     @location(11) measure: vec4f,
@@ -81,12 +81,26 @@ fn shown(c: vec3f) -> vec3f {
     if frame.sun.w == 0.0 { return c; }
     return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
-fn patterned(v: Out, base: vec3f) -> vec3f {
-    if v.pattern.w == 0.0 { return base; }
-    // Each face uses the two axes that it lies along.
+// Each face uses the two axes that it lies along.
+fn flat_on(v: Out) -> vec2f {
     let side = abs(v.local_normal);
-    var at = v.local.xy;
-    if side.y > max(side.x, side.z) { at = v.local.xz; } else if side.x > side.z { at = v.local.zy; }
+    if side.y > max(side.x, side.z) { return v.local.xz; }
+    if side.x > side.z { return v.local.zy; }
+    return v.local.xy;
+}
+// Where a picture of the game is read: upright, and not mirrored, on the walls.
+fn tiled(v: Out) -> vec2f {
+    let side = abs(v.local_normal);
+    var at = flat_on(v);
+    if side.y <= max(side.x, side.z) {
+        let turn = select(v.local_normal.z, -v.local_normal.x, side.x > side.z);
+        at *= vec2f(select(1.0, -1.0, turn < 0.0), -1.0);
+    }
+    return at / v.measure.xy + 0.5;
+}
+fn patterned(v: Out, base: vec3f) -> vec3f {
+    if v.pattern.w == 0.0 || v.pattern.w == 3.0 { return base; }
+    let at = flat_on(v);
     let size = v.measure.xy;
     var on = false;
     if v.pattern.w == 1.0 {
@@ -190,12 +204,13 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
     return 1.0;
 }
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let texel = textureSample(image, image_sampler, v.uv) * v.color;
-    let map = textureSample(relief, image_sampler, v.uv).xyz;
+    let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
+    let texel = textureSample(image, image_sampler, uv) * v.color;
+    let map = textureSample(relief, image_sampler, uv).xyz;
     let real = frame.sun_color.w == 1.0;
     // Before any pixel is dropped: it looks at its neighbors.
     var normal = normalize(v.normal) * select(-1.0, 1.0, front);
-    let rough = bumped(normal, v.world, v.uv, map);
+    let rough = bumped(normal, v.world, uv, map);
     if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
     if real { normal = rough; }
     let base = lit(patterned(v, texel.rgb));

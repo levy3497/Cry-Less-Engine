@@ -74,6 +74,17 @@ impl Sky {
 }
 
 impl crate::World {
+    /// A picture for `Pattern::Image`, from the bytes of a PNG, normally
+    /// `include_bytes!`. Saves keep the handle, not the picture: load the same
+    /// ones in the same order in `setup`.
+    pub fn load_image(&mut self, png: &[u8]) -> Picture {
+        match decode(png) {
+            Ok(image) => self.pictures.push(std::sync::Arc::new(image)),
+            Err(error) => panic!("cannot load the image: {error}"),
+        }
+        Picture(self.pictures.len() - 1)
+    }
+
     /// Puts a picture all around the scene, behind everything, from the bytes of a
     /// PNG twice as wide as tall (an equirectangular panorama), normally
     /// `include_bytes!`. With `Sky::exposure` it also lights the surfaces and they
@@ -157,4 +168,16 @@ pub enum Pattern {
         width: [f32; 2],
         color: [f32; 3],
     },
+    /// A picture of the game, one every `size` metres across each face, tinted by
+    /// `Color` (white leaves it as it is). On a `Shape` or `Terrain`, not a
+    /// `Model`. `relief` is a normal map, seen with `Sky::exposure`.
+    Image {
+        image: Picture,
+        size: f32,
+        relief: Option<Picture>,
+    },
 }
+
+/// A picture of `World::load_image`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture(pub usize);

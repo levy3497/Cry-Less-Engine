@@ -166,6 +166,16 @@ pub(super) fn instance(
         Some(Pattern::Grid { size, width, color }) => {
             (2.0, color, [size[0], size[1], width[0], width[1]])
         }
+        // In place of a color: which picture, and 1 more than its normal map.
+        Some(Pattern::Image {
+            image,
+            size,
+            relief,
+        }) => {
+            let relief = relief.map_or(0, |r| r.0 + 1);
+            let picked = [image.0 as f32, relief as f32, 0.0];
+            (3.0, picked, [size, size, 0.0, 0.0])
+        }
     };
     out.extend(place.to_cols_array());
     out.extend(color);
@@ -180,6 +190,13 @@ pub(super) fn instance(
 }
 
 /// Something half seen through: one instance of a shape's mesh or of a model's part.
+/// The picture and normal map of one instance, if it has a `Pattern::Image`.
+pub(super) fn picture(instances: &[f32], i: u32) -> Option<(usize, usize)> {
+    let at = i as usize * INSTANCE_FLOATS;
+    let one = &instances[at..at + INSTANCE_FLOATS];
+    (one[27] == 3.0).then(|| (one[24] as usize, one[25] as usize))
+}
+
 pub(crate) struct Clear {
     pub shape: usize,
     pub part: Option<Posed>,

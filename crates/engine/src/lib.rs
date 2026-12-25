@@ -70,7 +70,7 @@ pub use egui;
 pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
-pub use light::{Fog, Light, Material, Pattern, Sky};
+pub use light::{Fog, Light, Material, Pattern, Picture, Sky};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
@@ -266,6 +266,8 @@ pub struct World {
     pub effect: String,
     /// See `set_panorama`.
     panorama: Option<std::sync::Arc<model::Image>>,
+    /// See `load_image`.
+    pictures: Vec<std::sync::Arc<model::Image>>,
 }
 
 impl World {
