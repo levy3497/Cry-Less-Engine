@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 mod attach;
 #[cfg(feature = "sound")]
 mod audio;
+mod beam;
 mod changes;
 mod describe;
 mod effect;
@@ -66,6 +67,7 @@ mod window;
 pub use attach::Attach;
 #[cfg(feature = "sound")]
 pub use audio::{Sound, Voice};
+pub use beam::Beam;
 #[cfg(feature = "ui")]
 pub use egui;
 pub use events::Level;
