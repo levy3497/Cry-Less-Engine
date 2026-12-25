@@ -175,7 +175,8 @@ pub(super) fn instance(
     out.push(kind);
     let [a, b, c, d] = measure;
     out.extend([a.max(0.001), b.max(0.001), c, d]);
-    out.extend([f32::from(u8::from(both_sides)), cutoff, 1.0]);
+    let metal = finish.metal.clamp(0.0, 1.0);
+    out.extend([f32::from(u8::from(both_sides)), cutoff, 1.0, metal]);
 }
 
 /// Something half seen through: one instance of a shape's mesh or of a model's part.
@@ -356,6 +357,7 @@ pub(crate) struct Posed {
     pub count: [u32; 2],
     pub asset: usize,
     pub texture: Option<usize>,
+    pub relief: Option<usize>,
 }
 
 impl Posed {
@@ -441,7 +443,7 @@ impl Scene {
                         let color = [r, g, b, piece.w_axis.y];
                         let mut one = vec![];
                         instance(&mut one, place * piece, color, finish, false, 0.0);
-                        one[INSTANCE_FLOATS - 1] = alpha;
+                        one[INSTANCE_FLOATS - 2] = alpha;
                         far.push((eye.distance(at.into()), mesh, None, one));
                     }
                 }
@@ -530,13 +532,14 @@ impl Scene {
                         let mut one = vec![];
                         let (both, cutoff) = (part.both_sides, part.cutoff);
                         instance(&mut one, place, [r, g, b, 0.0], finish, both, cutoff);
-                        one[INSTANCE_FLOATS - 1] = alpha;
+                        one[INSTANCE_FLOATS - 2] = alpha;
                         let posed = Posed {
                             mesh: mesh.clone(),
                             instance: 0,
                             count: [1, 1],
                             asset: model.asset,
                             texture: part.texture,
+                            relief: part.relief,
                         };
                         far.push((eye.distance(center), 0, Some(posed), one));
                     }
@@ -578,6 +581,7 @@ impl Scene {
                     count: [visible, all],
                     asset: group.asset,
                     texture: part.texture,
+                    relief: part.relief,
                 });
                 let (both, cutoff) = (part.both_sides, part.cutoff);
                 for &(place, finish, _, caught, color) in &group.members {
@@ -682,7 +686,7 @@ mod tests {
             w.spawn((Pos::default(), Shape::Box([1.0; 3]), Opacity(0.0)));
         });
         let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
-        let last = |i: usize| scene.instances[i * INSTANCE_FLOATS + INSTANCE_FLOATS - 1];
+        let last = |i: usize| scene.instances[i * INSTANCE_FLOATS + INSTANCE_FLOATS - 2];
         assert_eq!(scene.shapes[0], [1, 1], "only the solid box");
         let order: Vec<u32> = scene.clear.iter().map(|one| one.instance).collect();
         assert_eq!(order, [1, 2]);

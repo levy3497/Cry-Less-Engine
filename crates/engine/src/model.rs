@@ -169,6 +169,8 @@ pub(crate) struct Part {
     pub coarser: [Vec<u32>; lod::LEVELS - 1],
     /// Index into `Asset::textures`.
     pub texture: Option<usize>,
+    /// Its normal map, also into `Asset::textures`.
+    pub relief: Option<usize>,
     pub both_sides: bool,
     /// Alpha under this is not drawn; 0 draws all of it.
     pub cutoff: f32,
@@ -249,7 +251,6 @@ fn ignored(file: &Value) -> Vec<String> {
         .iter()
         .flat_map(|a| list(&a["samplers"]));
     let found = [
-        ("normal_map", has("normalTexture")),
         ("occlusion_map", has("occlusionTexture")),
         ("emission", materials.iter().any(glows)),
         (
@@ -487,6 +488,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 vertices,
                 indices,
                 texture: material.base_color_texture().map(|t| t.texture().index()),
+                relief: emission.normal_texture().map(|t| t.texture().index()),
                 both_sides: primitive.material().double_sided(),
                 cutoff: match primitive.material().alpha_mode() {
                     gltf::material::AlphaMode::Opaque => 0.0,

@@ -5,11 +5,13 @@ struct Frame {
     shade: array<mat4x4f, 3>, reach: array<vec4f, 3>,
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
+    // In the w of the sun's color, 1 for the realistic look.
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
     // Which way a straight view looks; 1 in w when the view is straight.
     look: vec4f,
     // Its color, then in w where it starts; where it ends, 0 without fog.
     fog: vec4f, fog_end: vec4f,
+    ground: vec4f,
 }
 // The range is in place.w.
 struct Lamp { place: vec4f, color: vec4f }
@@ -21,6 +23,7 @@ struct Lamp { place: vec4f, color: vec4f }
 @group(0) @binding(3) var<storage, read> lamps: array<Lamp>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
+@group(1) @binding(2) var relief: texture_2d<f32>;
 struct In {
     @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) tint: vec4f,
     @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) d: vec4f,
@@ -33,15 +36,15 @@ struct In {
     // Size, then line width.
     @location(11) measure: vec4f,
     // x: 0 when the back of each face is not drawn. y: alpha under this is not.
-    // z: how much of what is behind it hides.
-    @location(12) sides: vec3f,
+    // z: how much of what is behind it hides. w: how much of a metal it is.
+    @location(12) sides: vec4f,
 }
 struct Out {
     @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f,
     @location(2) normal: vec3f, @location(3) world: vec3f,
     @location(4) local: vec3f, @location(5) local_normal: vec3f,
     @location(6) @interpolate(flat) glow: vec4f, @location(7) @interpolate(flat) pattern: vec4f,
-    @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec3f,
+    @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec4f,
 }
 @vertex fn vs(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
@@ -98,6 +101,49 @@ fn answer(base: vec3f, roughness: f32, normal: vec3f, to_eye: vec3f, to_light: v
     let middle = max(dot(normal, normalize(to_light + to_eye)), 0.0);
     return base * facing + (1.0 - roughness) * pow(middle, 2.0 / (spread * spread));
 }
+// The same of a physical material: GGX, and a metal has no color but its mirror.
+fn physical(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f, l: vec3f) -> vec3f {
+    let nl = dot(n, l);
+    if nl <= 0.0 { return vec3f(0.0); }
+    let a = max(roughness * roughness, 0.045);
+    let h = normalize(l + v);
+    let nh = max(dot(n, h), 0.0);
+    let nv = max(dot(n, v), 0.001);
+    let d = nh * nh * (a * a - 1.0) + 1.0;
+    let k = a * 0.5;
+    let seen = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    let f0 = mix(vec3f(0.04), base, metal);
+    let f = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    // A light of 1 shows a white matte surface as white, so there is no 1/pi.
+    return (base * (1.0 - metal) * (1.0 - f) + f * (a * a / (d * d)) * seen) * nl;
+}
+// What reaches a surface from all around: the ambient light from above, the
+// ground's from below, and on smooth surfaces the line between them, mirrored.
+fn around(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
+    let soft = mix(frame.ground.rgb, frame.ambient.rgb, n.y * 0.5 + 0.5);
+    let back = reflect(-v, n);
+    let sky = clamp(back.y / (roughness + 0.05) * 0.5 + 0.5, 0.0, 1.0);
+    let mirrored = mix(frame.ground.rgb, frame.ambient.rgb, sky);
+    let f0 = mix(vec3f(0.04), base, metal);
+    let grazing = max(vec3f(1.0 - roughness), f0) - f0;
+    let f = f0 + grazing * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    return base * (1.0 - metal) * soft + f * mirrored * (1.0 - roughness * 0.5);
+}
+// The normal a map asks for, with the axes of the texture found from how it and
+// the place change between pixels.
+fn bumped(n: vec3f, world: vec3f, uv: vec2f, map: vec3f) -> vec3f {
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let over = cross(down, n);
+    let under = cross(n, across);
+    let u = over * dpdx(uv).x + under * dpdy(uv).x;
+    let v = over * dpdx(uv).y + under * dpdy(uv).y;
+    let longest = max(dot(u, u), dot(v, v));
+    if longest == 0.0 { return n; }
+    let scale = inverseSqrt(longest);
+    let facing = sign(dot(across, over));
+    return normalize(mat3x3f(u * scale * facing, -v * scale * facing, n) * (map * 2.0 - 1.0));
+}
 // How much of the sun one cascade lets through.
 fn open_in(i: i32, world: vec3f, normal: vec3f) -> f32 {
     let p = (frame.shade[i] * vec4f(world + normal * frame.reach[i].z, 1.0)).xyz;
@@ -119,27 +165,48 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
 }
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv) * v.color;
+    let map = textureSample(relief, image_sampler, v.uv).xyz;
+    let real = frame.sun_color.w == 1.0;
+    // Before any pixel is dropped: it looks at its neighbors.
+    var normal = normalize(v.normal) * select(-1.0, 1.0, front);
+    let rough = bumped(normal, v.world, v.uv, map);
     if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
+    if real { normal = rough; }
     let base = lit(patterned(v, texel.rgb));
-    let normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
 
     let open = sunlit(v.world, normalize(v.normal));
-    var light = base * frame.ambient.rgb
-        + answer(base, v.glow.w, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
+    var light: vec3f;
+    if real {
+        light = around(base, v.glow.w, v.sides.w, normal, to_eye)
+            + physical(base, v.glow.w, v.sides.w, normal, to_eye, frame.sun.xyz)
+                * frame.sun_color.rgb * open;
+    } else {
+        light = base * frame.ambient.rgb
+            + answer(base, v.glow.w, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
+    }
     // shortcut: every pixel visits every lamp; sort them by tile when a game has dozens.
     for (var i = 0u; i < u32(frame.eye.w); i++) {
         let away = lamps[i].place.xyz - v.world;
         let distance = max(length(away), 0.0001);
         let fade = clamp(1.0 - distance / lamps[i].place.w, 0.0, 1.0);
-        light += answer(base, v.glow.w, normal, to_eye, away / distance)
-            * lamps[i].color.rgb * fade * fade;
+        var gives: vec3f;
+        if real {
+            gives = physical(base, v.glow.w, v.sides.w, normal, to_eye, away / distance);
+        } else {
+            gives = answer(base, v.glow.w, normal, to_eye, away / distance);
+        }
+        light += gives * lamps[i].color.rgb * fade * fade;
     }
-    var color = shown(light + lit(v.glow.rgb));
+    // The realistic look stays as light: the tone curve comes after, over the image.
+    var color = light + lit(v.glow.rgb);
+    if !real { color = shown(color); }
     if frame.fog_end.x > 0.0 {
         let away = distance(v.world, frame.eye.xyz) - frame.fog.w;
         let span = max(frame.fog_end.x - frame.fog.w, 0.001);
-        color = mix(color, frame.fog.rgb, clamp(away / span, 0.0, 1.0));
+        var fog = frame.fog.rgb;
+        if real { fog = lit(fog); }
+        color = mix(color, fog, clamp(away / span, 0.0, 1.0));
     }
     return vec4f(color, v.sides.z);
 }

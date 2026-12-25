@@ -19,6 +19,7 @@ use glam::Mat4;
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
 use shadow::Shadows;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 use terrain::Lands;
@@ -31,11 +32,11 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
 const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
-    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x3];
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 pub(crate) const VERTEX_FLOATS: usize = 12;
-const INSTANCE_FLOATS: usize = 35;
-/// The view, a matrix and a vector for each cascade, and seven vectors.
-const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 112;
+const INSTANCE_FLOATS: usize = 36;
+/// The view, a matrix and a vector for each cascade, and eight vectors.
+const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 128;
 const LAMP_FLOATS: usize = 8;
 const SHADER: &str = include_str!("../render.wgsl");
 
@@ -66,12 +67,15 @@ fn view(world: &World, aspect: f32) -> Mat4 {
 
 /// A texture as the camera pass and as the shadow pass bind it.
 type Skin = [wgpu::BindGroup; 2];
+type Skins = HashMap<(Option<usize>, Option<usize>), Skin>;
 
 pub(crate) struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
+    /// The same two, drawing into the 16 bits of the realistic look.
+    wide: [wgpu::RenderPipeline; 2],
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 4],
@@ -80,8 +84,11 @@ pub(crate) struct Renderer {
     uniform: wgpu::Buffer,
     shadows: Shadows,
     white: Skin,
-    /// Textures of each loaded model, uploaded on first use, and of which file.
-    images: Vec<(Option<Weak<Asset>>, Vec<Skin>)>,
+    /// The normal map of what has none.
+    flat: wgpu::TextureView,
+    /// Textures of each loaded model, uploaded on first use, and of which file:
+    /// one for each pair of color and normal map that its parts use.
+    images: Vec<(Option<Weak<Asset>>, Skins)>,
     lands: Lands,
     post: post::Post,
     poses: scene::Poses,
@@ -153,8 +160,12 @@ impl Renderer {
         let caster = pipeline("shadow", "cut", shadow::FORMAT, None, false, None);
         // Both draw with the same bind groups, so the layout is written once.
         let layout = layout(&device);
-        let [pipeline, clear] = [false, true]
-            .map(|clear| pipeline("vs", "fs", DEPTH, Some(format), clear, Some(&layout)));
+        let both = |format| {
+            [false, true]
+                .map(|clear| pipeline("vs", "fs", DEPTH, Some(format), clear, Some(&layout)))
+        };
+        let wide = both(post::WIDE);
+        let [pipeline, clear] = both(format);
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -166,15 +177,22 @@ impl Renderer {
         });
         let shadows = Shadows::new(&device, caster);
         let post = post::Post::new(&device, format);
-        let blank = Image {
+        let repeat = [wgpu::AddressMode::Repeat; 2];
+        let blank = upload(&device, &queue, &blank());
+        // A normal map that changes nothing.
+        let flat = Image {
             width: 1,
             height: 1,
-            rgba: vec![255; 4],
+            rgba: vec![128, 128, 255, 255],
         };
-        let repeat = [wgpu::AddressMode::Repeat; 2];
-        let blank = upload(&device, &queue, &blank);
-        let white =
-            [&pipeline, &shadows.pipeline].map(|p| texture_group(&device, p, &blank, repeat));
+        let flat = upload(&device, &queue, &flat);
+        let white = skin(
+            &device,
+            [&pipeline, &shadows.pipeline],
+            &blank,
+            &flat,
+            repeat,
+        );
         #[cfg(feature = "ui")]
         let texts = menus::Texts::new(&device, format);
         #[cfg(feature = "ui")]
@@ -184,6 +202,8 @@ impl Renderer {
             queue,
             pipeline,
             clear,
+            wide,
+            flat,
             mesh,
             sizes,
             #[cfg(feature = "ui")]
@@ -249,10 +269,14 @@ impl Renderer {
         }
         self.shadows.update(&self.queue, &scene.cascades);
         let sky = world.sky;
+        // Above 0 is the realistic look, whose light always adds up linearly.
+        let real = sky.exposure > 0.0;
+        let real_w = f32::from(u8::from(real));
+        let add = f32::from(u8::from(sky.linear || real));
         for (rgb, w) in [
             (world.camera.eye, lamps.len() as f32),
-            (sky.toward_sun().to_array(), f32::from(u8::from(sky.linear))),
-            (sky.sun_color, 0.0),
+            (sky.toward_sun().to_array(), add),
+            (sky.sun_color, real_w),
             (sky.ambient, 0.0),
         ] {
             frame.extend(rgb);
@@ -265,6 +289,8 @@ impl Renderer {
         frame.extend(sky.fog.color);
         frame.push(sky.fog.start);
         frame.extend([sky.fog.end, 0.0, 0.0, 0.0]);
+        frame.extend(sky.ground);
+        frame.push(0.0);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
         for (i, asset) in world.parts.models.iter().enumerate() {
             let now = asset.as_ref().map(Arc::as_ptr);
@@ -272,21 +298,32 @@ impl Renderer {
             if was.is_some_and(|(was, _)| was.as_ref().map(Weak::as_ptr) == now) {
                 continue;
             }
-            let groups = asset.as_ref().map_or_else(Vec::new, |asset| {
+            let mut groups = Skins::new();
+            if let Some(asset) = asset {
                 let images: Vec<_> = asset
                     .images
                     .iter()
                     .map(|i| upload(&self.device, &self.queue, i))
                     .collect();
-                asset
-                    .textures
-                    .iter()
-                    .map(|t| {
-                        [&self.pipeline, &self.shadows.pipeline]
-                            .map(|p| texture_group(&self.device, p, &images[t.image], t.wrap))
-                    })
-                    .collect()
-            });
+                for part in &asset.parts {
+                    let key = (part.texture, part.relief);
+                    if key == (None, None) {
+                        continue;
+                    }
+                    let [color, bumps] = [key.0, key.1].map(|t| t.map(|t| &asset.textures[t]));
+                    groups.entry(key).or_insert_with(|| {
+                        let white = || upload(&self.device, &self.queue, &blank());
+                        // shortcut: both are sampled as the color one asks, if there is one.
+                        let wrap = color
+                            .or(bumps)
+                            .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
+                        let color = color.map_or_else(white, |t| images[t.image].clone());
+                        let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
+                        let pipelines = [&self.pipeline, &self.shadows.pipeline];
+                        skin(&self.device, pipelines, &color, bumps, wrap)
+                    });
+                }
+            }
             let entry = (asset.as_ref().map(Arc::downgrade), groups);
             match self.images.get_mut(i) {
                 Some(old) => *old = entry,
@@ -356,7 +393,7 @@ impl Renderer {
                 let Some(vertices) = part.mesh.buffer.get() else {
                     continue;
                 };
-                let texture = part.texture.map(|t| &self.images[part.asset].1[t]);
+                let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
@@ -385,11 +422,24 @@ impl Renderer {
         self.texts
             .update(&self.device, &self.queue, lines, size, encoder);
         // With something to do to the whole image, the scene goes to one of its own.
-        let after = sky.bloom > 0.0 || sky.smooth;
+        let after = real || sky.bloom > 0.0 || sky.smooth;
         let drawn = match after {
-            true => self.post.scene(&self.device, size),
+            true => self.post.scene(&self.device, size, real),
             false => target.clone(),
         };
+        let [solid, mixed] = match real {
+            true => [&self.wide[0], &self.wide[1]],
+            false => [&self.pipeline, &self.clear],
+        };
+        // The background is a color as it should look; as light it is darker.
+        let background = sky.background.map(|c| {
+            let c = f64::from(c);
+            match real {
+                true if c <= 0.04045 => c / 12.92,
+                true => ((c + 0.055) / 1.055).powf(2.4),
+                false => c,
+            }
+        });
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -398,9 +448,9 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(sky.background[0]),
-                            g: f64::from(sky.background[1]),
-                            b: f64::from(sky.background[2]),
+                            r: background[0],
+                            g: background[1],
+                            b: background[2],
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -410,12 +460,12 @@ impl Renderer {
                 ..Default::default()
             })
             .forget_lifetime();
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
         // From the farthest, so that the nearer ones mix over them.
         if let Some(placed) = placed.as_ref().filter(|_| !scene.clear.is_empty()) {
-            pass.set_pipeline(&self.clear);
+            pass.set_pipeline(mixed);
             pass.set_vertex_buffer(1, placed.slice(..));
             for one in &scene.clear {
                 let (vertices, texture) = match &one.part {
@@ -425,7 +475,7 @@ impl Renderer {
                         };
                         pass.set_vertex_buffer(0, buffer.slice(..));
                         let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
-                        let texture = part.texture.map(|t| &self.images[part.asset].1[t]);
+                        let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
                         (0..size, texture)
                     }
                     None => {
@@ -441,9 +491,8 @@ impl Renderer {
         // Text and menus go over the finished image, as sharp as they are.
         if after {
             drop(pass);
-            let (bloom, smooth) = (sky.bloom, sky.smooth);
             self.post
-                .run(&self.device, &self.queue, encoder, target, bloom, smooth);
+                .run(&self.device, &self.queue, encoder, target, &sky);
             pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -466,6 +515,15 @@ impl Renderer {
         if world.only.is_none() {
             self.menus.draw(&mut pass, &menus);
         }
+    }
+}
+
+/// One white pixel, for what has no color image.
+fn blank() -> Image {
+    Image {
+        width: 1,
+        height: 1,
+        rgba: vec![255; 4],
     }
 }
 
@@ -512,6 +570,7 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
     let image = group(&[
         (Stages::FRAGMENT, texture(float, Shape::D2)),
         (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
+        (Stages::FRAGMENT, texture(float, Shape::D2)),
     ]);
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
@@ -552,12 +611,15 @@ fn group(
     })
 }
 
-fn texture_group(
+/// The groups of one image and its normal map, for the camera and for shadows,
+/// which do not look at the normal map.
+fn skin(
     device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
-    image: &wgpu::TextureView,
+    [camera, shadow]: [&wgpu::RenderPipeline; 2],
+    color: &wgpu::TextureView,
+    bumps: &wgpu::TextureView,
     [across, down]: [wgpu::AddressMode; 2],
-) -> wgpu::BindGroup {
+) -> Skin {
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: across,
         address_mode_v: down,
@@ -567,10 +629,14 @@ fn texture_group(
         ..Default::default()
     });
     let resources = [
-        wgpu::BindingResource::TextureView(image),
+        wgpu::BindingResource::TextureView(color),
         wgpu::BindingResource::Sampler(&sampler),
+        wgpu::BindingResource::TextureView(bumps),
     ];
-    group(device, &pipeline.get_bind_group_layout(1), &resources)
+    [
+        group(device, &camera.get_bind_group_layout(1), &resources),
+        group(device, &shadow.get_bind_group_layout(1), &resources[..2]),
+    ]
 }
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::TextureView {
@@ -808,6 +874,64 @@ mod tests {
         let strip = look(&world, strip);
         assert!(strip.iter().any(|c| c[0] > 180 && c[1] < 30), "{strip:?}");
         assert_eq!(look(&world, [[50, 1]]), [[0; 3]]);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_realistic_look_keeps_light_past_white_and_shines_metal() {
+        let cube = |exposure: f32, sun: f32, metal: f32| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                (w.sky.sun, w.sky.sun_color) = (FRONT, [sun; 3]);
+                (w.sky.ambient, w.sky.exposure) = ([0.3; 3], exposure);
+                let finish = Material {
+                    roughness: 0.6,
+                    metal,
+                    ..Material::default()
+                };
+                w.spawn((
+                    Pos::default(),
+                    Shape::Box([2.0; 3]),
+                    Color([0.8; 3]),
+                    finish,
+                ));
+            });
+            look(&world, [[50, 50]])[0][0]
+        };
+        // In 8 bits both suns are white; with the tone curve they still differ.
+        assert_eq!(cube(0.0, 3.0, 0.0), cube(0.0, 9.0, 0.0));
+        assert!(
+            cube(1.0, 4.0, 0.0) > cube(1.0, 1.5, 0.0),
+            "{} {}",
+            cube(1.0, 4.0, 0.0),
+            cube(1.0, 1.5, 0.0)
+        );
+        // Out of the sun a metal shows only what it mirrors, darker than paint.
+        assert!(cube(1.0, 0.0, 1.0) != cube(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_normal_map_tilts_the_light_to_the_side_it_says() {
+        // The blue half of the map leans left and down.
+        let glb = crate::model::sheet_with(WrappingMode::ClampToEdge, false, [1.0; 3], |text| {
+            text["materials"][0]["normalTexture"] = serde_json::json!({"index": 0});
+        });
+        let blue = |sun: [f32; 3]| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                (w.sky.sun, w.sky.sun_color, w.sky.exposure) = (sun, [1.0; 3], 1.0);
+                let model = w.load_model(&glb);
+                w.spawn((Pos::default(), model));
+            });
+            look(&world, [[66, 50]])[0][2]
+        };
+        let [left, right] = [-1.0, 1.0].map(|x| blue([x, 0.0, 1.0]));
+        assert!(left > right.saturating_add(40), "{left} {right}");
+        let [below, above] = [-1.0, 1.0].map(|y| blue([0.0, y, 1.0]));
+        assert!(below > above.saturating_add(40), "{below} {above}");
     }
 
     #[test]

@@ -21,6 +21,13 @@ pub struct Sky {
     pub bloom: f32,
     /// Smooths the jagged edges of the image.
     pub smooth: bool,
+    /// Above 0 turns on the realistic look, and 1 is a normal exposure: light may
+    /// go past white and a tone curve brings it back, surfaces answer as physical
+    /// materials, `metal` mirrors the sky and models show their normal maps.
+    pub exposure: f32,
+    /// With `exposure`, what lights surfaces from below, as `ambient` does from
+    /// above. Both are what smooth surfaces mirror.
+    pub ground: [f32; 3],
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -45,6 +52,8 @@ impl Sky {
             fog: Fog::default(),
             bloom: 0.0,
             smooth: false,
+            exposure: 0.0,
+            ground: [0.16, 0.13, 0.1],
         }
     }
 
@@ -68,6 +77,8 @@ pub struct Material {
     /// Seen even in the dark. It lights nothing else: add a `Light` for that.
     pub glow: [f32; 3],
     pub pattern: Option<Pattern>,
+    /// From 0, not a metal, to 1, a metal. Seen with `Sky::exposure`.
+    pub metal: f32,
 }
 
 impl Default for Material {
@@ -76,6 +87,7 @@ impl Default for Material {
             roughness: 1.0,
             glow: [0.0; 3],
             pattern: None,
+            metal: 0.0,
         }
     }
 }

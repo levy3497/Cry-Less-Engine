@@ -759,11 +759,7 @@ mod tests {
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 13] = [
-            (
-                |t| t["materials"][0]["normalTexture"] = json!({"index": 0}),
-                &["normal_map"],
-            ),
+        let cases: [(Edit, &[&str]); 12] = [
             (
                 |t| t["materials"][0]["occlusionTexture"] = json!({"index": 0}),
                 &["occlusion_map"],
