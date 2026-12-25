@@ -389,6 +389,13 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     (shown, warnings)
 }
 
+/// Whether the game turned on something that only the `effects` feature draws.
+fn asks_effects(world: &World) -> bool {
+    let sky = world.sky;
+    let numbers = [sky.exposure, sky.bloom, sky.contact, sky.focus];
+    sky.smooth || numbers.iter().any(|&v| v > 0.0) || !world.effect.is_empty()
+}
+
 /// Lamps that shine, in creation order, with the place of each.
 pub(crate) fn lamps(world: &World) -> Vec<(Id, [f32; 3], Light)> {
     world
@@ -525,6 +532,9 @@ pub(crate) fn describe(
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
     let mut told = vec![];
+    if !cfg!(feature = "effects") && asks_effects(world) {
+        told.push(json!({"code": "effects_off"}));
+    }
     for check in &world.parts.checks {
         check(world, &mut told);
     }
@@ -683,6 +693,14 @@ mod tests {
         g.world.camera.span = -1.0;
         let warnings = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
         assert!(warnings.contains("bad_camera"), "{warnings}");
+    }
+
+    #[cfg(not(feature = "effects"))]
+    #[test]
+    fn an_effect_without_its_feature_is_told() {
+        let mut g = crate::Game::new().setup(|w| w.sky.bloom = 1.0);
+        let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
+        assert!(told.contains("effects_off"), "{told}");
     }
 
     #[test]
