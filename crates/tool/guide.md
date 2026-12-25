@@ -1,6 +1,6 @@
 # API da engine
 
-O jogo usa só o crate `cryless`. Os exemplos abaixo compilam; mostram a API; a aparência é do seu jogo. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
+O jogo usa só o crate `cryless`. Os exemplos mostram a API; a aparência é do seu jogo. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
 
 Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e velocidades são `[f32; 3]`; cores vão de 0 a 1. Um passo é 1/60 de segundo, sempre.
 
@@ -70,7 +70,7 @@ Features: `drawing` (`describe`, `shot`, `Model`, `Light`, `Material`, `Terrain`
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
-- `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query` `.on_load(f)` roda depois de carregar um jogo salvo e `.on_warn(f)` acrescenta avisos (objetos com `code`) ao `describe`.
+- `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query`, `.on_load(f)` roda depois de carregar um jogo salvo e `.on_warn(f)` acrescenta avisos (objetos com `code`) ao `describe`.
 
 ## Componentes, globais e mudanças
 
@@ -370,7 +370,7 @@ use cryless::{Collider, Id, Model, Playback, Pos, Walker, World};
 
 /// Modelo próprio: Blender (`blender -b -P criar.py` exporta o `.glb` para `resources/`).
 fn hero(w: &mut World) -> Id {
-    let model = w.model_file("hero.glb"); // `resources/hero.glb`; veja Arquivos
+    let model = w.model_file("hero.glb"); // veja Arquivos
     w.finish_loading();
     let model = Model { offset: [0.0, -0.9, 0.0], scale: 1.0, ..model.play("idle") };
     // O modelo é o que aparece; o `Collider` é o que colide.
@@ -405,7 +405,7 @@ use cryless::{Model, Pos, Sound, World};
 
 /// Entra numa fase. Pedir o mesmo nome de novo devolve o mesmo modelo: nada acumula.
 fn enter(w: &mut World) -> (Model, Sound) {
-    let tree = w.model_file("forest/tree.glb"); // resources/forest/tree.glb
+    let tree = w.model_file("forest/tree.glb");
     let birds = w.sound_file("forest/birds.ogg");
     w.finish_loading(); // espera o que falta; só depois aparece e toca
     w.spawn((Pos::default(), tree.clone()));
@@ -422,7 +422,6 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 - O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
 - Para recarregar: a janela de desenvolvimento faz sozinha; no `cle`, chame `files`.
-- `pack` leva a pasta `resources/` junto do executável.
 
 ## Luz, materiais e texto
 
@@ -491,6 +490,8 @@ fn game() -> Game {
     Game::new().saves("meu-jogo").tick(keys) // o nome da pasta: nunca mude
 }
 ```
+
+A física não é salva: um `Body` no ar recomeça parado.
 
 Salva componentes e globais (todos registrados, senão falha), as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição.
 

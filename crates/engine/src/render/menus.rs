@@ -171,6 +171,25 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_menu_stays_in_the_shot_after_the_draw_was_timed() {
+        let mut g = Game::new().tick(|w| {
+            egui::Area::new(egui::Id::unique("menu")).show(&w.ui(), |ui| {
+                let button = egui::Button::new("Jogar").fill(Color32::from_rgb(200, 0, 0));
+                ui.add_sized([200.0, 60.0], button.stroke(egui::Stroke::NONE));
+            });
+        });
+        step(&mut g, 30);
+        assert!(g.handle(&json!({"op":"draw_time"}))["error"].is_null());
+        let path = std::env::temp_dir().join(format!("cryless-menu-{}.png", std::process::id()));
+        assert!(g.handle(&json!({"op":"shot","path":path}))["error"].is_null());
+        let frame = Frame(decode(std::fs::read(&path).unwrap()), FRAME.0 as usize);
+        std::fs::remove_file(path).unwrap();
+        let [x, y, ..] = rect(&mut g, "Jogar");
+        assert_eq!(frame.at(x + 6, y + 6), RED);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_menu_is_drawn_where_describe_says_even_after_many_steps() {
         let mut g = Game::new()
             .setup(|w| w.sky.background = [0.0, 0.0, 1.0])

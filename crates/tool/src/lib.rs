@@ -86,6 +86,16 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 /// Measuring runs many steps in one request.
 const PROFILE_LIMIT: Duration = Duration::from_secs(600);
 const MAX_ERRORS: usize = 10;
+
+/// How long an answer may take: a `step` of many steps gets longer.
+fn limit(request: &Value) -> Duration {
+    if request["op"] == "profile" {
+        return PROFILE_LIMIT;
+    }
+    let steps = request["n"].as_u64().unwrap_or(0).min(36_000);
+    let more = Duration::from_millis(steps * 100);
+    (ANSWER_LIMIT + more).min(PROFILE_LIMIT)
+}
 const MAX_LOG: usize = 40;
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -157,11 +167,7 @@ impl Game {
 
     fn call(&mut self, request: &Value) -> Result<Value, String> {
         let sent = writeln!(self.input, "{request}").and_then(|()| self.input.flush());
-        let limit = if request["op"] == "profile" {
-            PROFILE_LIMIT
-        } else {
-            ANSWER_LIMIT
-        };
+        let limit = limit(request);
         let reply = sent
             .map_err(|_| RecvTimeoutError::Disconnected)
             .and_then(|()| self.replies.recv_timeout(limit));
@@ -441,5 +447,12 @@ mod tests {
         assert_eq!(change("7.Walker.speed=fast"), Some(one));
         assert_eq!(change("red=1"), None);
         assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
+    }
+
+    #[test]
+    fn a_long_step_may_take_longer_than_a_short_question() {
+        assert_eq!(limit(&json!({"op": "query"})), ANSWER_LIMIT);
+        assert!(limit(&json!({"op": "step", "n": 2520})) > Duration::from_secs(200));
+        assert_eq!(limit(&json!({"op": "step", "n": u64::MAX})), PROFILE_LIMIT);
     }
 }

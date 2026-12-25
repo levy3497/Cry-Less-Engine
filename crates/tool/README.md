@@ -14,7 +14,6 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `guide` | devolve este guia e a API da engine, com exemplos |
 | `new` | cria um jogo mínimo numa pasta nova ou vazia |
 | `start` | compila e roda o jogo desde o primeiro passo |
 | `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
@@ -77,8 +76,6 @@ Em `model_ignored`, `ignored` traz `normal_map`, `occlusion_map`, `emission`, `m
 
 ## Testes
 
-Use `cle test`, sem `--release`: compila mais rápido.
-
 Em Rust, no projeto do jogo: `#[cfg(test)] mod tests;` em `src/main.rs`, uma `fn game() -> Game` que o `main` também usa, e `src/tests.rs`:
 
 ```rust,ignore
@@ -110,7 +107,7 @@ fn the_door_opens() {
 
 - `play` roda o roteiro duas vezes, sem janela e sem tocar nos arquivos do jogador. Se o estado diferir depois de algum passo, reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`.
 - `world()` lê e muda o mundo (`go` vale no passo seguinte); `id(nome)` e `get::<T>(nome)` acham pelo `Name`; `query()` traz `paused`, `quit` e `window`.
-- `step(n)`, `hold`, `press` (2 passos), `cursor`, `moved`, `wheel`, `text`, `click(rótulo)`, `shows(texto de menu)` e `events()`.
+- `step(n)`, `hold`, `press` (2 passos), `cursor`, `moved`, `wheel`, `text`, `click(rótulo)`, `shows(texto de menu)` e `events()`. `cursor` vai de 0 a 1 (também em `input` e `World`), não são pixels. `shows` só vê widgets, não o `Painter`.
 - `until(o_que, limite, |p| ...)` avança até dar verdadeiro e reprova dizendo o que faltou. A função pode apertar teclas: "ande até" e "mire em" são do jogo.
 - Som: `w.name_sound(&sound, "latch")` dá o nome (o de `sound_file` já é o do arquivo); `played` conta as vezes, `playing` dá o volume.
 - `save()` e `load(&bytes)` pedem `Game::saves`; `saved("slot-1")` são os bytes que o jogo gravou. `include_bytes!` de um save começa dali.
@@ -119,7 +116,6 @@ fn the_door_opens() {
 
 Menus são do [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), refeitos em todo passo dentro de um `tick`: `egui::Area::new(..).show(&w.ui(), ..)`. Veja "Pausa e menus".
 
-- Os menus aparecem na janela e no `shot`.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique.
 - Janela nova leva um ou dois passos; só `click` já espera.
 - A tela tem sempre 540 pontos de altura.
