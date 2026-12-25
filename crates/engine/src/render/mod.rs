@@ -1110,10 +1110,11 @@ impl Camera2Image {
         // TAA mixes frames, so an image takes all the places of a pixel, from none:
         // the same world always gives the same image.
         #[cfg(feature = "effects")]
+        if let Some(post) = &r.post {
+            post.forget();
+        }
+        #[cfg(feature = "effects")]
         if world.sky.taa {
-            if let Some(post) = &r.post {
-                post.taa.forget();
-            }
             let view = color.create_view(&Default::default());
             for _ in 1..taa::PLACES {
                 Self::alone(r, world, (width, height), &view);
@@ -1596,6 +1597,40 @@ mod tests {
         }
         // 0.5 as written is 0.214 of the light, twice.
         assert!(near(face(true, 1.0, half, half), [176; 3], 1));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn auto_exposure_lifts_the_dark_lowers_the_bright_and_repeats() {
+        let wall = |light: f32, auto: f32| {
+            world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.sky.ambient = [light; 3];
+                (w.sky.exposure, w.sky.auto_exposure) = (1.0, auto);
+                w.spawn((Pos::default(), Shape::Box([20.0; 3]), Color([0.8; 3])));
+            })
+        };
+        // The same renderer for all: an image owes nothing to the one before.
+        let mut kept = Camera2Image::new().unwrap();
+        let mut shot = |light, auto| {
+            let png = kept.png(&wall(light, auto), EDGE, EDGE, &[]).unwrap();
+            decode(png)[((EDGE / 2 * EDGE + EDGE / 2) * 4) as usize]
+        };
+        let (night, noon) = (shot(0.05, 0.0), shot(3.0, 0.0));
+        let (seen_night, half, seen_noon) = (shot(0.05, 1.0), shot(0.05, 0.5), shot(3.0, 1.0));
+        assert!(
+            night < half && half < seen_night,
+            "{night} {half} {seen_night}"
+        );
+        assert!(seen_noon < noon, "{noon} {seen_noon}");
+        assert!(
+            seen_night.abs_diff(seen_noon) < 12,
+            "{seen_night} {seen_noon}"
+        );
+        assert_eq!(shot(0.05, 1.0), seen_night);
+        assert_eq!(shot(0.05, 0.0), night);
     }
 
     #[cfg(feature = "effects")]

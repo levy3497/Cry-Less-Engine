@@ -394,6 +394,7 @@ pub(crate) fn effects_off(world: &World) -> bool {
     let sky = world.sky;
     let numbers = [
         sky.exposure,
+        sky.auto_exposure,
         sky.bloom,
         sky.contact,
         sky.focus,
