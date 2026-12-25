@@ -6,7 +6,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 
 1. `new` cria o jogo e `start` o abre do início, sem janela.
 2. Mude `src/main.rs` e chame `reload`: ele recompila e volta ao mesmo ponto, com a mesma entrada.
-3. Olhe com `describe` ou `query`. Use `shot` só quando a dúvida for de aparência.
+3. Valor se acha ao vivo, sem compilar: veja "Ajustar ao vivo". Olhe com `describe` ou `query`. Use `shot` só quando a dúvida for de aparência.
 4. Escreva o que deve acontecer em `src/tests.rs` e rode `test`.
 5. `pack` gera o que vai para o jogador.
 
@@ -36,6 +36,23 @@ Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]
 
 ## Ajustar ao vivo
 
+Compilar é a parte lenta. Junte o que precisa dela e faça o resto com o jogo aberto:
+
+| Sem compilar | Pede `reload` |
+| --- | --- |
+| criar, copiar e apagar objetos (`spawn`, `despawn`) | regra, sistema ou componente novo |
+| valor de componente registrado, céu, câmera, sombra e efeito (`set`, `compare`) | feature nova no `Cargo.toml` |
+| arquivos de `resources/` pedidos com `model_file` ou `sound_file` (`files`) | arquivo posto com `include_bytes!` |
+
+O que se faz ao vivo não vai para o código. Para guardar:
+
+1. Dê `Name` a cada objeto que criar: o `id` pode mudar quando o código muda.
+2. Chame `reload`: `live_changes` traz, em ordem, todo `set`, `spawn` e `despawn` feito.
+3. Escreva o resultado no `main.rs`: de cada campo vale o último valor; o que foi criado e depois apagado não entra; um `copy` vira o objeto inteiro (leia-o com `query`).
+4. Chame `start`, não `reload`, que repetiria tudo por cima do código novo. Compare `describe` e `query` com o que havia antes.
+
+### O mundo
+
 `set` sem `name` nem `id` muda o mundo com o jogo rodando, e o `shot` seguinte já mostra:
 
 - `field`: `sky`, `camera`, `shadows`, `effect` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
@@ -44,9 +61,8 @@ Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]
 - Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
 - `effect` recebe o WGSL (veja a página `visual`). Se não compilar, a resposta traz o erro com a linha, e o efeito de antes continua. `""` tira o efeito.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
-- Para escolher entre valores, `compare`: `variations` `[[{"field":"sky.bloom","value":0.5}], [{"field":"sky.bloom","value":1}]]`, com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
+- Para escolher entre valores, `compare`: `variations` é uma lista de listas de `set`, `[[{"field":CAMPO,"value":A}], [{"field":CAMPO,"value":B}]]`, e uma variação pode mudar vários campos. Vai com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
 - `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos o `effect`; carregar um save traz o dele, e `step` avisa.
-- Achou o valor bom? Escreva no `main.rs`: `start` esquece tudo.
 
 ## Registro e linhas de ajuda
 

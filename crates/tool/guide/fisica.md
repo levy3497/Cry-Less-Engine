@@ -115,12 +115,12 @@ Chão com mapa próprio: dê `map`, uma altura por canto das células, `cells + 
 ```rust
 use cryless::{Map, Pos, Terrain, World};
 
-fn dunes(w: &mut World) {
+fn waves(w: &mut World, color: [f32; 3]) {
     let side = 65; // cells + 1
     let at = |i: usize| ((i % side) as f32 * 0.3).sin() + 1.0;
-    let map = Map { heights: (0..side * side).map(at).collect(), colors: vec![[0.8, 0.7, 0.4]; side * side] };
-    let sand = Terrain { size: 64.0, cells: 64, map: Some(map.into()), ..Terrain::default() };
-    w.spawn((Pos::default(), sand));
+    let map = Map { heights: (0..side * side).map(at).collect(), colors: vec![color; side * side] };
+    let land = Terrain { size: 64.0, cells: 64, map: Some(map.into()), ..Terrain::default() };
+    w.spawn((Pos::default(), land));
 }
 ```
 

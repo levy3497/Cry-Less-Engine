@@ -1,4 +1,6 @@
 //! WASD moves the player over the floor. Esc leaves.
+//! A placeholder that proves the game runs: its look, camera, keys and rules are
+//! not a starting point. Replace them with what this game asks for.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use cryless::{Camera, Color, Game, Name, Pos, Shape, Sky, World};

@@ -10,7 +10,7 @@ Menus são do [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), refeitos em 
 
 ## Pausa e menus
 
-A aparência do menu é do jogo. Antes do código, decida em comentário: de que material é este mundo, onde o menu fica na tela e como se vê o item escolhido. "Janela cinza no centro" não é resposta. Use `egui::Area`, que não tem moldura, desenhe cada item e confira com um `shot`:
+A aparência do menu é do jogo. Antes do código, decida em comentário: de que material é este mundo, onde o menu fica na tela e como se vê o item escolhido. "Janela cinza no centro" não é resposta, e uma coluna de botões também é só uma das formas. Use `egui::Area`, que não tem moldura, desenhe cada item e confira com um `shot`:
 
 ```rust
 use cryless::egui::{self, Painter, Rect, Response, Sense, Ui, Vec2, WidgetInfo, Role};
@@ -24,7 +24,7 @@ fn item(ui: &mut Ui, nome: &str, tamanho: Vec2, desenhar: impl FnOnce(&Painter, 
     r
 }
 
-fn pause_menu(w: &mut cryless::World) {
+fn pause_menu(w: &mut cryless::World, tamanho: Vec2) {
     if w.just_pressed("escape") {
         w.pause(!w.paused());
     }
@@ -32,7 +32,7 @@ fn pause_menu(w: &mut cryless::World) {
         return;
     }
     egui::Area::new(egui::Id::unique("pausa")).show(&w.ui(), |ui| {
-        if item(ui, "Continuar", egui::vec2(200.0, 40.0), |p, area, on| {
+        if item(ui, "Continuar", tamanho, |p, area, on| {
             // O seu desenho: formas do `Painter`, texto, cores do mundo.
         })
         .clicked()
@@ -59,8 +59,8 @@ fn fonte(w: &mut cryless::World, arquivo: &'static [u8]) {
 }
 
 /// Use no `Painter` (`p.text`) ou em `RichText::font`.
-fn titulo() -> FontId {
-    FontId::new(32.0, FontFamily::Name("titulo".into()))
+fn titulo(tamanho: f32) -> FontId {
+    FontId::new(tamanho, FontFamily::Name("titulo".into()))
 }
 ```
 

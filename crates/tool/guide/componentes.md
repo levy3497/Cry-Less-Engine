@@ -79,7 +79,7 @@ fn level(w: &mut World) {
 fn play(w: &mut World) {
     if let Some(mut spawner) = w.global::<Spawner>() {
         if spawner.0.tick(w.delta()) {
-            w.tell("mais um inimigo");
+            w.tell("deu o tempo"); // aparece em `events` de `step`
         }
         w.set_global(spawner);
     }

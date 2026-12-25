@@ -1,67 +1,79 @@
 # API da engine
 
-O jogo usa só o crate `cryless`. Os exemplos mostram a API; a aparência é do seu jogo. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
+O jogo usa só o crate `cryless`. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
 
 Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e velocidades são `[f32; 3]`; cores vão de 0 a 1. Um passo é 1/60 de segundo, sempre.
 
+## Exemplo não é modelo
+
+Os exemplos deste guia só mostram nomes e chamadas da API. Tema, cor, luz, câmera, teclas, regras e nomes são do seu jogo. Por isso muitos exemplos recebem esses valores por parâmetro: quem chama decide.
+
+1. **Decida antes de escrever.** Leia o que o dono pediu e responda num comentário do `main.rs`: que lugar é este, e a que hora? De onde se vê, e por que dali? O que o jogador tem de enxergar primeiro? Cada valor sai de uma resposta; o que o dono não disse, você escolhe e conta a ele.
+2. **Prove opções distantes.** Compare ao vivo caminhos diferentes entre si, não vizinhos do primeiro que veio à cabeça.
+3. **Desconfie do que veio pronto.** O jogo de `new`, `Sky::day()` e a câmera de `Camera::perspective` existem para a tela não nascer preta. Se um deles ficou, tem de ser por escolha.
+4. **Faça o teste da troca.** Se a mesma tela serviria a um jogo de outro tema, falta decisão: volte ao passo 1.
+
 ## Jogo e mundo
 
-```rust,no_run
+```rust
 use cryless::{Camera, Collider, Color, Game, Id, Name, Pos, Rotation, Shape, Sky, Solid, World};
 use serde::{Deserialize, Serialize};
 
 /// Um componente do jogo: qualquer tipo com estes quatro `derive`.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Coin {
-    value: u32,
+struct Item {
+    amount: u32,
 }
 
-fn setup(w: &mut World) {
-    // Sem câmera, luz e sombra a tela é preta.
-    w.camera = Camera::perspective(50.0);
-    w.sky = Sky::day(); // fundo escuro; céu claro: mude `sky.background`
-    w.shadows = 60.0; // alcance em metros; 0 desliga
-    w.detail = 200.0; // modelo pequeno na tela perde triângulos; 0 nunca
-    w.camera.eye = [0.0, 8.0, -10.0];
-    w.camera.target = [0.0, 0.0, 0.0];
-    w.gravity = [0.0, -9.8, 0.0]; // sem esta linha nada cai
-    w.multithread = true; // todos os núcleos
-    w.light_crowd = true; // multidão: `Walker`s só se afastam, muito mais leve
-    w.pose_rate = 15.0; // multidão animada: poses por segundo; na mesma pose, uma malha só
-    let floor = Shape::Box([20.0, 1.0, 20.0]); // medidas inteiras, em volta de `Pos`
-    w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Color([0.4; 3]), Solid));
-    let shape = Shape::Sphere(0.3);
-    w.spawn((Name("coin".into()), Coin { value: 5 }, Pos([2.0, 0.3, 0.0]), shape, Color([1.0, 0.8, 0.1])));
+/// Sem câmera e sem luz a tela é preta.
+fn view(w: &mut World, eye: [f32; 3], target: [f32; 3], fov: f32, sky: Sky, shadows: f32) {
+    w.camera = Camera { eye, target, ..Camera::perspective(fov) };
+    w.sky = sky; // veja a página `visual`
+    w.shadows = shadows; // alcance em metros; 0 desliga
+}
+
+fn block(w: &mut World, name: &str, at: [f32; 3], size: [f32; 3], color: [f32; 3]) -> Id {
+    let shape = Shape::Box(size); // medidas inteiras, em volta de `Pos`
+    w.spawn((Name(name.into()), Pos(at), shape, Collider::from(shape), Color(color), Solid))
 }
 
 fn spin(w: &mut World) {
     // `each` devolve cópias, na ordem de criação; `set` grava de volta.
-    for (id, _) in w.each::<Coin>() {
+    for (id, _) in w.each::<Item>() {
         let Rotation([x, y, z]) = w.get(id).unwrap_or_default();
-        w.set(id, Rotation([x, y + 3.0, z]));
+        w.set(id, Rotation([x, y + 1.0, z]));
     }
 }
 
-fn collect(w: &mut World, coin: Id) -> u32 {
-    let Some(Coin { value }) = w.get(coin) else { return 0 };
-    w.despawn(coin); // dali em diante `get` devolve None e `set`, false
-    value
+fn take(w: &mut World, item: Id) -> u32 {
+    let Some(Item { amount }) = w.get(item) else { return 0 };
+    w.despawn(item); // dali em diante `get` devolve None e `set`, false
+    amount
 }
 
-fn main() {
+/// `setup` monta o começo do jogo com funções como as de cima.
+fn game(title: &str, setup: fn(&mut World)) -> Game {
     Game::new()
-        .title("Moedas")
+        .title(title)
         .window_size(1280, 720)
-        .register::<Coin>() // para aparecer em `query` e ser salvo
+        .register::<Item>() // para aparecer em `query` e ser salvo
         .setup(setup)
         .tick(spin) // uma vez por passo, na ordem em que foram postos
-        .run();
 }
 ```
 
+O `main` chama `game(..).run()`.
+
+O mundo nasce com tudo desligado. Ligue só o que o jogo pede:
+
+- `w.gravity = [0.0, -9.8, 0.0];`: sem gravidade nada cai.
+- `w.detail`: abaixo desse tamanho na tela, em pixels, um modelo perde triângulos; 0 nunca.
+- `w.multithread = true;`: usa todos os núcleos.
+- Multidão: `w.light_crowd = true;` faz os `Walker`s só se afastarem uns dos outros, muito mais leve; `w.pose_rate` são as poses por segundo da animação, e quem está na mesma pose usa uma malha só.
+
 - Em cada passo rodam as funções de `tick`, depois as rotas, a física e a animação. O que o jogo lê da física é do passo anterior.
 - Guarde o estado do jogo em componentes; o que é único, como o placar, em um global. Variável capturada por um `tick` não é salva nem aparece em `query`.
-- Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(7)`. Repete os mesmos números a cada execução.
+- Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(n)`. Repete os mesmos números a cada execução.
 
 ### Módulos e etapas
 
@@ -69,7 +81,7 @@ Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(co
 
 Features: `drawing` (`describe`, `shot`, `Model`, `Light`, `Material`, `Terrain`), `ui` (`Text` e menus), `models` (`.glb`), `physics` (`Solid`, `Body`, `Walker`, `Collider`, `Sensor`), `physics-multicore` (muitos `Body` em todos os núcleos), `paths` (`Follow`, liga `physics`), `sound`, `animation`, `attach`, `effects` (visual realista, brilho, foco, efeito de tela), `gamepad`.
 
-- `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
+- `.system(cryless::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
 - `.op(nome, f)` cria um pedido do `cle`, `.on_query(f)` acrescenta à resposta de `query`, `.on_load(f)` roda depois de carregar um jogo salvo e `.on_warn(f)` acrescenta avisos (objetos com `code`) ao `describe`.
 
