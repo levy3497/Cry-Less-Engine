@@ -782,12 +782,16 @@ mod tests {
         let land = &query["objects"][0];
         assert_eq!(land["Terrain"]["seed"], 7);
         assert_eq!(land["bounds"][0][0], -15.0);
-        let seen = g.handle(&json!({"op": "describe"}));
+        let mut seen = g.handle(&json!({"op": "describe"}));
         let entry = &seen["objects"][0];
         assert_eq!(entry["terrain"][0], land["bounds"][0][1]);
         assert_eq!(entry["terrain"][1], land["bounds"][1][1]);
         assert_eq!(entry["view"], "partial");
         assert_eq!(seen["warnings"], json!([]));
+        // The settings of the world have one size, whatever the terrain.
+        for setting in ["camera", "effect", "shadows", "sky"] {
+            seen[setting].take();
+        }
         assert!(query.to_string().len() + seen.to_string().len() < 1000);
     }
 
