@@ -1,12 +1,8 @@
 //! Saved games: the whole `World` in one file, written and read at the end of a
 //! step.
 //!
-//! Physics is not saved, only made again from the components. That loses the
-//! speed and spin of each `Body`, impulses not applied yet and contacts: a body
-//! saved in the air starts to fall again from rest. A `Walker` keeps its velocity.
-//! The angles of a `Rotation` come back, not the last bits of the turn that physics
-//! held, and in the first step a `Walker` counts as still for the others. So a loaded
-//! game may differ a little from one that went on; two loads of a save play alike.
+//! Physics is saved as Rapier holds it, so a loaded game goes on like the one
+//! that went on: speed, spin and contacts come back.
 //! Not saved either: keys, the cursor, the pause, the master volume and full
 //! screen, which stay as the player has them, so a menu that loads also unpauses;
 //! models and sound files (kept by load order, so load the same ones in `setup`);
@@ -27,9 +23,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: usize = 16 << 20;
+const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x06";
+const HEAD: [u8; 4] = *b"CLE\x07";
 
 type Values = Vec<(Id, Saved)>;
 
@@ -65,6 +61,9 @@ struct File {
     /// What the next step will read with `World::added` and the like.
     changes: Vec<(String, Marks)>,
     despawned: Vec<Id>,
+    /// Rapier's state, in its own CBOR.
+    #[cfg(feature = "physics")]
+    physics: Saved,
 }
 
 pub(crate) enum Request {
@@ -413,6 +412,8 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         globals,
         changes,
         despawned: w.changes.now.despawned.iter().copied().collect(),
+        #[cfg(feature = "physics")]
+        physics: Saved::Bytes(crate::physics::save(&w.parts.physics)?),
     };
     let bytes = pack(&file);
     w.random = file.random;
@@ -428,6 +429,8 @@ fn changed(kind: &str, why: &str) -> String {
 /// Changes the world only after everything was read.
 fn load(game: &mut Game, name: &str) -> Result<(), String> {
     let file = game.store.read(name)?.ok_or("there is no such save")?;
+    #[cfg(feature = "physics")]
+    let physics = crate::physics::read(file.physics.as_bytes().ok_or("the file is damaged")?)?;
     let mut fresh = World::default();
     for id in file.objects {
         let entity = fresh.ecs.spawn(());
@@ -493,6 +496,8 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     (w.gravity, w.slow) = (file.gravity, file.slow);
     #[cfg(feature = "sound")]
     w.parts.audio.restore(file.audio);
+    #[cfg(feature = "physics")]
+    crate::physics::restore(&mut game.world, physics);
     for loaded in &game.loaded {
         loaded(&mut game.world);
     }
@@ -787,37 +792,45 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Boxes falling on one another and spinning, saved in the air.
     #[test]
-    fn a_body_comes_back_in_place_and_at_rest() {
-        let mut g = Game::new()
-            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
-            .saves("test")
-            .setup(|w| {
-                let body = Body {
-                    mass: 3.0,
-                    friction: 0.5,
-                    ..Body::new(10.0)
-                };
-                w.spawn((
-                    Pos([0.0, 50.0, 0.0]),
-                    Shape::Sphere(0.5),
-                    Collider::from(Shape::Sphere(0.5)),
-                    body,
-                ));
-            });
-        run(&mut g, 30);
+    fn a_loaded_body_goes_on_as_it_would_have() {
+        fn blank() -> Game {
+            Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .saves("test")
+                .setup(|w| {
+                    let floor = Shape::Box([20.0, 1.0, 20.0]);
+                    w.spawn((Pos([0.0, -0.5, 0.0]), Collider::from(floor), Solid));
+                    for i in 0..6 {
+                        let cube = Shape::Box([1.0; 3]);
+                        let at = [i as f32 * 0.3, 1.0 + i as f32 * 1.2, 0.0];
+                        w.spawn((Pos(at), Collider::from(cube), Body::new(2.0)));
+                    }
+                })
+        }
+        let state = |g: &mut Game| g.handle(&json!({"op": "query"}));
+        let mut g = blank();
+        run(&mut g, 50);
         g.world.save("a");
         run(&mut g, 1);
-        let height = |g: &Game| g.world.get::<Pos>(Id(1)).unwrap().0[1];
-        let saved = height(&g);
-        run(&mut g, 1);
-        let falling = saved - height(&g);
+        let saved = state(&mut g);
+        run(&mut g, 90);
+        let later = state(&mut g);
+
         g.world.load("a");
         run(&mut g, 1);
-        assert_eq!(height(&g), saved);
-        assert_eq!(g.world.get::<Body>(Id(1)).unwrap().mass, 3.0);
-        run(&mut g, 1);
-        assert!(saved - height(&g) < falling / 10.0);
+        assert_eq!(g.world.save_error(), None);
+        run(&mut g, 90);
+        assert_eq!(state(&mut g), later);
+
+        let mut other = blank();
+        other.store = std::mem::take(&mut g.store);
+        other.world.load("a");
+        run(&mut other, 1);
+        assert_eq!(state(&mut other)["objects"], saved["objects"]);
+        run(&mut other, 90);
+        assert_eq!(state(&mut other), later);
     }
 
     #[derive(Clone, Serialize, Deserialize)]

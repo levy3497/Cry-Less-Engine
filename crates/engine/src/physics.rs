@@ -365,8 +365,8 @@ pub(crate) struct Physics {
     pairs: BTreeMap<(Id, Id), Touch>,
 }
 
-#[derive(Default)]
-struct Touch {
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub(crate) struct Touch {
     impulse: f32,
     /// They were not touching one step before.
     started: bool,
@@ -517,40 +517,115 @@ pub(crate) fn step(w: &mut World) {
     w.tell_physics(&before);
 }
 
-/// Starts over from the components, for a world that was loaded. Rays and
+/// One `Made` in a save; `kind` and `form` come again from the components.
+type Kept = (
+    Id,
+    RigidBodyHandle,
+    ColliderHandle,
+    [f32; 3],
+    [f32; 3],
+    Pose,
+    Vector,
+    f32,
+);
+
+/// Physics as a save has it: Rapier's world, the objects made in it, the pairs
+/// touching and who is in each sensor.
+pub(crate) type Snapshot = (
+    PhysicsWorld,
+    Vec<Kept>,
+    Vec<((Id, Id), Touch)>,
+    BTreeMap<Id, Vec<Id>>,
+);
+
+/// All of physics, so that a loaded game goes on exactly like the saved one.
+pub(crate) fn save(p: &Physics) -> Result<Vec<u8>, String> {
+    let made: Vec<Kept> = p
+        .made
+        .iter()
+        .map(|(id, m)| {
+            let (body, collider) = (m.handle, m.collider);
+            (
+                *id, body, collider, m.pos, m.turn, m.before, m.speed, m.mass,
+            )
+        })
+        .collect();
+    let pairs: Vec<_> = p.pairs.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut bytes = vec![];
+    ciborium::into_writer(&(&p.rapier, made, pairs, &p.touching), &mut bytes)
+        .map_err(|e| format!("physics: {e}"))?;
+    Ok(bytes)
+}
+
+pub(crate) fn read(bytes: &[u8]) -> Result<Snapshot, String> {
+    ciborium::from_reader(bytes).map_err(|_| "the physics in the file is damaged".into())
+}
+
+/// Puts a snapshot in a world whose objects were already loaded. Rays and
 /// `touching` answer at once.
-pub(crate) fn rebuild(w: &mut World) {
-    let mut p = Physics::default();
-    p.sync(w);
-    p.sense();
+// shortcut: a collider changed during a pause and saved before any step keeps its
+// old shape; keep the shape in the save when a game needs that.
+pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) {
+    let mut wanted = wanted(w);
+    let mut p = Physics {
+        rapier,
+        made: BTreeMap::new(),
+        touching,
+        pairs: pairs.into_iter().collect(),
+    };
+    for (id, handle, collider, pos, turn, before, speed, mass) in made {
+        if p.rapier.bodies.get(handle).is_none() || p.rapier.colliders.get(collider).is_none() {
+            continue;
+        }
+        let Some((kind, form, ..)) = wanted.remove(&id) else {
+            p.rapier.remove_body(handle);
+            continue;
+        };
+        let made = Made {
+            handle,
+            collider,
+            kind,
+            form,
+            pos,
+            turn,
+            before,
+            speed,
+            mass,
+        };
+        p.made.insert(id, made);
+    }
     w.parts.physics = p;
+}
+
+type Wanted = BTreeMap<Id, (Kind, Form, [f32; 3], [f32; 3])>;
+
+/// The objects that take part, as their components say now.
+fn wanted(w: &World) -> Wanted {
+    w.each::<Collider>()
+        .into_iter()
+        .filter_map(|(id, collider)| {
+            let kind = kind(w, id)?;
+            // A hollow mesh cannot move by itself.
+            if matches!(collider, Collider::Mesh(_)) && matches!(kind, Kind::Walker | Kind::Body) {
+                return None;
+            }
+            let turn = w.get::<Rotation>(id).unwrap_or_default().0;
+            let pos = w.get::<Pos>(id)?.0;
+            Some((id, (kind, form(w, collider)?, pos, turn)))
+        })
+        // After the colliders, so that a terrain replaces its object's.
+        .chain(w.each().into_iter().filter_map(|(id, terrain)| {
+            let form = Form::Terrain(terrain);
+            Some((id, (Kind::Solid, form, w.get::<Pos>(id)?.0, [0.0; 3])))
+        }))
+        .filter(|(id, _)| sane(w, *id))
+        .collect()
 }
 
 impl Physics {
     /// Makes the rapier world match the objects, in creation order.
     fn sync(&mut self, w: &World) -> Vec<Mover> {
-        let wanted: BTreeMap<Id, (Kind, Form, [f32; 3], [f32; 3])> = w
-            .each::<Collider>()
-            .into_iter()
-            .filter_map(|(id, collider)| {
-                let kind = kind(w, id)?;
-                // A hollow mesh cannot move by itself.
-                if matches!(collider, Collider::Mesh(_))
-                    && matches!(kind, Kind::Walker | Kind::Body)
-                {
-                    return None;
-                }
-                let turn = w.get::<Rotation>(id).unwrap_or_default().0;
-                let pos = w.get::<Pos>(id)?.0;
-                Some((id, (kind, form(w, collider)?, pos, turn)))
-            })
-            // After the colliders, so that a terrain replaces its object's.
-            .chain(w.each().into_iter().filter_map(|(id, terrain)| {
-                let form = Form::Terrain(terrain);
-                Some((id, (Kind::Solid, form, w.get::<Pos>(id)?.0, [0.0; 3])))
-            }))
-            .filter(|(id, _)| sane(w, *id))
-            .collect();
+        let wanted = wanted(w);
         let gone: Vec<Id> = self
             .made
             .iter()

@@ -96,7 +96,6 @@ pub fn physics(game: Game) -> Game {
         .register::<Fall>()
         .system_if(Stage::Physics, running, physics::step)
         .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
-        .on_load(physics::rebuild)
         .on_warn(physics::check)
 }
 
