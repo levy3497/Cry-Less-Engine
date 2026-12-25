@@ -28,3 +28,4 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Partículas: `cryless::Particles { rate: 30.0, life: 0.8, velocity: [0.0, 1.5, 0.0], spread: 0.5, fall: 2.0, size: 0.08, color: [1.0, 0.6, 0.2] }` num objeto com `Pos`: faíscas, fumaça, neve. Saem sem parar até o objeto ou o componente sair.
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
 - Brilho: `w.sky.bloom = 1.0;` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
+- Visual realista: `w.sky.exposure = 1.0;` (0 desliga). A luz passa do branco e uma curva de filme a traz de volta (use sol e lâmpadas mais fortes, ex.: 2.0 a 5.0), `Material { metal: 1.0, roughness: 0.3, .. }` vira metal que reflete o céu, e o mapa de relevo do GLB aparece. `w.sky.ambient` é a luz de cima e `w.sky.ground` a de baixo.

@@ -1,23 +1,30 @@
 //! Glow around what is bright and smooth edges: the scene is drawn into an image
 //! of its own, and from it into the target.
 
-// shortcut: the scene is in 8 bits, so what glows is what is almost as bright as
-// can be; draw in 16 bits with a tone curve when a game needs brighter than white.
+/// What the scene of the realistic look is drawn in: light past white is kept.
+pub(super) const WIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Half, a quarter, and so on: the glow spreads as far as the smallest.
 const LEVELS: usize = 4;
 
+/// The steps of the glow, which draw in the format of the scene.
+struct Glow {
+    bright: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+}
+
 struct Images {
     size: (u32, u32),
+    wide: bool,
     scene: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
 }
 
 pub(super) struct Post {
     format: wgpu::TextureFormat,
-    bright: wgpu::RenderPipeline,
-    down: wgpu::RenderPipeline,
-    up: wgpu::RenderPipeline,
+    /// For a narrow scene and for a wide one.
+    glows: [Glow; 2],
     finish: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
@@ -27,7 +34,7 @@ pub(super) struct Post {
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("../post.wgsl"));
-        let pipeline = |entry, blend| {
+        let pipeline = |entry, blend, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: None,
@@ -62,12 +69,15 @@ impl Post {
             color: add,
             alpha: add,
         };
+        let glows = [format, WIDE].map(|format| Glow {
+            bright: pipeline("bright", None, format),
+            down: pipeline("down", None, format),
+            up: pipeline("up", Some(add), format),
+        });
         Self {
             format,
-            bright: pipeline("bright", None),
-            down: pipeline("down", None),
-            up: pipeline("up", Some(add)),
-            finish: pipeline("finish", None),
+            glows,
+            finish: pipeline("finish", None, format),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
@@ -84,8 +94,17 @@ impl Post {
     }
 
     /// Where the scene is drawn before `run`.
-    pub fn scene(&mut self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
-        if self.images.as_ref().is_none_or(|i| i.size != size) {
+    pub fn scene(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        wide: bool,
+    ) -> wgpu::TextureView {
+        if self
+            .images
+            .as_ref()
+            .is_none_or(|i| (i.size, i.wide) != (size, wide))
+        {
             let image = |halved: usize| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: None,
@@ -97,7 +116,7 @@ impl Post {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: self.format,
+                    format: if wide { WIDE } else { self.format },
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -106,6 +125,7 @@ impl Post {
             };
             self.images = Some(Images {
                 size,
+                wide,
                 scene: image(0),
                 glow: std::array::from_fn(|i| image(i + 1)),
             });
@@ -121,16 +141,14 @@ impl Post {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        bloom: f32,
-        smooth: bool,
+        sky: &crate::Sky,
     ) {
         let Some(images) = &self.images else { return };
-        let bloom = if bloom.is_finite() {
-            bloom.max(0.0)
-        } else {
-            0.0
-        };
-        let with = [bloom, f32::from(u8::from(smooth)), 0.0, 0.0];
+        let [bloom, exposure] =
+            [sky.bloom, sky.exposure].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let smooth = f32::from(u8::from(sky.smooth));
+        let with = [bloom, smooth, exposure, 0.0];
+        let glows = &self.glows[usize::from(images.wide)];
         queue.write_buffer(&self.uniform, 0, &super::bytes(&with));
         let mut pass = |pipeline: &wgpu::RenderPipeline,
                         entries: &[(u32, wgpu::BindingResource)],
@@ -173,10 +191,13 @@ impl Post {
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         // Without bloom its strength is 0, and what the small images hold is not seen.
         if bloom > 0.0 {
-            pass(&self.bright, &from(&images.scene), &images.glow[0], clear);
+            let [scene, sampler] = from(&images.scene);
+            let with = (3, self.uniform.as_entire_binding());
+            let entries = [scene, sampler, with];
+            pass(&glows.bright, &entries, &images.glow[0], clear);
             for i in 1..LEVELS {
                 pass(
-                    &self.down,
+                    &glows.down,
                     &from(&images.glow[i - 1]),
                     &images.glow[i],
                     clear,
@@ -184,7 +205,7 @@ impl Post {
             }
             for i in (1..LEVELS).rev() {
                 let load = wgpu::LoadOp::Load;
-                pass(&self.up, &from(&images.glow[i]), &images.glow[i - 1], load);
+                pass(&glows.up, &from(&images.glow[i]), &images.glow[i - 1], load);
             }
         }
         let [scene, sampler] = from(&images.scene);
