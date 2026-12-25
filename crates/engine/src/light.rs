@@ -52,6 +52,10 @@ pub struct Sky {
     /// MSAA: the edges of objects are sampled 4 times each pixel. Cheaper than
     /// `antialias`, and does nothing to what is inside a surface.
     pub msaa: bool,
+    /// TAA: each frame is sampled a little to the side and mixed with the ones
+    /// before. Smooths edges and fine detail; what moves by itself may trail.
+    /// Needs the `effects` feature.
+    pub taa: bool,
     /// Color correction of the finished image, 0 leaves it as it is. -1 takes
     /// all color away, 1 doubles it. Needs the `effects` feature, like the four
     /// below.
@@ -101,6 +105,7 @@ impl Sky {
             bounce: 0.0,
             antialias: 0.0,
             msaa: false,
+            taa: false,
             saturation: 0.0,
             contrast: 0.0,
             warmth: 0.0,
