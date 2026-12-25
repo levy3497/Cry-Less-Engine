@@ -27,6 +27,7 @@ fn setup(w: &mut World) {
     w.gravity = [0.0, -9.8, 0.0]; // sem esta linha nada cai
     w.multithread = true; // todos os núcleos
     w.light_crowd = true; // multidão: `Walker`s só se afastam, muito mais leve
+    w.pose_rate = 15.0; // multidão animada: poses por segundo; na mesma pose, uma malha só
     let floor = Shape::Box([20.0, 1.0, 20.0]); // medidas inteiras, em volta de `Pos`
     w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Color([0.4; 3]), Solid));
     let shape = Shape::Sphere(0.3);

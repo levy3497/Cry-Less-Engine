@@ -131,6 +131,8 @@ pub fn drawing(game: Game) -> Game {
     game.register::<Model>()
         .register::<Light>()
         .register::<Material>()
+        .register::<Opacity>()
+        .register::<Particles>()
         .register::<Terrain>()
         .on_query(model_query)
         .on_warn(drawing_check)

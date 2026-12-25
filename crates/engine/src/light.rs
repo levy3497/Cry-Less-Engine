@@ -16,6 +16,17 @@ pub struct Sky {
     /// overlap without burning out. Off, colors are added as they are written, which
     /// is darker in the middle; the same lamps look weaker there.
     pub linear: bool,
+    pub fog: Fog,
+}
+
+/// What is far fades into `color`: none of it up to `start` metres from the eye,
+/// all of it from `end`. Off while `end` is 0. The background is not touched: give
+/// it the same color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fog {
+    pub color: [f32; 3],
+    pub start: f32,
+    pub end: f32,
 }
 
 impl Sky {
@@ -27,6 +38,7 @@ impl Sky {
             ambient: [0.35; 3],
             background: [0.08, 0.1, 0.14],
             linear: false,
+            fog: Fog::default(),
         }
     }
 

@@ -769,7 +769,10 @@ mod tests {
                 &["occlusion_map"],
             ),
             (
-                |t| t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]),
+                |t| {
+                    t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
+                    t["materials"][0]["emissiveTexture"] = json!({"index": 0});
+                },
                 &["emission"],
             ),
             (

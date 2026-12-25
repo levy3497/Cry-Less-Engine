@@ -7,7 +7,8 @@ use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, PosedVertices, Vertex};
 use crate::{
-    Color, Material, Model, Pattern, Playback, Pos, Rotation, Shape, Terrain, World, threads,
+    Color, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape, Terrain,
+    World, threads,
 };
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
@@ -174,7 +175,85 @@ pub(super) fn instance(
     out.push(kind);
     let [a, b, c, d] = measure;
     out.extend([a.max(0.001), b.max(0.001), c, d]);
-    out.extend([f32::from(u8::from(both_sides)), cutoff]);
+    out.extend([f32::from(u8::from(both_sides)), cutoff, 1.0]);
+}
+
+/// Something half seen through: one instance of a shape's mesh or of a model's part.
+pub(crate) struct Clear {
+    pub shape: usize,
+    pub part: Option<Posed>,
+    pub instance: u32,
+}
+
+/// Its distance from the eye, what it is and its instance.
+type Far = (f32, usize, Option<Posed>, Vec<f32>);
+
+fn opacity(world: &World, id: crate::Id) -> f32 {
+    world.get(id).map_or(1.0, |Opacity(a)| a.clamp(0.0, 1.0))
+}
+
+/// The same model at the last pose of `World::pose_rate`.
+fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
+    let rate = f64::from(world.pose_rate);
+    if rate <= 0.0 {
+        return model;
+    }
+    let step = |name: &Option<String>, time: f64, playback: Playback| {
+        let clip = name.as_deref().and_then(|name| asset.clip(name));
+        let time = clip.map_or(time, |clip| playback.time(time, clip.duration) as f64);
+        (time * rate).floor() / rate
+    };
+    model.time = step(&model.clip, model.time, model.playback);
+    if let Some(fade) = &mut model.fade {
+        fade.time = step(&fade.clip, fade.time, fade.playback);
+        fade.elapsed = ((f64::from(fade.elapsed) * rate).floor() / rate) as _;
+    }
+    model
+}
+
+/// From -1 to 1, the same for the same particle on every computer.
+fn noise(seed: u64) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+}
+
+/// The cubes of every emitter at this step, from the step alone.
+fn particles(world: &World, out: &mut Vec<f32>) {
+    let now = world.tick as f64 / 60.0;
+    for (id, one) in world.each::<Particles>() {
+        let Some(Pos(at)) = world.get(id).filter(|_| !world.hides(id)) else {
+            continue;
+        };
+        let (rate, life) = (f64::from(one.rate), f64::from(one.life));
+        if !(rate > 0.0 && life > 0.0) {
+            continue;
+        }
+        let end = (now * rate).floor() as i64;
+        // shortcut: at most 2000 of each emitter.
+        let first = (((now - life) * rate).floor() as i64 + 1)
+            .max(end - 2000)
+            .max(0);
+        for i in first..=end {
+            let age = (now - i as f64 / rate) as f32;
+            let left = 1.0 - age / one.life;
+            if left <= 0.0 {
+                continue;
+            }
+            let seed = id.0.wrapping_mul(1_000_003).wrapping_add(i as u64) * 3;
+            let way = Vec3::from(one.velocity)
+                + Vec3::new(noise(seed), noise(seed + 1), noise(seed + 2)) * one.spread;
+            let place = Vec3::from(at) + way * age - Vec3::Y * (one.fall * age * age / 2.0);
+            let finish = Material {
+                glow: one.color,
+                ..Material::default()
+            };
+            let place = Mat4::from_translation(place)
+                * Mat4::from_scale(Vec3::splat((one.size * left).max(0.001)));
+            instance(out, place, [0.0; 4], finish, true, 0.0);
+        }
+    }
 }
 
 /// The triangles of one part in one pose, and their place in the GPU once sent.
@@ -304,6 +383,8 @@ pub(crate) struct Scene {
     /// Instances of each mesh: how many are visible, which come first, and in all.
     pub(super) shapes: [[u32; 2]; 4],
     pub(crate) posed: Vec<Posed>,
+    /// Drawn last, from the farthest.
+    pub(crate) clear: Vec<Clear>,
     /// Poses that had to be computed, not kept from the frame before.
     #[cfg(test)]
     pub new_poses: usize,
@@ -335,6 +416,8 @@ impl Scene {
                 caught
             })
         };
+        let mut far: Vec<Far> = vec![];
+        let eye = Vec3::from(world.camera.eye);
         for (id, shape) in world.each::<Shape>() {
             if world.hides(id)
                 || world.get::<Model>(id).is_some()
@@ -351,6 +434,19 @@ impl Scene {
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
+            let alpha = opacity(world, id);
+            if alpha < 1.0 {
+                if hidden == 0 && alpha > 0.0 {
+                    for (mesh, piece) in pieces(shape) {
+                        let color = [r, g, b, piece.w_axis.y];
+                        let mut one = vec![];
+                        instance(&mut one, place * piece, color, finish, false, 0.0);
+                        one[INSTANCE_FLOATS - 1] = alpha;
+                        far.push((eye.distance(at.into()), mesh, None, one));
+                    }
+                }
+                continue;
+            }
             let caught = catch(at.into(), reach(shape));
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
@@ -359,6 +455,10 @@ impl Scene {
                 masks[mesh][hidden].push(caught);
             }
         }
+        let before_particles = lists[0][0].len();
+        particles(world, &mut lists[0][0]);
+        let sparks = (lists[0][0].len() - before_particles) / INSTANCE_FLOATS;
+        masks[0][0].extend(vec![[false; CASCADES]; sparks]);
         let shapes = [0, 1, 2, 3].map(|i| {
             let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
             [seen, seen + hidden]
@@ -375,6 +475,7 @@ impl Scene {
                 let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
                     continue;
                 };
+                let model = stepped(world, asset, model);
                 let key = Key::new(asset, &model);
                 if !before.contains_key(&key) {
                     missing.entry(key).or_insert((asset, model));
@@ -396,6 +497,7 @@ impl Scene {
             let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
                 continue;
             };
+            let model = stepped(world, asset, model);
             let key = Key::new(asset, &model);
             let pose = poses.0.entry(key).or_insert_with_key(|key| {
                 before.remove(key).unwrap_or_else(|| {
@@ -414,6 +516,33 @@ impl Scene {
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
             let level = lod::level(camera.pixels(center, ball), world.detail);
+            let alpha = opacity(world, id);
+            if alpha < 1.0 {
+                if visible && alpha > 0.0 {
+                    let finish: Material = world.get(id).unwrap_or_default();
+                    let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+                    for (part, mesh) in pose.asset.parts.iter().zip(pose.level(level)) {
+                        if mesh.vertices.is_empty() {
+                            continue;
+                        }
+                        let mut finish = finish;
+                        finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
+                        let mut one = vec![];
+                        let (both, cutoff) = (part.both_sides, part.cutoff);
+                        instance(&mut one, place, [r, g, b, 0.0], finish, both, cutoff);
+                        one[INSTANCE_FLOATS - 1] = alpha;
+                        let posed = Posed {
+                            mesh: mesh.clone(),
+                            instance: 0,
+                            count: [1, 1],
+                            asset: model.asset,
+                            texture: part.texture,
+                        };
+                        far.push((eye.distance(center), 0, Some(posed), one));
+                    }
+                }
+                continue;
+            }
             let group = *found.entry((Arc::as_ptr(pose), level)).or_insert_with(|| {
                 groups.push(Group {
                     pose: pose.clone(),
@@ -452,16 +581,32 @@ impl Scene {
                 });
                 let (both, cutoff) = (part.both_sides, part.cutoff);
                 for &(place, finish, _, caught, color) in &group.members {
+                    let mut finish = finish;
+                    finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
                     instance(&mut instances, place, color, finish, both, cutoff);
                     casts.push(caught);
                 }
             }
         }
         let lands = terrain::gather(world, &camera, &cascades, &mut count, &mut instances);
+        far.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let clear = far
+            .into_iter()
+            .map(|(_, shape, part, one)| {
+                let instance = (instances.len() / INSTANCE_FLOATS) as u32;
+                instances.extend(one);
+                Clear {
+                    shape,
+                    part,
+                    instance,
+                }
+            })
+            .collect();
         Self {
             instances,
             shapes,
             posed,
+            clear,
             #[cfg(test)]
             new_poses,
             shadows: std::array::from_fn(|i| {
@@ -524,6 +669,55 @@ mod tests {
             .collect();
         assert!(colors.contains(&[1.0, 0.0, 0.5].as_slice()), "{colors:?}");
         assert!(colors.contains(&[1.0; 3].as_slice()), "{colors:?}");
+    }
+
+    #[test]
+    fn half_seen_things_come_last_from_the_farthest_and_particles_are_drawn() {
+        let mut w = world(|w| {
+            w.camera.eye = FRONT;
+            w.spawn((Pos::default(), Shape::Box([1.0; 3])));
+            for z in [1.0, -1.0] {
+                w.spawn((Pos([0.0, 0.0, z]), Shape::Box([1.0; 3]), Opacity(0.5)));
+            }
+            w.spawn((Pos::default(), Shape::Box([1.0; 3]), Opacity(0.0)));
+        });
+        let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
+        let last = |i: usize| scene.instances[i * INSTANCE_FLOATS + INSTANCE_FLOATS - 1];
+        assert_eq!(scene.shapes[0], [1, 1], "only the solid box");
+        let order: Vec<u32> = scene.clear.iter().map(|one| one.instance).collect();
+        assert_eq!(order, [1, 2]);
+        assert_eq!((last(0), last(1), last(2)), (1.0, 0.5, 0.5));
+        // The farther one is the one behind: it comes first.
+        assert!(scene.instances[INSTANCE_FLOATS + 14] < scene.instances[2 * INSTANCE_FLOATS + 14]);
+        w.spawn((
+            Pos::default(),
+            Particles {
+                rate: 10.0,
+                life: 1.0,
+                size: 0.1,
+                ..Default::default()
+            },
+        ));
+        w.tick = 600;
+        let sparks = |w: &World| Scene::new(w, (EDGE, EDGE), &mut Default::default());
+        let one = sparks(&w);
+        assert_eq!(one.shapes[0], [11, 11], "the box and ten particles");
+        assert!(one.instances == sparks(&w).instances);
+    }
+
+    #[test]
+    fn a_pose_rate_makes_near_times_share_a_mesh() {
+        let mut w = world(|_| ());
+        let model = w.load_model(include_bytes!("../../../demo/assets/bear.glb"));
+        for i in 0..20 {
+            let mut one = model.clone().play("0");
+            one.time = f64::from(i) * 0.001;
+            w.spawn((Pos::default(), one));
+        }
+        let posed = |w: &World| Scene::new(w, (EDGE, EDGE), &mut Poses::default()).new_poses;
+        assert_eq!(posed(&w), 20);
+        w.pose_rate = 10.0;
+        assert_eq!(posed(&w), 1);
     }
 
     #[test]

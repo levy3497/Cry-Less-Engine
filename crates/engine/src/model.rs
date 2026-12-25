@@ -17,7 +17,7 @@ pub enum Playback {
 }
 
 impl Playback {
-    fn time(self, elapsed: f64, duration: f32) -> f32 {
+    pub(crate) fn time(self, elapsed: f64, duration: f32) -> f32 {
         let duration = f64::from(duration);
         if duration == 0. {
             return 0.;
@@ -172,6 +172,8 @@ pub(crate) struct Part {
     pub both_sides: bool,
     /// Alpha under this is not drawn; 0 draws all of it.
     pub cutoff: f32,
+    /// What it shines in the dark, as the file says.
+    pub glow: [f32; 3],
 }
 
 enum Values {
@@ -236,7 +238,9 @@ fn ignored(file: &Value) -> Vec<String> {
         })
     };
     let has = |key: &str| materials.iter().any(|m| m[key].is_object());
-    let glows = |m: &Value| list(&m["emissiveFactor"]).iter().any(positive);
+    let glows = |m: &Value| {
+        m["emissiveTexture"].is_object() && list(&m["emissiveFactor"]).iter().any(positive)
+    };
     let second_uv =
         |m: &Value| positive(&m["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]);
     let meshes = list(&file["meshes"]).iter();
@@ -469,7 +473,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                     v.weights = weights.map(|w| w / sum.max(f32::EPSILON));
                 }
             }
+            let emission = primitive.material();
+            // shortcut: a glow painted by a texture is left out, and `ignored` says so.
+            let glow = match emission.emissive_texture() {
+                Some(_) => [0.0; 3],
+                None => emission.emissive_factor().map(encode),
+            };
             parts.push(Part {
+                glow,
                 node: node.index(),
                 skin,
                 coarser: lod::coarser(&vertices, &indices),
