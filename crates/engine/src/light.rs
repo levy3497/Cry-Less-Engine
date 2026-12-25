@@ -17,6 +17,10 @@ pub struct Sky {
     /// is darker in the middle; the same lamps look weaker there.
     pub linear: bool,
     pub fog: Fog,
+    /// How strong the glow around the brightest parts is; 0 has none.
+    pub bloom: f32,
+    /// Smooths the jagged edges of the image.
+    pub smooth: bool,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -39,6 +43,8 @@ impl Sky {
             background: [0.08, 0.1, 0.14],
             linear: false,
             fog: Fog::default(),
+            bloom: 0.0,
+            smooth: false,
         }
     }
 

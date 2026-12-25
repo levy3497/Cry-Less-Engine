@@ -27,3 +27,4 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Meio transparente: componente `cryless::Opacity(0.4)` em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate: 30.0, life: 0.8, velocity: [0.0, 1.5, 0.0], spread: 0.5, fall: 2.0, size: 0.08, color: [1.0, 0.6, 0.2] }` num objeto com `Pos`: faíscas, fumaça, neve. Saem sem parar até o objeto ou o componente sair.
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
+- Brilho: `w.sky.bloom = 1.0;` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.

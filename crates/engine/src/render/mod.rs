@@ -3,6 +3,7 @@
 
 #[cfg(feature = "ui")]
 mod menus;
+mod post;
 mod scene;
 mod shadow;
 mod terrain;
@@ -82,6 +83,7 @@ pub(crate) struct Renderer {
     /// Textures of each loaded model, uploaded on first use, and of which file.
     images: Vec<(Option<Weak<Asset>>, Vec<Skin>)>,
     lands: Lands,
+    post: post::Post,
     poses: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
@@ -163,6 +165,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let shadows = Shadows::new(&device, caster);
+        let post = post::Post::new(&device, format);
         let blank = Image {
             width: 1,
             height: 1,
@@ -190,6 +193,7 @@ impl Renderer {
             white,
             images: vec![],
             lands: Lands::default(),
+            post,
             poses: Default::default(),
             #[cfg(feature = "ui")]
             menus,
@@ -380,10 +384,16 @@ impl Renderer {
         #[cfg(feature = "ui")]
         self.texts
             .update(&self.device, &self.queue, lines, size, encoder);
+        // With something to do to the whole image, the scene goes to one of its own.
+        let after = sky.bloom > 0.0 || sky.smooth;
+        let drawn = match after {
+            true => self.post.scene(&self.device, size),
+            false => target.clone(),
+        };
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
+                    view: &drawn,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -427,6 +437,28 @@ impl Renderer {
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
                 pass.draw(vertices, one.instance..one.instance + 1);
             }
+        }
+        // Text and menus go over the finished image, as sharp as they are.
+        if after {
+            drop(pass);
+            let (bloom, smooth) = (sky.bloom, sky.smooth);
+            self.post
+                .run(&self.device, &self.queue, encoder, target, bloom, smooth);
+            pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(depth_to(depth)),
+                    ..Default::default()
+                })
+                .forget_lifetime();
         }
         #[cfg(feature = "ui")]
         self.texts.draw(&mut pass);
@@ -776,6 +808,33 @@ mod tests {
         let strip = look(&world, strip);
         assert!(strip.iter().any(|c| c[0] > 180 && c[1] < 30), "{strip:?}");
         assert_eq!(look(&world, [[50, 1]]), [[0; 3]]);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn bloom_spreads_the_bright_and_smoothing_softens_an_edge() {
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            w.sky.background = [0.0; 3];
+            let tilted = Rotation([0.0, 0.0, 30.0]);
+            w.spawn((
+                Pos::default(),
+                Shape::Box([1.0; 3]),
+                Color([1.0; 3]),
+                tilted,
+            ));
+        });
+        let row: [[usize; 2]; 101] = std::array::from_fn(|x| [x, 50]);
+        let plain = look(&world, row);
+        world.sky.bloom = 1.0;
+        let glowing = look(&world, row);
+        let lit = |row: &[[u8; 3]]| row.iter().map(|c| u32::from(c[0])).sum::<u32>();
+        assert!(lit(&glowing) > lit(&plain), "{glowing:?}");
+        (world.sky.bloom, world.sky.smooth) = (0.0, true);
+        let between = |row: &[[u8; 3]]| row.iter().filter(|c| (20..235).contains(&c[0])).count();
+        assert!(between(&look(&world, row)) > between(&plain));
     }
 
     #[test]
