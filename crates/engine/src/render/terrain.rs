@@ -1,7 +1,7 @@
 //! Terrains in the scene, and their meshes on the GPU.
 
 use super::scene::instance;
-use super::shadow::{CASCADES, Cascade};
+use super::shadow::{CASCADES, Cascade, Lantern, PASSES};
 use super::{INSTANCE_FLOATS, buffer};
 use crate::describe::View;
 use crate::terrain::{BLOCK, BLOCK_VERTICES, STEPS, block_indices};
@@ -32,8 +32,8 @@ impl Land {
 pub(super) struct Block {
     /// Whether the camera may see it.
     visible: bool,
-    /// Which cascades of the sun's shadows it may shade.
-    casts: [bool; CASCADES],
+    /// Which shadow maps it may shade.
+    casts: [bool; PASSES],
     /// Which of `STEPS` it is drawn with, in every pass: else it shades itself.
     level: usize,
 }
@@ -50,7 +50,7 @@ fn level(distance: f32, side: f32) -> usize {
 pub(super) fn gather(
     world: &World,
     camera: &View,
-    cascades: &[Cascade; CASCADES],
+    (cascades, lanterns): (&[Cascade; CASCADES], &[Lantern]),
     count: &mut [usize; 2],
     instances: &mut Vec<f32>,
 ) -> Vec<Land> {
@@ -69,7 +69,12 @@ pub(super) fn gather(
             let ball = (*high - *low).length() / 2.0;
             Block {
                 visible: camera.sees(middle, ball),
-                casts: cascades.each_ref().map(|c| c.catches(middle, ball)),
+                casts: std::array::from_fn(|i| match cascades.get(i) {
+                    Some(cascade) => cascade.catches(middle, ball),
+                    None => lanterns
+                        .get(i - CASCADES)
+                        .is_some_and(|l| l.catches(None, middle, ball)),
+                }),
                 level: if world.detail > 0.0 {
                     level(eye.distance(eye.max(*low).min(*high)), side)
                 } else {

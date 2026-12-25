@@ -1,10 +1,10 @@
-//! The shadows of the sun: depth maps drawn from its side, each for a farther and
-//! wider part of the view.
+//! Shadows: depth maps drawn from the side of the sun, each for a farther and
+//! wider part of the view, and six around each lamp that casts one.
 
 use super::{bytes, depth_to, group};
-use crate::World;
-use crate::describe::FAR;
-use glam::camera::rh::proj::directx::orthographic;
+use crate::describe::{FAR, lamps};
+use crate::{Id, Light, World};
+use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
 use glam::{Mat4, Vec3};
 
@@ -13,6 +13,13 @@ const SHADOW_SIZE: u32 = 2048;
 pub(super) const CASCADES: usize = 3;
 /// How far each map reaches, as a part of `World::shadows`. A camera whose target
 /// is farther than that stretches the last one.
+/// How many lamps cast a shadow, the side of each of their six maps and how near
+/// to the lamp they begin.
+pub(crate) const LAMPS: usize = 4;
+const LAMP_SIZE: u32 = 512;
+const LAMP_NEAR: f32 = 0.05;
+/// The maps that the casters are told apart for: the cascades, then the lamps.
+pub(crate) const PASSES: usize = CASCADES + LAMPS;
 const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0];
 /// The last part of each map mixes with the next one; `render.wgsl` has the same.
 const BLEND: f32 = 0.1;
@@ -106,79 +113,183 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
     })
 }
 
+/// A lamp that casts a shadow, and its object, which does not shade it.
+pub(crate) struct Lantern {
+    pub id: Id,
+    at: Vec3,
+    range: f32,
+}
+
+impl Lantern {
+    /// Whether a ball of the object `id` may shade what the lamp lights.
+    pub fn catches(&self, id: Option<Id>, center: Vec3, radius: f32) -> bool {
+        id != Some(self.id) && self.at.distance(center) <= self.range + radius
+    }
+
+    /// What each of its maps sees, along +x, -x, +y, -y, +z and -z. A little wider
+    /// than a face of a cube, so that no seam shows between two.
+    fn faces(&self) -> [Mat4; 6] {
+        let far = self.range.clamp(2.0 * LAMP_NEAR, FAR);
+        let lens = perspective(92f32.to_radians(), 1.0, LAMP_NEAR, far);
+        [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::NEG_Y,
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ]
+        .map(|way| {
+            let up = if way.y == 0.0 { Vec3::Y } else { Vec3::Z };
+            lens * look_to_mat4(self.at, way, up)
+        })
+    }
+}
+
+/// The lamps that cast a shadow, in the order of their maps.
+pub(crate) fn lanterns(world: &World) -> Vec<Lantern> {
+    let shading = lamps(world)
+        .into_iter()
+        .filter(|(.., l): &(_, _, Light)| l.shadow);
+    let lantern = |(id, at, l): (Id, [f32; 3], Light)| Lantern {
+        id,
+        at: at.into(),
+        range: l.range,
+    };
+    shading.take(LAMPS).map(lantern).collect()
+}
+
+/// The matrix of one map, its binding and the map.
+type Layer = (wgpu::Buffer, wgpu::BindGroup, wgpu::TextureView);
+
+/// `count` maps of `size`, and the view of them all.
+fn layers(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    size: u32,
+    count: usize,
+) -> (Vec<Layer>, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: count as u32,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let layer = |i| {
+        let matrix = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bound = group(
+            device,
+            &pipeline.get_bind_group_layout(0),
+            &[matrix.as_entire_binding()],
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: i as u32,
+            array_layer_count: Some(1),
+            ..Default::default()
+        });
+        (matrix, bound, view)
+    };
+    let all = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    ((0..count).map(layer).collect(), all)
+}
+
 pub(super) struct Shadows {
     pub pipeline: wgpu::RenderPipeline,
-    /// The matrix, its binding and the layer of each cascade.
-    cascades: [(wgpu::Buffer, wgpu::BindGroup, wgpu::TextureView); CASCADES],
+    /// The maps of the cascades, then six for each lamp.
+    cascades: Vec<Layer>,
+    lamps: Vec<Layer>,
     pub map: wgpu::TextureView,
+    pub lamp_map: wgpu::TextureView,
     pub compare: wgpu::Sampler,
 }
 
 impl Shadows {
     pub fn new(device: &wgpu::Device, pipeline: wgpu::RenderPipeline) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: SHADOW_SIZE,
-                height: SHADOW_SIZE,
-                depth_or_array_layers: CASCADES as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
         let compare = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(wgpu::CompareFunction::LessEqual),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let cascades = std::array::from_fn(|i| {
-            let matrix = device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: 64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bound = group(
-                device,
-                &pipeline.get_bind_group_layout(0),
-                &[matrix.as_entire_binding()],
-            );
-            let layer = texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: i as u32,
-                array_layer_count: Some(1),
-                ..Default::default()
-            });
-            (matrix, bound, layer)
-        });
+        let (cascades, map) = layers(device, &pipeline, SHADOW_SIZE, CASCADES);
+        // Next to nothing until a lamp asks for a shadow.
+        let (_, lamp_map) = layers(device, &pipeline, 1, 1);
         Self {
             pipeline,
             cascades,
-            map: texture.create_view(&Default::default()),
+            lamps: vec![],
+            map,
+            lamp_map,
             compare,
         }
     }
 
-    pub fn update(&self, queue: &wgpu::Queue, cascades: &[Cascade; CASCADES]) {
+    /// Gets the maps ready, and gives the matrices of those of the lamps.
+    pub fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cascades: &[Cascade; CASCADES],
+        lanterns: &[Lantern],
+    ) -> Vec<f32> {
         for (cascade, (matrix, ..)) in cascades.iter().zip(&self.cascades) {
             queue.write_buffer(matrix, 0, &bytes(&cascade.matrix.to_cols_array()));
         }
+        if self.lamps.len() < 6 * lanterns.len() {
+            let count = 6 * lanterns.len();
+            (self.lamps, self.lamp_map) = layers(device, &self.pipeline, LAMP_SIZE, count);
+        }
+        let mut all = vec![];
+        for (face, (matrix, ..)) in lanterns.iter().flat_map(Lantern::faces).zip(&self.lamps) {
+            let face = face.to_cols_array();
+            queue.write_buffer(matrix, 0, &bytes(&face));
+            all.extend(face);
+        }
+        all
     }
 
-    /// The pass that fills one map; the caller draws the casters in it.
+    /// The pass that fills one map of the sun; the caller draws the casters in it.
     pub fn pass<'a>(
         &self,
         encoder: &'a mut wgpu::CommandEncoder,
         cascade: usize,
     ) -> wgpu::RenderPass<'a> {
-        let (_, matrix, layer) = &self.cascades[cascade];
+        self.fill(encoder, &self.cascades[cascade])
+    }
+
+    /// The same for one face of one lamp.
+    pub fn lamp_pass<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        face: usize,
+    ) -> wgpu::RenderPass<'a> {
+        self.fill(encoder, &self.lamps[face])
+    }
+
+    fn fill<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        (_, matrix, map): &Layer,
+    ) -> wgpu::RenderPass<'a> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            depth_stencil_attachment: Some(depth_to(layer)),
+            depth_stencil_attachment: Some(depth_to(map)),
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
@@ -332,6 +443,36 @@ mod tests {
             }
         });
         look(&world, [[50, 50]])[0][0]
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_box_under_a_lamp_shades_the_floor_only_when_the_lamp_asks() {
+        let floor = |boxed: bool, shadow: bool| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 12.0, -0.1];
+                w.sky.sun_color = [0.0; 3];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                let light = Light {
+                    color: [1.0; 3],
+                    range: 12.0,
+                    shadow,
+                };
+                // The bulb around the lamp does not shade it.
+                w.spawn((Pos([3.0, 4.0, 0.0]), light, Shape::Sphere(0.2)));
+                if boxed {
+                    w.spawn((Pos([1.5, 2.0, 0.0]), Shape::Box([1.0, 0.2, 1.0])));
+                }
+            });
+            look(&world, [[50, 50]])[0][0]
+        };
+        let open = floor(false, true);
+        assert!(
+            open.abs_diff(floor(false, false)) <= 2,
+            "no shade on itself"
+        );
+        assert!(floor(true, true) + 20 < open, "open {open}");
+        assert!(floor(true, false).abs_diff(open) <= 2);
     }
 
     #[test]

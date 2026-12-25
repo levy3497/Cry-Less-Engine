@@ -1,14 +1,14 @@
 //! What of the world is drawn, where and with which finish, before the GPU.
 
-use super::shadow::{CASCADES, Cascade, cascades};
+use super::shadow::{CASCADES, Cascade, Lantern, PASSES, cascades, lanterns};
 use super::terrain::{self, Land};
 use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
 use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, PosedVertices, Vertex};
 use crate::{
-    Color, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape, Terrain,
-    World, threads,
+    Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
+    Terrain, World, threads,
 };
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
@@ -384,8 +384,8 @@ impl Posed {
     }
 }
 
-/// Place, finish, whether the camera sees it, which cascades take it and tint.
-type Member = (Mat4, Material, bool, [bool; CASCADES], [f32; 4]);
+/// Place, finish, whether the camera sees it, which shadow maps take it and tint.
+type Member = (Mat4, Material, bool, [bool; PASSES], [f32; 4]);
 
 /// The models that share a pose and a level.
 struct Group {
@@ -409,8 +409,10 @@ pub(crate) struct Scene {
     pub new_poses: usize,
     pub(super) lands: Vec<Land>,
     pub(super) cascades: [Cascade; CASCADES],
-    /// Which cascades take each instance of the shapes and models.
-    pub(super) casts: Vec<[bool; CASCADES]>,
+    /// Which shadow maps take each instance of the shapes and models.
+    pub(super) casts: Vec<[bool; PASSES]>,
+    /// The lamps that cast a shadow.
+    pub(crate) lanterns: Vec<Lantern>,
     /// Objects in the camera pass, and left out of it.
     pub drawn: usize,
     pub culled: usize,
@@ -425,14 +427,20 @@ impl Scene {
         let camera = View::new(world, frame);
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 4] = Default::default();
-        let mut masks: [[Vec<[bool; CASCADES]>; 2]; 4] = Default::default();
+        let mut masks: [[Vec<[bool; PASSES]>; 2]; 4] = Default::default();
         let cascades = cascades(world, frame);
         let mut shadows = [0; CASCADES];
-        let mut catch = |center: Vec3, radius: f32| {
-            std::array::from_fn(|i| {
-                let caught = cascades[i].catches(center, radius);
-                shadows[i] += usize::from(caught);
-                caught
+        let lanterns = lanterns(world);
+        let mut catch = |id: Id, center: Vec3, radius: f32| {
+            std::array::from_fn(|i| match cascades.get(i) {
+                Some(cascade) => {
+                    let caught = cascade.catches(center, radius);
+                    shadows[i] += usize::from(caught);
+                    caught
+                }
+                None => lanterns
+                    .get(i - CASCADES)
+                    .is_some_and(|l| l.catches(Some(id), center, radius)),
             })
         };
         let mut far: Vec<Far> = vec![];
@@ -466,7 +474,7 @@ impl Scene {
                 }
                 continue;
             }
-            let caught = catch(at.into(), reach(shape));
+            let caught = catch(id, at.into(), reach(shape));
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
                 let out = &mut lists[mesh][hidden];
@@ -477,7 +485,7 @@ impl Scene {
         let before_particles = lists[0][0].len();
         particles(world, &mut lists[0][0]);
         let sparks = (lists[0][0].len() - before_particles) / INSTANCE_FLOATS;
-        masks[0][0].extend(vec![[false; CASCADES]; sparks]);
+        masks[0][0].extend(vec![[false; PASSES]; sparks]);
         let shapes = [0, 1, 2, 3].map(|i| {
             let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
             [seen, seen + hidden]
@@ -531,7 +539,7 @@ impl Scene {
             let ball = pose.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.center);
             let visible = camera.sees(center, ball);
-            let caught = catch(center, ball);
+            let caught = catch(id, center, ball);
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
             let level = lod::level(camera.pixels(center, ball), world.detail);
@@ -609,7 +617,13 @@ impl Scene {
                 }
             }
         }
-        let lands = terrain::gather(world, &camera, &cascades, &mut count, &mut instances);
+        let lands = terrain::gather(
+            world,
+            &camera,
+            (&cascades, &lanterns),
+            &mut count,
+            &mut instances,
+        );
         far.sort_by(|a, b| b.0.total_cmp(&a.0));
         let clear = far
             .into_iter()
@@ -640,6 +654,7 @@ impl Scene {
             lands,
             cascades,
             casts,
+            lanterns,
             drawn: count[0],
             culled: count[1],
             model_triangles,

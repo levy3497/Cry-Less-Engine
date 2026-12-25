@@ -241,7 +241,9 @@ impl Renderer {
         for cascade in &scene.cascades {
             frame.extend(cascade.measures());
         }
-        self.shadows.update(&self.queue, &scene.cascades);
+        let faces =
+            self.shadows
+                .update(&self.device, &self.queue, &scene.cascades, &scene.lanterns);
         let sky = world.sky;
         // Above 0 is the realistic look, whose light always adds up linearly.
         let real = cfg!(feature = "effects") && sky.exposure > 0.0;
@@ -350,14 +352,20 @@ impl Renderer {
         }
         let mut lights: Vec<f32> = lamps
             .iter()
-            .flat_map(|(_, [x, y, z], l)| {
+            .flat_map(|(id, [x, y, z], l)| {
                 let [r, g, b] = l.color;
-                [*x, *y, *z, l.range, r, g, b, 0.0]
+                // In the w of the color, 1 + which maps are its; 0 without a shadow.
+                let maps = scene.lanterns.iter().position(|one| one.id == *id);
+                let maps = maps.map_or(0.0, |i| (i + 1) as f32);
+                [*x, *y, *z, l.range, r, g, b, maps]
             })
             .collect();
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
+        let mut faces = faces;
+        faces.resize(faces.len().max(16), 0.0);
+        let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
         let frame = group(
             &self.device,
             &self.pipeline.get_bind_group_layout(0),
@@ -368,6 +376,8 @@ impl Renderer {
                 lights.as_entire_binding(),
                 wgpu::BindingResource::TextureView(&self.panorama.1),
                 wgpu::BindingResource::Sampler(&self.around),
+                wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
+                faces.as_entire_binding(),
             ],
         );
         let placed = (!scene.instances.is_empty())
@@ -383,7 +393,7 @@ impl Renderer {
             });
         }
         self.lands.update(&self.device, world, &scene.lands);
-        // For the camera, or for the shadows of one cascade.
+        // For the camera, or for one shadow map: a cascade, or a lamp's.
         let objects = |pass: &mut wgpu::RenderPass, cascade: Option<usize>| {
             let camera = cascade.is_none();
             let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
@@ -443,6 +453,10 @@ impl Renderer {
         };
         for i in 0..shadow::CASCADES {
             objects(&mut self.shadows.pass(encoder, i), Some(i));
+        }
+        for face in 0..6 * scene.lanterns.len() {
+            let lamp = shadow::CASCADES + face / 6;
+            objects(&mut self.shadows.lamp_pass(encoder, face), Some(lamp));
         }
         let size = (width, height);
         #[cfg(feature = "ui")]
@@ -733,6 +747,11 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
             texture(Sample::Float { filterable: true }, Shape::D2),
         ),
         (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
+        (Stages::FRAGMENT, texture(Sample::Depth, Shape::D2Array)),
+        (
+            Stages::FRAGMENT,
+            buffer(Buffer::Storage { read_only: true }),
+        ),
     ]);
     let float = Sample::Float { filterable: true };
     let image = group(&[
@@ -1386,7 +1405,14 @@ mod tests {
                 w.spawn((Pos::default(), Shape::Box([1.0; 3]), Color([1.0; 3])));
                 for &(at, range) in lamps {
                     let color = [1.0, 0.5, 0.0];
-                    w.spawn((Pos(at), Light { color, range }));
+                    w.spawn((
+                        Pos(at),
+                        Light {
+                            color,
+                            range,
+                            shadow: false,
+                        },
+                    ));
                 }
             });
             look(&world, [[50, 50]])[0]
