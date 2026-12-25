@@ -196,6 +196,8 @@ impl Renderer {
         })
     }
 
+    // Without text and menus, nothing draws in the pass after the effects.
+    #[cfg_attr(not(feature = "ui"), allow(unused_assignments))]
     pub fn draw(
         &mut self,
         world: &World,
