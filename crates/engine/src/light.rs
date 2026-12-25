@@ -41,6 +41,10 @@ pub struct Sky {
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
     /// `effects` feature.
     pub reflections: f32,
+    /// Light that goes from one surface to the next, with its color: a lit red
+    /// wall reddens the floor beside it. 1 is normal, 0 none. It reaches 2 m and
+    /// only comes from what is on the screen. Needs the `effects` feature.
+    pub bounce: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -71,6 +75,7 @@ impl Sky {
             focus: 0.0,
             soft: 0.0,
             reflections: 0.0,
+            bounce: 0.0,
         }
     }
 

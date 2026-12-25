@@ -483,9 +483,15 @@ impl Renderer {
         if real
             || sky.smooth
             || !world.effect.is_empty()
-            || [sky.bloom, sky.contact, sky.focus, sky.reflections]
-                .iter()
-                .any(|&v| v > 0.0)
+            || [
+                sky.bloom,
+                sky.contact,
+                sky.focus,
+                sky.reflections,
+                sky.bounce,
+            ]
+            .iter()
+            .any(|&v| v > 0.0)
         {
             let format = self.format;
             let post = self
@@ -493,9 +499,15 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= [sky.bloom, sky.contact, sky.focus, sky.reflections]
-                .iter()
-                .any(|&v| v > 0.0);
+            after |= [
+                sky.bloom,
+                sky.contact,
+                sky.focus,
+                sky.reflections,
+                sky.bounce,
+            ]
+            .iter()
+            .any(|&v| v > 0.0);
             if after {
                 drawn = post.scene(&self.device, size, real, &sky);
             }
@@ -1408,6 +1420,28 @@ mod tests {
         }
         // 0.5 as written is 0.214 of the light, twice.
         assert!(near(face(true, 1.0, half, half), [176; 3], 1));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_red_wall_reddens_the_floor_beside_it() {
+        let floor = |bounce: f32| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 2.0, -6.0];
+                w.sky.sun = [0.0, 1.0, -1.0];
+                w.sky.bounce = bounce;
+                let floor = Shape::Box([20.0, 1.0, 20.0]);
+                w.spawn((Pos([0.0, -0.5, 0.0]), floor, Color([0.8; 3])));
+                let wall = Shape::Box([4.0, 4.0, 0.5]);
+                w.spawn((Pos([0.0, 2.0, 2.0]), wall, Color([1.0, 0.0, 0.0])));
+            });
+            // Just before the foot of the wall.
+            look(&world, [[50, 44]])[0]
+        };
+        let red = |c: [u8; 3]| i32::from(c[0]) - i32::from(c[1]);
+        let (without, with) = (floor(0.0), floor(1.0));
+        assert!(red(with) > red(without) + 10, "{without:?} {with:?}");
     }
 
     #[cfg(feature = "effects")]

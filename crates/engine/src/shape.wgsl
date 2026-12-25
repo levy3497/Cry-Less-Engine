@@ -1,11 +1,12 @@
 // What needs the depth of the scene: the shade where surfaces meet, the blur of
-// what is out of focus, and what smooth surfaces mirror.
+// what is out of focus, what smooth surfaces mirror and the light that goes from
+// one surface to the next.
 struct Shape {
     // From the screen back to the world.
     back: mat4x4f,
     eye: vec4f,
     // x: how strong the contact shade is. y: how far the eye is focused, 0 off.
-    // z: how much is mirrored.
+    // z: how much is mirrored. w: how much light goes between surfaces.
     what: vec4f,
     // From the world to the screen.
     front: mat4x4f,
@@ -15,6 +16,7 @@ struct Shape {
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var<uniform> shape: Shape;
 @group(0) @binding(4) var shade: texture_2d<f32>;
+@group(0) @binding(5) var bounced: texture_2d<f32>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -71,6 +73,39 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
         }
     }
     return vec4f(vec3f(clamp(1.0 - covered * 0.6 * shape.what.x, 0.0, 1.0)), 1.0);
+}
+
+// The light that what is around a pixel sends to it: the mean of what is seen
+// there, more from what it faces and from what is near.
+// shortcut: 32 samples within 2 m, and nothing checks what stands between; a
+// game that needs light around corners needs probes.
+@fragment fn gather(v: Out) -> @location(0) vec4f {
+    let px = vec2i(v.position.xy) * 2;
+    let d = deep(px);
+    if d >= 1.0 { return vec4f(0.0); }
+    let p = placed(px, d);
+    var n = normalize(cross(along(px, p, vec2i(0, 1)), along(px, p, vec2i(1, 0))));
+    if dot(n, shape.eye.xyz - p) < 0.0 { n = -n; }
+    let reach = 2.5;
+    let texel = max(distance(p, placed(px + vec2i(1, 0), d)), 0.00001);
+    let radius = min(reach / texel, f32(textureDimensions(depth).y) * 0.35);
+    let turn = fract(52.9829189 * fract(dot(v.position.xy, vec2f(0.06711056, 0.00583715))));
+    var light = vec3f(0.0);
+    for (var i = 0; i < 32; i++) {
+        let far = sqrt((f32(i) + 0.5) / 32.0);
+        let angle = f32(i) * 2.39996 + turn * 6.2831853;
+        let at = px + vec2i(vec2f(cos(angle), sin(angle)) * far * radius);
+        if any(at < vec2i(0)) || any(at >= vec2i(textureDimensions(depth))) || deep(at) >= 1.0 { continue; }
+        let to = seen(at) - p;
+        let away = length(to);
+        if away > 0.0001 {
+            let near = clamp(1.0 - away * away / (reach * reach), 0.0, 1.0);
+            // Clamped, or a lamp's own bulb speckles everything around it.
+            let sent = min(textureLoad(image, at, 0).rgb, vec3f(1.5));
+            light += sent * max(dot(n, to / away) - 0.05, 0.0) * near;
+        }
+    }
+    return vec4f(light / 32.0, 1.0);
 }
 
 // How blurred a surface at this depth is, from 0 to 1.
@@ -172,6 +207,21 @@ fn mirrored(px: vec2i) -> vec4f {
             color += textureSampleLevel(image, linear, v.uv + step / size, 0.0).rgb;
         }
         color /= 25.0;
+    }
+    if shape.what.w > 0.0 {
+        // Nine reads apart from each other even out the noise of `gather`.
+        let size = vec2f(textureDimensions(bounced));
+        var light = vec3f(0.0);
+        for (var y = -1; y < 2; y++) {
+            for (var x = -1; x < 2; x++) {
+                let at = v.uv + vec2f(f32(x), f32(y)) * 2.5 / size;
+                light += textureSampleLevel(bounced, linear, at, 0.0).rgb;
+            }
+        }
+        // shortcut: the color of the surface is not kept, so what it returns is
+        // taken from how it already looks.
+        let returns = clamp(color * 2.0, vec3f(0.0), vec3f(1.0));
+        color += light / 9.0 * returns * 8.0 * shape.what.w;
     }
     if shape.what.z > 0.0 {
         let back = mirrored(px);
