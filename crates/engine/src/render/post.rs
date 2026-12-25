@@ -2,6 +2,8 @@
 //! shaded and blurred by its depth, then glow, edges and the game's effect.
 
 /// What the scene of the realistic look is drawn in: light past white is kept.
+/// What SMAA notes of each pixel.
+const MARKS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(super) const WIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Half, a quarter, and so on: the glow spreads as far as the smallest.
@@ -31,6 +33,10 @@ struct Images {
     moved: wgpu::TextureView,
     /// This frame and the one before, mixed with those before them, for TAA.
     history: [wgpu::TextureView; 2],
+    /// For SMAA: where the edges are, how much each pixel mixes, and the result.
+    edges: wgpu::TextureView,
+    weights: wgpu::TextureView,
+    smoothed: wgpu::TextureView,
     /// The finished image, for the game's effect to read.
     done: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
@@ -59,6 +65,8 @@ pub(super) struct Post {
     finish: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline,
     pub taa: super::taa::Taa,
+    /// `edges`, `weigh` and `blend`, made when first asked.
+    smaa: Option<[wgpu::RenderPipeline; 3]>,
     /// `occlude`, `gather`, `apply` and `smear`.
     shapes: [Option<[wgpu::RenderPipeline; 4]>; 2],
     shape: wgpu::Buffer,
@@ -81,6 +89,7 @@ impl Post {
             finish: pipeline(device, &module, "finish", None, format),
             shrink: pipeline(device, &module, "shrink", None, format),
             taa: super::taa::Taa::new(device),
+            smaa: None,
             module,
             glows: Default::default(),
             shapes: Default::default(),
@@ -113,6 +122,16 @@ impl Post {
         sky: &crate::Sky,
     ) -> wgpu::TextureView {
         self.prepare(device, wide, sky);
+        if sky.smaa && self.smaa.is_none() {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("smaa.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(super::shaders::source("smaa.wgsl").into()),
+            });
+            self.smaa = Some(
+                [("edges", MARKS), ("weigh", MARKS), ("blend", self.format)]
+                    .map(|(entry, format)| pipeline(device, &module, entry, None, format)),
+            );
+        }
         if sky.taa {
             let format = if wide { WIDE } else { self.format };
             self.taa.prepare(device, wide, format);
@@ -157,6 +176,9 @@ impl Post {
                 moved: image(size, 0, format),
                 history: std::array::from_fn(|_| image(size, 0, format)),
                 done: image(size, 0, self.format),
+                edges: image(size, 0, MARKS),
+                weights: image(size, 0, MARKS),
+                smoothed: image(size, 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
                 glow: std::array::from_fn(|i| image(out, i + 1, format)),
             });
@@ -258,7 +280,7 @@ impl Post {
             sky.bounce,
         ]
         .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
-        let smooth = f32::from(u8::from(sky.smooth));
+        let smooth = f32::from(u8::from(sky.smooth && !sky.smaa));
         let [saturation, contrast, warmth] = [sky.saturation, sky.contrast, sky.warmth].map(|v| {
             if v.is_finite() {
                 v.clamp(-1.0, 1.0)
@@ -399,19 +421,35 @@ impl Post {
         let glow = (2, wgpu::BindingResource::TextureView(&images.glow[0]));
         let with = (3, self.uniform.as_entire_binding());
         let entries = [scene, sampler, glow, with];
-        let Some(effect) = &self.effect.1 else {
-            if images.size == images.out {
-                pass(&self.finish, &entries, target, clear);
+        let effect = self.effect.1.as_ref();
+        let smaa = self.smaa.as_ref().filter(|_| sky.smaa);
+        // As large as the screen and with nothing after it, a step goes there.
+        let direct = effect.is_none() && images.size == images.out;
+        if direct && smaa.is_none() {
+            pass(&self.finish, &entries, target, clear);
+            return;
+        }
+        pass(&self.finish, &entries, &images.done, clear);
+        let mut done = &images.done;
+        if let Some([edges, weigh, blend]) = smaa {
+            let read = |binding, view| (binding, wgpu::BindingResource::TextureView(view));
+            pass(edges, &[read(0, done)], &images.edges, clear);
+            pass(weigh, &[read(1, &images.edges)], &images.weights, clear);
+            let entries = [read(0, done), read(1, &images.weights)];
+            if direct {
+                pass(blend, &entries, target, clear);
                 return;
             }
-            pass(&self.finish, &entries, &images.done, clear);
-            pass(&self.shrink, &from(&images.done), target, clear);
+            pass(blend, &entries, &images.smoothed, clear);
+            done = &images.smoothed;
+        }
+        let Some(effect) = effect else {
+            pass(&self.shrink, &from(done), target, clear);
             return;
         };
-        pass(&self.finish, &entries, &images.done, clear);
         let info = [seen.seconds, images.out.0 as f32, images.out.1 as f32, 0.0];
         queue.write_buffer(&self.info, 0, &super::bytes(&info));
-        let [done, sampler] = from(&images.done);
+        let [done, sampler] = from(done);
         let info = (2, self.info.as_entire_binding());
         pass(effect, &[done, sampler, info], target, clear);
     }

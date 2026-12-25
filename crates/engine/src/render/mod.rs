@@ -507,6 +507,7 @@ impl Renderer {
             || !world.effect.is_empty()
             || sky.antialias > 0.0
             || sky.taa
+            || sky.smaa
             || whole_image(&sky)
         {
             let format = self.format;
@@ -515,7 +516,7 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= whole_image(&sky) || sky.taa;
+            after |= whole_image(&sky) || sky.taa || sky.smaa;
             // As large as the device takes.
             let most = self.device.limits().max_texture_dimension_2d;
             let times = 1.0
@@ -1541,6 +1542,40 @@ mod tests {
         let [first, again] = tilted(true);
         assert!(first == again);
         assert!(grays(&first) > grays(&plain) + 40);
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn smaa_turns_a_stair_into_a_slope_and_leaves_the_rest() {
+        let tilted = |smaa: bool| {
+            let world = world(|w| {
+                w.sky.background = [0.0; 3];
+                w.sky.smaa = smaa;
+                let turn = Rotation([0.0, 0.0, 10.0]);
+                let glow = Material {
+                    glow: [1.0; 3],
+                    ..Material::default()
+                };
+                w.spawn((Pos::default(), turn, Shape::Box([2.0; 3]), glow));
+            });
+            decode(
+                Camera2Image::new()
+                    .unwrap()
+                    .png(&world, EDGE, EDGE, &[])
+                    .unwrap(),
+            )
+        };
+        let grays = |pixels: &[u8]| {
+            let mixed = pixels.chunks(4).filter(|p| (20..235).contains(&p[0]));
+            mixed.count()
+        };
+        let (plain, smooth) = (tilted(false), tilted(true));
+        assert!(grays(&smooth) > grays(&plain) + 40);
+        // Only edges change.
+        let changed = plain.chunks(4).zip(smooth.chunks(4));
+        let changed = changed.filter(|(a, b)| a != b).count();
+        assert!(changed < 600, "{changed}");
     }
 
     #[cfg(feature = "effects")]

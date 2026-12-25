@@ -409,6 +409,7 @@ pub(crate) fn effects_off(world: &World) -> bool {
     ];
     let asked = sky.smooth
         || sky.taa
+        || sky.smaa
         || numbers.iter().any(|&v| v > 0.0)
         || !world.effect.is_empty()
         || world.panorama.is_some();
