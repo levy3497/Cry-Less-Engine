@@ -30,6 +30,15 @@ fn new_game(name: &str) -> PathBuf {
     project
 }
 
+/// Turns every part of the engine on, for a test that needs more than a new game has.
+fn all_parts(project: &Path) {
+    let file = project.join("Cargo.toml");
+    let manifest = std::fs::read_to_string(&file).unwrap();
+    let full = manifest.replace(", default-features = false, features = [\"drawing\"]", "");
+    assert_ne!(full, manifest);
+    std::fs::write(file, full).unwrap();
+}
+
 fn cle(args: &[&str], project: &Path) -> Result<String, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_cle"))
         .args(args)
@@ -62,6 +71,7 @@ fn gate_is_open(session: &mut Session) -> bool {
 fn edit_rebuild_and_return_to_the_same_point() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let project = new_game("cycle-game");
+    all_parts(&project);
     for asset in ["bear.glb", "gate.wav"] {
         std::fs::copy(
             workspace.join("crates/demo/assets").join(asset),
@@ -169,10 +179,7 @@ fn a_new_game_passes_its_test_fails_with_a_defect_and_is_packed() {
     assert!(read(".cargo/config.toml").contains("/target/games"));
     assert!(read(".mcp.json").contains("mcpServers"));
     let report = cle(&["test"], &project).unwrap();
-    assert!(
-        report.contains("w_walks_forward_and_stays_on_the_floor ... ok"),
-        "{report}"
-    );
+    assert!(report.contains("w_walks_forward ... ok"), "{report}");
 
     let main = project.join("src/main.rs");
     let good = std::fs::read_to_string(&main).unwrap();
@@ -235,8 +242,12 @@ fn a_new_game_passes_its_test_fails_with_a_defect_and_is_packed() {
     }
 
     let notices = String::from_utf8(packed("THIRD-PARTY.txt")).unwrap();
-    for name in ["cryless-engine v", "rapier3d v", "wgpu v"] {
+    for name in ["cryless-engine v", "wgpu v"] {
         assert!(notices.contains(name), "{name}");
+    }
+    // A new game is empty: what it did not ask for is not in it.
+    for name in ["rapier3d v", "kira v", "egui v", "gltf v"] {
+        assert!(!notices.contains(name), "{name}");
     }
     let home = std::env::home_dir().unwrap().display().to_string();
     for private in [home.clone(), home.replace('\\', "/")] {
@@ -270,6 +281,7 @@ fn a_new_game_passes_its_test_fails_with_a_defect_and_is_packed() {
 #[test]
 fn a_test_clicks_a_menu_and_types_into_it() {
     let project = new_game("menu-game");
+    all_parts(&project);
     let main = project.join("src/main.rs");
     let code = std::fs::read_to_string(&main).unwrap();
     let with_menu = code.replace(

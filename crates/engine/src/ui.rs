@@ -230,7 +230,7 @@ fn entry(node: &Node, nodes: &HashMap<NodeId, &Node>, scale: f32) -> Option<Valu
 
 impl World {
     /// The menus of the game, made with egui's own widgets inside a tick:
-    /// `egui::Window::new("Menu").show(&w.ui(), |ui| ui.button("Play"));`. Show
+    /// `egui::Area::new(id).show(&w.ui(), |ui| ..)`. Show
     /// them again in every step. The screen is always 540 points high.
     ///
     /// The game sees the keys and the mouse too. Before using them, ask whether a
@@ -244,6 +244,28 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    /// The menu item of the guide: no look of its own, seen only by its `widget_info`.
+    #[test]
+    fn a_hand_drawn_item_is_seen_and_clicked() {
+        fn game() -> crate::Game {
+            crate::Game::new().tick(|w| {
+                egui::Area::new(egui::Id::unique("a")).show(&w.ui(), |ui| {
+                    let size = egui::vec2(200.0, 40.0);
+                    let (_, r) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let kind = egui::Role::Button;
+                    r.widget_info(|| egui::WidgetInfo::labeled(kind, true, "Continuar"));
+                    if r.clicked() {
+                        w.pause(true);
+                    }
+                });
+            })
+        }
+        crate::play(game, |p| {
+            p.click("Continuar");
+            assert!(p.world().paused());
+        });
+    }
+
     use crate::*;
 
     #[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]

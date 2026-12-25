@@ -1,6 +1,6 @@
 # API da engine
 
-O jogo usa só o crate `cryless`. Os exemplos abaixo compilam; copie e adapte. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
+O jogo usa só o crate `cryless`. Os exemplos abaixo compilam; mostram a API; a aparência é do seu jogo. Para detalhes de um tipo, leia os comentários em `crates/engine/src`, na pasta que o `Cargo.toml` do jogo aponta.
 
 Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e velocidades são `[f32; 3]`; cores vão de 0 a 1. Um passo é 1/60 de segundo, sempre.
 
@@ -62,7 +62,9 @@ fn main() {
 
 ### Módulos e etapas
 
-Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As da engine também (`cle::modules`: `ui`, `paths`, `physics`, `animation`, `sound`, `drawing`, `attach`). `Game::new()` põe todas; `Game::empty()`, nenhuma. Cada uma é feature do Cargo (`default-features = false`).
+Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As da engine são features do `cryless` no `Cargo.toml`; `Game::new()` põe as ligadas e `Game::empty()`, nenhuma. **Jogo novo vem só com `drawing`**: ligue o que usar, porque o resto pesa na compilação.
+
+Features: `drawing` (`describe`, `shot`, `Model`, `Light`, `Material`, `Terrain`), `ui` (`Text` e menus), `models` (`.glb`), `physics` (`Solid`, `Body`, `Walker`, `Collider`, `Sensor`), `paths` (`Follow`, liga `physics`), `sound`, `animation`, `attach`, `gamepad`.
 
 - `.system(cle::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.
@@ -497,37 +499,36 @@ O arquivo antigo continua carregando quando o jogo muda: campo removido é ignor
 
 ## Pausa e menus
 
-```rust
-use cryless::{World, egui};
+A aparência do menu é do jogo. Antes do código, decida em comentário: de que material é este mundo, onde o menu fica na tela e como se vê o item escolhido. "Janela cinza no centro" não é resposta. Use `egui::Area`, que não tem moldura, desenhe cada item e confira com um `shot`:
 
-fn pause_menu(w: &mut World) {
+```rust
+use cryless::egui::{self, Painter, Rect, Response, Sense, Ui, Vec2, WidgetInfo, Role};
+
+/// Um item sem aparência: `desenhar` recebe a área e se está escolhido.
+fn item(ui: &mut Ui, nome: &str, tamanho: Vec2, desenhar: impl FnOnce(&Painter, Rect, bool)) -> Response {
+    let (area, r) = ui.allocate_exact_size(tamanho, Sense::click());
+    desenhar(ui.painter(), area, r.hovered() || r.has_focus());
+    // Sem isto, `describe`, `click` e os testes não veem o item.
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, nome));
+    r
+}
+
+fn pause_menu(w: &mut cryless::World) {
     if w.just_pressed("escape") {
         w.pause(!w.paused());
     }
     if !w.paused() {
         return;
     }
-    egui::Window::new("Pausa").show(&w.ui(), |ui| {
-        if ui.button("Continuar").clicked() {
+    egui::Area::new(egui::Id::unique("pausa")).show(&w.ui(), |ui| {
+        if item(ui, "Continuar", egui::vec2(200.0, 40.0), |p, area, on| {
+            // O seu desenho: formas do `Painter`, texto, cores do mundo.
+        })
+        .clicked()
+        {
             w.pause(false);
-        }
-        let mut volume = w.master_volume();
-        let slider = egui::Slider::new(&mut volume, 0.0..=1.0).text("Volume");
-        if ui.add(slider).changed() {
-            w.set_master_volume(volume);
-        }
-        let mut full = w.fullscreen();
-        if ui.checkbox(&mut full, "Tela cheia").changed() {
-            w.set_fullscreen(full);
-        }
-        if ui.button("Sair").clicked() {
-            w.quit();
         }
     });
 }
 ```
 
-- A pausa para a física, as rotas, a animação e o som. `tick` e `w.tick()` continuam, para o menu funcionar; o que move ou lê a entrada do jogo entra com `.tick_unpaused(f)`, e relógio soma `w.delta()`.
-- `quit` fecha a janela no fim do passo.
-- Menu fixo no centro: `.collapsible(false)` e `.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])`.
-- Num jogo que prende o cursor, solte-o com `w.capture_cursor(false)` ao abrir o menu e prenda de novo ao fechar.

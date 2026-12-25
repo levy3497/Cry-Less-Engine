@@ -231,7 +231,7 @@ impl Play {
     }
 
     fn ui(&self) -> Vec<Value> {
-        self.game.world.parts.ui.describe(FRAME.1)
+        items(&self.game.world)
     }
 
     fn labels(&self) -> Vec<String> {
@@ -303,6 +303,14 @@ impl Play {
     }
 }
 
+/// The menu items on screen; none without the `ui` part.
+fn items(_world: &World) -> Vec<Value> {
+    #[cfg(feature = "ui")]
+    return _world.parts.ui.describe(FRAME.1);
+    #[cfg(not(feature = "ui"))]
+    Vec::new()
+}
+
 /// The labels of the menu items and the texts.
 fn labels(ui: &[Value]) -> Vec<String> {
     let words = ui.iter().filter_map(|i| {
@@ -320,7 +328,7 @@ pub(crate) fn click<T>(
     step: fn(&mut T),
     label: &str,
 ) -> Result<(), String> {
-    let ui = |world: &World| world.parts.ui.describe(FRAME.1);
+    let ui = items;
     let mut last = None;
     let mut why = String::new();
     for _ in 0..CLICK_WAIT {

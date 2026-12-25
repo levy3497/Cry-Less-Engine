@@ -268,7 +268,7 @@ fn ignored(file: &Value) -> Vec<String> {
             "nearest_filter",
             list(&file["samplers"])
                 .iter()
-                .any(|s| s["magFilter"] == gltf::texture::MagFilter::Nearest.as_gl_enum()),
+                .any(|s| s["magFilter"] == 9728), // glTF's NEAREST
         ),
         (
             "morph_targets",
@@ -295,6 +295,12 @@ fn ignored(file: &Value) -> Vec<String> {
         .collect()
 }
 
+#[cfg(not(feature = "models"))]
+pub(crate) fn load(_: &[u8]) -> Result<Arc<Asset>, String> {
+    Err("this game has no `models` feature; add it to `cryless` in Cargo.toml".into())
+}
+
+#[cfg(feature = "models")]
 pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
     if !bytes.starts_with(b"glTF") {
         return Err("this is not a GLB file".into());
