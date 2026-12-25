@@ -392,8 +392,11 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
 /// Whether the game turned on something that only the `effects` feature draws.
 fn asks_effects(world: &World) -> bool {
     let sky = world.sky;
-    let numbers = [sky.exposure, sky.bloom, sky.contact, sky.focus];
-    sky.smooth || numbers.iter().any(|&v| v > 0.0) || !world.effect.is_empty()
+    let numbers = [sky.exposure, sky.bloom, sky.contact, sky.focus, sky.soft];
+    sky.smooth
+        || numbers.iter().any(|&v| v > 0.0)
+        || !world.effect.is_empty()
+        || world.panorama.is_some()
 }
 
 /// Lamps that shine, in creation order, with the place of each.

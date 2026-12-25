@@ -264,6 +264,8 @@ pub struct World {
     /// `color(uv)`, `time()` and `size()`. Empty runs none, and so does one that does
     /// not compile, which is said once on stderr. Not part of a save.
     pub effect: String,
+    /// See `set_panorama`.
+    panorama: Option<std::sync::Arc<model::Image>>,
 }
 
 impl World {
