@@ -440,6 +440,12 @@ fn the_image_shows_the_gate_leaving() {
     let free = json!({"eye": [0.0, 30.0, -0.1], "target": [0.0, 0.0, 0.0]});
     assert_ne!(session.shot(free).unwrap(), after);
     assert_eq!(session.shot(json!({})).unwrap(), after);
+    // The world changes with the game running, and `was` brings the image back.
+    let set = |value| json!({"op": "set", "field": "sky.ambient", "value": value});
+    let reply = session.call(set(json!([1, 0, 0]))).unwrap();
+    assert_ne!(session.shot(json!({})).unwrap(), after);
+    session.call(set(reply["was"].clone())).unwrap();
+    assert_eq!(session.shot(json!({})).unwrap(), after);
     if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
         std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();
         std::fs::write(Path::new(&folder).join("after.png"), after).unwrap();
