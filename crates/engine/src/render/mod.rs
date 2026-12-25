@@ -3,6 +3,7 @@
 
 #[cfg(feature = "ui")]
 mod menus;
+#[cfg(feature = "effects")]
 mod post;
 mod scene;
 mod shadow;
@@ -75,7 +76,7 @@ pub(crate) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
     /// The same two, drawing into the 16 bits of the realistic look.
-    wide: [wgpu::RenderPipeline; 2],
+    wide: Option<[wgpu::RenderPipeline; 2]>,
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 4],
@@ -90,7 +91,11 @@ pub(crate) struct Renderer {
     /// one for each pair of color and normal map that its parts use.
     images: Vec<(Option<Weak<Asset>>, Skins)>,
     lands: Lands,
-    post: post::Post,
+    /// Made on the first frame that asks for an effect.
+    #[cfg(feature = "effects")]
+    post: Option<post::Post>,
+    #[cfg(feature = "effects")]
+    format: wgpu::TextureFormat,
     poses: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
@@ -102,70 +107,10 @@ impl Renderer {
         format: wgpu::TextureFormat,
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: VERTEX_FLOATS as u64 * 4,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &VERTEX,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: INSTANCE_FLOATS as u64 * 4,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &INSTANCE,
-            }),
-        ];
-        let pipeline = |entry,
-                        fragment,
-                        format: wgpu::TextureFormat,
-                        target: Option<wgpu::TextureFormat>,
-                        // What is half seen through mixes with what is behind and does not hide it.
-                        clear: bool,
-                        layout: Option<&wgpu::PipelineLayout>| {
-            let targets = [target.map(|format| wgpu::ColorTargetState {
-                blend: clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                ..format.into()
-            })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout,
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(entry),
-                    buffers: &buffers,
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fragment),
-                    targets: if target.is_some() { &targets } else { &[] },
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format,
-                    depth_write_enabled: Some(!clear),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let caster = pipeline("shadow", "cut", shadow::FORMAT, None, false, None);
+        let module = shader(&device);
+        let caster = object_pipeline(&device, &module, None);
         // Both draw with the same bind groups, so the layout is written once.
-        let layout = layout(&device);
-        let both = |format| {
-            [false, true]
-                .map(|clear| pipeline("vs", "fs", DEPTH, Some(format), clear, Some(&layout)))
-        };
-        let wide = both(post::WIDE);
-        let [pipeline, clear] = both(format);
+        let [pipeline, clear] = object_pipelines(&device, &module, format);
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -176,7 +121,6 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let shadows = Shadows::new(&device, caster);
-        let post = post::Post::new(&device, format);
         let repeat = [wgpu::AddressMode::Repeat; 2];
         let blank = upload(&device, &queue, &blank());
         // A normal map that changes nothing.
@@ -202,7 +146,7 @@ impl Renderer {
             queue,
             pipeline,
             clear,
-            wide,
+            wide: None,
             flat,
             mesh,
             sizes,
@@ -213,7 +157,10 @@ impl Renderer {
             white,
             images: vec![],
             lands: Lands::default(),
-            post,
+            #[cfg(feature = "effects")]
+            post: None,
+            #[cfg(feature = "effects")]
+            format,
             poses: Default::default(),
             #[cfg(feature = "ui")]
             menus,
@@ -221,7 +168,8 @@ impl Renderer {
     }
 
     pub fn depth(&self, width: u32, height: u32) -> wgpu::TextureView {
-        self.texture(width, height, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT)
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        self.texture(width, height, DEPTH, usage)
             .create_view(&Default::default())
     }
 
@@ -248,6 +196,8 @@ impl Renderer {
         })
     }
 
+    // Without text and menus, nothing draws in the pass after the effects.
+    #[cfg_attr(not(feature = "ui"), allow(unused_assignments))]
     pub fn draw(
         &mut self,
         world: &World,
@@ -257,9 +207,8 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let lamps = lamps(world);
-        let mut frame = view(world, width as f32 / height as f32)
-            .to_cols_array()
-            .to_vec();
+        let seen = view(world, width as f32 / height as f32);
+        let mut frame = seen.to_cols_array().to_vec();
         let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
             frame.extend(cascade.matrix.to_cols_array());
@@ -270,7 +219,7 @@ impl Renderer {
         self.shadows.update(&self.queue, &scene.cascades);
         let sky = world.sky;
         // Above 0 is the realistic look, whose light always adds up linearly.
-        let real = sky.exposure > 0.0;
+        let real = cfg!(feature = "effects") && sky.exposure > 0.0;
         let real_w = f32::from(u8::from(real));
         let add = f32::from(u8::from(sky.linear || real));
         for (rgb, w) in [
@@ -422,14 +371,33 @@ impl Renderer {
         self.texts
             .update(&self.device, &self.queue, lines, size, encoder);
         // With something to do to the whole image, the scene goes to one of its own.
-        let after = real || sky.bloom > 0.0 || sky.smooth;
-        let drawn = match after {
-            true => self.post.scene(&self.device, size, real),
-            false => target.clone(),
-        };
-        let [solid, mixed] = match real {
-            true => [&self.wide[0], &self.wide[1]],
-            false => [&self.pipeline, &self.clear],
+        #[allow(unused_mut)]
+        let (mut drawn, mut after) = (target.clone(), false);
+        #[cfg(feature = "effects")]
+        if real
+            || sky.smooth
+            || !world.effect.is_empty()
+            || [sky.bloom, sky.contact, sky.focus].iter().any(|&v| v > 0.0)
+        {
+            let format = self.format;
+            let post = self
+                .post
+                .get_or_insert_with(|| post::Post::new(&self.device, format));
+            let effect = post.effect(&self.device, &world.effect);
+            after = real || effect || sky.smooth;
+            after |= [sky.bloom, sky.contact, sky.focus].iter().any(|&v| v > 0.0);
+            if after {
+                drawn = post.scene(&self.device, size, real, &sky);
+            }
+            if real {
+                self.wide.get_or_insert_with(|| {
+                    object_pipelines(&self.device, &shader(&self.device), post::WIDE)
+                });
+            }
+        }
+        let [solid, mixed] = match &self.wide {
+            Some([solid, mixed]) if real => [solid, mixed],
+            _ => [&self.pipeline, &self.clear],
         };
         // The background is a color as it should look; as light it is darker.
         let background = sky.background.map(|c| {
@@ -491,8 +459,16 @@ impl Renderer {
         // Text and menus go over the finished image, as sharp as they are.
         if after {
             drop(pass);
-            self.post
-                .run(&self.device, &self.queue, encoder, target, &sky);
+            #[cfg(feature = "effects")]
+            if let Some(post) = &self.post {
+                let shown = post::Seen {
+                    depth,
+                    back: seen.inverse(),
+                    eye: world.camera.eye,
+                    seconds: world.tick as f32 / 60.0,
+                };
+                post.run(&self.device, &self.queue, encoder, target, &sky, shown);
+            }
             pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -516,6 +492,83 @@ impl Renderer {
             self.menus.draw(&mut pass, &menus);
         }
     }
+}
+
+/// The shader of the objects.
+fn shader(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    })
+}
+
+/// The pipelines that draw objects into `format`: the solid ones, and the ones
+/// half seen through.
+fn object_pipelines(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> [wgpu::RenderPipeline; 2] {
+    let layout = layout(device);
+    [false, true].map(|clear| object_pipeline(device, module, Some((format, clear, &layout))))
+}
+
+/// With `seen`, the camera's: into its format, mixing with what is behind when
+/// `clear`. Without, the one of the shadows.
+fn object_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    seen: Option<(wgpu::TextureFormat, bool, &wgpu::PipelineLayout)>,
+) -> wgpu::RenderPipeline {
+    let buffers = [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: VERTEX_FLOATS as u64 * 4,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_FLOATS as u64 * 4,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE,
+        }),
+    ];
+    let (entry, fragment, depth) = match seen {
+        Some(_) => ("vs", "fs", DEPTH),
+        None => ("shadow", "cut", shadow::FORMAT),
+    };
+    // What is half seen through mixes with what is behind and does not hide it.
+    let clear = seen.is_some_and(|(_, clear, _)| clear);
+    let targets = [seen.map(|(format, ..)| wgpu::ColorTargetState {
+        blend: clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
+        ..format.into()
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: seen.map(|(.., layout)| layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(entry),
+            buffers: &buffers,
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fragment),
+            targets: if seen.is_some() { &targets } else { &[] },
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth,
+            depth_write_enabled: Some(!clear),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// One white pixel, for what has no color image.
@@ -876,6 +929,7 @@ mod tests {
         assert_eq!(look(&world, [[50, 1]]), [[0; 3]]);
     }
 
+    #[cfg(feature = "effects")]
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn the_realistic_look_keeps_light_past_white_and_shines_metal() {
@@ -911,6 +965,7 @@ mod tests {
         assert!(cube(1.0, 0.0, 1.0) != cube(1.0, 0.0, 0.0));
     }
 
+    #[cfg(feature = "effects")]
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_normal_map_tilts_the_light_to_the_side_it_says() {
@@ -934,6 +989,68 @@ mod tests {
         assert!(below > above.saturating_add(40), "{below} {above}");
     }
 
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn contact_shade_darkens_the_corner_and_focus_blurs_the_far() {
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            let wall = Pos([0.0, 0.0, -0.5]);
+            w.spawn((wall, Shape::Box([20.0, 20.0, 1.0]), Color([0.8; 3])));
+            let near = Pos([0.0, 0.0, 0.1]);
+            w.spawn((near, Shape::Box([1.0, 1.0, 0.2]), Color([0.8; 3])));
+        });
+        let row: [[usize; 2]; 101] = std::array::from_fn(|x| [x, 50]);
+        let plain = look(&world, row);
+        world.sky.contact = 1.0;
+        let shaded = look(&world, row);
+        let darkest = |row: &[[u8; 3]]| row.iter().map(|c| c[0]).min();
+        assert!(darkest(&shaded) < darkest(&plain), "{shaded:?}");
+        // Far from the box the wall stays as it was.
+        assert!(near(shaded[3], plain[3], 8), "{shaded:?}");
+        (world.sky.contact, world.sky.focus) = (0.0, 1.0);
+        world.sky.background = [0.0; 3];
+        let tilted = Rotation([0.0, 0.0, 30.0]);
+        let ids: Vec<_> = world
+            .each::<Shape>()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            world.despawn(id);
+        }
+        world.spawn((
+            Pos::default(),
+            Shape::Box([1.0; 3]),
+            Color([1.0; 3]),
+            tilted,
+        ));
+        let between = |row: &[[u8; 3]]| row.iter().filter(|c| (20..235).contains(&c[0])).count();
+        let blurred = look(&world, row);
+        world.sky.focus = 0.0;
+        assert!(
+            between(&blurred) > between(&look(&world, row)),
+            "{blurred:?}"
+        );
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_games_own_effect_runs_and_a_broken_one_is_left_out() {
+        let mut world = world(|w| {
+            dark(w);
+            w.sky.background = [0.0; 3];
+        });
+        world.effect = "fn effect(uv: vec2f) -> vec3f { return 1.0 - color(uv); }".into();
+        assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
+        world.effect = "fn effect(uv: vec2f) -> vec3f { return nothing; }".into();
+        assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
+    }
+
+    #[cfg(feature = "effects")]
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn bloom_spreads_the_bright_and_smoothing_softens_an_edge() {

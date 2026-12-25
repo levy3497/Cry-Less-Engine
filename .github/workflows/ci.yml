@@ -91,16 +91,16 @@ jobs:
         run: cargo +stable fmt --all --check
       # One system is enough on next: the tests still compile it on Windows, and main lints both.
       - if: steps.scope.outputs.docs_only != 'true' && (runner.os == 'Linux' || (github.base_ref || github.ref_name) == 'main')
-        run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo +stable clippy --workspace --all-targets --locked --features cryless-engine/effects -- -D warnings
       # Each part of the engine is a Cargo feature, and none may need one it does not name.
       - if: steps.scope.outputs.docs_only != 'true' && runner.os == 'Linux'
         shell: bash
         run: |
-          for part in "" ui models paths physics physics-multicore attach animation sound drawing gamepad; do
+          for part in "" ui models paths physics physics-multicore attach animation sound drawing effects gamepad; do
             cargo +stable check -p cryless-engine --locked --no-default-features --features "$part"
           done
       - if: steps.scope.outputs.docs_only != 'true'
-        run: cargo +stable test --workspace --locked --lib --bins
+        run: cargo +stable test --workspace --locked --features cryless-engine/effects --lib --bins
       # The examples of the guide.
       - if: steps.scope.outputs.docs_only != 'true' && runner.os == 'Linux'
         run: cargo +stable test --workspace --locked --doc
@@ -207,7 +207,7 @@ jobs:
       # These draw without a window, so one display is enough. The Rust job saves the cache.
       - name: Render without a window
         if: steps.scope.outputs.docs_only != 'true' && matrix.display == 'wayland'
-        run: cargo +stable test --workspace --locked -- --ignored
+        run: cargo +stable test --workspace --locked --features cryless-engine/effects -- --ignored
       # The slowest test: it creates, changes, tests and packs a game.
       - name: Make a game with the tool
         if: steps.scope.outputs.docs_only != 'true' && matrix.display == 'x11'

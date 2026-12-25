@@ -28,6 +28,12 @@ pub struct Sky {
     /// With `exposure`, what lights surfaces from below, as `ambient` does from
     /// above. Both are what smooth surfaces mirror.
     pub ground: [f32; 3],
+    /// Shade where surfaces meet, as in corners and under what rests on the
+    /// floor: 1 is normal, 0 has none.
+    pub contact: f32,
+    /// How far from the eye what is seen is sharp, in metres; nearer and farther
+    /// blur. 0 has everything sharp.
+    pub focus: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -54,6 +60,8 @@ impl Sky {
             smooth: false,
             exposure: 0.0,
             ground: [0.16, 0.13, 0.1],
+            contact: 0.0,
+            focus: 0.0,
         }
     }
 

@@ -1,5 +1,5 @@
-//! Glow around what is bright and smooth edges: the scene is drawn into an image
-//! of its own, and from it into the target.
+//! What is done to the whole image: the scene is drawn into an image of its own,
+//! shaded and blurred by its depth, then glow, edges and the game's effect.
 
 /// What the scene of the realistic look is drawn in: light past white is kept.
 pub(super) const WIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -18,14 +18,36 @@ struct Images {
     size: (u32, u32),
     wide: bool,
     scene: wgpu::TextureView,
+    /// How open each pixel is, and the scene with that and the focus applied.
+    shade: wgpu::TextureView,
+    shaped: wgpu::TextureView,
+    /// The finished image, for the game's effect to read.
+    done: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
+}
+
+/// What `run` reads of the frame besides the image: its depth, the way from the
+/// screen back to the world, where the eye is and the game's time.
+pub(super) struct Seen<'a> {
+    pub depth: &'a wgpu::TextureView,
+    pub back: glam::Mat4,
+    pub eye: [f32; 3],
+    pub seconds: f32,
 }
 
 pub(super) struct Post {
     format: wgpu::TextureFormat,
-    /// For a narrow scene and for a wide one.
-    glows: [Glow; 2],
+    module: wgpu::ShaderModule,
+    // Each step is prepared when a game first asks for it, for a narrow scene and
+    // for a wide one.
+    glows: [Option<Glow>; 2],
     finish: wgpu::RenderPipeline,
+    /// `occlude` and `apply`.
+    shapes: [Option<[wgpu::RenderPipeline; 2]>; 2],
+    shape: wgpu::Buffer,
+    /// The last effect asked for, and its pipeline if it compiled.
+    effect: (String, Option<wgpu::RenderPipeline>),
+    info: wgpu::Buffer,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     images: Option<Images>,
@@ -34,61 +56,21 @@ pub(super) struct Post {
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("../post.wgsl"));
-        let pipeline = |entry, blend, format: wgpu::TextureFormat| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("whole"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        blend,
-                        ..format.into()
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let add = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let add = wgpu::BlendState {
-            color: add,
-            alpha: add,
-        };
-        let glows = [format, WIDE].map(|format| Glow {
-            bright: pipeline("bright", None, format),
-            down: pipeline("down", None, format),
-            up: pipeline("up", Some(add), format),
-        });
         Self {
             format,
-            glows,
-            finish: pipeline("finish", None, format),
+            finish: pipeline(device, &module, "finish", None, format),
+            module,
+            glows: Default::default(),
+            shapes: Default::default(),
+            shape: uniform(device, 96),
+            effect: Default::default(),
+            info: uniform(device, 16),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            uniform: device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: 16,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            uniform: uniform(device, 16),
             images: None,
         }
     }
@@ -99,13 +81,16 @@ impl Post {
         device: &wgpu::Device,
         size: (u32, u32),
         wide: bool,
+        sky: &crate::Sky,
     ) -> wgpu::TextureView {
+        self.prepare(device, wide, sky);
         if self
             .images
             .as_ref()
             .is_none_or(|i| (i.size, i.wide) != (size, wide))
         {
-            let image = |halved: usize| {
+            let format = if wide { WIDE } else { self.format };
+            let image = |halved: usize, format| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: None,
                     size: wgpu::Extent3d {
@@ -116,7 +101,7 @@ impl Post {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: if wide { WIDE } else { self.format },
+                    format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -126,12 +111,67 @@ impl Post {
             self.images = Some(Images {
                 size,
                 wide,
-                scene: image(0),
-                glow: std::array::from_fn(|i| image(i + 1)),
+                scene: image(0, format),
+                shade: image(0, format),
+                shaped: image(0, format),
+                done: image(0, self.format),
+                glow: std::array::from_fn(|i| image(i + 1, format)),
             });
         }
         let images = self.images.as_ref().expect("just made");
         images.scene.clone()
+    }
+
+    fn prepare(&mut self, device: &wgpu::Device, wide: bool, sky: &crate::Sky) {
+        let format = if wide { WIDE } else { self.format };
+        let i = usize::from(wide);
+        if sky.bloom > 0.0 && self.glows[i].is_none() {
+            let step = |entry, blend| pipeline(device, &self.module, entry, blend, format);
+            let add = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            let add = wgpu::BlendState {
+                color: add,
+                alpha: add,
+            };
+            self.glows[i] = Some(Glow {
+                bright: step("bright", None),
+                down: step("down", None),
+                up: step("up", Some(add)),
+            });
+        }
+        if (sky.contact > 0.0 || sky.focus > 0.0) && self.shapes[i].is_none() {
+            let module = device.create_shader_module(wgpu::include_wgsl!("../shape.wgsl"));
+            self.shapes[i] = Some(
+                ["occlude", "apply"].map(|entry| pipeline(device, &module, entry, None, format)),
+            );
+        }
+    }
+
+    /// Compiles the game's effect, once for each source. True when there is one to run.
+    pub fn effect(&mut self, device: &wgpu::Device, source: &str) -> bool {
+        if source != self.effect.0 {
+            let compiled = (!source.is_empty()).then(|| {
+                let code = format!("{}\n{source}", include_str!("../effect.wgsl"));
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("World::effect"),
+                    source: wgpu::ShaderSource::Wgsl(code.into()),
+                });
+                let made = pipeline(device, &module, "show", None, self.format);
+                match pollster::block_on(scope.pop()) {
+                    None => Some(made),
+                    Some(error) => {
+                        eprintln!("World::effect does not compile: {error}");
+                        None
+                    }
+                }
+            });
+            self.effect = (source.to_owned(), compiled.flatten());
+        }
+        self.effect.1.is_some()
     }
 
     /// From the image of `scene` to `target`.
@@ -142,13 +182,13 @@ impl Post {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         sky: &crate::Sky,
+        seen: Seen,
     ) {
         let Some(images) = &self.images else { return };
-        let [bloom, exposure] =
-            [sky.bloom, sky.exposure].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let [bloom, exposure, contact, focus] = [sky.bloom, sky.exposure, sky.contact, sky.focus]
+            .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         let smooth = f32::from(u8::from(sky.smooth));
         let with = [bloom, smooth, exposure, 0.0];
-        let glows = &self.glows[usize::from(images.wide)];
         queue.write_buffer(&self.uniform, 0, &super::bytes(&with));
         let mut pass = |pipeline: &wgpu::RenderPipeline,
                         entries: &[(u32, wgpu::BindingResource)],
@@ -189,9 +229,31 @@ impl Post {
             ]
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let mut source = &images.scene;
+        let i = usize::from(images.wide);
+        let (glows, shapes) = (&self.glows[i], &self.shapes[i]);
+        if let Some([occlude, apply]) = shapes.as_ref().filter(|_| contact > 0.0 || focus > 0.0) {
+            let mut shape = seen.back.to_cols_array().to_vec();
+            shape.extend(seen.eye);
+            shape.extend([0.0, contact, focus, 0.0, 0.0]);
+            queue.write_buffer(&self.shape, 0, &super::bytes(&shape));
+            let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
+            let shape = (3, self.shape.as_entire_binding());
+            pass(
+                occlude,
+                &[depth.clone(), shape.clone()],
+                &images.shade,
+                clear,
+            );
+            let [scene, sampler] = from(source);
+            let shade = (4, wgpu::BindingResource::TextureView(&images.shade));
+            let entries = [scene, sampler, depth, shape, shade];
+            pass(apply, &entries, &images.shaped, clear);
+            source = &images.shaped;
+        }
         // Without bloom its strength is 0, and what the small images hold is not seen.
-        if bloom > 0.0 {
-            let [scene, sampler] = from(&images.scene);
+        if let Some(glows) = glows.as_ref().filter(|_| bloom > 0.0) {
+            let [scene, sampler] = from(source);
             let with = (3, self.uniform.as_entire_binding());
             let entries = [scene, sampler, with];
             pass(&glows.bright, &entries, &images.glow[0], clear);
@@ -208,9 +270,67 @@ impl Post {
                 pass(&glows.up, &from(&images.glow[i]), &images.glow[i - 1], load);
             }
         }
-        let [scene, sampler] = from(&images.scene);
+        let [scene, sampler] = from(source);
         let glow = (2, wgpu::BindingResource::TextureView(&images.glow[0]));
         let with = (3, self.uniform.as_entire_binding());
-        pass(&self.finish, &[scene, sampler, glow, with], target, clear);
+        let entries = [scene, sampler, glow, with];
+        let Some(effect) = &self.effect.1 else {
+            pass(&self.finish, &entries, target, clear);
+            return;
+        };
+        pass(&self.finish, &entries, &images.done, clear);
+        let info = [
+            seen.seconds,
+            images.size.0 as f32,
+            images.size.1 as f32,
+            0.0,
+        ];
+        queue.write_buffer(&self.info, 0, &super::bytes(&info));
+        let [done, sampler] = from(&images.done);
+        let info = (2, self.info.as_entire_binding());
+        pass(effect, &[done, sampler, info], target, clear);
     }
+}
+
+fn uniform(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// A step over the whole image: the `whole` vertices and one fragment entry.
+fn pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    entry: &str,
+    blend: Option<wgpu::BlendState>,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("whole"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                blend,
+                ..format.into()
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }

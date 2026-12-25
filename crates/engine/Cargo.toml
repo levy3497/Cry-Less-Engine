@@ -19,6 +19,8 @@ attach = []
 animation = []
 sound = ["dep:kira"]
 drawing = []
+# Effects over the image and the realistic look. Not in `default`.
+effects = []
 # Reads real controllers in the window. Not in `default`: on Linux it needs libudev.
 gamepad = ["dep:gilrs"]
 

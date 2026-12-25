@@ -259,6 +259,11 @@ pub struct World {
     /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
     /// default and not part of a save.
     pub pose_rate: f32,
+    /// A screen effect of the game's own, in WGSL, run over the finished image and
+    /// under text and menus. It defines `fn effect(uv: vec2f) -> vec3f` and may call
+    /// `color(uv)`, `time()` and `size()`. Empty runs none, and so does one that does
+    /// not compile, which is said once on stderr. Not part of a save.
+    pub effect: String,
 }
 
 impl World {

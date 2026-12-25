@@ -28,4 +28,6 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 
 Em `describe`, um objeto com `hidden_by` tem o centro atrás de outro, mesmo com `view` `inside`. Só conta o que tem colisão.
 
+`effects_off`: o jogo ligou um efeito sem a feature `effects`, e nada dele é desenhado.
+
 Em `model_ignored`, `ignored` traz `occlusion_map`, `emission`, `metalness`, `roughness`, `half_transparency` (recortada no meio), `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cubic_spline` (tocada em linha reta), `cameras` ou o nome de uma extensão glTF. Para brilho e luz própria, use o componente `Material`.
