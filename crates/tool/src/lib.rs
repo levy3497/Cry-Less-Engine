@@ -133,6 +133,20 @@ const MAX_VARIATIONS: usize = 8;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
+/// Spawns, waiting a moment if the program is still open for writing: on Linux a
+/// process another thread is starting holds our fresh copy until it execs.
+fn start(command: &mut Command) -> std::io::Result<Child> {
+    for _ in 0..100 {
+        match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+    command.spawn()
+}
+
 struct Game {
     child: Child,
     input: ChildStdin,
@@ -156,15 +170,15 @@ impl Game {
         let number = COPIES.fetch_add(1, Ordering::Relaxed);
         let exe = built.with_extension(format!("run-{}-{number}.exe", std::process::id()));
         std::fs::copy(built, &exe).map_err(|e| format!("cannot copy the game: {e}"))?;
-        let mut child = Command::new(&exe)
+        let mut command = Command::new(&exe);
+        command
             // Where the game finds its `resources/`.
             .current_dir(project)
             .env("CLE_AGENT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot start the game: {e}"))?;
+            .stderr(Stdio::piped());
+        let mut child = start(&mut command).map_err(|e| format!("cannot start the game: {e}"))?;
         let input = child.stdin.take().ok_or("no stdin")?;
         let output = child.stdout.take().ok_or("no stdout")?;
         let errors = child.stderr.take().ok_or("no stderr")?;
@@ -605,5 +619,25 @@ mod tests {
             assert!(text.len() < 32_000, "{name}");
         }
         assert!(guide(Some("no such page")).unwrap_err().contains("menus"));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod busy {
+    use super::*;
+
+    #[test]
+    fn starting_waits_for_a_program_still_open_for_writing() {
+        let exe = std::env::temp_dir().join(format!("cle-busy-{}", std::process::id()));
+        std::fs::copy("/bin/true", &exe).unwrap();
+        let writer = std::fs::File::options().append(true).open(&exe).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+        let status = start(&mut Command::new(&exe)).unwrap().wait().unwrap();
+        release.join().unwrap();
+        std::fs::remove_file(&exe).unwrap();
+        assert!(status.success());
     }
 }
