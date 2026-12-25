@@ -77,6 +77,12 @@ debug = 0
 [profile.dev.package.rerecast]
 opt-level = 3
 
+# Physics is several times faster; it costs one slower first build.
+[profile.dev.package.rapier3d]
+opt-level = 3
+[profile.dev.package.parry3d]
+opt-level = 3
+
 {workspace}"#
     );
     let files = [

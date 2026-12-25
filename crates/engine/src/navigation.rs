@@ -1,10 +1,10 @@
 //! Ways around the solids. The walkable floor is derived from the terrains and the
 //! `Solid` objects in square tiles, and only the tiles around what changed are made
-//! again. `rerecast` makes each tile, without joining them, and stays behind this module; the search over it is ours. No threads and no hash order here: the
-//! same solids and points give the same path.
+//! again. `rerecast` makes each tile, without joining them, and stays behind this module; the search over it is ours. No hash order here, and threads only make
+//! tiles that do not read each other: the same solids and points give the same path.
 
 use crate::physics::{Collider, EDGE, Form, Kind, STEP, form, kind};
-use crate::{Pos, Rotation, Terrain, Walker, World};
+use crate::{Pos, Rotation, Terrain, Walker, World, threads};
 use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid, Cylinder};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
@@ -84,6 +84,8 @@ type Place = [i32; 2];
 pub(crate) struct Navigation {
     solids: Vec<Wall>,
     floors: Vec<([f32; 2], Option<Floor>, Tiles)>,
+    /// `World::multithread`.
+    multithread: bool,
     #[cfg(test)]
     searches: u32,
 }
@@ -93,6 +95,7 @@ pub(crate) struct Navigation {
 #[derive(Default)]
 struct Tiles {
     cell: f32,
+    multithread: bool,
     made: BTreeMap<Place, Tile>,
     /// Changes of the solids since the floor was joined.
     behind: u32,
@@ -444,18 +447,20 @@ impl Tiles {
             }
         }
         let mut errors = vec![];
-        for (at, now) in near {
-            let faces = faces.get(&at).map_or(&[][..], Vec::as_slice);
+        let near: Vec<_> = near.into_iter().collect();
+        let tiles = threads::map(self.multithread, &near, |(at, _)| {
+            let faces = faces.get(at).map_or(&[][..], Vec::as_slice);
             // A young library: its panic must not end the game.
             let tile = std::panic::catch_unwind(|| {
-                build_tile(at, faces, &grid).map_err(|e| e.to_string())
+                build_tile(*at, faces, &grid).map_err(|e| e.to_string())
             });
-            let mut tile = tile
-                .unwrap_or_else(|_| Err("panic".into()))
-                .unwrap_or_else(|e| {
-                    errors.push(e);
-                    Tile::default()
-                });
+            tile.unwrap_or_else(|_| Err("panic".into()))
+        });
+        for ((at, now), tile) in near.into_iter().zip(tiles) {
+            let mut tile = tile.unwrap_or_else(|e| {
+                errors.push(e);
+                Tile::default()
+            });
             tile.solids = now.into_iter().map(|i| solids[i].clone()).collect();
             self.made.insert(at, tile);
             #[cfg(test)]
@@ -893,6 +898,7 @@ impl World {
         radius: f32,
         height: f32,
     ) -> Option<Vec<[f32; 3]>> {
+        self.parts.navigation.multithread = self.multithread;
         self.parts.navigation.update(solids(self));
         self.parts
             .navigation
@@ -927,6 +933,7 @@ impl Navigation {
         });
         let (_, floor, tiles) = &mut self.floors[index];
         if tiles.behind > 0 {
+            tiles.multithread = self.multithread;
             let (made, errors) = tiles.refresh(&self.solids, radius, height);
             for error in errors {
                 eprintln!("no floor in a tile for radius {radius} and height {height}: {error}");
@@ -984,9 +991,13 @@ pub(crate) fn step(w: &mut World) {
     if followers.is_empty() {
         return;
     }
+    w.parts.navigation.multithread = w.multithread;
     w.parts.navigation.update(solids(w));
+    // First who needs a new way, then the searches, which only read the floors, then
+    // the steps. One follower never reads what another writes.
+    let mut all = vec![];
     for (id, mut follow) in followers {
-        let (Some(mut walker), Some(Pos(at)), Some(shape)) =
+        let (Some(walker), Some(Pos(at)), Some(shape)) =
             (w.get::<Walker>(id), w.get::<Pos>(id), w.get::<Collider>(id))
         else {
             continue;
@@ -1010,26 +1021,49 @@ pub(crate) fn step(w: &mut World) {
                         .navigation
                         .ground(radius, height, &follow, route.start)
         });
-        let mut route = match kept {
-            Some(route) => {
+        let search = kept.is_none();
+        let route = match kept {
+            Some(mut route) => {
                 if follow.arrived {
                     follow.path = vec![route.start];
                 }
+                route.steps = steps;
                 route
             }
             None => {
-                let to = follow.to;
-                let path = w.parts.navigation.path(here, to.into(), radius, height);
-                follow.path = path.unwrap_or_default();
+                // Made here, one at a time, so that the searches find it.
+                w.parts.navigation.floor(radius, height);
                 Route {
-                    to,
+                    to: follow.to,
                     start: at,
                     ground: 0,
                     steps,
                 }
             }
         };
-        route.steps = steps;
+        all.push((id, walker, follow, route, [radius, height], at, search));
+    }
+    let searches: Vec<_> = all
+        .iter()
+        .filter(|one| one.6)
+        .map(|(_, _, follow, _, size, at, _)| (Vec3::from(*at), Vec3::from(follow.to), *size))
+        .collect();
+    #[cfg(test)]
+    {
+        w.parts.navigation.searches += searches.len() as u32;
+    }
+    let navigation = &w.parts.navigation;
+    let mut found = threads::map(w.multithread, &searches, |&(from, to, size)| {
+        let floor = navigation.floors.iter().find(|(s, ..)| *s == size);
+        let floor = floor.and_then(|(_, floor, _)| floor.as_ref())?;
+        floor.path(from, to, size[0], size[1])
+    })
+    .into_iter();
+    for (id, mut walker, mut follow, mut route, [radius, height], at, search) in all {
+        let here = Vec3::from(at);
+        if search {
+            follow.path = found.next().flatten().unwrap_or_default();
+        }
         let away = |p: &[f32; 3]| flat_distance(here, Vec3::from(*p));
         // A turn already reached; the last point is dropped only on arrival.
         let done = follow.path.iter().take_while(|p| away(p) < 0.01).count();
@@ -1424,6 +1458,32 @@ mod tests {
     }
 
     #[test]
+    fn followers_walk_the_same_with_every_core() {
+        let play = |on: bool| {
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    w.multithread = on;
+                    yard(w);
+                    for i in 0..30 {
+                        let x = (i % 10) as f32 * 1.5 - 7.0;
+                        let z = -3.0 - (i / 10) as f32 * 1.5;
+                        walker(w, [x, 0.9, z], [-x, 0.9, 6.0]);
+                    }
+                });
+            let mut log = vec![];
+            for _ in 0..30 {
+                step(&mut g, 10);
+                log.push(g.handle(&json!({"op": "query", "name": "walker"})));
+            }
+            log
+        };
+        let one = play(false);
+        assert_ne!(one[0], one[29], "they walk");
+        assert!(play(true) == one);
+    }
+
+    #[test]
     fn a_loaded_game_searches_in_the_same_steps() {
         let mut g = walk();
         // The goal drifts too little for a search, so the way is not the one that a
@@ -1722,6 +1782,11 @@ mod tests {
         };
         all.push((Form::Terrain(land), [9.0, 0.0, 9.0], Rotation::default()));
         let mut tiles = Tiles::default();
+        // The same with the tiles made on every core.
+        let mut many = Tiles {
+            multithread: true,
+            ..Tiles::default()
+        };
         for change in 0..40 {
             let i = 1 + (d.roll() * (all.len() - 1) as f32) as usize;
             match change % 4 {
@@ -1734,6 +1799,7 @@ mod tests {
             let (floor, errors) = tiles.refresh(&all, 0.4, 1.8);
             assert!(errors.is_empty(), "{errors:?}");
             assert!(floor == build(&all, 0.4, 1.8).unwrap(), "change {change}");
+            assert!(floor == many.refresh(&all, 0.4, 1.8).0, "change {change}");
         }
         // So far away that the cells grow.
         let post = Form::Collider(Collider::Box([1.0; 3]));
@@ -1937,5 +2003,45 @@ mod tests {
         assert_eq!(way(&mut g.world).unwrap().len(), 1);
         g.world.set(Id(1), Pos([3.0, 9.0, 0.0]));
         assert_eq!(way(&mut g.world), None);
+    }
+
+    #[test]
+    #[ignore = "a measure, not a check: run with --release --nocapture"]
+    fn tile_time() {
+        let wall = |at: [f32; 3], size: [f32; 3]| {
+            (Form::Collider(Collider::Box(size)), at, Rotation::default())
+        };
+        let mut solids = vec![wall([0.0, -0.5, 0.0], [120.0, 1.0, 120.0])];
+        for i in 0..400 {
+            let at = |n: i32| (n - 10) as f32 * 5.0;
+            solids.push(wall([at(i % 20), 1.0, at(i / 20)], [1.0, 2.0, 1.0]));
+        }
+        let mut floor = None;
+        for on in [false, true] {
+            let mut tiles = Tiles {
+                multithread: on,
+                ..Tiles::default()
+            };
+            let start = std::time::Instant::now();
+            let (made, errors) = tiles.refresh(&solids, 0.4, 1.8);
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            println!("{} tiles, every core {on}: {took:.1} ms", tiles.built);
+            assert!(errors.is_empty(), "{errors:?}");
+            floor = made;
+        }
+        let floor = floor.unwrap();
+        let ways: Vec<_> = (0..100)
+            .map(|i| {
+                let z = i as f32 - 50.0;
+                (Vec3::new(-52.0, 0.9, z), Vec3::new(52.0, 0.9, -z))
+            })
+            .collect();
+        for on in [false, true] {
+            let start = std::time::Instant::now();
+            let found = threads::map(on, &ways, |&(from, to)| floor.path(from, to, 0.4, 1.8));
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            assert!(found.iter().any(Option::is_some));
+            println!("100 paths, every core {on}: {took:.1} ms");
+        }
     }
 }

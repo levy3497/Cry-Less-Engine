@@ -6,7 +6,9 @@ use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
 use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, PosedVertices, Vertex};
-use crate::{Color, Material, Model, Pattern, Playback, Pos, Rotation, Shape, Terrain, World};
+use crate::{
+    Color, Material, Model, Pattern, Playback, Pos, Rotation, Shape, Terrain, World, threads,
+};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -366,6 +368,28 @@ impl Scene {
         let mut before = std::mem::take(&mut poses.0);
         #[cfg(test)]
         let mut new_poses = 0;
+        // The new poses, made ahead on every core: the loop below then finds them kept.
+        if world.multithread {
+            let mut missing = HashMap::new();
+            for (id, model) in world.each::<Model>() {
+                let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
+                    continue;
+                };
+                let key = Key::new(asset, &model);
+                if !before.contains_key(&key) {
+                    missing.entry(key).or_insert((asset, model));
+                }
+            }
+            let (keys, missing): (Vec<_>, Vec<_>) = missing.into_iter().unzip();
+            #[cfg(test)]
+            {
+                new_poses += missing.len();
+            }
+            let made = threads::map(true, &missing, |(asset, model)| {
+                Arc::new(Pose::new(asset, model))
+            });
+            before.extend(keys.into_iter().zip(made));
+        }
         let mut groups: Vec<Group> = vec![];
         let mut found = HashMap::new();
         for (id, model) in world.each::<Model>() {
@@ -575,6 +599,27 @@ mod tests {
         assert_eq!(Scene::new(&w, (EDGE, EDGE), &mut poses).new_poses, 0);
         w.set(ids[0], model.clone().play("0"));
         assert_eq!(Scene::new(&w, (EDGE, EDGE), &mut poses).new_poses, 1);
+    }
+
+    #[test]
+    fn poses_made_on_every_core_are_the_same() {
+        let mut w = world(|_| ());
+        let model = w.load_model(include_bytes!("../../../demo/assets/bear.glb"));
+        for i in 0..20 {
+            let mut one = model.clone().play("0");
+            // Ten poses, each of two models.
+            one.time = f64::from(i % 10) * 0.05;
+            w.spawn((Pos([i as f32 * 0.1, 0.0, 0.0]), one));
+        }
+        let drawn = |w: &crate::World| {
+            let scene = Scene::new(w, (EDGE, EDGE), &mut Poses::default());
+            let meshes: Vec<_> = scene.posed.iter().map(|p| p.vertices().to_vec()).collect();
+            (scene.new_poses, scene.instances, meshes)
+        };
+        let one = drawn(&w);
+        w.multithread = true;
+        assert_eq!(one.0, 10);
+        assert!(drawn(&w) == one);
     }
 
     /// Slides objects across every edge of the frame, and a model through its

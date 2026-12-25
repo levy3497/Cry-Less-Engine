@@ -17,14 +17,15 @@ struct Coin {
 }
 
 fn setup(w: &mut World) {
-    // Tudo nasce desligado: sem câmera, luz e sombra a tela é preta.
+    // Sem câmera, luz e sombra a tela é preta.
     w.camera = Camera::perspective(50.0);
     w.sky = Sky::day(); // fundo escuro; céu claro: mude `sky.background`
     w.shadows = 60.0; // alcance em metros; 0 desliga
-    w.detail = 200.0; // modelo com menos pixels que isso perde triângulos; 0 nunca
+    w.detail = 200.0; // modelo pequeno na tela perde triângulos; 0 nunca
     w.camera.eye = [0.0, 8.0, -10.0];
     w.camera.target = [0.0, 0.0, 0.0];
     w.gravity = [0.0, -9.8, 0.0]; // sem esta linha nada cai
+    w.multithread = true; // todos os núcleos
     let floor = Shape::Box([20.0, 1.0, 20.0]); // medidas inteiras, em volta de `Pos`
     w.spawn((Name("floor".into()), Pos([0.0, -0.5, 0.0]), floor, Collider::from(floor), Color([0.4; 3]), Solid));
     let shape = Shape::Sphere(0.3);
@@ -245,7 +246,7 @@ fn clicked(w: &World) -> Option<Id> {
 | `Sensor` | não bloqueia; `touching` diz quem está dentro, inclusive paredes e portas (menos o terreno) |
 
 - `Collider::Box(medidas)`, `Collider::Sphere(raio)`, `Collider::capsule(raio, altura)` ou `Collider::from(shape)`. De um modelo: `Collider::mesh(&modelo)` (cenário; só `Solid` e `Sensor`) ou `Collider::hull(&modelo)` (casca justa; serve a todos).
-- Tudo nasce desligado: `w.gravity` é zero; `Body::new(massa)` não tem atrito nem quique; `Walker::new(massa)` não sobe degrau (`step`) nem ladeira (`slope`, em graus).
+- Tudo nasce desligado: `Body::new(massa)` não tem atrito nem quique; `Walker::new(massa)` não sobe degrau (`step`) nem ladeira (`slope`, em graus).
 - `Walker` sem gravidade anda nos três eixos de `velocity`: voar e nadar.
 - `Carry`, junto de `Solid`, leva personagens e corpos em cima, andando ou girando.
 - `Fall(x)` multiplica a gravidade num objeto: 0 flutua, negativo sobe.
