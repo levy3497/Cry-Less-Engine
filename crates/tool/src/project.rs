@@ -79,6 +79,15 @@ debug = 0
 [profile.release]
 incremental = true
 
+# The engine and what it walks the world with: steps, tests and `back` run
+# several times faster. A change in the game compiles as fast as before.
+[profile.dev.package.cryless-engine]
+opt-level = 2
+[profile.dev.package.hecs]
+opt-level = 2
+[profile.dev.package.glam]
+opt-level = 2
+
 # Finding ways stalls the game without it.
 [profile.dev.package.rerecast]
 opt-level = 3
