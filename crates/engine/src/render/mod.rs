@@ -9,6 +9,8 @@ mod menus;
 mod msaa;
 #[cfg(feature = "effects")]
 mod post;
+#[cfg(feature = "effects")]
+mod probes;
 mod scene;
 pub(crate) mod shaders;
 mod shadow;
@@ -44,8 +46,8 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
-/// The view, a matrix and a vector for each cascade, and eight vectors.
-const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 128;
+/// The view, a matrix and a vector for each cascade, and eleven vectors.
+const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 176;
 const LAMP_FLOATS: usize = 8;
 
 fn bytes(values: &[f32]) -> Vec<u8> {
@@ -114,6 +116,12 @@ pub(crate) struct Renderer {
     panorama: (Option<Weak<Image>>, wgpu::TextureView),
     around: wgpu::Sampler,
     poses: scene::Poses,
+    /// The light of `Probes`, while a box of them is in the scene, and the poses of
+    /// what they see.
+    #[cfg(feature = "effects")]
+    probes: Option<probes::Baked>,
+    #[cfg(feature = "effects")]
+    still: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
 }
@@ -194,6 +202,10 @@ impl Renderer {
             panorama,
             around,
             poses: Default::default(),
+            #[cfg(feature = "effects")]
+            probes: None,
+            #[cfg(feature = "effects")]
+            still: Default::default(),
             #[cfg(feature = "ui")]
             menus,
         })
@@ -228,6 +240,175 @@ impl Renderer {
         })
     }
 
+    /// One white pixel, for a binding with nothing to show.
+    fn blank(&self) -> wgpu::TextureView {
+        upload(&self.device, &self.queue, &blank())
+    }
+
+    /// Sends the textures of models and pictures that the scene uses, once each.
+    fn textures(&mut self, world: &World, scene: &Scene) {
+        for (i, asset) in world.parts.models.iter().enumerate() {
+            let now = asset.as_ref().map(Arc::as_ptr);
+            let was = self.images.get(i);
+            if was.is_some_and(|(was, _)| was.as_ref().map(Weak::as_ptr) == now) {
+                continue;
+            }
+            let mut groups = Skins::new();
+            if let Some(asset) = asset {
+                let images: Vec<_> = asset
+                    .images
+                    .iter()
+                    .map(|i| upload(&self.device, &self.queue, i))
+                    .collect();
+                for part in &asset.parts {
+                    let key = (part.texture, part.relief);
+                    if key == (None, None) {
+                        continue;
+                    }
+                    let [color, bumps] = [key.0, key.1].map(|t| t.map(|t| &asset.textures[t]));
+                    groups.entry(key).or_insert_with(|| {
+                        let white = || upload(&self.device, &self.queue, &blank());
+                        // shortcut: both are sampled as the color one asks, if there is one.
+                        let wrap = color
+                            .or(bumps)
+                            .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
+                        let color = color.map_or_else(white, |t| images[t.image].clone());
+                        let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
+                        let pipelines = [&self.pipeline, &self.shadows.pipeline];
+                        skin(&self.device, pipelines, &color, bumps, wrap)
+                    });
+                }
+            }
+            let entry = (asset.as_ref().map(Arc::downgrade), groups);
+            match self.images.get_mut(i) {
+                Some(old) => *old = entry,
+                None => self.images.push(entry),
+            }
+        }
+        let same = self.pictures.len() <= world.pictures.len()
+            && self
+                .pictures
+                .iter()
+                .zip(&world.pictures)
+                .all(|((was, _), now)| was.as_ptr() == Arc::as_ptr(now));
+        if !same {
+            self.pictures.clear();
+            self.tiles.clear();
+        }
+        for image in &world.pictures[self.pictures.len()..] {
+            let view = upload(&self.device, &self.queue, image);
+            self.pictures.push((Arc::downgrade(image), view));
+        }
+        for i in 0..(scene.instances.len() / INSTANCE_FLOATS) as u32 {
+            let Some(key) = scene::picture(&scene.instances, i) else {
+                continue;
+            };
+            let Some((_, color)) = self.pictures.get(key.0) else {
+                continue;
+            };
+            self.tiles.entry(key).or_insert_with(|| {
+                let bumps = key.1.checked_sub(1).and_then(|i| self.pictures.get(i));
+                let bumps = bumps.map_or(&self.flat, |(_, view)| view);
+                let pipelines = [&self.pipeline, &self.shadows.pipeline];
+                let repeat = [wgpu::AddressMode::Repeat; 2];
+                skin(&self.device, pipelines, color, bumps, repeat)
+            });
+        }
+    }
+
+    /// The lamps as `render.wgsl` reads them.
+    fn lamp_data(&self, lamps: &[(crate::Id, [f32; 3], crate::Light)], scene: &Scene) -> Vec<f32> {
+        lamps
+            .iter()
+            .flat_map(|(id, [x, y, z], l)| {
+                let [r, g, b] = l.color;
+                // In the w of the color, 1 + which maps are its; 0 without a shadow.
+                let maps = scene.lanterns.iter().position(|one| one.id == *id);
+                let maps = maps.map_or(0.0, |i| (i + 1) as f32);
+                [*x, *y, *z, l.range, r, g, b, maps]
+            })
+            .collect()
+    }
+
+    /// Sends the meshes of the poses and terrains of the scene, once each.
+    fn meshes(&mut self, world: &World, scene: &Scene) {
+        let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
+        for part in scene.posed.iter().chain(see_through) {
+            part.mesh.buffer.get_or_init(|| {
+                buffer(
+                    &self.device,
+                    &part.mesh.vertices,
+                    wgpu::BufferUsages::VERTEX,
+                )
+            });
+        }
+        self.lands.update(&self.device, world, &scene.lands);
+    }
+
+    /// Draws the objects for the camera, or for one shadow map: a cascade, or a lamp's.
+    fn objects(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        scene: &Scene,
+        placed: Option<&wgpu::Buffer>,
+        cascade: Option<usize>,
+    ) {
+        let camera = cascade.is_none();
+        let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
+        let Some(placed) = placed else { return };
+        pass.set_vertex_buffer(1, placed.slice(..));
+        pass.set_vertex_buffer(0, self.mesh.slice(..));
+        let skin = usize::from(!camera);
+        pass.set_bind_group(1, &self.white[skin], &[]);
+        // Draws the instances from `first` that this pass takes.
+        let draw = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
+            let instances: Vec<u32> = (first..first + count).collect();
+            for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
+                if casts(run[0]) {
+                    pass.draw(vertices.clone(), run[0]..run[0] + run.len() as u32);
+                }
+            }
+        };
+        // The same for plain shapes, each run with its picture.
+        // shortcut: neighbors with different pictures are a draw each; sort the
+        // instances by picture when a game has thousands of them.
+        let tile = |i: u32| {
+            let key = scene::picture(&scene.instances, i);
+            key.and_then(|key| self.tiles.get(&key))
+                .map(|skins| (key, &skins[skin]))
+        };
+        let tiled = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
+            let instances: Vec<u32> = (first..first + count).collect();
+            for run in instances.chunk_by(|a, b| tile(*a).map(|t| t.0) == tile(*b).map(|t| t.0)) {
+                let group = tile(run[0]).map_or(&self.white[skin], |t| t.1);
+                pass.set_bind_group(1, group, &[]);
+                draw(pass, vertices.clone(), run[0], run.len() as u32);
+            }
+            pass.set_bind_group(1, &self.white[skin], &[]);
+        };
+        let (mut vertex, mut instance) = (0, 0);
+        for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
+            let count = if camera { visible } else { all };
+            tiled(pass, vertex..vertex + size, instance, count);
+            (vertex, instance) = (vertex + size, instance + all);
+        }
+        for part in &scene.posed {
+            let [visible, all] = part.count;
+            let count = if camera { visible } else { all };
+            let Some(vertices) = part.mesh.buffer.get() else {
+                continue;
+            };
+            let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
+            pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
+            draw(pass, 0..size, part.instance, count);
+        }
+        self.lands.draw(pass, &scene.lands, cascade, |i| {
+            tile(i).map_or(&self.white[skin], |t| t.1)
+        });
+    }
+
     // Without text and menus, nothing draws in the pass after the effects.
     #[cfg_attr(not(feature = "ui"), allow(unused_assignments))]
     pub fn draw(
@@ -238,6 +419,9 @@ impl Renderer {
         (width, height): (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        // Before the frame: it uses the same shadow maps.
+        #[cfg(feature = "effects")]
+        self.bake(world);
         let lamps = lamps(world);
         let straight = view(world.camera, width as f32 / height as f32);
         // With TAA, moved by a fraction of a pixel that changes each frame.
@@ -306,84 +490,14 @@ impl Renderer {
             true => sky.soft.clamp(0.0, 8.0),
             false => 0.0,
         });
+        #[cfg(feature = "effects")]
+        if let Some(baked) = &self.probes {
+            frame.extend(baked.grid.measures(true));
+        }
+        frame.resize(FRAME_BYTES as usize / 4, 0.0);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
-        for (i, asset) in world.parts.models.iter().enumerate() {
-            let now = asset.as_ref().map(Arc::as_ptr);
-            let was = self.images.get(i);
-            if was.is_some_and(|(was, _)| was.as_ref().map(Weak::as_ptr) == now) {
-                continue;
-            }
-            let mut groups = Skins::new();
-            if let Some(asset) = asset {
-                let images: Vec<_> = asset
-                    .images
-                    .iter()
-                    .map(|i| upload(&self.device, &self.queue, i))
-                    .collect();
-                for part in &asset.parts {
-                    let key = (part.texture, part.relief);
-                    if key == (None, None) {
-                        continue;
-                    }
-                    let [color, bumps] = [key.0, key.1].map(|t| t.map(|t| &asset.textures[t]));
-                    groups.entry(key).or_insert_with(|| {
-                        let white = || upload(&self.device, &self.queue, &blank());
-                        // shortcut: both are sampled as the color one asks, if there is one.
-                        let wrap = color
-                            .or(bumps)
-                            .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
-                        let color = color.map_or_else(white, |t| images[t.image].clone());
-                        let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
-                        let pipelines = [&self.pipeline, &self.shadows.pipeline];
-                        skin(&self.device, pipelines, &color, bumps, wrap)
-                    });
-                }
-            }
-            let entry = (asset.as_ref().map(Arc::downgrade), groups);
-            match self.images.get_mut(i) {
-                Some(old) => *old = entry,
-                None => self.images.push(entry),
-            }
-        }
-        let same = self.pictures.len() <= world.pictures.len()
-            && self
-                .pictures
-                .iter()
-                .zip(&world.pictures)
-                .all(|((was, _), now)| was.as_ptr() == Arc::as_ptr(now));
-        if !same {
-            self.pictures.clear();
-            self.tiles.clear();
-        }
-        for image in &world.pictures[self.pictures.len()..] {
-            let view = upload(&self.device, &self.queue, image);
-            self.pictures.push((Arc::downgrade(image), view));
-        }
-        for i in 0..(scene.instances.len() / INSTANCE_FLOATS) as u32 {
-            let Some(key) = scene::picture(&scene.instances, i) else {
-                continue;
-            };
-            let Some((_, color)) = self.pictures.get(key.0) else {
-                continue;
-            };
-            self.tiles.entry(key).or_insert_with(|| {
-                let bumps = key.1.checked_sub(1).and_then(|i| self.pictures.get(i));
-                let bumps = bumps.map_or(&self.flat, |(_, view)| view);
-                let pipelines = [&self.pipeline, &self.shadows.pipeline];
-                let repeat = [wgpu::AddressMode::Repeat; 2];
-                skin(&self.device, pipelines, color, bumps, repeat)
-            });
-        }
-        let mut lights: Vec<f32> = lamps
-            .iter()
-            .flat_map(|(id, [x, y, z], l)| {
-                let [r, g, b] = l.color;
-                // In the w of the color, 1 + which maps are its; 0 without a shadow.
-                let maps = scene.lanterns.iter().position(|one| one.id == *id);
-                let maps = maps.map_or(0.0, |i| (i + 1) as f32);
-                [*x, *y, *z, l.range, r, g, b, maps]
-            })
-            .collect();
+        self.textures(world, &scene);
+        let mut lights = self.lamp_data(&lamps, &scene);
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
@@ -398,14 +512,20 @@ impl Renderer {
         let marks = buffer(&self.device, &marks, wgpu::BufferUsages::STORAGE);
         let marked: Vec<f32> = marked.into_iter().map(f32::from_bits).collect();
         let marked = buffer(&self.device, &marked, wgpu::BufferUsages::STORAGE);
-        let blank = upload(&self.device, &self.queue, &blank());
+        let blank = self.blank();
+        #[cfg(feature = "effects")]
+        let probed = self.probes.as_ref().map(|baked| baked.light.clone());
+        #[cfg(feature = "effects")]
+        let probed = probed.unwrap_or_else(|| blank.clone());
+        #[cfg(not(feature = "effects"))]
+        let probed = blank.clone();
         // The bindings of the frame, with what glass bends.
         let bound = |renderer: &Renderer, behind: &wgpu::TextureView| {
             group(
                 &renderer.device,
                 &renderer.pipeline.get_bind_group_layout(0),
                 &[
-                    self.uniform.as_entire_binding(),
+                    renderer.uniform.as_entire_binding(),
                     wgpu::BindingResource::TextureView(&renderer.shadows.map),
                     wgpu::BindingResource::Sampler(&renderer.shadows.compare),
                     lights.as_entire_binding(),
@@ -418,87 +538,26 @@ impl Renderer {
                     marks.as_entire_binding(),
                     wgpu::BindingResource::TextureView(&layers),
                     marked.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(&probed),
                 ],
             )
         };
         let frame = bound(self, &blank);
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
-        let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
-        for part in scene.posed.iter().chain(see_through) {
-            part.mesh.buffer.get_or_init(|| {
-                buffer(
-                    &self.device,
-                    &part.mesh.vertices,
-                    wgpu::BufferUsages::VERTEX,
-                )
-            });
-        }
-        self.lands.update(&self.device, world, &scene.lands);
-        // For the camera, or for one shadow map: a cascade, or a lamp's.
-        let objects = |pass: &mut wgpu::RenderPass, cascade: Option<usize>| {
-            let camera = cascade.is_none();
-            let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
-            let Some(placed) = &placed else { return };
-            pass.set_vertex_buffer(1, placed.slice(..));
-            pass.set_vertex_buffer(0, self.mesh.slice(..));
-            let skin = usize::from(!camera);
-            pass.set_bind_group(1, &self.white[skin], &[]);
-            // Draws the instances from `first` that this pass takes.
-            let draw = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
-                let instances: Vec<u32> = (first..first + count).collect();
-                for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
-                    if casts(run[0]) {
-                        pass.draw(vertices.clone(), run[0]..run[0] + run.len() as u32);
-                    }
-                }
-            };
-            // The same for plain shapes, each run with its picture.
-            // shortcut: neighbors with different pictures are a draw each; sort the
-            // instances by picture when a game has thousands of them.
-            let tile = |i: u32| {
-                let key = scene::picture(&scene.instances, i);
-                key.and_then(|key| self.tiles.get(&key))
-                    .map(|skins| (key, &skins[skin]))
-            };
-            let tiled = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
-                let instances: Vec<u32> = (first..first + count).collect();
-                for run in instances.chunk_by(|a, b| tile(*a).map(|t| t.0) == tile(*b).map(|t| t.0))
-                {
-                    let group = tile(run[0]).map_or(&self.white[skin], |t| t.1);
-                    pass.set_bind_group(1, group, &[]);
-                    draw(pass, vertices.clone(), run[0], run.len() as u32);
-                }
-                pass.set_bind_group(1, &self.white[skin], &[]);
-            };
-            let (mut vertex, mut instance) = (0, 0);
-            for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
-                let count = if camera { visible } else { all };
-                tiled(pass, vertex..vertex + size, instance, count);
-                (vertex, instance) = (vertex + size, instance + all);
-            }
-            for part in &scene.posed {
-                let [visible, all] = part.count;
-                let count = if camera { visible } else { all };
-                let Some(vertices) = part.mesh.buffer.get() else {
-                    continue;
-                };
-                let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
-                pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
-                pass.set_vertex_buffer(0, vertices.slice(..));
-                let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
-                draw(pass, 0..size, part.instance, count);
-            }
-            self.lands.draw(pass, &scene.lands, cascade, |i| {
-                tile(i).map_or(&self.white[skin], |t| t.1)
-            });
-        };
+        self.meshes(world, &scene);
         for i in 0..shadow::CASCADES {
-            objects(&mut self.shadows.pass(encoder, i), Some(i));
+            self.objects(
+                &mut self.shadows.pass(encoder, i),
+                &scene,
+                placed.as_ref(),
+                Some(i),
+            );
         }
         for face in 0..6 * scene.lanterns.len() {
             let lamp = shadow::CASCADES + face / 6;
-            objects(&mut self.shadows.lamp_pass(encoder, face), Some(lamp));
+            let mut pass = self.shadows.lamp_pass(encoder, face);
+            self.objects(&mut pass, &scene, placed.as_ref(), Some(lamp));
         }
         let size = (width, height);
         #[cfg(feature = "ui")]
@@ -644,7 +703,7 @@ impl Renderer {
         }
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
-        objects(&mut pass, None);
+        self.objects(&mut pass, &scene, placed.as_ref(), None);
         // With glass, the solid things are copied aside and the pass starts again.
         #[cfg(feature = "effects")]
         if glass {
@@ -924,6 +983,10 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         (
             Stages::FRAGMENT,
             buffer(Buffer::Storage { read_only: true }),
+        ),
+        (
+            Stages::FRAGMENT,
+            texture(Sample::Float { filterable: true }, Shape::D2),
         ),
     ]);
     let float = Sample::Float { filterable: true };
@@ -1855,6 +1918,55 @@ mod tests {
         let red = |c: [u8; 3]| i32::from(c[0]) - i32::from(c[1]);
         let (without, with) = (floor(0.0), floor(1.0));
         assert!(red(with) > red(without) + 10, "{without:?} {with:?}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn probes_shade_under_a_roof_carry_color_and_repeat() {
+        use crate::Probes;
+        let scene = |probes: bool, roof: bool| {
+            world(|w| {
+                w.camera.eye = [0.0, 1.5, -7.0];
+                w.sky.exposure = 1.0;
+                w.sky.sun = [0.0, 1.0, -1.0];
+                let floor = Shape::Box([20.0, 1.0, 20.0]);
+                w.spawn((Pos([0.0, -0.5, 0.0]), floor, Color([0.8; 3])));
+                let wall = Shape::Box([6.0, 3.0, 0.5]);
+                w.spawn((Pos([0.0, 1.5, 2.0]), wall, Color([1.0, 0.0, 0.0])));
+                if roof {
+                    let roof = Shape::Box([8.0, 0.5, 8.0]);
+                    w.spawn((Pos([0.0, 3.25, 0.0]), roof, Color([0.8; 3])));
+                }
+                if probes {
+                    let size = [6.0, 2.5, 4.0];
+                    w.spawn((Pos([0.0, 1.5, -0.5]), Probes { size, spacing: 1.5 }));
+                }
+            })
+        };
+        // The floor just before the wall, in the shade of the roof when there is one.
+        let floor = |probes, roof| look(&scene(probes, roof), [[50, 49]])[0];
+        let [open, open_probed] = [false, true].map(|p| floor(p, false));
+        let [roofed, roofed_probed] = [false, true].map(|p| floor(p, true));
+        let red = |c: [u8; 3]| i32::from(c[0]) - i32::from(c[1]);
+        assert!(red(open_probed) > red(open) + 5, "{open:?} {open_probed:?}");
+        assert!(
+            roofed_probed[1] + 15 < roofed[1],
+            "{roofed:?} {roofed_probed:?}"
+        );
+        assert!(
+            open_probed[1] > roofed_probed[1],
+            "{open_probed:?} {roofed_probed:?}"
+        );
+
+        // Kept between images, as a game keeps it: the same scene, the same image,
+        // also after it changed and came back.
+        let mut kept = None;
+        let camera = Camera2Image::of(&mut kept).unwrap();
+        let mut image = |w: &World| camera.png(w, EDGE, EDGE, &[]).unwrap();
+        let first = image(&scene(true, true));
+        assert_ne!(first, image(&scene(true, false)));
+        assert!(first == image(&scene(true, true)), "history shows");
     }
 
     #[cfg(feature = "effects")]

@@ -41,7 +41,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
-- Os itens abaixo (brilho, bordas, `exposure`, `auto_exposure`, `contact`, `focus`, `reflections`, `bounce`, `antialias`, `msaa`, `taa`, `smaa`, `saturation`, `contrast`, `warmth`,
+- Os itens abaixo (brilho, bordas, `exposure`, `auto_exposure`, `contact`, `focus`, `reflections`, `bounce`, `Probes`, `antialias`, `msaa`, `taa`, `smaa`, `saturation`, `contrast`, `warmth`,
   `shafts`, `motion_blur`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
 - Em `bloom`, `exposure`, `contact` e `soft`, 0 desliga e 1 é o normal: ligue só os que servem à cena, e ache a força com `compare`.
 - Brilho: `w.sky.bloom` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
@@ -59,6 +59,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Feixes de luz no ar: `w.sky.shafts` mostra o sol recortado pelas sombras e um halo nas lâmpadas. Só na frente de objetos, não contra o fundo.
 - Borrão de movimento: `w.sky.motion_blur` borra o que anda na tela porque a câmera andou; objeto que se mexe sozinho fica nítido.
 - Vidro: `Material { refraction: 0.5, ..Default::default() }` entorta o que está atrás (feature `effects`); `Opacity` diz quanto da própria superfície aparece. Só coisas sólidas aparecem através dele.
+- Sondas de luz: um objeto com `Pos` e `Probes { size: [largura, altura, comprimento], spacing: 2.0 }` faz uma caixa de pontos que veem o que está parado em volta. Dentro dela, essa luz substitui `ambient` e `ground`: sala fechada fica escura menos onde a luz entra, e parede vermelha tinge o que está perto, mesmo fora da tela. Pede `exposure`. Só a primeira caixa vale, com até 256 pontos (o espaçamento alarga sozinho). O que tem `Walker`, `Body` ou clipe tocando recebe a luz, mas não entra nela. São refeitas quando algo que veem muda (luz, céu, objeto parado): custa cerca de um décimo de segundo num PC fraco, então não anime `sky` nem mova cenário a cada passo com elas ligadas. Paredes finas podem vazar luz; reflexos não mudam.
 - Decalque: um objeto com `Pos` e `Decal { image, size: [largura, alcance, comprimento] }` pinta o que está dentro da caixa (sem `image`, um disco). Olha para baixo, com o topo da imagem para +Z; em parede virada para -Z, `Rotation` de -90 em X (depois gire em Y para as outras). `Color` tinge, `Opacity` apaga aos poucos. Até 15 imagens diferentes.
 - Muitas lâmpadas: podem ser centenas; cada pixel só conta as que alcançam a parte da tela em que está.
 - Sombras de borda macia: `w.sky.soft`.

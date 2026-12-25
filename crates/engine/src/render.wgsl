@@ -13,6 +13,9 @@ struct Frame {
     fog: vec4f, fog_end: vec4f,
     // In w, how soft the sun's shadows are.
     ground: vec4f,
+    // Of the probes: the first one, with 1 in w when there are any; the way from
+    // one to the next; how many along each axis.
+    grid: vec4f, step: vec4f, count: vec4f,
 }
 // The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
 struct Lamp { place: vec4f, color: vec4f }
@@ -39,6 +42,8 @@ struct Mark { to: mat4x4f, color: vec4f, look: vec4f }
 @group(0) @binding(11) var layers: texture_2d_array<f32>;
 // The marks of each part of the screen, listed as `reaching` lists the lamps.
 @group(0) @binding(12) var<storage, read> marked: array<u32>;
+// The light at each probe from each of six ways; see `probes.wgsl`.
+@group(0) @binding(13) var probes: texture_2d<f32>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -154,9 +159,41 @@ fn skyward(d: vec3f, level: f32) -> vec3f {
     let uv = vec2f(0.5 - atan2(d.x, d.z) / 6.2831853, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
     return lit(textureSampleLevel(panorama, panorama_sampler, uv, level).rgb);
 }
+// The light of the probes around a point, for a surface that faces `n`; in w, how
+// much of it counts, which fades out over one step past the box.
+fn probed(world: vec3f, n: vec3f) -> vec4f {
+    if frame.grid.w == 0.0 { return vec4f(0.0); }
+    let last = frame.count.xyz - 1.0;
+    var at = (world - frame.grid.xyz) / frame.step.xyz;
+    let past = max(max(-at, at - last), vec3f(0.0));
+    let part = clamp(1.0 - max(past.x, max(past.y, past.z)), 0.0, 1.0);
+    if part == 0.0 { return vec4f(0.0); }
+    at = clamp(at, vec3f(0.0), last);
+    let low = max(min(floor(at), last - 1.0), vec3f(0.0));
+    let along = at - low;
+    let square = n * n;
+    let side = vec3i(select(vec3i(0, 2, 4), vec3i(1, 3, 5), n < vec3f(0.0)));
+    var light = vec3f(0.0);
+    var all = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let next = vec3f(vec3u(k, k >> 1u, k >> 2u) & vec3u(1u));
+        let probe = min(low + next, last);
+        let toward = frame.grid.xyz + probe * frame.step.xyz - world;
+        // One behind the surface may be on the other side of a wall: it counts little.
+        let facing = dot(toward / max(length(toward), 0.0001), n) * 0.5 + 0.5;
+        let share = mix(1.0 - along, along, next);
+        let weight = share.x * share.y * share.z * (facing * facing + 0.02);
+        let row = i32(probe.x + frame.count.x * (probe.y + frame.count.y * probe.z));
+        light += weight * (square.x * textureLoad(probes, vec2i(side.x, row), 0).rgb
+            + square.y * textureLoad(probes, vec2i(side.y, row), 0).rgb
+            + square.z * textureLoad(probes, vec2i(side.z, row), 0).rgb);
+        all += weight;
+    }
+    return vec4f(light / max(all, 0.0001), part);
+}
 // What reaches a surface from all around: the ambient light from above, the
 // ground's from below, and on smooth surfaces the line between them, mirrored.
-fn around(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
+fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
     var soft = mix(frame.ground.rgb, frame.ambient.rgb, n.y * 0.5 + 0.5);
     let back = reflect(-v, n);
     let sky = clamp(back.y / (roughness + 0.05) * 0.5 + 0.5, 0.0, 1.0);
@@ -168,6 +205,8 @@ fn around(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f 
         soft = skyward(n, blurred);
         mirrored = skyward(back, roughness * blurred);
     }
+    let near = probed(world, n);
+    soft = mix(soft, near.rgb, near.w);
     let f0 = mix(vec3f(0.04), base, metal);
     let grazing = max(vec3f(1.0 - roughness), f0) - f0;
     let f = f0 + grazing * pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -326,7 +365,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let open = sunlit(v.world, normalize(v.normal));
     var light: vec3f;
     if real {
-        light = around(base, v.glow.w, v.sides.w, normal, to_eye)
+        light = around(v.world, base, v.glow.w, v.sides.w, normal, to_eye)
             + physical(base, v.glow.w, v.sides.w, normal, to_eye, frame.sun.xyz)
                 * frame.sun_color.rgb * open;
     } else {

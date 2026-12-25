@@ -21,6 +21,11 @@ pub(super) struct Land {
 }
 
 impl Land {
+    #[cfg(feature = "effects")]
+    pub fn terrain(&self) -> &Terrain {
+        &self.terrain
+    }
+
     /// The blocks that one pass draws, with their places in the mesh: that of the
     /// camera, or that of the shadows of one cascade.
     pub fn blocks_in(&self, cascade: Option<usize>) -> impl Iterator<Item = (usize, &Block)> {
@@ -51,12 +56,14 @@ pub(super) fn gather(
     world: &World,
     camera: &View,
     (cascades, lanterns): (&[Cascade; CASCADES], &[Lantern]),
+    // All of every terrain, whole, for the light probes.
+    all: bool,
     count: &mut [usize; 2],
     instances: &mut Vec<f32>,
 ) -> Vec<Land> {
     let mut lands = vec![];
     for (id, terrain) in world.each::<Terrain>() {
-        if world.hides(id) {
+        if world.hides(id) || all && world.get::<crate::Body>(id).is_some() {
             continue;
         }
         let Some(Pos(at)) = world.get(id) else {
@@ -68,14 +75,14 @@ pub(super) fn gather(
             let middle = Vec3::from(at) + (*low + *high) / 2.0;
             let ball = (*high - *low).length() / 2.0;
             Block {
-                visible: camera.sees(middle, ball),
+                visible: all || camera.sees(middle, ball),
                 casts: std::array::from_fn(|i| match cascades.get(i) {
                     Some(cascade) => cascade.catches(middle, ball),
                     None => lanterns
                         .get(i - CASCADES)
                         .is_some_and(|l| l.catches(None, middle, ball)),
                 }),
-                level: if world.detail > 0.0 {
+                level: if world.detail > 0.0 && !all {
                     level(eye.distance(eye.max(*low).min(*high)), side)
                 } else {
                     0
