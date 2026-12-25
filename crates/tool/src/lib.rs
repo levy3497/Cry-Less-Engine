@@ -25,6 +25,56 @@ pub const GUIDE: &str = concat!(
     include_str!("../guide.md")
 );
 
+/// The guide and, when this computer has Blender, where it is: it is seldom in `PATH`.
+pub fn guide() -> String {
+    match blender() {
+        Some(path) => format!("{GUIDE}\nBlender: `{}`\n", path.display()),
+        None => GUIDE.into(),
+    }
+}
+
+fn blender() -> Option<PathBuf> {
+    let name = format!("blender{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let listed = std::env::split_paths(&path).map(|folder| folder.join(&name));
+    // Where the installers put it: the newest version first.
+    let installed = std::env::var_os("ProgramFiles").and_then(|programs| {
+        let folder = Path::new(&programs).join("Blender Foundation");
+        let found = std::fs::read_dir(folder).ok()?;
+        found
+            .filter_map(|entry| Some(entry.ok()?.path().join(&name)))
+            .filter(|path| path.is_file())
+            .max_by_key(|path| version(path))
+    });
+    let mac = PathBuf::from("/Applications/Blender.app/Contents/MacOS/Blender");
+    listed
+        .chain(installed)
+        .chain([mac])
+        .find(|path| path.is_file())
+}
+
+/// The numbers in the name of the folder, so that 10.0 comes after 4.5.
+fn version(path: &Path) -> Vec<u32> {
+    let folder = path.parent().and_then(Path::file_name);
+    let folder = folder.unwrap_or_default().to_string_lossy();
+    let parts = folder.split(|c: char| !c.is_ascii_digit());
+    parts.filter_map(|part| part.parse().ok()).collect()
+}
+
+/// The `set` request of a word such as `hero.Pos=[1,0,2]`; a number is an `id`.
+/// What is not JSON is text.
+fn change(word: &str) -> Option<Value> {
+    let (target, value) = word.split_once('=')?;
+    let (object, field) = target.split_once('.')?;
+    let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
+    let mut request = json!({"op": "set", "field": field, "value": value});
+    match object.parse::<u64>() {
+        Ok(id) => request["id"] = id.into(),
+        Err(_) => request["name"] = object.into(),
+    }
+    Some(request)
+}
+
 /// Compiles every example of the guide.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -238,6 +288,7 @@ pub fn look(project: &Path, what: Look, words: &[&str]) -> Result<String, String
         match key {
             "step" => actions.push(json!({"op": "step", "n": number(value)?})),
             "click" => actions.push(json!({"op": "click", "label": value})),
+            "set" => actions.push(change(value).ok_or_else(bad)?),
             "held" => {
                 let held: Vec<&str> = value.split(',').filter(|k| !k.is_empty()).collect();
                 actions.push(json!({"op": "input", "held": held}));
@@ -375,5 +426,20 @@ impl Session {
             self.history.push(request);
         }
         reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_becomes_a_change_of_one_object_or_of_a_name() {
+        let named = json!({"op": "set", "name": "red", "field": "Pos", "value": [1, 0, 2]});
+        assert_eq!(change("red.Pos=[1,0,2]"), Some(named));
+        let one = json!({"op": "set", "id": 7, "field": "Walker.speed", "value": "fast"});
+        assert_eq!(change("7.Walker.speed=fast"), Some(one));
+        assert_eq!(change("red=1"), None);
+        assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
     }
 }
