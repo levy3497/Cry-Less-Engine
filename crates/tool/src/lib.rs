@@ -128,6 +128,8 @@ fn limit(request: &Value) -> Duration {
     (ANSWER_LIMIT + more).min(PROFILE_LIMIT)
 }
 const MAX_LOG: usize = 40;
+/// Images in one answer.
+const MAX_VARIATIONS: usize = 8;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
@@ -517,14 +519,37 @@ impl Session {
 
     /// The current frame as PNG bytes. `request` may ask for `lines`, for one
     /// object, by `name` or `id`, and for another `eye` and `target`.
-    pub fn shot(&mut self, mut request: Value) -> Result<Vec<u8>, String> {
+    pub fn shot(&mut self, request: Value) -> Result<Vec<u8>, String> {
+        self.picture(request).map(|(_, png)| png)
+    }
+
+    /// One image, as `shot` takes it, of each variation: a list of `set` requests that
+    /// hold for that image only. One that fails does not stop the others.
+    #[allow(clippy::type_complexity)]
+    pub fn compare(
+        &mut self,
+        variations: Vec<Value>,
+        shot: Value,
+    ) -> Result<Vec<Result<(Value, Vec<u8>), String>>, String> {
+        if !(1..=MAX_VARIATIONS).contains(&variations.len()) {
+            return Err(format!("`variations` must have 1 to {MAX_VARIATIONS}"));
+        }
+        let mut one = |set| {
+            let mut request = shot.clone();
+            request["set"] = set;
+            self.picture(request)
+        };
+        Ok(variations.into_iter().map(&mut one).collect())
+    }
+
+    fn picture(&mut self, mut request: Value) -> Result<(Value, Vec<u8>), String> {
         let path = std::env::temp_dir().join(format!("cle-shot-{}.png", std::process::id()));
         request["op"] = json!("shot");
         request["path"] = json!(path.display().to_string());
-        self.call(request)?;
+        let reply = self.call(request);
         let png = std::fs::read(&path).map_err(|e| format!("cannot read the image: {e}"));
         let _ = std::fs::remove_file(&path);
-        png
+        Ok((reply?, png?))
     }
 
     pub fn call(&mut self, mut request: Value) -> Result<Value, String> {

@@ -99,7 +99,7 @@ impl crate::World {
 }
 
 /// A PNG as 8-bit red, green, blue and alpha.
-fn decode(bytes: &[u8]) -> Result<crate::model::Image, String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<crate::model::Image, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;

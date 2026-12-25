@@ -413,8 +413,9 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "back", "click", "describe", "despawn", "files", "guide", "input", "keep", "new",
-            "pack", "profile", "query", "reload", "set", "shot", "spawn", "start", "step", "test"
+            "back", "click", "compare", "describe", "despawn", "files", "guide", "input", "keep",
+            "new", "pack", "profile", "query", "reload", "set", "shot", "spawn", "start", "step",
+            "test"
         ]
     );
 }
@@ -446,6 +447,18 @@ fn the_image_shows_the_gate_leaving() {
     assert_ne!(session.shot(json!({})).unwrap(), after);
     session.call(set(reply["was"].clone())).unwrap();
     assert_eq!(session.shot(json!({})).unwrap(), after);
+    // Variations hold for their image only, and a wrong one does not stop the others.
+    let red = json!([{"field": "sky.ambient", "value": [1, 0, 0]}]);
+    let wrong = json!([{"field": "sky.ambiente", "value": [1, 0, 0]}]);
+    let made = session.compare(vec![json!([]), wrong, red], json!({}));
+    let made = made.unwrap();
+    let (same, png) = made[0].as_ref().unwrap();
+    assert_eq!((&same["changed"], png), (&json!(0.0), &after));
+    assert!(made[1].as_ref().unwrap_err().contains("sky.ambiente"));
+    let (other, png) = made[2].as_ref().unwrap();
+    assert!(other["changed"].as_f64().unwrap() > 0.0 && *png != after);
+    assert_eq!(session.shot(json!({})).unwrap(), after);
+    assert!(session.compare(vec![], json!({})).is_err());
     if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
         std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();
         std::fs::write(Path::new(&folder).join("after.png"), after).unwrap();

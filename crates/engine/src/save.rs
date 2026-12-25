@@ -128,6 +128,9 @@ impl Game {
     }
 }
 
+/// Puts back what `Codec::keep` found.
+pub(crate) type Undo = Box<dyn FnOnce(&mut hecs::World)>;
+
 /// Reads and writes one component type.
 pub(crate) struct Codec {
     pub id: TypeId,
@@ -135,6 +138,8 @@ pub(crate) struct Codec {
     read: fn(&mut hecs::World, hecs::Entity, &Saved) -> Result<(), String>,
     /// From the JSON of the tool.
     pub set: fn(&mut hecs::World, hecs::Entity, serde_json::Value) -> Result<(), String>,
+    /// The component as it is now, or that there is none.
+    pub keep: fn(&hecs::World, hecs::Entity) -> Undo,
 }
 
 impl Codec {
@@ -154,6 +159,16 @@ impl Codec {
             set: |ecs, entity, value| {
                 let value: T = serde_json::from_value(value).map_err(|e| e.to_string())?;
                 ecs.insert_one(entity, value).map_err(|e| e.to_string())
+            },
+            keep: |ecs, entity| {
+                let old = ecs.get::<&T>(entity).ok().map(|value| (*value).clone());
+                Box::new(move |ecs| {
+                    // The object is still there: nothing ran in between.
+                    let _ = match old {
+                        Some(value) => ecs.insert_one(entity, value).is_ok(),
+                        None => ecs.remove_one::<T>(entity).is_ok(),
+                    };
+                })
             },
         }
     }
