@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x13";
+const HEAD: [u8; 4] = *b"CLE\x14";
 
 type Values = Vec<(Id, Saved)>;
 

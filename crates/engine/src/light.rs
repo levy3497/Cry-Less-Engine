@@ -187,6 +187,28 @@ pub struct Light {
     pub shadow: bool,
 }
 
+/// A mark painted on whatever surfaces are inside its box: blood, a bullet hole,
+/// a sign, a shadow blob. The object needs a `Pos`; `Rotation` turns the box,
+/// `Color` tints the mark and `Opacity` fades it. It looks down its own Y, onto
+/// floors, with the top of the picture toward +Z; a `Rotation` of -90 on X puts
+/// it upright on a wall that faces -Z, and then Y turns it to other walls.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Decal {
+    /// From `World::load_image`, cut where it is see-through. Without one, a disk.
+    pub image: Option<Picture>,
+    /// Width, how far it reaches into the surface and length, in metres.
+    pub size: [f32; 3],
+}
+
+impl Default for Decal {
+    fn default() -> Self {
+        Self {
+            image: None,
+            size: [1.0; 3],
+        }
+    }
+}
+
 /// The finish of a `Shape` or `Model`. Without one a surface is matte.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Material {

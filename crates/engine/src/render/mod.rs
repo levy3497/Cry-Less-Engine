@@ -3,6 +3,7 @@
 
 #[cfg(feature = "effects")]
 mod backdrop;
+mod decals;
 #[cfg(feature = "ui")]
 mod menus;
 mod msaa;
@@ -97,6 +98,7 @@ pub(crate) struct Renderer {
     /// Textures of each loaded model, uploaded on first use, and of which file:
     /// one for each pair of color and normal map that its parts use.
     images: Vec<(Option<Weak<Asset>>, Skins)>,
+    decals: decals::Decals,
     /// The pictures of `load_image` on the GPU, and the groups of each with its
     /// normal map, as `scene::picture` names them.
     pictures: Vec<(Weak<Image>, wgpu::TextureView)>,
@@ -179,6 +181,7 @@ impl Renderer {
             uniform,
             shadows,
             white,
+            decals: Default::default(),
             pictures: vec![],
             tiles: HashMap::new(),
             images: vec![],
@@ -390,6 +393,11 @@ impl Renderer {
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
+        let (layers, marks, marked) = self.decals.gather(&self.device, &self.queue, world, seen);
+        let layers = layers.clone();
+        let marks = buffer(&self.device, &marks, wgpu::BufferUsages::STORAGE);
+        let marked: Vec<f32> = marked.into_iter().map(f32::from_bits).collect();
+        let marked = buffer(&self.device, &marked, wgpu::BufferUsages::STORAGE);
         let blank = upload(&self.device, &self.queue, &blank());
         // The bindings of the frame, with what glass bends.
         let bound = |renderer: &Renderer, behind: &wgpu::TextureView| {
@@ -407,6 +415,9 @@ impl Renderer {
                     faces.as_entire_binding(),
                     reaching.as_entire_binding(),
                     wgpu::BindingResource::TextureView(behind),
+                    marks.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(&layers),
+                    marked.as_entire_binding(),
                 ],
             )
         };
@@ -901,6 +912,18 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         (
             Stages::FRAGMENT,
             texture(Sample::Float { filterable: true }, Shape::D2),
+        ),
+        (
+            Stages::FRAGMENT,
+            buffer(Buffer::Storage { read_only: true }),
+        ),
+        (
+            Stages::FRAGMENT,
+            texture(Sample::Float { filterable: true }, Shape::D2Array),
+        ),
+        (
+            Stages::FRAGMENT,
+            buffer(Buffer::Storage { read_only: true }),
         ),
     ]);
     let float = Sample::Float { filterable: true };
@@ -1673,6 +1696,30 @@ mod tests {
         };
         let (thin, bent) = (bar(&shot(0.0)), bar(&shot(1.0)));
         assert!(!thin.is_empty() && thin != bent, "{thin:?} {bent:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_decal_paints_only_what_is_inside_its_box() {
+        let shot = |height: f32| {
+            let world = world(|w| {
+                dark(w);
+                w.sky.ambient = [1.0; 3];
+                w.camera.eye = FRONT;
+                w.spawn((Pos::default(), Shape::Box([4.0, 4.0, 0.5]), Color([1.0; 3])));
+                // Turned to look at the face that the camera sees.
+                let turn = Rotation([90.0, 0.0, 0.0]);
+                let mark = crate::Decal::default();
+                let at = Pos([0.0, height, 0.25]);
+                w.spawn((at, turn, mark, Color([1.0, 0.0, 0.0])));
+            });
+            look(&world, [[50, 50], [5, 50]])
+        };
+        let [middle, beside] = shot(0.0);
+        assert!(middle[0] > 200 && middle[1] < 60, "{middle:?}");
+        assert!(beside[1] > 200, "{beside:?}");
+        // Out of its box, nothing.
+        assert!(shot(3.0)[0][1] > 200);
     }
 
     #[cfg(feature = "effects")]
