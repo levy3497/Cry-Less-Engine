@@ -211,7 +211,7 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     let away = distance(world, lamp);
     // Off the surface by some texels, which grow with the distance, and toward the lamp.
     let texel = 2.0 * away / f32(textureDimensions(lamp_shadows).x);
-    let at = world + normal * (0.01 + 1.5 * texel) + normalize(lamp - world) * 0.02;
+    let at = world + normal * (0.01 + (1.5 + 6.0 * min(frame.ground.w, 1.0)) * texel) + normalize(lamp - world) * 0.02;
     let way = at - lamp;
     let size = abs(way);
     var face = select(4u, 5u, way.z < 0.0);
@@ -223,7 +223,17 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     let layer = slot * 6u + face;
     let p = faces[layer] * vec4f(at, 1.0);
     let uv = p.xy / p.w * vec2f(0.5, -0.5) + 0.5;
-    return textureSampleCompareLevel(lamp_shadows, compare, uv, i32(layer), p.z / p.w);
+    // Some texels around, or the edge is a staircase; more with `Sky::soft`, up to
+    // the rim that each map has beyond its face of the cube.
+    let size_of_map = f32(textureDimensions(lamp_shadows).x);
+    let reach = (1.5 + 6.0 * min(frame.ground.w, 1.0)) / size_of_map;
+    var lit = 0.0;
+    for (var k = 0; k < 16; k++) {
+        let angle = f32(k) * 2.39996;
+        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 16.0) * reach;
+        lit += textureSampleCompareLevel(lamp_shadows, compare, uv + step, i32(layer), p.z / p.w);
+    }
+    return lit / 16.0;
 }
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
