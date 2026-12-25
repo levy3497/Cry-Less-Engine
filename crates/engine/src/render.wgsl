@@ -28,6 +28,9 @@ struct Lamp { place: vec4f, color: vec4f }
 // Six maps for each lamp with a shadow, and what each sees.
 @group(0) @binding(6) var lamp_shadows: texture_depth_2d_array;
 @group(0) @binding(7) var<storage, read> faces: array<mat4x4f>;
+// For each of 16 by 9 parts of the screen, where its list of lamps starts and how
+// long it is; then the lists.
+@group(0) @binding(8) var<storage, read> reaching: array<u32>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -235,6 +238,15 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     }
     return lit / 16.0;
 }
+// Where the lamps that may reach a point, or anything between it and the eye, are
+// listed: the first and how many.
+fn near_lamps(world: vec3f) -> vec2u {
+    let p = frame.view * vec4f(world, 1.0);
+    let at = p.xy / p.w * vec2f(0.5, -0.5) + 0.5;
+    let part = vec2u(clamp(at * vec2f(16.0, 9.0), vec2f(0.0), vec2f(15.0, 8.0)));
+    let i = (part.y * 16u + part.x) * 2u;
+    return vec2u(reaching[i], reaching[i + 1u]);
+}
 // The light that the air between the eye and a point sends to the eye.
 fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     let way = world - frame.eye.xyz;
@@ -251,7 +263,9 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     let ahead = pow(max(dot(to, frame.sun.xyz), 0.0), 4.0);
     var light = frame.sun_color.rgb * (open / 32.0)
         * (1.0 - exp(-far * thick * 0.03)) * (0.6 + ahead);
-    for (var i = 0u; i < u32(frame.eye.w); i++) {
+    let list = near_lamps(world);
+    for (var k = 0u; k < list.y; k++) {
+        let i = reaching[list.x + k];
         let toward = lamps[i].place.xyz - frame.eye.xyz;
         let near = distance(to * clamp(dot(toward, to), 0.0, far), toward);
         let fade = clamp(1.0 - near / (lamps[i].place.w * 0.5), 0.0, 1.0);
@@ -282,8 +296,11 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
         light = base * frame.ambient.rgb
             + answer(base, v.glow.w, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     }
-    // shortcut: every pixel visits every lamp; sort them by tile when a game has dozens.
-    for (var i = 0u; i < u32(frame.eye.w); i++) {
+    // shortcut: parts of the screen only; also cut by depth when lamps pile up
+    // one behind the other.
+    let list = near_lamps(v.world);
+    for (var k = 0u; k < list.y; k++) {
+        let i = reaching[list.x + k];
         let away = lamps[i].place.xyz - v.world;
         let distance = max(length(away), 0.0001);
         let fade = clamp(1.0 - distance / lamps[i].place.w, 0.0, 1.0);
