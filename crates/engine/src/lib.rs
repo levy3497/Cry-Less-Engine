@@ -57,6 +57,7 @@ mod threads;
 mod time;
 #[cfg(feature = "ui")]
 mod ui;
+mod watch;
 mod window;
 
 #[cfg(feature = "attach")]
@@ -491,12 +492,9 @@ impl Game {
     pub fn handle(&mut self, request: &Value) -> Value {
         match request["op"].as_str() {
             Some("step") => match request["n"].as_u64() {
-                Some(n) if (1..=MAX_STEPS).contains(&n) => {
-                    for _ in 0..n {
-                        self.step();
-                    }
-                    self.stepped()
-                }
+                Some(n) if (1..=MAX_STEPS).contains(&n) => self
+                    .step_watching(n, request)
+                    .unwrap_or_else(|error| json!({"error": error})),
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
             Some("profile") => match request["n"].as_u64() {
