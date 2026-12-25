@@ -187,6 +187,8 @@ enum Values {
 struct Track {
     node: usize,
     step: bool,
+    /// Each key is three values: the tangent in, the value and the tangent out.
+    cubic: bool,
     times: Vec<f32>,
     values: Values,
 }
@@ -198,6 +200,30 @@ pub(crate) struct Clip {
 }
 
 type Local = Vec<(Vec3, Quat, Vec3)>;
+
+/// The cubic spline of glTF between keys `a` and `b`, `span` seconds apart, at `s` of the way.
+fn spline<T>(v: &[T], a: usize, b: usize, s: f32, span: f32) -> T
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let (s2, s3) = (s * s, s * s * s);
+    v[3 * a + 1] * (2.0 * s3 - 3.0 * s2 + 1.0)
+        + v[3 * a + 2] * (span * (s3 - 2.0 * s2 + s))
+        + v[3 * b + 1] * (3.0 * s2 - 2.0 * s3)
+        + v[3 * b] * (span * (s3 - s2))
+}
+
+/// Moves a clip to start at its first key and says how long it is. Blender writes
+/// frame 1 as 1/fps seconds, which would hold the first pose again on every loop.
+fn from_zero(tracks: &mut [Track]) -> f32 {
+    let start = tracks.iter().map(|t| t.times[0]).reduce(f32::min);
+    let mut duration = 0.0f32;
+    for time in tracks.iter_mut().flat_map(|t| &mut t.times) {
+        *time -= start.unwrap_or(0.0);
+        duration = duration.max(*time);
+    }
+    duration
+}
 
 pub(crate) struct Asset {
     /// Parents come before children.
@@ -247,9 +273,6 @@ fn ignored(file: &Value) -> Vec<String> {
         |m: &Value| positive(&m["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]);
     let meshes = list(&file["meshes"]).iter();
     let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
-    let mut curves = list(&file["animations"])
-        .iter()
-        .flat_map(|a| list(&a["samplers"]));
     let found = [
         ("occlusion_map", has("occlusionTexture")),
         ("emission", materials.iter().any(glows)),
@@ -284,10 +307,6 @@ fn ignored(file: &Value) -> Vec<String> {
             primitives
                 .iter()
                 .any(|p| p["attributes"]["JOINTS_1"].is_u64()),
-        ),
-        (
-            "cubic_spline",
-            curves.any(|s| s["interpolation"] == "CUBICSPLINE"),
         ),
         ("cameras", !list(&file["cameras"]).is_empty()),
     ];
@@ -471,7 +490,12 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                     }
                     let sum: f32 = weights.iter().sum();
                     v.joints = joints;
-                    v.weights = weights.map(|w| w / sum.max(f32::EPSILON));
+                    // A vertex nobody weighted would fall to the origin of the model.
+                    v.weights = if sum > 0.0 {
+                        weights.map(|w| w / sum)
+                    } else {
+                        [1.0, 0.0, 0.0, 0.0]
+                    };
                 }
             }
             let emission = primitive.material();
@@ -544,48 +568,41 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
     let mut clips = vec![];
     for (number, animation) in doc.animations().enumerate() {
         let mut tracks = vec![];
-        let mut duration = 0.0f32;
         for channel in animation.channels() {
             use gltf::animation::Interpolation;
             use gltf::animation::util::ReadOutputs;
             let reader = channel.reader(data);
             let times: Vec<f32> = reader.read_inputs().ok_or("a clip has no times")?.collect();
             let interpolation = channel.sampler().interpolation();
-            // shortcut: cubic splines play as straight lines between their keys.
-            let (stride, skip) = match interpolation {
-                Interpolation::CubicSpline => (3, 1),
-                _ => (1, 0),
-            };
-            fn pick<T>(all: impl Iterator<Item = T>, skip: usize, stride: usize) -> Vec<T> {
-                all.skip(skip).step_by(stride).collect()
-            }
+            let cubic = interpolation == Interpolation::CubicSpline;
             let values = match reader.read_outputs().ok_or("a clip has no values")? {
-                ReadOutputs::Translations(v) => {
-                    Values::Translation(pick(v.map(Vec3::from), skip, stride))
-                }
-                ReadOutputs::Rotations(v) => Values::Rotation(pick(
-                    v.into_f32().map(|q| Quat::from_array(q).normalize()),
-                    skip,
-                    stride,
-                )),
-                ReadOutputs::Scales(v) => Values::Scale(pick(v.map(Vec3::from), skip, stride)),
+                ReadOutputs::Translations(v) => Values::Translation(v.map(Vec3::from).collect()),
+                ReadOutputs::Rotations(v) => Values::Rotation(
+                    v.into_f32()
+                        .map(Quat::from_array)
+                        // Tangents are not rotations: they keep their length.
+                        .map(|q| if cubic { q } else { q.normalize() })
+                        .collect(),
+                ),
+                ReadOutputs::Scales(v) => Values::Scale(v.map(Vec3::from).collect()),
                 ReadOutputs::MorphTargetWeights(_) => continue,
             };
             let count = match &values {
                 Values::Translation(v) | Values::Scale(v) => v.len(),
                 Values::Rotation(v) => v.len(),
             };
-            if times.is_empty() || count != times.len() {
+            if times.is_empty() || count != times.len() * if cubic { 3 } else { 1 } {
                 return Err("a clip has a different number of times and values".into());
             }
-            duration = duration.max(times[times.len() - 1]);
             tracks.push(Track {
                 node: channel.target().node().index(),
                 step: interpolation == Interpolation::Step,
+                cubic,
                 times,
                 values,
             });
         }
+        let duration = from_zero(&mut tracks);
         clips.push(Clip {
             name: animation
                 .name()
@@ -641,6 +658,9 @@ impl Asset {
             };
             let (t, r, s) = &mut local[track.node];
             match &track.values {
+                Values::Translation(v) if track.cubic => *t = spline(v, a, b, mix, span),
+                Values::Rotation(v) if track.cubic => *r = spline(v, a, b, mix, span).normalize(),
+                Values::Scale(v) if track.cubic => *s = spline(v, a, b, mix, span),
                 Values::Translation(v) => *t = v[a].lerp(v[b], mix),
                 Values::Rotation(v) => *r = v[a].slerp(v[b], mix),
                 Values::Scale(v) => *s = v[a].lerp(v[b], mix),
@@ -1046,6 +1066,25 @@ mod tests {
             v.weights = [0.9, 0.1, 0.0, 0.0];
         }
         assert!(seen(asset).dot(slanted) > 0.98, "{}", seen(asset));
+    }
+
+    #[test]
+    fn a_clip_starts_at_its_first_key_and_splines_curve() {
+        let track = |times: &[f32]| Track {
+            node: 0,
+            step: false,
+            cubic: false,
+            times: times.to_vec(),
+            values: Values::Translation(vec![Vec3::ZERO; times.len()]),
+        };
+        let mut tracks = [track(&[0.5, 1.5]), track(&[0.75, 1.0])];
+        assert_eq!(from_zero(&mut tracks), 1.0);
+        assert_eq!(tracks[1].times, [0.25, 0.5]);
+        // Keys 0 and 1 with flat tangents ease in and out; a tangent bends the way.
+        let flat = [0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0];
+        assert_eq!(spline(&flat, 0, 1, 0.25, 2.0), 0.15625);
+        let bent = [0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0];
+        assert_eq!(spline(&bent, 0, 1, 0.5, 2.0), 0.25);
     }
 
     #[test]

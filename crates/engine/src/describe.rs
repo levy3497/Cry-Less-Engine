@@ -878,20 +878,6 @@ mod tests {
             let warning = json!({"code": "model_ignored", "model": 1, "ignored": names});
             assert_eq!(told(edit), json!([warning]));
         }
-        // Three times and values: before, at and after the only key.
-        let spline = told(|t| {
-            let accessors = t["accessors"].as_array_mut().unwrap();
-            accessors.extend([
-                json!({"bufferView": 0, "componentType": 5126, "count": 1, "type": "SCALAR",
-                    "min": [-1], "max": [-1]}),
-                json!({"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
-            ]);
-            t["animations"] = json!([{
-                "samplers": [{"input": 2, "output": 3, "interpolation": "CUBICSPLINE"}],
-                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
-            }]);
-        });
-        assert_eq!(spline[0]["ignored"], json!(["cubic_spline"]));
     }
 
     #[test]
