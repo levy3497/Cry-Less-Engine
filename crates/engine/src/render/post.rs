@@ -20,6 +20,8 @@ struct Images {
     scene: wgpu::TextureView,
     /// How open each pixel is, and the scene with that and the focus applied.
     shade: wgpu::TextureView,
+    /// The light each pixel gets from those around it, at half the size.
+    bounced: wgpu::TextureView,
     shaped: wgpu::TextureView,
     /// The finished image, for the game's effect to read.
     done: wgpu::TextureView,
@@ -42,8 +44,8 @@ pub(super) struct Post {
     // for a wide one.
     glows: [Option<Glow>; 2],
     finish: wgpu::RenderPipeline,
-    /// `occlude` and `apply`.
-    shapes: [Option<[wgpu::RenderPipeline; 2]>; 2],
+    /// `occlude`, `gather` and `apply`.
+    shapes: [Option<[wgpu::RenderPipeline; 3]>; 2],
     shape: wgpu::Buffer,
     /// The last effect asked for, and its pipeline if it compiled.
     effect: (String, Option<wgpu::RenderPipeline>),
@@ -116,6 +118,7 @@ impl Post {
                 wide,
                 scene: image(0, format),
                 shade: image(0, format),
+                bounced: image(1, format),
                 shaped: image(0, format),
                 done: image(0, self.format),
                 glow: std::array::from_fn(|i| image(i + 1, format)),
@@ -145,7 +148,7 @@ impl Post {
                 up: step("up", Some(add)),
             });
         }
-        if [sky.contact, sky.focus, sky.reflections]
+        if [sky.contact, sky.focus, sky.reflections, sky.bounce]
             .iter()
             .any(|&v| v > 0.0)
             && self.shapes[i].is_none()
@@ -155,7 +158,8 @@ impl Post {
                 source: wgpu::ShaderSource::Wgsl(super::shaders::source("shape.wgsl").into()),
             });
             self.shapes[i] = Some(
-                ["occlude", "apply"].map(|entry| pipeline(device, &module, entry, None, format)),
+                ["occlude", "gather", "apply"]
+                    .map(|entry| pipeline(device, &module, entry, None, format)),
             );
         }
     }
@@ -202,12 +206,13 @@ impl Post {
         seen: Seen,
     ) {
         let Some(images) = &self.images else { return };
-        let [bloom, exposure, contact, focus, reflections] = [
+        let [bloom, exposure, contact, focus, reflections, bounce] = [
             sky.bloom,
             sky.exposure,
             sky.contact,
             sky.focus,
             sky.reflections,
+            sky.bounce,
         ]
         .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         let smooth = f32::from(u8::from(sky.smooth));
@@ -255,13 +260,14 @@ impl Post {
         let mut source = &images.scene;
         let i = usize::from(images.wide);
         let (glows, shapes) = (&self.glows[i], &self.shapes[i]);
-        if let Some([occlude, apply]) = shapes
-            .as_ref()
-            .filter(|_| contact > 0.0 || focus > 0.0 || reflections > 0.0)
-        {
+        if let Some([occlude, gather, apply]) = shapes.as_ref().filter(|_| {
+            [contact, focus, reflections, bounce]
+                .iter()
+                .any(|&v| v > 0.0)
+        }) {
             let mut shape = seen.back.to_cols_array().to_vec();
             shape.extend(seen.eye);
-            shape.extend([0.0, contact, focus, reflections, 0.0]);
+            shape.extend([0.0, contact, focus, reflections, bounce]);
             shape.extend(seen.back.inverse().to_cols_array());
             queue.write_buffer(&self.shape, 0, &super::bytes(&shape));
             let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
@@ -273,8 +279,13 @@ impl Post {
                 clear,
             );
             let [scene, sampler] = from(source);
+            if bounce > 0.0 {
+                let entries = [scene.clone(), depth.clone(), shape.clone()];
+                pass(gather, &entries, &images.bounced, clear);
+            }
             let shade = (4, wgpu::BindingResource::TextureView(&images.shade));
-            let entries = [scene, sampler, depth, shape, shade];
+            let bounced = (5, wgpu::BindingResource::TextureView(&images.bounced));
+            let entries = [scene, sampler, depth, shape, shade, bounced];
             pass(apply, &entries, &images.shaped, clear);
             source = &images.shaped;
         }
