@@ -1,5 +1,7 @@
 # ADR 0003 — Fundação Rust e diagnóstico local
 
+> **Estado da implementação:** O executável permanece na raiz; o workspace agora inclui o importador WASM, conforme [0013](0013-import-isolation.md).
+
 - **Estado:** Aceita
 - **Data:** 2026-12-18
 

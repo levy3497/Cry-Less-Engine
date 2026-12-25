@@ -1,6 +1,8 @@
 # 0024 — Pacote genérico de projeto
 
-- **Estado:** Proposta
+> **Estado da implementação:** Integrada. O pacote também inclui cenas alcançáveis por ações de troca ([0046](0046-scene-change.md)). Consulte [empacotar](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/guias/empacotar.md).
+
+- **Estado original:** Proposta
 - **Data:** 2026-12-22
 
 ## Contexto e problema

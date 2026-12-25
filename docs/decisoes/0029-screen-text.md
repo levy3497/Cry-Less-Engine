@@ -1,6 +1,8 @@
 # 0029 — Texto na tela
 
-Estado: Proposta, 2026-12-22. Complementa 0018 e 0026.
+> **Estado da implementação:** Integrada. O texto pode usar progresso salvo ([0036](0036-saved-progress.md)) e contadores ([0044](0044-counters-and-conditions.md)).
+
+Estado original: Proposta, 2026-12-22. Complementa 0018 e 0026.
 
 ## Contexto
 
@@ -8,7 +10,7 @@ Um projeto nao tinha como mostrar instrucao, aviso ou resultado dentro do quadro
 
 ## Decisao
 
-`program.texts` e uma lista de linhas com posicao, tamanho, cor e condicoes (`from`, `until`, `signal`, `outcome`). O contrato esta em [cenas](../referencia/cenas.md#texto-na-tela).
+`program.texts` e uma lista de linhas com posicao, tamanho, cor e condicoes (`from`, `until`, `signal`, `outcome`). O contrato esta em [cenas](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/cenas.md#texto-na-tela).
 
 - O texto e desenhado no mesmo passe da cena, por cima dela. Janela, captura, offscreen e pacote compartilham o caminho.
 - A fonte e a 8x8 do crate `font8x8` 0.3.1 (MIT, dados de dominio publico, sem dependencias), embutida no binario. Cobre ASCII e Latin-1. As minusculas acentuadas do portugues sao compostas em `src/text.rs`, porque o crate as desenha com tracos retos.

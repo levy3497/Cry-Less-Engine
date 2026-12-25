@@ -1,6 +1,8 @@
 # 0012 — Leitura do catálogo local de projeto
 
-Proposta em 20/12/2026.
+> **Estado da implementação:** Integrada no catálogo atual. O isolamento do decodificador e os contratos de salvamento estão no [0013](0013-import-isolation.md) e na [referência MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md).
+
+Proposta original de 20/12/2026.
 
 ## Contexto
 

@@ -1,0 +1,44 @@
+[package]
+name = "cryless-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# One per part of `Game::new`. A game picks with `default-features = false`.
+[features]
+default = ["ui", "models", "paths", "physics", "attach", "animation", "sound", "drawing"]
+ui = ["dep:egui", "dep:egui-wgpu"]
+# Loading GLB files.
+models = ["dep:gltf", "dep:meshopt"]
+paths = ["physics", "dep:rerecast"]
+physics = ["dep:rapier3d"]
+attach = []
+animation = []
+sound = ["dep:kira"]
+drawing = []
+# Reads real controllers in the window. Not in `default`: on Linux it needs libudev.
+gamepad = ["dep:gilrs"]
+
+[dependencies]
+ciborium = "0.2"
+crc32fast = "1.5"
+gilrs = { optional = true, version = "0.11" }
+egui = { optional = true, version = "0.38.1", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { optional = true, version = "0.38.1", default-features = false }
+gltf = { optional = true, version = "1.4.1" }
+meshopt = { optional = true, version = "0.7.0" }
+hecs = "0.11.4"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+noise-functions = "0.8.5"
+glam = { version = "0.34.3", default-features = false, features = ["std", "i32"] }
+png = "0.18.1"
+pollster = "0.4"
+rand = { version = "0.10.5", default-features = false }
+rand_chacha = { version = "0.10.1", features = ["serde"] }
+rapier3d = { optional = true, git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+kira = { optional = true, version = "0.12.6", default-features = false, features = ["cpal", "wav", "ogg", "vorbis", "pcm"] }
+rerecast = { optional = true, version = "1.0.0", default-features = false, features = ["std"] }

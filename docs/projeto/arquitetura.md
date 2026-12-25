@@ -1,59 +1,28 @@
-# Arquitetura proposta
+# Arquitetura
 
-Esta arquitetura é conceitual. O [ADR 0003](../decisoes/0003-rust-foundation.md) registra a fundação implementada. A [cena mínima](../referencia/renderizacao.md) já separa ciclo de janela e desenho. A organização completa abaixo continua conceitual.
+Um jogo é um programa Rust que usa a engine como biblioteca. Quem o escreve é um agente de IA, que o confere por texto pela ferramenta `cle`. O [ADR 0063](../decisoes/0063-rewrite-for-agents.md) registra essa decisão, as dependências e os limites conhecidos.
 
-A Cry Less Engine é um projeto open-source sob licença MIT, conforme o arquivo [LICENSE](../../LICENSE). Contribuições seguem [CONTRIBUTING.md](../../CONTRIBUTING.md).
+## Mapa do código
 
-## Código atual
+| Fronteira | Onde | Responsabilidade |
+| --- | --- | --- |
+| Mundo e jogo | `crates/engine/src/lib.rs`, `save.rs`, `random.rs`, `pause.rs` | entidades e componentes, passo fixo, pedidos em texto, jogo salvo, sorteio |
+| Simulação | `physics.rs`, `navigation.rs`, `terrain.rs` | colisão, personagens, contatos, caminhos e terreno |
+| Aparência | `render/`, `render.wgsl`, `model.rs`, `textures.rs`, `light.rs`, `text.rs` | cena, sombra, modelos, animação, luz e texto |
+| Observação | `describe.rs` | o que a câmera vê e ouve, em texto, com avisos |
+| Jogador | `input.rs`, `ui.rs`, `window.rs`, `audio.rs` | teclas, mouse, menus, janela e som |
+| Ferramenta | `crates/tool` | servidor MCP e linha de comando: criar, rodar, olhar, testar e empacotar |
+| Demo | `crates/demo` | jogo pequeno, usado também pelos testes da ferramenta |
+| Verificação | `ci/`, `.github/` | janela real no Linux e escolha do que a CI roda |
 
-A CLI em `src/main.rs` despacha comandos. `src/scene/` integra a janela e o ciclo de eventos. `src/runtime.rs` valida e aplica as edições. `src/render/` contém a integração com a GPU e o shader. Exemplos para agentes ficam em `examples/scenes/`. Os protótipos históricos estão em `docs/historico/prototipos/`.
+## Fluxos
 
-A [T5 inicial](../decisoes/0006-scene-meshes.md) mantém as definições de malha no estado validado e os recursos gráficos na execução. A sessão controla o descarregamento da cena.
+1. `Game` recebe os componentes do jogo, a montagem inicial e as funções de cada passo. `run` abre a janela ou, quando a ferramenta o inicia, responde a pedidos em JSON, um por linha.
+2. Cada passo roda, nesta ordem: funções do jogo, caminhos, física, animação e som. São 60 por segundo, sem ler o relógio, então a mesma entrada dá o mesmo resultado.
+3. A janela e a ferramenta alimentam o mesmo código de entrada. O que a ferramenta testa por texto é o que o jogador faz.
+4. O desenho só lê o mundo. Sem janela, ele grava uma imagem quando pedida, e o resto funciona sem GPU nem dispositivo de som.
+5. Depois de uma mudança no código, a ferramenta recompila e repete a entrada gravada até o mesmo ponto.
 
-O [ADR 0007](../decisoes/0007-scene-replay.md) mantém o estado tipado até a escrita da resposta. A sessão lê pedidos na thread de entrada e saída e aplica operações na principal. O formato compacto opcional de triângulos não altera a representação de CPU ou GPU.
+## Evolução
 
-A sessão oferece [consulta resumida e histórico de erros](../decisoes/0008-run-summary.md). O resumo lê quadro, objetos e referências diretamente da cena ativa. O renderer continua responsável pelo relatório gráfico completo.
-
-## Camadas conceituais
-
-1. **Interface para agentes:** CLI com JSON por linha e [adaptador MCP local](../referencia/mcp.md).
-2. **Desenvolvimento e validação:** build, testes, inspeção, profiling, logs e captura.
-3. **Runtime:** ciclo de vida, cenas, eventos, ECS e carregamento de recursos necessários ao jogo.
-4. **Sistemas de jogo:** gráficos, simulação, conteúdo, áudio e gameplay.
-5. **Abstração de plataforma:** janela, entrada, armazenamento, CPU e acesso a GPU.
-
-A camada de ferramentas e o runtime devem ser separáveis. O runtime final deve incluir apenas capacidades usadas pelo jogo.
-
-## Fluxo esperado de operação
-
-Um agente envia uma operação estruturada; a engine valida formato, permissões e referências; executa ou rejeita a operação com diagnóstico estruturado; o agente consulta o estado, executa o jogo e obtém evidências para revisão.
-
-## Princípios de modularidade
-
-- Definir contratos antes de permitir trabalho paralelo em subsistemas.
-- Evitar dependências circulares.
-- Manter acesso e mutações de cena explícitos e auditáveis.
-- Separar formatos de projeto das representações internas quando isso reduzir acoplamento.
-- Não criar crates vazios para representar uma arquitetura ainda não testada.
-
-## Organização Rust futura
-
-Foi sugerido um workspace com crates para core, plataforma, renderização, ECS/cenas, assets, física, animação, áudio, scripting, ferramentas para IA, diagnósticos e runtime. Isso é apenas uma proposta. A granularidade deve acompanhar fronteiras reais e só será registrada em ADR após protótipos.
-
-## Pendências de arquitetura
-
-- ECS próprio ou biblioteca.
-- Fronteiras entre cena e ECS.
-- Modelo de plugins e recursos opcionais.
-- Formato de configuração e serialização.
-- Interface de scripting e hot reload.
-- Protocolo e modelo de permissões das ferramentas de agentes.
-- Política de compatibilidade de projetos e assets.
-
-## Passo de simulação
-
-Teclado, execução autônoma e sessão comandada aplicam a mesma transição a 60 passos por segundo. No teclado, o acumulador aplica até oito passos por atualização, retém a fração de tempo e descarta passos inteiros excedentes. Na sessão comandada, as mutações aguardam a execução, a rodada e o passo esperados. A apresentação lê a simulação e não altera a cena instalada.
-
-## Identidade da cena em sessão
-
-Cada instalação de cena recebe uma revisão opaca. Para liberar a cena, o cliente apresenta a revisão que observou. A consulta funciona também sem janela. O [ADR 0009](../decisoes/0009-scene-revision.md) descreve o contrato e sua aplicação a operações futuras.
+Uma regra específica de um jogo não entra na engine. Uma capacidade ausente é tratada como mudança geral, com critério de aceite. Os próximos passos estão no [roadmap](roadmap.md).

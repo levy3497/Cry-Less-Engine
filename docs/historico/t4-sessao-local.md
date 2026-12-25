@@ -1,6 +1,8 @@
 # Contrato da sessão local T4.1
 
-Este plano histórico deu origem à sessão local. Para o contrato em vigor, leia o [guia MCP](../referencia/mcp.md) e o [ADR 0005](../decisoes/0005-local-session.md).
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
+Este plano histórico deu origem à sessão local. Para o contrato em vigor, leia o [guia MCP](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md) e o [ADR 0005](../decisoes/0005-local-session.md).
 
 ## Contrato da sessão
 

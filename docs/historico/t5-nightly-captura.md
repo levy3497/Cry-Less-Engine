@@ -1,5 +1,7 @@
 # Captura e estabilidade na T5 Nightly
 
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
 A T5 Nightly foi integrada no [PR #6](https://github.com/levy3497/Cry-Less-Engine/pull/6). O [PR #10](https://github.com/levy3497/Cry-Less-Engine/pull/10) corrigiu a preparação da bancada histórica e ajustou a comparação de Pair no limite do piso. As regressões da bancada passaram em Linux com Vulkan por software.
 
 ## Escopo

@@ -1,5 +1,7 @@
 # ADR 0008 — Consulta resumida e histórico de erros
 
+> **Estado da implementação:** Para observação textual seletiva da execução, veja também [0030](0030-describe-run.md); para eventos de simulação, [0016](0016-simulation-events.md).
+
 **Aceita em 18/12/2026.** Complementa [0005](0005-local-session.md) e [0007](0007-scene-replay.md).
 
 ## Contexto
@@ -14,4 +16,4 @@ O histórico registra uma seleção explícita de campos de diagnóstico. Conser
 
 ## Alternativas e consequências
 
-Uma ferramenta separada duplicaria o contrato e a validação de execução. Filtrar no adaptador ainda pagaria o custo da resposta interna. Guardar todo o erro poderia reter dados privados. O [contrato atual](../referencia/mcp.md#consultas-frequentes-e-diagnósticos) preserva os dois formatos do SDK e a consulta completa por padrão.
+Uma ferramenta separada duplicaria o contrato e a validação de execução. Filtrar no adaptador ainda pagaria o custo da resposta interna. Guardar todo o erro poderia reter dados privados. O [contrato atual](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/mcp.md#consultas-frequentes-e-diagnósticos) preserva os dois formatos do SDK e a consulta completa por padrão.

@@ -1,6 +1,8 @@
 # 0023 — Jogo interativo de projeto
 
-Estado: Proposta, 2026-12-22. Complementa 0018 e 0022.
+> **Estado da implementação:** Integrada. O [0031](0031-remove-grid-game.md) removeu o jogo embutido; o [0029](0029-screen-text.md) acrescentou texto e o [0050](0050-actor-movement.md) trouxe diagonal/pulo opcionais.
+
+Estado original: Proposta, 2026-12-22. Complementa 0018 e 0022.
 
 ## Decisao
 

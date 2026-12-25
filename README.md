@@ -1,100 +1,63 @@
 <div align="center">
   <img src="assets/logo.png" alt="Cry Less Engine logo" width="180">
   <h1>CRY LESS ENGINE</h1>
-  <p><a href="docs/referencia/rua.md">Street sample</a> · <a href="docs/guias/empacotar.md">Packaging a project</a></p>
   <p><strong>Less engine. More game.</strong></p>
-  <p>A general-purpose Rust game engine with structured tools for developers and AI agents.</p>
+  <p>A general-purpose Rust game engine for games programmed by AI agents.</p>
 </div>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-stable-D94E28?style=flat-square&logo=rust&logoColor=F4F6F8" alt="Rust stable">
   <img src="https://img.shields.io/badge/OS-Windows%20%26%20Linux-121417?style=flat-square&labelColor=121417&color=D94E28" alt="Windows and Linux">
-  <img src="https://img.shields.io/badge/License-MIT-F4F6F8?style=flat-square&labelColor=121417&color=F4F6F8" alt="MIT License">
-  <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?style=flat-square&label=build&color=D94E28" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/License-MIT-F4F6F8?style=flat-square&labelColor=121417&color=D94E28" alt="MIT License">
+  <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?branch=next&style=flat-square&label=next%20build&color=D94E28" alt="Development build status"></a>
 </p>
 
-## Project status
+[Get started](docs/guias/instalacao.md) · [Guide for the agent](crates/tool/README.md) · [Roadmap](docs/projeto/roadmap.md)
 
-Cry Less Engine is in early alpha. The current focus is a reproducible Windows and Linux build and a reliable 3D runtime, not a complete game-production toolset. See the [roadmap](docs/projeto/roadmap.md) for capabilities and proposals.
+## Why Cry Less?
 
-Contributions follow a protected pull request workflow. Feature and fix pull requests target `next`. The maintainer promotes a validated series from `next` to `main`. See the [contribution guide](CONTRIBUTING.md) for the review process and required CI checks, and the [maintainer guide](docs/projeto/manutencao.md) for review areas and regression handling.
+A game is a Rust program that uses the engine as a library. There is no scene file, script language or editor: an AI agent writes the code, and the compiler tells it what is wrong. The `cle` tool builds the game, runs it without a window and answers in text: where each object is on screen, what changed, what plays, which menus are open. Images are there for when appearance is the question. The same input always gives the same game, so a test can play it from start to end.
 
-## Contributors
+The project is in early alpha. Interfaces and saved games may break between versions.
 
-Levy3497 maintains the project and its integration. OpenAI Codex contributed
-implementation, testing, documentation, and repository workflow planning through
-reviewable pull requests. Repository maintainers approve and merge changes.
+## What works today?
 
-## Features
+- **World:** entities and components, a fixed step of 60 per second, exact replay, saved games and repeatable random numbers.
+- **Physics:** solids, bodies, walkers that climb steps, sensors, collision groups, contacts with their impulse, rays and sweeps, on Rapier.
+- **Graphics:** GLB models with skeletal animation, textures and cutouts, materials, a sun with shadows, lamps, generated terrain with levels of detail, on wgpu.
+- **Menus and text:** egui widgets, listed as text for the agent.
+- **Enemies:** paths around obstacles, over stairs and terrain.
+- **Sound, keyboard and mouse,** pause, volume and full screen.
+- **The `cle` tool:** an MCP server and a command line that create, run, inspect, test and package a game.
 
-- Rust game runtime with a modular foundation.
-- 3D rendering with wgpu and a desktop window.
-- JSON scene creation and editing for repeatable agent workflows.
-- Local MCP tools to open projects, run scenes, inspect state, and capture frames.
+These foundations have explicit limits, listed in [ADR 0063](docs/decisoes/0063-rewrite-for-agents.md). CI builds and tests on Windows and Linux and opens a real window on Wayland and X11 with software Vulkan. Physical GPUs and audio devices still need testing by people.
+
+`next` tracks development; `main` holds versions promoted by the maintainer. Read the documentation from the branch you use.
 
 ## Getting started
 
-See the **[Getting Started guide](docs/guias/instalacao.md)** for prerequisites, setup, and MCP client configuration.
+Install stable Rust and the native dependencies in the [installation guide](docs/guias/instalacao.md), then play the demo:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo build --locked
-cargo run --locked -- info
-cargo run --locked -- scene
+git clone --branch next https://github.com/levy3497/Cry-Less-Engine.git
+cd Cry-Less-Engine
+cargo run --locked -p cle-demo
 ```
 
-To capture a few frames:
+WASD walks, space jumps and Esc opens the pause menu. To create a game of your own:
 
 ```sh
-cargo run --locked -- scene --frames 3 --capture orbit.ppm
+cargo run --locked -p cle -- new ../my-game
 ```
 
-## Play an example
+Then connect your agent to `cle` and hand it the [guide](crates/tool/README.md).
 
-[Reach](examples/projects/reach/README.md) is a small game made only of data: walk with WASD, press E on the goal and restart with R.
-
-```sh
-cargo run --locked -- game play --project examples/projects/reach
-```
-
-## Try the current 3D systems
-
-On `next`, the [Systems example](examples/projects/systems/README.md) opens in a window and demonstrates a rigged actor, collision, a sensor, a material change, and an audio cue. Follow [the Systems walkthrough](docs/guias/testar-systems.md) to send the commands from the terminal.
-
-## Repository structure
-
-```text
-Cry-Less-Engine/
-├── .github/workflows/  # Continuous integration
-├── assets/             # Project branding
-├── ci/                 # Automated platform and graphics checks
-├── docs/               # Guides, reference, validation, and project history
-├── examples/           # Sample projects and scenes
-├── src/                # Rust engine and runtime
-├── tests/              # Automated tests
-├── tools/              # Local MCP adapter and benchmarks
-├── Cargo.toml          # Rust package and dependencies
-├── LICENSE             # MIT License
-└── README.md           # Project overview
-```
+A reproducible bug, or a note that the build and the demo worked on your computer, is valuable: send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=test_feedback.md) or a [bug report](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=bug_report.md). Keep machine-specific details private.
 
 ## Documentation
 
-See the [documentation index](docs/README.md) for the complete map.
-
-| Guide | Description |
-| --- | --- |
-| [Getting started](docs/guias/instalacao.md) | Install, build, and run your first scene |
-| [Scenes](docs/referencia/cenas.md) | Scene JSON, objects, and operations |
-| [MCP](docs/referencia/mcp.md) | Connect an AI agent and use its tools |
-| [Development](docs/guias/desenvolvimento.md) | Local development and build commands |
-| [Performance analytics](docs/guias/analytics.md) | Collect and compare frame and capture timings |
-| [Architecture](docs/projeto/arquitetura.md) | Runtime design and structure |
-| [Project](docs/projeto/visao.md) | Goals, scope, and current state |
-| [Roadmap](docs/projeto/roadmap.md) | Proposed milestones and open work |
-| [Architecture decisions](docs/decisoes/README.md) | Recorded technical decisions |
-| [Contributing](CONTRIBUTING.md) | Contribution guidelines |
+[Installation](docs/guias/instalacao.md) · [Development](docs/guias/desenvolvimento.md) · [Architecture](docs/projeto/arquitetura.md) · [Decisions](docs/decisoes/README.md) · [Contributing](CONTRIBUTING.md) · [Full index](docs/README.md)
 
 ## License
 
-Open source under the [MIT License](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+[MIT](LICENSE). Contributions are welcome.

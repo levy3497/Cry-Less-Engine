@@ -1,6 +1,8 @@
 # 0028 — Criacao de projeto
 
-Estado: Proposta, 2026-12-22. Comando aprovado pelo mantenedor.
+> **Estado da implementação:** Integrada. Consulte o [guia curto](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/guias/agentes.md) para o formato de criação atual.
+
+Estado original: Proposta, 2026-12-22. Comando aprovado pelo mantenedor.
 
 ## Contexto
 

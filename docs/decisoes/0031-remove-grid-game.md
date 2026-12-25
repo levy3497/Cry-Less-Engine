@@ -1,5 +1,7 @@
 # 0031 — Remover o jogo de grade embutido
 
+> **Estado da implementação:** Integrada; substitui somente as partes descritas dos ADRs anteriores.
+
 Estado: Aceita, 2026-12-22. Substitui a parte de grade de 0018 e 0023.
 
 ## Contexto
@@ -19,7 +21,7 @@ Quebra o contrato:
 - O MCP não descreve mais `rules`.
 - Sai o evento `grid_contact`.
 
-Para migrar uma cena com `rules`: declare `physics` para o movimento e os bloqueios, um sensor para a meta e `program` para a vitória, como no exemplo [Reach](../../examples/projects/reach/README.md).
+Para migrar uma cena com `rules`: declare `physics` para o movimento e os bloqueios, um sensor para a meta e `program` para a vitória, como no exemplo [Reach](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/examples/projects/reach/README.md).
 
 ## Cobertura
 

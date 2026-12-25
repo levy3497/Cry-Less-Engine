@@ -1,5 +1,7 @@
 # 0017 — Colisores por entidade e controle cinematico
 
+> **Estado da implementação:** Primeira fatia cinemática integrada. Os ADRs [0039](0039-dynamic-bodies.md), [0048](0048-patrol.md), [0049](0049-game-logic.md) e [0050](0050-actor-movement.md) acrescentaram corpos dinâmicos, patrulha, gatilhos por objeto, queda e pulo.
+
 Controle cinemático integrado em #37. Complementa os ADRs 0015 e 0016.
 
 ## Decisao e biblioteca

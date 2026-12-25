@@ -1,6 +1,8 @@
 # 0037 — Luz ambiente e luzes pontuais
 
-Estado: Proposta, 2026-12-22.
+> **Estado da implementação:** Integrada: ambiente e até quatro luzes pontuais sem sombra.
+
+Estado original: Proposta, 2026-12-22.
 
 ## Contexto
 

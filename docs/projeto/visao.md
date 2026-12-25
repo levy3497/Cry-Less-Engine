@@ -1,53 +1,22 @@
 # Projeto
 
-## Visão
+A Cry Less Engine busca ser uma engine generalista em Rust para jogos programados por agentes de IA: eles criam o jogo, o executam, inspecionam o comportamento e repetem testes.
 
-Construir a **Cry Less Engine**, uma engine de jogos generalista, predominantemente em Rust, cuja arquitetura permita que agentes de IA criem e alterem projetos, executem jogos, inspecionem resultados, entendam falhas e iterem com validação.
+A ideia é manter o runtime reutilizável. O jogo é um programa que usa a engine como biblioteca, não uma cópia modificada dela. A engine se concentra em capacidades que jogos diferentes compartilham e responde por texto, com economia de contexto.
 
-O projeto é **open-source** e desenvolvido publicamente sob a licença MIT. Consulte [LICENSE](../../LICENSE) para os termos.
+## Princípios
 
-A engine prioriza três objetivos:
+- **Operabilidade:** CLI, interfaces estruturadas, diagnóstico e observação por texto; imagens para avaliação visual.
+- **Eficiência mensurável:** medir RAM, VRAM, CPU, GPU e volume de mensagens antes de classificar um ganho.
+- **Generalidade:** sistemas se combinam no código do jogo, com limites e regressões claras.
+- **Manutenção pública:** decisões fundamentadas, testes reproduzíveis, integração por PR e licença [MIT](../../LICENSE).
 
-1. **Operabilidade por agentes:** APIs, CLI e diagnósticos estruturados.
-2. **Eficiência mensurável:** uso responsável de RAM, VRAM, CPU e GPU.
-3. **Generalidade modular:** sistemas reutilizáveis para jogos de gêneros diferentes.
+## Escopo da fase atual
 
-## Escopo pretendido
+Consolidar Windows e Linux e os sistemas básicos, usando bibliotecas mantidas antes de código próprio. O [roadmap](roadmap.md) traz os próximos passos.
 
-O sistema deverá evoluir para incluir runtime de jogos, cenas, ECS, renderização, assets, física, animação, áudio, gameplay, diagnósticos e ferramentas para automação. A divisão exata em módulos ainda será decidida.
+Novas plataformas e um editor tradicional não são prioridades deste ciclo. A maturidade será julgada por contratos confiáveis e projetos independentes, não pela quantidade de funcionalidades anunciadas.
 
-A ferramenta deve permitir que agentes criem e configurem projetos, cenas, objetos, materiais, iluminação, animações e gameplay; executem o jogo; consultem erros e métricas; e usem capturas para avaliar resultados.
+## Participação
 
-## Fora do escopo inicial
-
-- Competir com engines maduras em quantidade de funcionalidades.
-- Construir primeiro um editor visual tradicional.
-- Restringir a engine a um único gênero.
-- Escrever Assembly antes de haver gargalo medido.
-- Criar toda a infraestrutura de orquestração de IA antes de validar uma interface mínima.
-
-## Papéis
-
-- **Manutenção:** A equipe de manutenção define prioridades, avalia mudanças estratégicas e integra PRs pelo [fluxo de contribuição](../../CONTRIBUTING.md).
-- **Contribuidores:** podem propor e implementar mudanças conforme [CONTRIBUTING.md](../../CONTRIBUTING.md), respeitando contratos e registros de decisão.
-- **Agentes:** podem implementar, testar e revisar tarefas delimitadas, respeitando contratos e registros de decisão.
-- **IA coordenadora:** proposta para esclarecer requisitos, planejar tarefas e revisar resultados; modelo e orquestrador não foram escolhidos.
-
-## Decisões registradas como base
-
-- Rust é a linguagem principal.
-- Windows e Linux são plataformas-alvo.
-- Bibliotecas externas são permitidas quando justificadas.
-- Assembly está fora do escopo atual.
-- O runtime deve ser separado das ferramentas de desenvolvimento.
-
-- A eficiência deve ser medida; não há metas numéricas aprovadas.
-- O projeto é open-source sob licença MIT, conforme o arquivo [LICENSE](../../LICENSE).
-
-## Propostas e questões abertas
-
-O [ADR 0002](../decisoes/0002-mvp-platform.md) aprova winit, wgpu e WGSL para o MVP. A escolha do ECS, scripting, formatos de assets, pipeline gráfico, orçamento de recursos, agentes e orquestrador continua aberta.
-
-## Estado do repositório
-
-O [roadmap](roadmap.md#disponível-na-branch-principal) distingue as capacidades publicadas das propostas.
+Mantenedores definem prioridades e promovem marcos; contribuidores e agentes implementam e verificam mudanças delimitadas. O [fluxo de contribuição](../../CONTRIBUTING.md) descreve a integração. Para entender o código, consulte [arquitetura](arquitetura.md); para experimentar, comece pelo [guia de instalação](../guias/instalacao.md).

@@ -1,0 +1,445 @@
+//! Builds a game, runs it as a child process and keeps it reachable across
+//! rebuilds: after `reload` the recorded input and steps are replayed.
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+mod check;
+mod pack;
+mod project;
+
+pub use check::test;
+pub use pack::pack;
+pub use project::create;
+
+/// How to use this tool, and then the engine's API.
+pub const GUIDE: &str = concat!(
+    include_str!("../README.md"),
+    "\n",
+    include_str!("../guide.md")
+);
+
+/// The guide and, when this computer has Blender, where it is: it is seldom in `PATH`.
+pub fn guide() -> String {
+    match blender() {
+        Some(path) => format!("{GUIDE}\nBlender: `{}`\n", path.display()),
+        None => GUIDE.into(),
+    }
+}
+
+fn blender() -> Option<PathBuf> {
+    let name = format!("blender{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let listed = std::env::split_paths(&path).map(|folder| folder.join(&name));
+    // Where the installers put it: the newest version first.
+    let installed = std::env::var_os("ProgramFiles").and_then(|programs| {
+        let folder = Path::new(&programs).join("Blender Foundation");
+        let found = std::fs::read_dir(folder).ok()?;
+        found
+            .filter_map(|entry| Some(entry.ok()?.path().join(&name)))
+            .filter(|path| path.is_file())
+            .max_by_key(|path| version(path))
+    });
+    let mac = PathBuf::from("/Applications/Blender.app/Contents/MacOS/Blender");
+    listed
+        .chain(installed)
+        .chain([mac])
+        .find(|path| path.is_file())
+}
+
+/// The numbers in the name of the folder, so that 10.0 comes after 4.5.
+fn version(path: &Path) -> Vec<u32> {
+    let folder = path.parent().and_then(Path::file_name);
+    let folder = folder.unwrap_or_default().to_string_lossy();
+    let parts = folder.split(|c: char| !c.is_ascii_digit());
+    parts.filter_map(|part| part.parse().ok()).collect()
+}
+
+/// The `set` request of a word such as `hero.Pos=[1,0,2]`; a number is an `id`.
+/// What is not JSON is text.
+fn change(word: &str) -> Option<Value> {
+    let (target, value) = word.split_once('=')?;
+    let (object, field) = target.split_once('.')?;
+    let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
+    let mut request = json!({"op": "set", "field": field, "value": value});
+    match object.parse::<u64>() {
+        Ok(id) => request["id"] = id.into(),
+        Err(_) => request["name"] = object.into(),
+    }
+    Some(request)
+}
+
+/// Compiles every example of the guide.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+#[doc = include_str!("../guide.md")]
+struct Examples;
+
+const REPLY: &str = "@cle ";
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// Measuring runs many steps in one request.
+const PROFILE_LIMIT: Duration = Duration::from_secs(600);
+const MAX_ERRORS: usize = 10;
+const MAX_LOG: usize = 40;
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+struct Game {
+    child: Child,
+    input: ChildStdin,
+    replies: Receiver<String>,
+    log: Log,
+    exe: PathBuf,
+}
+
+fn keep(log: &Log, line: String) {
+    let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+    if log.len() == MAX_LOG {
+        log.remove(0);
+    }
+    log.push(line);
+}
+
+impl Game {
+    /// Runs a copy, so that the next build can overwrite the original on Windows.
+    fn spawn(built: &Path, project: &Path) -> Result<Self, String> {
+        static COPIES: AtomicU64 = AtomicU64::new(0);
+        let number = COPIES.fetch_add(1, Ordering::Relaxed);
+        let exe = built.with_extension(format!("run-{}-{number}.exe", std::process::id()));
+        std::fs::copy(built, &exe).map_err(|e| format!("cannot copy the game: {e}"))?;
+        let mut child = Command::new(&exe)
+            // Where the game finds its `resources/`.
+            .current_dir(project)
+            .env("CLE_AGENT", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start the game: {e}"))?;
+        let input = child.stdin.take().ok_or("no stdin")?;
+        let output = child.stdout.take().ok_or("no stdout")?;
+        let errors = child.stderr.take().ok_or("no stderr")?;
+        let log = Log::default();
+        let (send, replies) = channel();
+        let printed = log.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                match line.strip_prefix(REPLY) {
+                    Some(reply) => {
+                        if send.send(reply.to_owned()).is_err() {
+                            break;
+                        }
+                    }
+                    None => keep(&printed, line),
+                }
+            }
+        });
+        let failed = log.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(errors).lines().map_while(Result::ok) {
+                keep(&failed, line);
+            }
+        });
+        Ok(Self {
+            child,
+            input,
+            replies,
+            log,
+            exe,
+        })
+    }
+
+    fn call(&mut self, request: &Value) -> Result<Value, String> {
+        let sent = writeln!(self.input, "{request}").and_then(|()| self.input.flush());
+        let limit = if request["op"] == "profile" {
+            PROFILE_LIMIT
+        } else {
+            ANSWER_LIMIT
+        };
+        let reply = sent
+            .map_err(|_| RecvTimeoutError::Disconnected)
+            .and_then(|()| self.replies.recv_timeout(limit));
+        let slow = reply == Err(RecvTimeoutError::Timeout);
+        let Ok(reply) = reply else {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            // The reader threads finish once the process is gone.
+            std::thread::sleep(Duration::from_millis(100));
+            let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+            let what = if slow {
+                format!(
+                    "the game did not answer in {} s; ask for fewer steps (`n`), then reload",
+                    limit.as_secs()
+                )
+            } else {
+                "the game crashed; fix it and call reload".into()
+            };
+            return Err(format!("{what}\n{}", log.join("\n")));
+        };
+        let reply: Value =
+            serde_json::from_str(&reply).map_err(|e| format!("bad reply from the game: {e}"))?;
+        match reply["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(reply),
+        }
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.exe);
+    }
+}
+
+/// One line per compiler error: where, what and the suggested fix.
+fn explain(message: &Value) -> String {
+    let span = message["spans"]
+        .as_array()
+        .and_then(|s| s.iter().find(|s| s["is_primary"] == true));
+    let mut text = match span {
+        Some(s) => format!(
+            "{}:{}:{}: ",
+            s["file_name"].as_str().unwrap_or("?"),
+            s["line_start"],
+            s["column_start"]
+        ),
+        None => String::new(),
+    };
+    text += message["message"].as_str().unwrap_or("compile error");
+    if let Some(label) = span.and_then(|s| s["label"].as_str()) {
+        text += &format!(" ({label})");
+    }
+    for child in message["children"].as_array().into_iter().flatten() {
+        if child["level"] == "help" {
+            text += &format!("; help: {}", child["message"].as_str().unwrap_or(""));
+        }
+    }
+    text
+}
+
+/// Builds the package at `project` and returns its executable. `setup` adds to
+/// the Cargo command.
+fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, String> {
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--message-format=json", "--manifest-path"])
+        .arg("Cargo.toml")
+        // A relative CARGO_TARGET_DIR then lands inside the game, and `exe` resolves.
+        .current_dir(project)
+        .stdin(Stdio::null());
+    setup(&mut cargo);
+    let output = cargo
+        .output()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    let mut errors = vec![];
+    let mut exe = None;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(line) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if line["message"]["level"] == "error" && errors.len() < MAX_ERRORS {
+            errors.push(explain(&line["message"]));
+        }
+        if let Some(path) = line["executable"].as_str() {
+            exe = Some(PathBuf::from(path));
+        }
+    }
+    if !output.status.success() {
+        if errors.is_empty() {
+            errors.push(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        return Err(errors.join("\n"));
+    }
+    exe.ok_or_else(|| "the project builds no executable; add src/main.rs".to_owned())
+}
+
+/// What `look` asks of the game at the end.
+pub enum Look<'a> {
+    Describe,
+    Shot(&'a Path),
+    /// Built for release, so that the times are the ones of a player.
+    Profile,
+}
+
+/// The command line `describe`, `shot` and `profile`: runs the game, does the
+/// `step=N`, `click=LABEL` and `held=KEYS` in order, then looks with the other words.
+pub fn look(project: &Path, what: Look, words: &[&str]) -> Result<String, String> {
+    let (mut actions, mut last, mut stepped) = (vec![], json!({}), false);
+    let image = match what {
+        Look::Shot(path) => Some(path),
+        _ => None,
+    };
+    let describe = matches!(what, Look::Describe);
+    let profile = matches!(what, Look::Profile);
+    for word in words {
+        let (key, value) = word
+            .split_once('=')
+            .ok_or_else(|| format!("`{word}` must be key=value"))?;
+        let bad = || format!("`{word}`: bad value");
+        let number = |v: &str| serde_json::from_str::<Value>(v).map_err(|_| bad());
+        match key {
+            "step" => actions.push(json!({"op": "step", "n": number(value)?})),
+            "click" => actions.push(json!({"op": "click", "label": value})),
+            "set" => actions.push(change(value).ok_or_else(bad)?),
+            "held" => {
+                let held: Vec<&str> = value.split(',').filter(|k| !k.is_empty()).collect();
+                actions.push(json!({"op": "input", "held": held}));
+            }
+            "eye" | "target" if image.is_some() => {
+                last[key] = value
+                    .split(',')
+                    .map(number)
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into();
+            }
+            "name" if image.is_some() => last[key] = value.into(),
+            "id" | "lines" | "width" | "height" if image.is_some() => last[key] = number(value)?,
+            "map" | "visible" | "offset" | "limit" if describe => last[key] = number(value)?,
+            "n" if profile => last[key] = number(value)?,
+            _ => return Err(format!("`{key}` is not a word of this command")),
+        }
+        stepped |= matches!(key, "step" | "click");
+    }
+    // Menus and what `setup` asked for are there after a step.
+    if !stepped {
+        actions.push(json!({"op": "step", "n": 1}));
+    }
+    let mut session = Session {
+        release: profile,
+        ..Session::default()
+    };
+    session.start(project)?;
+    for action in actions {
+        session.call(action)?;
+    }
+    match image {
+        Some(path) => {
+            let png = session.shot(last)?;
+            std::fs::write(path, png)
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            Ok(path.display().to_string())
+        }
+        None => {
+            last["op"] = json!(if profile { "profile" } else { "describe" });
+            if profile && last["n"].is_null() {
+                last["n"] = json!(120);
+            }
+            Ok(session.call(last)?.to_string())
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Session {
+    /// Builds the game for release: slower to build, and times that count.
+    pub release: bool,
+    project: Option<PathBuf>,
+    game: Option<Game>,
+    history: Vec<Value>,
+}
+
+impl Session {
+    fn build(&self, project: &Path) -> Result<PathBuf, String> {
+        build(project, |cargo| {
+            if self.release {
+                cargo.arg("--release");
+            }
+        })
+    }
+
+    /// Builds and runs a game from its first step.
+    pub fn start(&mut self, project: &Path) -> Result<Value, String> {
+        let built = self.build(project)?;
+        self.game = None;
+        self.game = Some(Game::spawn(&built, project)?);
+        self.project = Some(project.to_owned());
+        self.history.clear();
+        Ok(json!({"tick": 0}))
+    }
+
+    /// Rebuilds and returns to the same point. A build error keeps the old game.
+    pub fn reload(&mut self) -> Result<Value, String> {
+        let project = self.project.as_deref().ok_or("call start first")?;
+        let built = self.build(project)?;
+        let mut game = Game::spawn(&built, project)?;
+        let mut tick = json!(0);
+        let (mut live, mut lost) = (vec![], vec![]);
+        for request in &self.history {
+            let set = request["op"] == "set";
+            match game.call(request) {
+                Ok(mut reply) => {
+                    tick = reply["tick"].take();
+                    if set {
+                        live.push(request.clone());
+                    }
+                }
+                // The new code may not have the component any more.
+                Err(error) if set || request["op"] == "click" => {
+                    lost.push(json!({"change": request, "error": error}));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.game = Some(game);
+        let mut reply = json!({"tick": tick, "replayed": self.history.len()});
+        if !live.is_empty() {
+            reply["live_changes"] = json!(live);
+            reply["note"] = json!("live changes are not in the code; `start` drops them");
+        }
+        if !lost.is_empty() {
+            reply["lost"] = json!(lost);
+        }
+        Ok(reply)
+    }
+
+    /// The current frame as PNG bytes. `request` may ask for `lines`, for one
+    /// object, by `name` or `id`, and for another `eye` and `target`.
+    pub fn shot(&mut self, mut request: Value) -> Result<Vec<u8>, String> {
+        let path = std::env::temp_dir().join(format!("cle-shot-{}.png", std::process::id()));
+        request["op"] = json!("shot");
+        request["path"] = json!(path.display().to_string());
+        self.call(request)?;
+        let png = std::fs::read(&path).map_err(|e| format!("cannot read the image: {e}"));
+        let _ = std::fs::remove_file(&path);
+        png
+    }
+
+    pub fn call(&mut self, request: Value) -> Result<Value, String> {
+        let game = self.game.as_mut().ok_or("call start first")?;
+        let reply = game.call(&request);
+        // A click that found nothing has still advanced the game.
+        let click = request["op"] == "click";
+        if click
+            || reply.is_ok()
+                && ["step", "profile", "input", "set", "files"]
+                    .iter()
+                    .any(|op| request["op"] == *op)
+        {
+            self.history.push(request);
+        }
+        reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_becomes_a_change_of_one_object_or_of_a_name() {
+        let named = json!({"op": "set", "name": "red", "field": "Pos", "value": [1, 0, 2]});
+        assert_eq!(change("red.Pos=[1,0,2]"), Some(named));
+        let one = json!({"op": "set", "id": 7, "field": "Walker.speed", "value": "fast"});
+        assert_eq!(change("7.Walker.speed=fast"), Some(one));
+        assert_eq!(change("red=1"), None);
+        assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
+    }
+}

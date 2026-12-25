@@ -1,6 +1,8 @@
 # Prova de conceito da Cry Less Engine
 
-A T0.1 especifica o teste de aceitação do primeiro marco. O roteiro da T4.2 usa o cliente MCP local. Os nomes abaixo descrevem o comportamento esperado e servem como exemplos para o teste. O projeto segue os [princípios do projeto](../decisoes/0001-project-principles.md) e as [ferramentas para agentes](../projeto/ferramentas-para-agentes.md).
+> Registro histórico do ciclo indicado. Os comandos e limites refletem aquela revisão; consulte o [roadmap atual](../projeto/roadmap.md) para o estado da engine.
+
+A T0.1 especifica o teste de aceitação do primeiro marco. O roteiro da T4.2 usa o cliente MCP local. Os nomes abaixo descrevem o comportamento esperado e servem como exemplos para o teste. O projeto segue os [princípios do projeto](../decisoes/0001-project-principles.md) e as [ferramentas para agentes](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/projeto/ferramentas-para-agentes.md).
 
 ## Entrada e operações
 

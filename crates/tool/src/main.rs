@@ -1,0 +1,290 @@
+//! MCP server over stdio. It stays up while the game is rebuilt underneath.
+//! With arguments it is a command line, without the server.
+
+use base64::Engine as _;
+use cle::{Look, Session};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Project {
+    /// Folder of the game, the one with its Cargo.toml.
+    project: String,
+    /// Build for release: slower to build, and the times of `profile` count.
+    #[serde(default)]
+    release: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Step {
+    /// Fixed steps to advance; 60 are one second.
+    n: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Profile {
+    /// Fixed steps to measure.
+    n: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Click {
+    /// The text of the button or menu item.
+    label: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Input {
+    /// Keys and mouse buttons ("mouse1" left, "mouse2" right, "mouse3" middle) held
+    /// from now on; an empty list releases all. Left out, they stay as they are.
+    held: Option<Vec<String>>,
+    /// Mouse movement in pixels, right and down, for the next step only.
+    moved: Option<[f32; 2]>,
+    /// Cursor position as fractions of the screen from the top left.
+    cursor: Option<[f32; 2]>,
+    /// Wheel notches for the next step only, positive away from the player.
+    wheel: Option<f32>,
+    /// Text typed into the menu field that has the keyboard. Keys such as "enter",
+    /// "tab" and "backspace" go in `held`.
+    text: Option<String>,
+    /// Left stick of the controller, right and up, -1 to 1, until told again.
+    /// Its buttons, such as "pad_south", go in `held`.
+    left_stick: Option<[f32; 2]>,
+    right_stick: Option<[f32; 2]>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Query {
+    /// Only objects with this name.
+    name: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Set {
+    /// Every object with this name. Give it or `id`.
+    name: Option<String>,
+    /// One object.
+    id: Option<u64>,
+    /// Component and what is inside it, such as "Walker.speed", "Pos.1" or "Pos".
+    field: String,
+    /// The new value, as `query` shows it.
+    value: Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Shot {
+    /// Draw help lines over the frame: colliders, paths and `World::line`.
+    #[serde(default)]
+    lines: bool,
+    /// Show only the first object with this name, seen up close.
+    name: Option<String>,
+    /// Show only this object, seen up close.
+    id: Option<u64>,
+    /// Where the camera is, for this image only.
+    eye: Option<[f32; 3]>,
+    /// Where the camera looks, for this image only.
+    target: Option<[f32; 3]>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Describe {
+    /// Only what differs from the previous description.
+    #[serde(default)]
+    changes: bool,
+    /// First object to list; take it from `next_offset`.
+    #[serde(default)]
+    offset: u64,
+    /// Also `map`, the frame as rows of letters with `key` saying whose each is, and on
+    /// each object `covers` (percent of the frame) and `shows` (percent of it not hidden).
+    #[serde(default)]
+    map: bool,
+    /// List only what is in view.
+    #[serde(default)]
+    visible: bool,
+}
+
+#[derive(Clone, Default)]
+struct Server(Arc<Mutex<Session>>);
+
+impl Server {
+    fn with(&self, f: impl FnOnce(&mut Session) -> Result<Value, String>) -> CallToolResult {
+        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        answer(f(&mut session))
+    }
+}
+
+fn answer(result: Result<impl ToString, String>) -> CallToolResult {
+    match result {
+        Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
+        Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
+    }
+}
+
+#[tool_router(server_handler)]
+impl Server {
+    #[tool(
+        description = "Read this first: how to work with this tool and everything a game can use from the engine, with examples"
+    )]
+    fn guide(&self) -> CallToolResult {
+        answer(Ok(cle::guide()))
+    }
+
+    #[tool(
+        name = "new",
+        description = "Create a small game that runs, in a new or empty folder"
+    )]
+    fn create(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::create(p.project.as_ref()))
+    }
+
+    #[tool(
+        description = "Run the game's Rust tests (src/tests.rs), each played twice; says which failed and why"
+    )]
+    fn test(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::test(p.project.as_ref()))
+    }
+
+    #[tool(description = "Build for release and write dist/ with a folder and a .zip for players")]
+    fn pack(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        answer(cle::pack(p.project.as_ref()))
+    }
+
+    #[tool(description = "Build a game and run it from the start, without a window")]
+    fn start(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
+        self.with(|s| {
+            s.release = p.release;
+            s.start(p.project.as_ref())
+        })
+    }
+
+    #[tool(description = "Rebuild after a code change and replay input up to the same point")]
+    fn reload(&self) -> CallToolResult {
+        self.with(Session::reload)
+    }
+
+    #[tool(description = "Advance the game by fixed steps")]
+    fn step(&self, Parameters(p): Parameters<Step>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "step", "n": p.n})))
+    }
+
+    #[tool(
+        description = "Advance the game by fixed steps and tell the time of the steps, of each stage and of one frame. For times that count, `start` with `release`"
+    )]
+    fn profile(&self, Parameters(p): Parameters<Profile>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "profile", "n": p.n})))
+    }
+
+    #[tool(
+        description = "Click a button or menu item by its label; waits for it and advances the steps the click takes"
+    )]
+    fn click(&self, Parameters(p): Parameters<Click>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "click", "label": p.label})))
+    }
+
+    #[tool(description = "Set the keys and mouse buttons held down, move the mouse and type text")]
+    fn input(&self, Parameters(p): Parameters<Input>) -> CallToolResult {
+        self.with(|s| {
+            s.call(json!({
+                "op": "input", "held": p.held, "moved": p.moved, "cursor": p.cursor, "wheel": p.wheel,
+                "text": p.text, "left_stick": p.left_stick, "right_stick": p.right_stick,
+            }))
+        })
+    }
+
+    #[tool(
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, and which sounds play or just played. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
+    )]
+    fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
+        self.with(|s| {
+            s.call(json!({
+                "op": "describe", "changes": p.changes, "offset": p.offset,
+                "map": p.map, "visible": p.visible
+            }))
+        })
+    }
+
+    #[tool(
+        description = "Change a component of a running game without rebuilding. The code does not change: reload repeats it, start drops it"
+    )]
+    fn set(&self, Parameters(p): Parameters<Set>) -> CallToolResult {
+        self.with(|s| {
+            s.call(json!({
+                "op": "set", "name": p.name, "id": p.id, "field": p.field, "value": p.value,
+            }))
+        })
+    }
+
+    #[tool(
+        description = "Read again the files of resources/ that changed on disk, with the game running"
+    )]
+    fn files(&self) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "files"})))
+    }
+
+    #[tool(
+        description = "See the current frame as an image, with help lines if asked, or one object alone"
+    )]
+    fn shot(&self, Parameters(p): Parameters<Shot>) -> CallToolResult {
+        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match session.shot(json!({
+            "lines": p.lines, "name": p.name, "id": p.id, "eye": p.eye, "target": p.target,
+        })) {
+            Ok(png) => CallToolResult::success(vec![ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(png),
+                "image/png",
+            )]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
+        }
+    }
+
+    #[tool(description = "Read objects and their registered components")]
+    fn query(&self, Parameters(p): Parameters<Query>) -> CallToolResult {
+        self.with(|s| s.call(json!({"op": "query", "name": p.name})))
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        [] => None,
+        ["guide"] => Some(Ok(cle::guide())),
+        ["new", folder] => Some(cle::create(folder.as_ref())),
+        ["test"] => Some(cle::test(".".as_ref())),
+        ["test", folder] => Some(cle::test(folder.as_ref())),
+        ["pack"] => Some(cle::pack(".".as_ref())),
+        ["pack", folder] => Some(cle::pack(folder.as_ref())),
+        ["describe", folder, ref words @ ..] => {
+            Some(cle::look(folder.as_ref(), Look::Describe, words))
+        }
+        ["profile", folder, ref words @ ..] => {
+            Some(cle::look(folder.as_ref(), Look::Profile, words))
+        }
+        ["shot", folder, image, ref words @ ..] => Some(cle::look(
+            folder.as_ref(),
+            Look::Shot(image.as_ref()),
+            words,
+        )),
+        _ => Some(Err(
+            "usage: cle guide | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
+        )),
+    };
+    match result {
+        None => {}
+        Some(Ok(text)) => {
+            println!("{text}");
+            return Ok(());
+        }
+        Some(Err(text)) => {
+            eprintln!("{text}");
+            std::process::exit(1);
+        }
+    }
+    Server::default().serve(stdio()).await?.waiting().await?;
+    Ok(())
+}

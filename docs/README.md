@@ -2,13 +2,14 @@
 
 | Assunto | Onde encontrar |
 | --- | --- |
-| Primeiros passos | [Instalação](guias/instalacao.md), [desenvolvimento](guias/desenvolvimento.md) e [testes funcionais](guias/testes-funcionais.md) e [passo a passo de Systems](guias/testar-systems.md) |
-| Referência da engine | [Cenas](referencia/cenas.md), [MCP](referencia/mcp.md), [renderização](referencia/renderizacao.md), [plataformas](referencia/plataformas.md) e [animação](referencia/animacao.md) |
-| Validação | [Tutorial de analytics](guias/analytics.md), [critérios de medição](validacao/criterios-de-medicao.md), [memória e recursos](validacao/memoria-e-recursos.md) e [ensaios com agentes](validacao/ensaios-com-agentes.md) |
-| Exemplo jogável | [Reach](../examples/projects/reach/README.md) |
-| Projeto | [Visão](projeto/visao.md), [arquitetura](projeto/arquitetura.md), [requisitos](projeto/requisitos.md), [ferramentas para agentes](projeto/ferramentas-para-agentes.md) e [manutenção](projeto/manutencao.md) |
-| Decisões técnicas | [Registros de decisão](decisoes/README.md) |
-| Planejamento | [Roadmap](projeto/roadmap.md), [plano](planejamento/plano.md) e [checklist](planejamento/checklist.md) |
-| Histórico | [Protótipo gráfico](historico/t0-02-prototipo-grafico.md), [prova de conceito](historico/prova-de-conceito.md), [T4](historico/t4-sessao-local.md), [T5](historico/t5-malhas-e-replay.md), [T5 Nightly](historico/t5-nightly-captura.md) e [T6](historico/t6-apresentacao.md) |
+| Primeiros passos | [Instalação](guias/instalacao.md) e [desenvolvimento](guias/desenvolvimento.md) |
+| Fazer um jogo | [Guia do `cle`](../crates/tool/README.md), para a IA que programa o jogo |
+| Referência | [Plataformas](referencia/plataformas.md) |
+| Projeto | [Visão](projeto/visao.md), [arquitetura](projeto/arquitetura.md), [roadmap](projeto/roadmap.md) e [manutenção](projeto/manutencao.md) |
+| Decisões técnicas | [Registros de decisão](decisoes/README.md); o contrato vigente é o [ADR 0063](decisoes/0063-rewrite-for-agents.md) |
 
-Os [exemplos](../examples/) reuniram os projetos e as cenas. As [ferramentas](../tools/) reuniram o adaptador MCP e as bancadas. A [CI](../ci/) ficou separada dos [testes de integração em Rust](../tests/).
+## Histórico
+
+A primeira engine, com cenas em JSON, saiu do repositório quando a atual a substituiu. O código e os guias dela continuam no [último commit que os tinha](https://github.com/levy3497/Cry-Less-Engine/tree/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab).
+
+Registros dos ciclos encerrados. Não são o contrato atual: [protótipo gráfico](historico/t0-02-prototipo-grafico.md), [prova de conceito](historico/prova-de-conceito.md), [T4](historico/t4-sessao-local.md), [T5](historico/t5-malhas-e-replay.md), [T5 Nightly](historico/t5-nightly-captura.md) e [T6](historico/t6-apresentacao.md).

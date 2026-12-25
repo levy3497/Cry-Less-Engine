@@ -1,5 +1,7 @@
 # ADR 0002 — Plataforma, renderização e fronteiras do MVP
 
+> **Estado da implementação:** A implementação atual de CLI e MCP, catálogo, simulação e importação está descrita em [arquitetura](../projeto/arquitetura.md). As fronteiras de plataforma continuam válidas; questões da decisão original já resolvidas não são backlog.
+
 - **Estado:** Aceita
 - **Data:** 2026-12-18
 - **Autoridade:** o mantenedor delegou as decisões técnicas ao agente. Para essas decisões, o registro fundamentado em ADR substitui a etapa de aprovação humana do item 9 do [ADR 0001](0001-project-principles.md). A delegação não autoriza commits ou publicação.
@@ -23,7 +25,7 @@ Os testes cobriram Windows e Linux virtualizado. A captura é de uma textura par
 
 ## Implementação
 
-A [documentação de renderização](../referencia/renderizacao.md) descreve o desenho e a captura do runtime. A seleção de backend não representa garantia de compatibilidade com todo dispositivo.
+A [documentação de renderização](https://github.com/levy3497/Cry-Less-Engine/blob/c6b7a188f6f1cc2894898bb3f2c9d9bbd5ca97ab/docs/referencia/renderizacao.md) descreve o desenho e a captura do runtime. A seleção de backend não representa garantia de compatibilidade com todo dispositivo.
 
 ## Em aberto
 

@@ -1,0 +1,808 @@
+//! The game library. A game declares its types, a setup and tick functions;
+//! `Game::run` opens a window, or answers the `cle` tool over stdin with one JSON
+//! object per line when `AGENT` is set.
+
+// With a part left out, what only it used stays unused.
+#![cfg_attr(
+    not(all(
+        feature = "ui",
+        feature = "models",
+        feature = "paths",
+        feature = "physics",
+        feature = "attach",
+        feature = "animation",
+        feature = "sound",
+        feature = "drawing"
+    )),
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::any::TypeId;
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
+
+#[cfg(feature = "attach")]
+mod attach;
+#[cfg(feature = "sound")]
+mod audio;
+mod changes;
+mod describe;
+mod events;
+mod files;
+#[cfg(feature = "gamepad")]
+mod gamepad;
+mod input;
+mod light;
+mod lines;
+mod lod;
+mod model;
+pub mod modules;
+#[cfg(feature = "paths")]
+mod navigation;
+mod pause;
+#[cfg(feature = "physics")]
+mod physics;
+mod random;
+mod render;
+mod save;
+mod terrain;
+mod testing;
+#[cfg(feature = "ui")]
+mod text;
+mod textures;
+mod threads;
+mod time;
+#[cfg(feature = "ui")]
+mod ui;
+mod window;
+
+#[cfg(feature = "attach")]
+pub use attach::Attach;
+#[cfg(feature = "sound")]
+pub use audio::{Sound, Voice};
+#[cfg(feature = "ui")]
+pub use egui;
+pub use events::Level;
+pub use hecs::Component;
+pub use input::Cursor;
+pub use light::{Light, Material, Pattern, Sky};
+pub use model::{Fade, Model, Playback};
+pub use modules::Stage;
+#[cfg(feature = "paths")]
+pub use navigation::Follow;
+#[cfg(feature = "physics")]
+pub use physics::{
+    Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
+};
+pub use terrain::{Map, Terrain};
+pub use testing::{Play, play};
+#[cfg(feature = "ui")]
+pub use text::Text;
+pub use time::{State, Timer};
+
+/// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
+pub const REPLY: &str = "@cle ";
+const MAX_STEPS: u64 = 36_000;
+/// Set by the tool: serve requests instead of opening a window.
+pub const AGENT: &str = "CLE_AGENT";
+const MAX_EDGE: u64 = 2048;
+/// Size in pixels of the frame that `describe` and `shot` use.
+const FRAME: (u32, u32) = (960, 540);
+
+/// Stable identity: numbered in creation order, so a replay gets the same ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+pub struct Id(pub u64);
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+pub struct Name(pub String);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct Pos(pub [f32; 3]);
+
+/// Degrees around X, then Y, then Z. `Rotation([0.0, 90.0, 0.0])` turns +Z to +X.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct Rotation(pub [f32; 3]);
+
+impl Rotation {
+    pub(crate) fn quat(self) -> glam::Quat {
+        let [x, y, z] = self.0.map(f32::to_radians);
+        glam::Quat::from_rotation_z(z)
+            * glam::Quat::from_rotation_y(y)
+            * glam::Quat::from_rotation_x(x)
+    }
+
+    pub(crate) fn from_quat(q: glam::Quat) -> Self {
+        let (z, y, x) = q.to_euler(glam::EulerRot::ZYX);
+        Self([x, y, z].map(f32::to_degrees))
+    }
+}
+
+/// What an object looks like and collides as: full sizes of a box, the radius of
+/// a sphere, or an upright capsule or cylinder with its full height. A low
+/// cylinder is a disc.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub enum Shape {
+    Box([f32; 3]),
+    Sphere(f32),
+    Capsule { radius: f32, height: f32 },
+    Cylinder { radius: f32, height: f32 },
+}
+
+/// Red, green and blue from 0 to 1.
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+pub struct Color(pub [f32; 3]);
+
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+pub struct Camera {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub fov_degrees: f32,
+    /// Meters from the bottom to the top of a straight view, without
+    /// perspective: far things keep their size. Zero uses `fov_degrees`.
+    pub span: f32,
+}
+
+impl Camera {
+    /// From above and behind, looking at the origin, with this vertical field of
+    /// view in degrees. A new world has no camera and draws nothing but the sky.
+    pub fn perspective(fov_degrees: f32) -> Self {
+        Self {
+            eye: [0.0, 6.0, -8.0],
+            target: [0.0; 3],
+            fov_degrees,
+            span: 0.0,
+        }
+    }
+
+    /// Like `perspective`, from the same place, but straight: `span` meters fit
+    /// from the bottom to the top of the frame.
+    pub fn orthographic(span: f32) -> Self {
+        Self {
+            span,
+            ..Self::perspective(0.0)
+        }
+    }
+
+    /// Right, up and forward on screen. Straight down or up there is no level
+    /// direction, so +Z is at the top; with nowhere to look, it looks along -Z.
+    pub(crate) fn basis(&self) -> [glam::Vec3; 3] {
+        use glam::Vec3;
+        let toward = Vec3::from(self.target) - Vec3::from(self.eye);
+        let forward = toward.normalize_or(Vec3::NEG_Z);
+        let mut right = forward.cross(Vec3::Y);
+        if right.length_squared() < 1e-8 {
+            right = forward.cross(Vec3::Z);
+        }
+        let right = right.normalize();
+        [right, right.cross(forward), forward]
+    }
+}
+
+/// Everything the game knows. Logic reads time and input only from here.
+#[derive(Default)]
+pub struct World {
+    ecs: hecs::World,
+    ids: BTreeMap<Id, hecs::Entity>,
+    next: u64,
+    tick: u64,
+    input: input::Input,
+    parts: modules::State,
+    random: random::Random,
+    requests: Vec<save::Request>,
+    /// The names that have a save.
+    saves: std::collections::BTreeSet<String>,
+    changes: changes::Changes,
+    /// Holds the global data; it is not an object.
+    global: Option<hecs::Entity>,
+    /// For errors that must say which global.
+    global_names: BTreeMap<TypeId, &'static str>,
+    save_error: Option<String>,
+    events: events::Events,
+    paused: bool,
+    quit: bool,
+    /// Time scale below 1.
+    slow: Option<f32>,
+    /// Changes of state asked for in this step.
+    going: Vec<Change>,
+    /// Help lines of this step.
+    lines: Vec<lines::Line>,
+    /// The only object drawn, while `shot` shows one.
+    only: Option<Id>,
+    pub camera: Camera,
+    pub sky: Sky,
+    /// How far from the eye the sun casts shadows, in metres. None at zero.
+    pub shadows: f32,
+    /// Below this many pixels on screen a model loses triangles, and again at 0.4
+    /// and 0.15 of it. Terrain loses them with distance. All are kept at zero.
+    pub detail: f32,
+    /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
+    pub gravity: [f32; 3],
+    /// Poses of models, floors for paths and the paths of `Follow` are made on every
+    /// core. The game plays the same. Off by default and not part of a save.
+    pub multithread: bool,
+}
+
+impl World {
+    pub(crate) fn hides(&self, id: Id) -> bool {
+        self.only.is_some_and(|only| only != id)
+    }
+
+    pub fn spawn(&mut self, components: impl hecs::DynamicBundle) -> Id {
+        self.next += 1;
+        let id = Id(self.next);
+        let entity = self.ecs.spawn(components);
+        self.ids.insert(id, entity);
+        if !self.changes.watched.is_empty()
+            && let Ok(object) = self.ecs.entity(entity)
+        {
+            for kind in object.component_types() {
+                self.changes.wrote(kind, id, true);
+            }
+        }
+        id
+    }
+
+    pub fn despawn(&mut self, id: Id) -> bool {
+        let Some(entity) = self.ids.remove(&id) else {
+            return false;
+        };
+        if let Ok(object) = self.ecs.entity(entity) {
+            for kind in object.component_types() {
+                self.changes.removed(kind, id);
+            }
+        }
+        self.changes.now.despawned.insert(id);
+        self.ecs.despawn(entity).is_ok()
+    }
+
+    pub fn has<T: Component>(&self, id: Id) -> bool {
+        let entity = self.ids.get(&id);
+        entity.is_some_and(|e| self.ecs.satisfies::<&T>(*e))
+    }
+
+    /// Takes a component off an object. False when it had none.
+    pub fn remove<T: Component>(&mut self, id: Id) -> bool {
+        let entity = self.ids.get(&id);
+        let removed = entity.is_some_and(|e| self.ecs.remove_one::<T>(*e).is_ok());
+        if removed {
+            self.changes.removed(TypeId::of::<T>(), id);
+        }
+        removed
+    }
+
+    pub fn get<T: Component + Clone>(&self, id: Id) -> Option<T> {
+        let entity = *self.ids.get(&id)?;
+        self.ecs.get::<&T>(entity).ok().map(|c| (*c).clone())
+    }
+
+    /// Replaces or adds a component. False when the object no longer exists.
+    pub fn set<T: Component>(&mut self, id: Id, value: T) -> bool {
+        let Some(&entity) = self.ids.get(&id) else {
+            return false;
+        };
+        let new = !self.ecs.satisfies::<&T>(entity);
+        let done = self.ecs.insert_one(entity, value).is_ok();
+        if done {
+            self.changes.wrote(TypeId::of::<T>(), id, new);
+        }
+        done
+    }
+
+    /// `set` for the engine: an equal value is not a change.
+    pub(crate) fn update<T: Component + Clone + PartialEq>(&mut self, id: Id, value: T) {
+        if self.get::<T>(id).as_ref() != Some(&value) {
+            self.set(id, value);
+        }
+    }
+
+    /// Data of the whole game, one value of each type, such as a score. A
+    /// registered type shows in `query` and is saved.
+    pub fn set_global<T: Component>(&mut self, value: T) {
+        self.global_names
+            .insert(TypeId::of::<T>(), std::any::type_name::<T>());
+        let ecs = &mut self.ecs;
+        let entity = *self.global.get_or_insert_with(|| ecs.spawn(()));
+        let _ = ecs.insert_one(entity, value);
+    }
+
+    pub fn global<T: Component + Clone>(&self) -> Option<T> {
+        self.ecs.get::<&T>(self.global?).ok().map(|c| (*c).clone())
+    }
+
+    pub fn remove_global<T: Component>(&mut self) -> bool {
+        let entity = self.global;
+        entity.is_some_and(|e| self.ecs.remove_one::<T>(e).is_ok())
+    }
+
+    /// Every object that has all the components, in creation order:
+    /// `for (id, (pos, walker)) in w.find::<(Pos, Walker)>()`.
+    pub fn find<P: Parts>(&self) -> Vec<(Id, P)> {
+        self.ids
+            .keys()
+            .filter_map(|id| Some((*id, P::of(self, *id)?)))
+            .collect()
+    }
+
+    /// Every object with a `T`, in creation order.
+    pub fn each<T: Component + Clone>(&self) -> Vec<(Id, T)> {
+        self.ids
+            .keys()
+            .filter_map(|id| Some((*id, self.get::<T>(*id)?)))
+            .collect()
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+}
+
+/// A group of components for `World::find`: a tuple of up to four.
+pub trait Parts: Sized {
+    fn of(world: &World, id: Id) -> Option<Self>;
+}
+
+macro_rules! parts {
+    ($($part:ident),+) => {
+        impl<$($part: Component + Clone),+> Parts for ($($part,)+) {
+            fn of(world: &World, id: Id) -> Option<Self> {
+                Some(($(world.get::<$part>(id)?,)+))
+            }
+        }
+    };
+}
+parts!(A, B);
+parts!(A, B, C);
+parts!(A, B, C, D);
+
+type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
+type System = Box<dyn FnMut(&mut World)>;
+type Change = Box<dyn FnOnce(&mut World)>;
+type Condition = Box<dyn Fn(&World) -> bool>;
+type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
+
+#[derive(Default)]
+pub struct Game {
+    world: World,
+    types: Vec<(String, Reader, save::Codec)>,
+    store: save::Store,
+    /// Sorted by stage.
+    systems: Vec<(Stage, Option<Condition>, System)>,
+    ops: Vec<(&'static str, Op)>,
+    queries: Vec<fn(&World, &mut Value)>,
+    loaded: Vec<fn(&mut World)>,
+    title: Option<String>,
+    size: Option<(u32, u32)>,
+}
+
+impl Game {
+    /// Only the world: nothing moves, falls, sounds or draws. See `modules`.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Adds a part: a function that registers components, systems and requests.
+    pub fn with(self, module: impl FnOnce(Self) -> Self) -> Self {
+        module(self)
+    }
+
+    /// Makes a component visible to `query` and part of a save, under its type name.
+    #[track_caller]
+    pub fn register<T: Component + Clone + Serialize + DeserializeOwned>(mut self) -> Self {
+        let full = std::any::type_name::<T>();
+        let name = full.rsplit("::").next().unwrap_or(full).to_owned();
+        let read = |ecs: &hecs::World, entity| {
+            let value = ecs.get::<&T>(entity).ok()?;
+            serde_json::to_value(&*value).ok()
+        };
+        let codec = save::Codec::of::<T>();
+        if self.types.iter().any(|t| t.2.id == codec.id) {
+            return self;
+        }
+        let taken = |t: &(String, Reader, save::Codec)| t.0 == name;
+        assert!(
+            !self.types.iter().any(taken),
+            "two components are called `{name}`; rename one"
+        );
+        self.world.parts.known.push(codec.id);
+        self.types.push((name, Box::new(read), codec));
+        self
+    }
+
+    /// The name on the window.
+    pub fn title(mut self, title: &str) -> Self {
+        self.title = Some(title.to_owned());
+        self
+    }
+
+    /// How large the window opens; the player may resize it.
+    pub fn window_size(mut self, width: u32, height: u32) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+
+    pub fn setup(mut self, f: impl FnOnce(&mut World)) -> Self {
+        f(&mut self.world);
+        self
+    }
+
+    /// Runs once per fixed step, in the order added.
+    pub fn tick(self, f: impl FnMut(&mut World) + 'static) -> Self {
+        self.system(Stage::Game, f)
+    }
+
+    /// Runs once per fixed step, in its stage.
+    pub fn system(self, stage: Stage, f: impl FnMut(&mut World) + 'static) -> Self {
+        self.add(stage, None, Box::new(f))
+    }
+
+    /// A `system` that runs only when `when` says so, asked at its turn.
+    pub fn system_if(
+        self,
+        stage: Stage,
+        when: impl Fn(&World) -> bool + 'static,
+        f: impl FnMut(&mut World) + 'static,
+    ) -> Self {
+        self.add(stage, Some(Box::new(when)), Box::new(f))
+    }
+
+    fn add(mut self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+        let at = self.systems.partition_point(|s| s.0 <= stage);
+        self.systems.insert(at, (stage, when, f));
+        self
+    }
+
+    /// A new request of the tool.
+    pub fn op(
+        mut self,
+        name: &'static str,
+        f: impl FnMut(&mut World, &Value) -> Value + 'static,
+    ) -> Self {
+        self.ops.push((name, Box::new(f)));
+        self
+    }
+
+    /// Adds to the reply of `query`.
+    pub fn on_query(mut self, f: fn(&World, &mut Value)) -> Self {
+        self.queries.push(f);
+        self
+    }
+
+    /// What a part finds wrong, for the `warnings` of `describe`. Each is an
+    /// object with a `code`.
+    pub fn on_warn(mut self, f: fn(&World, &mut Vec<Value>)) -> Self {
+        self.world.parts.checks.push(f);
+        self
+    }
+
+    /// Runs after a saved game was loaded.
+    pub fn on_load(mut self, f: fn(&mut World)) -> Self {
+        self.loaded.push(f);
+        self
+    }
+
+    pub fn handle(&mut self, request: &Value) -> Value {
+        match request["op"].as_str() {
+            Some("step") => match request["n"].as_u64() {
+                Some(n) if (1..=MAX_STEPS).contains(&n) => {
+                    for _ in 0..n {
+                        self.step();
+                    }
+                    self.stepped()
+                }
+                _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
+            Some("profile") => match request["n"].as_u64() {
+                Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n),
+                _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
+            Some("click") => match request["label"].as_str() {
+                Some(label) => match testing::click(self, |g| g, Game::step, label) {
+                    Ok(()) => self.stepped(),
+                    Err(error) => json!({"error": error}),
+                },
+                None => json!({"error": "`label` is required"}),
+            },
+            Some("input") => match self.world.input.request(request) {
+                Ok(()) => json!({"tick": self.world.tick}),
+                Err(error) => json!({"error": error}),
+            },
+            Some("query") => {
+                let wanted = request["name"].as_str();
+                let objects: Vec<Value> = self
+                    .world
+                    .ids
+                    .keys()
+                    .filter_map(|&id| {
+                        let name = self.world.get::<Name>(id);
+                        if wanted.is_some() && name.as_ref().map(|n| n.0.as_str()) != wanted {
+                            return None;
+                        }
+                        let mut object = json!({"id": id});
+                        let entity = self.world.ids[&id];
+                        for (key, read, _) in &self.types {
+                            if let Some(value) = read(&self.world.ecs, entity) {
+                                object[key] = value;
+                            }
+                        }
+                        Some(object)
+                    })
+                    .collect();
+                let mut globals = json!({});
+                if let Some(entity) = self.world.global {
+                    for (key, read, _) in &self.types {
+                        if let Some(value) = read(&self.world.ecs, entity) {
+                            globals[key] = value;
+                        }
+                    }
+                }
+                let window = json!({
+                    "captured": self.world.cursor_captured(),
+                    "fullscreen": self.world.fullscreen(),
+                    "cursor_shape": self.world.input.shape,
+                    "frame_limit": self.world.frame_limit(),
+                    "rumble": self.world.input.rumble(),
+                });
+                let mut reply = json!({
+                    "tick": self.world.tick,
+                    "objects": objects,
+                    "globals": globals,
+                    "window": window,
+                    "paused": self.world.paused,
+                    "quit": self.world.quit,
+                });
+                if let Some(scale) = self.world.slow {
+                    reply["time_scale"] = json!(scale);
+                }
+                for add in &self.queries {
+                    add(&self.world, &mut reply);
+                }
+                reply
+            }
+            Some("files") => {
+                let (reloaded, failed) = self.world.reload_files();
+                json!({"tick": self.world.tick, "reloaded": reloaded, "failed": failed})
+            }
+            Some("set") => self
+                .change(request)
+                .unwrap_or_else(|error| json!({"error": error})),
+            op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
+                Some((_, run)) => run(&mut self.world, request),
+                None => {
+                    let mut names =
+                        vec!["step", "profile", "click", "input", "query", "set", "files"];
+                    names.extend(self.ops.iter().map(|o| o.0));
+                    let last = names.pop().unwrap_or_default();
+                    let names = names.join(", ");
+                    json!({"error": format!("`op` must be {names} or {last}")})
+                }
+            },
+        }
+    }
+
+    /// Steps like `step` and tells where the time went, in milliseconds: the
+    /// mean and worst step, the mean of each stage and, where the game draws,
+    /// one frame. The times are of this computer; nothing in the game sees them.
+    fn profile(&mut self, n: u64) -> Value {
+        let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
+        let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+        for _ in 0..n {
+            let start = Instant::now();
+            self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
+            let time = start.elapsed();
+            total += time;
+            worst = worst.max(time);
+        }
+        let ms = |time: Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
+        let per_step = |time: Duration| ms(time.div_f64(n as f64));
+        let stages: serde_json::Map<String, Value> = stages
+            .into_iter()
+            .map(|(stage, time)| (format!("{stage:?}"), json!(per_step(time))))
+            .collect();
+        let mut reply = self.stepped();
+        if let Some(reply) = reply.as_object_mut() {
+            reply.retain(|key, _| key != "events" && key != "events_dropped");
+        }
+        reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
+        reply["stages_ms"] = Value::Object(stages);
+        reply["build"] = json!(if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        });
+        if let Some((_, run)) = self.ops.iter_mut().find(|(name, _)| *name == "draw_time") {
+            reply["draw"] = run(&mut self.world, &Value::Null);
+        }
+        reply
+    }
+
+    /// What `step` and `click` answer.
+    fn stepped(&mut self) -> Value {
+        let mut reply = json!({"tick": self.world.tick});
+        if let Some(error) = self.world.save_error() {
+            reply["save_error"] = json!(error);
+        }
+        let (events, dropped) = self.world.events.take();
+        if !events.is_empty() {
+            reply["events"] = json!(events);
+        }
+        if dropped > 0 {
+            reply["events_dropped"] = json!(dropped);
+        }
+        reply
+    }
+
+    /// The `set` of the tool: one field of one component, in every object asked for.
+    fn change(&mut self, request: &Value) -> Result<Value, String> {
+        let field = request["field"].as_str().ok_or("`field` is required")?;
+        let mut path = field.split('.');
+        let kind = path.next().unwrap_or_default();
+        let inside: String = path.map(|part| format!("/{part}")).collect();
+        let found = self.types.iter().find(|(name, ..)| name == kind);
+        let (_, read, codec) = found.ok_or_else(|| format!("no registered component `{kind}`"))?;
+        let w = &mut self.world;
+        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
+        if wanted.is_none() && id.is_none() {
+            return Err("`name` or `id` is required".into());
+        }
+        let mut changes = vec![];
+        for (&object, &entity) in &w.ids {
+            let name = w.ecs.get::<&Name>(entity).ok();
+            if id.is_some_and(|id| id != object.0)
+                || wanted.is_some_and(|n| name.is_none_or(|name| name.0 != n))
+            {
+                continue;
+            }
+            let old = read(&w.ecs, entity);
+            let new = old.is_none();
+            let value = if inside.is_empty() {
+                request["value"].clone()
+            } else {
+                let mut value =
+                    old.ok_or_else(|| format!("object {} has no `{kind}`", object.0))?;
+                let slot = value.pointer_mut(&inside);
+                *slot.ok_or_else(|| format!("`{field}` does not exist"))? =
+                    request["value"].clone();
+                value
+            };
+            changes.push((object, entity, new, value));
+        }
+        if changes.is_empty() {
+            return Err("no such object".into());
+        }
+        let mut objects = vec![];
+        for (object, entity, new, value) in changes {
+            (codec.set)(&mut w.ecs, entity, value).map_err(|e| format!("`{field}`: {e}"))?;
+            w.changes.wrote(codec.id, object, new);
+            let mut now = json!({"id": object});
+            now[kind] = read(&w.ecs, entity).unwrap_or_default();
+            objects.push(now);
+        }
+        Ok(json!({"tick": w.tick, "objects": objects}))
+    }
+
+    fn step(&mut self) {
+        self.step_timed(|_, _| {});
+    }
+
+    /// `timed` receives how long each system took, with its stage.
+    fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
+        self.world.tick += 1;
+        self.world.lines.clear();
+        self.world.changes.turn();
+        for (stage, when, run) in &mut self.systems {
+            if when.as_ref().is_none_or(|when| when(&self.world)) {
+                let start = Instant::now();
+                run(&mut self.world);
+                timed(*stage, start.elapsed());
+            }
+        }
+        self.world.input.end_step();
+        for go in std::mem::take(&mut self.world.going) {
+            go(&mut self.world);
+        }
+        save::serve(self);
+    }
+
+    /// Plays in a window, or serves the tool until stdin closes.
+    pub fn run(mut self) {
+        if std::env::var_os(AGENT).is_some() {
+            return self.serve();
+        }
+        self.store.use_data_folder();
+        self.world.saves = self.store.names();
+        save::load_options(&mut self);
+        if let Err(error) = window::play(self) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    }
+
+    /// For `examples/window.rs`: plays in a window and counts the frames shown.
+    #[doc(hidden)]
+    pub fn play_in_window(self) -> Result<u64, String> {
+        window::play(self)
+    }
+
+    fn serve(mut self) {
+        let mut out = std::io::stdout();
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            let reply = match serde_json::from_str(&line) {
+                Ok(request) => self.handle(&request),
+                Err(e) => json!({"error": format!("not JSON: {e}")}),
+            };
+            if writeln!(out, "{REPLY}{reply}")
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+}
+
+/// What a test needs to see a world: a new one draws nothing.
+#[cfg(test)]
+pub(crate) fn lit(w: &mut World) {
+    w.camera = Camera::perspective(50.0);
+    w.sky = Sky::day();
+    (w.shadows, w.detail) = (160.0, 200.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_steps_the_game_and_times_each_stage() {
+        let mut g = Game::empty().tick(|_| {});
+        let reply = g.handle(&json!({"op": "profile", "n": 3}));
+        assert_eq!(reply["tick"], 3);
+        assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
+        assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
+    }
+
+    fn game() -> Game {
+        Game::new()
+            .setup(|w| {
+                w.spawn((Name("a".into()), Pos::default()));
+            })
+            .tick(|w| {
+                for (id, p) in w.each::<Pos>() {
+                    if w.pressed("d") {
+                        w.set(id, Pos([p.0[0] + 1.0, 0.0, 0.0]));
+                    }
+                }
+            })
+    }
+
+    #[test]
+    fn input_and_steps_repeat_exactly() {
+        let script = [
+            json!({"op":"input","held":["d"]}),
+            json!({"op":"step","n":3}),
+            json!({"op":"query"}),
+        ];
+        let play = |mut g: Game| script.iter().map(|r| g.handle(r)).collect::<Vec<_>>();
+        let first = play(game());
+        assert_eq!(first, play(game()));
+        assert_eq!(first[2]["objects"][0]["Pos"], json!([3.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn bad_requests_change_nothing() {
+        let mut g = game();
+        for bad in [
+            json!({"op":"step","n":0}),
+            json!({"op":"step","n":MAX_STEPS + 1}),
+            json!({"op":"input","held":"d"}),
+            json!({"op":"fly"}),
+        ] {
+            assert!(g.handle(&bad)["error"].is_string(), "{bad}");
+        }
+        assert_eq!(g.handle(&json!({"op":"query"}))["tick"], 0);
+    }
+}

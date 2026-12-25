@@ -1,5 +1,7 @@
 # 0015 — Conteúdo, comandos e recursos de projeto
 
+> **Estado da implementação:** O jogo de grade e seu comando de replay foram retirados pelo [0031](0031-remove-grid-game.md). As extensões atuais de conteúdo incluem [0022](0022-autonomous-playback.md), [0027](0027-startup-snapshot.md), [0041](0041-reusable-models.md) e [0046](0046-scene-change.md).
+
 Contrato inicial integrado em #22. Veja os ADRs seguintes para extensões.
 
 ## Contexto

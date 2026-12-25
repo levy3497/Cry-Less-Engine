@@ -1,6 +1,8 @@
 # 0013 — Fronteiras de importação e sessão
 
-Proposta em 20/12/2026.
+> **Estado da implementação:** Integrada. Os limites de combustível e saída originais foram ampliados para PNG no [0025](0025-base-color-texture.md). A fronteira WASM continua válida.
+
+Proposta original de 20/12/2026.
 
 O proprietário do processo escolhe o diretório confiável de trabalho, o diretório de capturas e o papel. O protocolo não recebe esses caminhos nem escolhe permissões. Clientes não confiáveis devem receber somente o canal da sessão restrita. Um usuário com shell e acesso ao executável pode iniciar outra sessão com as próprias permissões. O avaliador deve manter o oráculo fora da pasta gravável pelo autor.
 

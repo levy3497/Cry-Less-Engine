@@ -1,0 +1,1104 @@
+//! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
+
+use crate::lod;
+use crate::textures::encode;
+use glam::{Mat3, Mat4, Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+
+/// What happens at the end of a clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Playback {
+    Once,
+    #[default]
+    Loop,
+    PingPong,
+}
+
+impl Playback {
+    fn time(self, elapsed: f64, duration: f32) -> f32 {
+        let duration = f64::from(duration);
+        if duration == 0. {
+            return 0.;
+        }
+        match self {
+            Self::Once => elapsed.clamp(0., duration) as f32,
+            Self::Loop => elapsed.rem_euclid(duration) as f32,
+            Self::PingPong => {
+                (duration - (elapsed.rem_euclid(2. * duration) - duration).abs()) as f32
+            }
+        }
+    }
+}
+
+/// Draws a loaded model instead of the object's `Shape`. Get one from
+/// `World::load_model`; `play` picks a clip, and the engine advances `time`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Model {
+    pub asset: usize,
+    pub clip: Option<String>,
+    /// Seconds since the clip started, at `speed`.
+    pub time: f64,
+    pub speed: f32,
+    pub playback: Playback,
+    pub scale: f32,
+    /// Times `scale` on each of its own axes, such as `[1.0, 2.0, 1.0]` to be
+    /// twice as tall. `Collider::mesh` and `hull` take it too.
+    #[serde(default = "whole")]
+    pub stretch: [f32; 3],
+    /// From `Pos` to the model's origin, usually its feet.
+    pub offset: [f32; 3],
+    /// The clip that is giving way to the current one.
+    pub fade: Option<Fade>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fade {
+    pub clip: Option<String>,
+    pub time: f64,
+    pub playback: Playback,
+    pub elapsed: f32,
+    pub seconds: f32,
+}
+
+/// The `stretch` that changes nothing.
+pub(crate) fn whole() -> [f32; 3] {
+    [1.0; 3]
+}
+
+impl Model {
+    /// How large it is on each axis.
+    pub(crate) fn size(&self) -> Vec3 {
+        Vec3::from(self.stretch) * self.scale
+    }
+
+    /// Whether it is turned inside out.
+    pub(crate) fn mirrored(&self) -> bool {
+        self.size().element_product() < 0.0
+    }
+
+    pub(crate) fn new(asset: usize) -> Self {
+        Self {
+            asset,
+            clip: None,
+            time: 0.0,
+            speed: 1.0,
+            playback: Playback::default(),
+            scale: 1.0,
+            stretch: whole(),
+            offset: [0.0; 3],
+            fade: None,
+        }
+    }
+
+    /// Starts a clip from its beginning. A clip without a name is its number: "0".
+    pub fn play(mut self, clip: &str) -> Self {
+        self.clip = Some(clip.to_owned());
+        self.time = 0.0;
+        self.fade = None;
+        self
+    }
+
+    /// Goes to a clip gradually. Does nothing when it is already the current one,
+    /// so a game may call it on every step.
+    // shortcut: a fade cut by another one jumps; keep more layers if it shows.
+    pub fn fade_to(self, clip: &str, seconds: f32) -> Self {
+        if self.clip.as_deref() == Some(clip) || seconds <= 0.0 {
+            return if self.clip.as_deref() == Some(clip) {
+                self
+            } else {
+                self.play(clip)
+            };
+        }
+        let fade = Fade {
+            clip: self.clip.clone(),
+            time: self.time,
+            playback: self.playback,
+            elapsed: 0.0,
+            seconds,
+        };
+        Self {
+            fade: Some(fade),
+            ..self.play(clip)
+        }
+    }
+
+    /// Goes on by `seconds` of game time.
+    pub(crate) fn advance(&mut self, seconds: f64) {
+        let step = f64::from(self.speed) * seconds;
+        self.time += step;
+        if let Some(fade) = &mut self.fade {
+            fade.time += step;
+            fade.elapsed += seconds as f32;
+            if fade.elapsed >= fade.seconds {
+                self.fade = None;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Vertex {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+    joints: [u16; 4],
+    weights: [f32; 4],
+}
+
+pub(crate) struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// An image and how it continues past its edges, across and down.
+pub(crate) struct Texture {
+    pub image: usize,
+    pub wrap: [wgpu::AddressMode; 2],
+}
+
+pub(crate) struct Part {
+    node: usize,
+    skin: Option<usize>,
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    /// The levels after the whole one; see `lod`.
+    pub coarser: [Vec<u32>; lod::LEVELS - 1],
+    /// Index into `Asset::textures`.
+    pub texture: Option<usize>,
+    pub both_sides: bool,
+    /// Alpha under this is not drawn; 0 draws all of it.
+    pub cutoff: f32,
+}
+
+enum Values {
+    Translation(Vec<Vec3>),
+    Rotation(Vec<Quat>),
+    Scale(Vec<Vec3>),
+}
+
+struct Track {
+    node: usize,
+    step: bool,
+    times: Vec<f32>,
+    values: Values,
+}
+
+pub(crate) struct Clip {
+    pub name: String,
+    pub duration: f32,
+    tracks: Vec<Track>,
+}
+
+type Local = Vec<(Vec3, Quat, Vec3)>;
+
+pub(crate) struct Asset {
+    /// Parents come before children.
+    order: Vec<(usize, Option<usize>)>,
+    rest: Local,
+    /// Joint nodes and their inverse bind matrices.
+    skins: Vec<Vec<(usize, Mat4)>>,
+    pub parts: Vec<Part>,
+    pub images: Vec<Image>,
+    pub textures: Vec<Texture>,
+    pub clips: Vec<Clip>,
+    /// What the file has and the engine does not show, for `describe`.
+    pub ignored: Vec<String>,
+    /// The triangles at rest, for colliders; made when first asked for.
+    solid: std::sync::OnceLock<Geometry>,
+}
+
+/// Equal only when it is the same model: comparing triangles each step would cost.
+#[derive(Clone)]
+pub(crate) struct Geometry(pub Arc<Vec<[Vec3; 3]>>);
+
+impl PartialEq for Geometry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Names what `load` leaves out. It reads the text of the file, because the `gltf`
+/// crate gives a material that says nothing about metal the default of full metal.
+fn ignored(file: &Value) -> Vec<String> {
+    fn list(v: &Value) -> &[Value] {
+        v.as_array().map_or(&[], Vec::as_slice)
+    }
+    let positive = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
+    let materials = list(&file["materials"]);
+    let finish = |test: &dyn Fn(&Value, bool) -> bool| {
+        materials.iter().any(|m| {
+            let pbr = &m["pbrMetallicRoughness"];
+            test(pbr, pbr["metallicRoughnessTexture"].is_object())
+        })
+    };
+    let has = |key: &str| materials.iter().any(|m| m[key].is_object());
+    let glows = |m: &Value| list(&m["emissiveFactor"]).iter().any(positive);
+    let second_uv =
+        |m: &Value| positive(&m["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]);
+    let meshes = list(&file["meshes"]).iter();
+    let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
+    let mut curves = list(&file["animations"])
+        .iter()
+        .flat_map(|a| list(&a["samplers"]));
+    let found = [
+        ("normal_map", has("normalTexture")),
+        ("occlusion_map", has("occlusionTexture")),
+        ("emission", materials.iter().any(glows)),
+        (
+            "metalness",
+            finish(&|pbr, map| {
+                let factor = &pbr["metallicFactor"];
+                positive(factor) || map && factor.is_null()
+            }),
+        ),
+        (
+            "roughness",
+            finish(&|pbr, map| map || pbr["roughnessFactor"].as_f64().is_some_and(|v| v < 1.0)),
+        ),
+        (
+            "half_transparency",
+            materials.iter().any(|m| m["alphaMode"] == "BLEND"),
+        ),
+        ("second_uv", materials.iter().any(second_uv)),
+        (
+            "nearest_filter",
+            list(&file["samplers"])
+                .iter()
+                .any(|s| s["magFilter"] == 9728), // glTF's NEAREST
+        ),
+        (
+            "morph_targets",
+            primitives.iter().any(|p| !list(&p["targets"]).is_empty()),
+        ),
+        (
+            "more_than_4_joints",
+            primitives
+                .iter()
+                .any(|p| p["attributes"]["JOINTS_1"].is_u64()),
+        ),
+        (
+            "cubic_spline",
+            curves.any(|s| s["interpolation"] == "CUBICSPLINE"),
+        ),
+        ("cameras", !list(&file["cameras"]).is_empty()),
+    ];
+    let extensions = list(&file["extensionsUsed"]).iter();
+    found
+        .into_iter()
+        .filter_map(|(name, found)| found.then_some(name))
+        .chain(extensions.filter_map(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(not(feature = "models"))]
+pub(crate) fn load(_: &[u8]) -> Result<Arc<Asset>, String> {
+    Err("this game has no `models` feature; add it to `cryless` in Cargo.toml".into())
+}
+
+#[cfg(feature = "models")]
+pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
+    if !bytes.starts_with(b"glTF") {
+        return Err("this is not a GLB file".into());
+    }
+    let size = bytes
+        .get(8..12)
+        .map_or(12, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if size < 12 {
+        return Err("the GLB header is damaged".into());
+    }
+    if bytes.len() < size as usize {
+        return Err(format!(
+            "the file is cut short: {} of {size} bytes",
+            bytes.len()
+        ));
+    }
+    let glb = gltf::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
+    let ignored = ignored(&serde_json::from_slice(&glb.json).map_err(|e| e.to_string())?);
+    let gltf::Gltf {
+        document: doc,
+        blob,
+    } = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+    let buffers = gltf::import_buffers(&doc, None, blob).map_err(|e| e.to_string())?;
+    // The `gltf` crate trusts these, and panics or finds nothing when they are wrong.
+    for view in doc.views() {
+        let end = view.offset().checked_add(view.length());
+        if end.is_none_or(|end| end > buffers[view.buffer().index()].len()) {
+            return Err(format!(
+                "buffer view {} ends outside its buffer",
+                view.index()
+            ));
+        }
+    }
+    for accessor in doc.accessors() {
+        let Some(view) = accessor.view() else {
+            continue;
+        };
+        let stride = view.stride().unwrap_or(accessor.size());
+        let end = (accessor.count().checked_sub(1))
+            .and_then(|last| last.checked_mul(stride))
+            .and_then(|last| last.checked_add(accessor.offset()))
+            .and_then(|start| start.checked_add(accessor.size()));
+        if end.is_none_or(|end| end > view.length()) {
+            return Err(format!(
+                "accessor {} is empty or ends outside its buffer view",
+                accessor.index()
+            ));
+        }
+    }
+    let images = gltf::import_images(&doc, None, &buffers).map_err(|e| e.to_string())?;
+    let data = |b: gltf::Buffer| buffers.get(b.index()).map(|d| d.0.as_slice());
+
+    let mut order = vec![];
+    let mut stack: Vec<_> = doc
+        .nodes()
+        .filter(|n| {
+            !doc.nodes()
+                .any(|p| p.children().any(|c| c.index() == n.index()))
+        })
+        .map(|n| (n, None))
+        .collect();
+    while let Some((node, parent)) = stack.pop() {
+        order.push((node.index(), parent));
+        stack.extend(node.children().map(|c| (c, Some(node.index()))));
+        if order.len() > doc.nodes().len() {
+            return Err("the node tree has a cycle".into());
+        }
+    }
+    let rest = doc
+        .nodes()
+        .map(|n| {
+            let (t, r, s) = n.transform().decomposed();
+            (Vec3::from(t), Quat::from_array(r), Vec3::from(s))
+        })
+        .collect();
+    let skins: Vec<Vec<(usize, Mat4)>> = doc
+        .skins()
+        .map(|skin| {
+            let mut binds = skin
+                .reader(data)
+                .read_inverse_bind_matrices()
+                .into_iter()
+                .flatten();
+            skin.joints()
+                .map(|j| {
+                    let bind = binds.next().map(|m| Mat4::from_cols_array_2d(&m));
+                    (j.index(), bind.unwrap_or(Mat4::IDENTITY))
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut parts = vec![];
+    for node in doc.nodes() {
+        let Some(mesh) = node.mesh() else { continue };
+        let skin = node.skin().map(|s| s.index());
+        for primitive in mesh.primitives() {
+            if primitive.mode() != gltf::mesh::Mode::Triangles {
+                return Err("only triangle meshes are supported".into());
+            }
+            let reader = primitive.reader(data);
+            let positions: Vec<Vec3> = reader
+                .read_positions()
+                .ok_or("a mesh has no positions")?
+                .map(Vec3::from)
+                .collect();
+            let indices: Vec<u32> = match reader.read_indices() {
+                Some(i) => i.into_u32().collect(),
+                None => (0..positions.len() as u32).collect(),
+            };
+            if indices.iter().any(|&i| i as usize >= positions.len()) {
+                return Err("a mesh index is out of range".into());
+            }
+            let material = primitive.material().pbr_metallic_roughness();
+            let [r, g, b, a] = material.base_color_factor();
+            let mut vertices: Vec<Vertex> = positions
+                .iter()
+                .map(|&position| Vertex {
+                    position,
+                    normal: Vec3::ZERO,
+                    uv: [0.0; 2],
+                    color: [r, g, b, a],
+                    joints: [0; 4],
+                    weights: [0.0; 4],
+                })
+                .collect();
+            if let Some(normals) = reader.read_normals() {
+                for (v, n) in vertices.iter_mut().zip(normals) {
+                    v.normal = n.into();
+                }
+            } else {
+                for t in indices.as_chunks::<3>().0 {
+                    let [a, b, c] = [0, 1, 2].map(|i| positions[t[i] as usize]);
+                    for &i in t {
+                        vertices[i as usize].normal += (b - a).cross(c - a);
+                    }
+                }
+            }
+            if let Some(uvs) = reader.read_tex_coords(0) {
+                for (v, uv) in vertices.iter_mut().zip(uvs.into_f32()) {
+                    v.uv = uv;
+                }
+            }
+            if let Some(colors) = reader.read_colors(0) {
+                for (v, c) in vertices.iter_mut().zip(colors.into_rgba_f32()) {
+                    v.color = std::array::from_fn(|i| v.color[i] * c[i]);
+                }
+            }
+            for v in &mut vertices {
+                let [r, g, b, a] = v.color;
+                // glTF colors are linear; the engine writes them as they should look.
+                v.color = [encode(r), encode(g), encode(b), a];
+            }
+            if let Some(skin) = skin {
+                let (Some(joints), Some(weights)) = (reader.read_joints(0), reader.read_weights(0))
+                else {
+                    return Err("a skinned mesh has no joints and weights".into());
+                };
+                let both = joints.into_u16().zip(weights.into_f32());
+                for (v, (joints, weights)) in vertices.iter_mut().zip(both) {
+                    if joints.iter().any(|&j| j as usize >= skins[skin].len()) {
+                        return Err("a joint index is out of range".into());
+                    }
+                    let sum: f32 = weights.iter().sum();
+                    v.joints = joints;
+                    v.weights = weights.map(|w| w / sum.max(f32::EPSILON));
+                }
+            }
+            parts.push(Part {
+                node: node.index(),
+                skin,
+                coarser: lod::coarser(&vertices, &indices),
+                vertices,
+                indices,
+                texture: material.base_color_texture().map(|t| t.texture().index()),
+                both_sides: primitive.material().double_sided(),
+                cutoff: match primitive.material().alpha_mode() {
+                    gltf::material::AlphaMode::Opaque => 0.0,
+                    gltf::material::AlphaMode::Mask => {
+                        primitive.material().alpha_cutoff().unwrap_or(0.5)
+                    }
+                    // shortcut: no blending; half transparent is cut at the middle.
+                    gltf::material::AlphaMode::Blend => 0.5,
+                },
+            });
+        }
+    }
+    if parts.is_empty() {
+        return Err("the file has no mesh".into());
+    }
+
+    let images = images
+        .into_iter()
+        .map(|image| {
+            use gltf::image::Format;
+            let rgba = match image.format {
+                Format::R8G8B8A8 => image.pixels,
+                Format::R8G8B8 => image
+                    .pixels
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|p| [p[0], p[1], p[2], 255])
+                    .collect(),
+                other => return Err(format!("texture format {other:?}; use 8-bit PNG or JPEG")),
+            };
+            Ok(Image {
+                width: image.width,
+                height: image.height,
+                rgba,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+
+    let wrap = |mode| match mode {
+        gltf::texture::WrappingMode::Repeat => wgpu::AddressMode::Repeat,
+        gltf::texture::WrappingMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        gltf::texture::WrappingMode::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
+    };
+    let textures = doc
+        .textures()
+        .map(|t| Texture {
+            image: t.source().index(),
+            wrap: [wrap(t.sampler().wrap_s()), wrap(t.sampler().wrap_t())],
+        })
+        .collect();
+
+    let mut clips = vec![];
+    for (number, animation) in doc.animations().enumerate() {
+        let mut tracks = vec![];
+        let mut duration = 0.0f32;
+        for channel in animation.channels() {
+            use gltf::animation::Interpolation;
+            use gltf::animation::util::ReadOutputs;
+            let reader = channel.reader(data);
+            let times: Vec<f32> = reader.read_inputs().ok_or("a clip has no times")?.collect();
+            let interpolation = channel.sampler().interpolation();
+            // shortcut: cubic splines play as straight lines between their keys.
+            let (stride, skip) = match interpolation {
+                Interpolation::CubicSpline => (3, 1),
+                _ => (1, 0),
+            };
+            fn pick<T>(all: impl Iterator<Item = T>, skip: usize, stride: usize) -> Vec<T> {
+                all.skip(skip).step_by(stride).collect()
+            }
+            let values = match reader.read_outputs().ok_or("a clip has no values")? {
+                ReadOutputs::Translations(v) => {
+                    Values::Translation(pick(v.map(Vec3::from), skip, stride))
+                }
+                ReadOutputs::Rotations(v) => Values::Rotation(pick(
+                    v.into_f32().map(|q| Quat::from_array(q).normalize()),
+                    skip,
+                    stride,
+                )),
+                ReadOutputs::Scales(v) => Values::Scale(pick(v.map(Vec3::from), skip, stride)),
+                ReadOutputs::MorphTargetWeights(_) => continue,
+            };
+            let count = match &values {
+                Values::Translation(v) | Values::Scale(v) => v.len(),
+                Values::Rotation(v) => v.len(),
+            };
+            if times.is_empty() || count != times.len() {
+                return Err("a clip has a different number of times and values".into());
+            }
+            duration = duration.max(times[times.len() - 1]);
+            tracks.push(Track {
+                node: channel.target().node().index(),
+                step: interpolation == Interpolation::Step,
+                times,
+                values,
+            });
+        }
+        clips.push(Clip {
+            name: animation
+                .name()
+                .map_or_else(|| number.to_string(), str::to_owned),
+            duration,
+            tracks,
+        });
+    }
+
+    Ok(Arc::new(Asset {
+        order,
+        rest,
+        skins,
+        parts,
+        images,
+        textures,
+        clips,
+        ignored,
+        solid: Default::default(),
+    }))
+}
+
+impl Asset {
+    pub fn geometry(&self) -> Geometry {
+        let make = || {
+            let rest = self.pose(&Model::new(0));
+            let corners: Vec<Vec3> = rest.iter().flatten().map(|v| v.position).collect();
+            Geometry(Arc::new(corners.as_chunks::<3>().0.to_vec()))
+        };
+        self.solid.get_or_init(make).clone()
+    }
+
+    pub fn clip(&self, name: &str) -> Option<&Clip> {
+        self.clips.iter().find(|c| c.name == name)
+    }
+
+    /// Local translation, rotation and scale of every node.
+    fn local(&self, clip: Option<&str>, elapsed: f64, playback: Playback) -> Local {
+        let mut local = self.rest.clone();
+        let Some(clip) = clip.and_then(|c| self.clip(c)) else {
+            return local;
+        };
+        let time = playback.time(elapsed, clip.duration);
+        for track in &clip.tracks {
+            let after = track.times.partition_point(|t| *t <= time);
+            let a = after.saturating_sub(1);
+            let b = after.min(track.times.len() - 1);
+            let span = track.times[b] - track.times[a];
+            let mix = if track.step || span <= 0.0 {
+                0.0
+            } else {
+                ((time - track.times[a]) / span).clamp(0.0, 1.0)
+            };
+            let (t, r, s) = &mut local[track.node];
+            match &track.values {
+                Values::Translation(v) => *t = v[a].lerp(v[b], mix),
+                Values::Rotation(v) => *r = v[a].slerp(v[b], mix),
+                Values::Scale(v) => *s = v[a].lerp(v[b], mix),
+            }
+        }
+        local
+    }
+
+    /// The triangles of every part as `model` is now, in model space.
+    pub fn pose(&self, model: &Model) -> Vec<Vec<Vertex>> {
+        self.posed(model).triangles(0)
+    }
+
+    /// The vertices of every part as `model` is now, for any level.
+    pub fn posed(&self, model: &Model) -> Posed<'_> {
+        Posed {
+            parts: &self.parts,
+            vertices: self.vertices(model),
+        }
+    }
+
+    /// Those of `posed`, without the borrow.
+    pub fn vertices(&self, model: &Model) -> PosedVertices {
+        let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
+        if let Some(fade) = &model.fade {
+            let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
+            let weight = (fade.elapsed / fade.seconds).clamp(0.0, 1.0);
+            for ((t, r, s), (ft, fr, fs)) in local.iter_mut().zip(from) {
+                *t = ft.lerp(*t, weight);
+                *r = fr.slerp(*r, weight);
+                *s = fs.lerp(*s, weight);
+            }
+        }
+        let mut global = vec![Mat4::IDENTITY; local.len()];
+        for &(node, parent) in &self.order {
+            let (t, r, s) = local[node];
+            let parent = parent.map_or(Mat4::IDENTITY, |p| global[p]);
+            global[node] = parent * Mat4::from_scale_rotation_translation(s, r, t);
+        }
+        self.parts
+            .iter()
+            .map(|part| {
+                let joints: Option<Vec<Mat4>> = part.skin.map(|skin| {
+                    self.skins[skin]
+                        .iter()
+                        .map(|&(node, bind)| global[node] * bind)
+                        .collect()
+                });
+                let matrix = |v: &Vertex| match &joints {
+                    Some(joints) => (0..4).fold(Mat4::ZERO, |sum, i| {
+                        sum + joints[v.joints[i] as usize] * v.weights[i]
+                    }),
+                    None => global[part.node],
+                };
+                // Uneven scale tilts normals the other way than it moves points.
+                let tilt = |m: Mat4| Mat3::from_mat4(m).inverse().transpose();
+                let tilts: Option<Vec<Mat3>> = joints
+                    .as_ref()
+                    .map(|joints| joints.iter().map(|&m| tilt(m)).collect());
+                let rigid = tilt(global[part.node]);
+                let normal = |v: &Vertex| {
+                    let Some(tilts) = &tilts else {
+                        return (rigid * v.normal).normalize_or_zero();
+                    };
+                    // Unit length, or a shrunken joint would outweigh the others.
+                    let one =
+                        |i: usize| (tilts[v.joints[i] as usize] * v.normal).normalize_or_zero();
+                    let used = (0..4).filter(|&i| v.weights[i] > 0.0);
+                    let sum: Vec3 = used.map(|i| one(i) * v.weights[i]).sum();
+                    // Joints that cancel out: take the strongest one.
+                    sum.try_normalize().unwrap_or_else(|| {
+                        let strongest =
+                            (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b]));
+                        one(strongest.unwrap_or(0))
+                    })
+                };
+                let posed = part
+                    .vertices
+                    .iter()
+                    .map(|&(mut v)| {
+                        let matrix = matrix(&v);
+                        v.normal = normal(&v);
+                        v.position = matrix.transform_point3(v.position);
+                        v
+                    })
+                    .collect();
+                // A mirrored part would show its back: turn its triangles around.
+                let first = part.indices.first().map(|&i| &part.vertices[i as usize]);
+                let mirrored = first.is_some_and(|v| matrix(v).determinant() < 0.0);
+                (posed, mirrored != model.mirrored())
+            })
+            .collect()
+    }
+}
+
+/// Of each part, and whether its triangles are turned around.
+pub(crate) type PosedVertices = Vec<(Vec<Vertex>, bool)>;
+
+/// A model in its pose, before its triangles are put together.
+pub(crate) struct Posed<'a> {
+    parts: &'a [Part],
+    vertices: PosedVertices,
+}
+
+impl Posed<'_> {
+    /// Of every part at a level of `lod`; 0 is the whole model.
+    pub fn triangles(&self, level: usize) -> Vec<Vec<Vertex>> {
+        triangles(self.parts, &self.vertices, level)
+    }
+}
+
+pub(crate) fn triangles(parts: &[Part], posed: &PosedVertices, level: usize) -> Vec<Vec<Vertex>> {
+    let parts = parts.iter().zip(posed);
+    let triangles = parts.map(|(part, (vertices, turned))| {
+        let indices = match level {
+            0 => &part.indices,
+            _ => &part.coarser[level - 1],
+        };
+        let mut out: Vec<Vertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
+        if *turned {
+            for triangle in out.as_chunks_mut::<3>().0 {
+                triangle.swap(1, 2);
+            }
+        }
+        out
+    });
+    triangles.collect()
+}
+
+/// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
+/// twice; the blue has an alpha of 64.
+impl crate::World {
+    /// Loads a binary glTF, normally `include_bytes!("../assets/hero.glb")`.
+    #[track_caller]
+    pub fn load_model(&mut self, glb: &[u8]) -> Model {
+        match load(glb) {
+            Ok(asset) => self.parts.models.push(Some(asset)),
+            Err(error) => panic!("cannot load the model: {error}"),
+        }
+        Model::new(self.parts.models.len() - 1)
+    }
+
+    /// The file of a model; none when the game made up `asset`.
+    pub(crate) fn asset(&self, model: &Model) -> Option<&std::sync::Arc<Asset>> {
+        self.parts.models.get(model.asset)?.as_ref()
+    }
+
+    /// Advances clips by one step.
+    pub(crate) fn animate(&mut self) {
+        for (id, mut model) in self.each::<Model>() {
+            let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
+            let was = elapsed(&model);
+            let Some(name) = &model.clip else { continue };
+            // It stays as it is, and `describe` says why.
+            if self.asset(&model).is_none_or(|a| a.clip(name).is_none()) {
+                continue;
+            }
+            model.advance(f64::from(self.time_scale()) / 60.0);
+            if was != elapsed(&model) {
+                self.set(id, model);
+            }
+        }
+    }
+
+    /// Where an object's model is drawn.
+    pub(crate) fn place(&self, id: crate::Id, model: &Model) -> glam::Mat4 {
+        let crate::Pos(at) = self.get(id).unwrap_or_default();
+        let turn = self.get::<crate::Rotation>(id).unwrap_or_default().quat();
+        glam::Mat4::from_scale_rotation_translation(
+            model.size(),
+            turn,
+            glam::Vec3::from(at) + turn * glam::Vec3::from(model.offset),
+        )
+    }
+
+    /// The box around an object's model as it is posed now.
+    pub(crate) fn bounds(&self, id: crate::Id) -> Option<[[f32; 3]; 2]> {
+        let model = self.get::<Model>(id)?;
+        let place = self.place(id, &model);
+        let mut min = glam::Vec3::MAX;
+        let mut max = glam::Vec3::MIN;
+        let posed = self.asset(&model)?.pose(&model);
+        for v in posed.iter().flatten() {
+            let p = place.transform_point3(v.position);
+            (min, max) = (min.min(p), max.max(p));
+        }
+        Some([min.to_array(), max.to_array()])
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn sheet(
+    wrap: gltf::texture::WrappingMode,
+    both_sides: bool,
+    scale: [f32; 3],
+    cutout: Option<f32>,
+) -> Vec<u8> {
+    sheet_with(wrap, both_sides, scale, |text| {
+        if let Some(cutoff) = cutout {
+            text["materials"][0]["alphaMode"] = "MASK".into();
+            text["materials"][0]["alphaCutoff"] = cutoff.into();
+        }
+    })
+}
+
+/// The same GLB after `edit` changed its text.
+#[cfg(test)]
+pub(crate) fn sheet_with(
+    wrap: gltf::texture::WrappingMode,
+    both_sides: bool,
+    scale: [f32; 3],
+    edit: impl FnOnce(&mut Value),
+) -> Vec<u8> {
+    use serde_json::json;
+    let mut image = vec![];
+    let mut encoder = png::Encoder::new(&mut image, 2, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 64])
+        .unwrap();
+    writer.finish().unwrap();
+    let corners = [
+        [-1.0f32, -1.0],
+        [1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, 1.0],
+    ];
+    let positions = corners.iter().flat_map(|[x, y]| [*x, *y, 0.0]);
+    let uvs = corners.iter().flat_map(|[x, y]| [x + 1.0, 1.0 - y]);
+    let mut data: Vec<u8> = positions.chain(uvs).flat_map(f32::to_le_bytes).collect();
+    data.extend(&image);
+    data.resize(data.len().next_multiple_of(4), 0);
+    let mut text = json!({
+        "asset": {"version": "2.0"},
+        "nodes": [{"mesh": 0, "scale": scale}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+        "materials": [{
+            "doubleSided": both_sides,
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+        }],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"wrapS": wrap.as_gl_enum(), "wrapT": wrap.as_gl_enum()}],
+        "images": [{"bufferView": 2, "mimeType": "image/png"}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+             "min": [-1, -1, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": 72},
+            {"buffer": 0, "byteOffset": 72, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 120, "byteLength": image.len()}
+        ],
+        "buffers": [{"byteLength": data.len()}]
+    });
+    edit(&mut text);
+    let mut text = text.to_string().into_bytes();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let mut glb = b"glTF".to_vec();
+    let word = |glb: &mut Vec<u8>, v: usize| glb.extend((v as u32).to_le_bytes());
+    word(&mut glb, 2);
+    word(&mut glb, 28 + text.len() + data.len());
+    word(&mut glb, text.len());
+    glb.extend(b"JSON");
+    glb.extend(&text);
+    word(&mut glb, data.len());
+    glb.extend(b"BIN\0");
+    glb.extend(&data);
+    glb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_chooses_texture_edges_and_sides() {
+        use gltf::texture::WrappingMode;
+        for (mode, wrap) in [
+            (WrappingMode::Repeat, wgpu::AddressMode::Repeat),
+            (WrappingMode::ClampToEdge, wgpu::AddressMode::ClampToEdge),
+            (
+                WrappingMode::MirroredRepeat,
+                wgpu::AddressMode::MirrorRepeat,
+            ),
+        ] {
+            for both_sides in [false, true] {
+                let asset = load(&sheet(mode, both_sides, [1.0; 3], None)).unwrap();
+                assert_eq!(asset.textures[0].wrap, [wrap; 2]);
+                assert_eq!(asset.parts[0].both_sides, both_sides);
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_file_says_what_is_wrong() {
+        type Edit = fn(&mut Value);
+        let edited =
+            |edit: Edit| sheet_with(gltf::texture::WrappingMode::Repeat, false, [1.0; 3], edit);
+        let fails = |glb: &[u8], reason: &str| {
+            let error = load(glb).err().unwrap_or_default();
+            assert!(error.contains(reason), "`{error}` lacks `{reason}`");
+        };
+        let whole = edited(|_| {});
+        for size in 0..whole.len() {
+            let cut = &whole[..size];
+            fails(cut, if size < 4 { "not a GLB" } else { "cut short" });
+        }
+        let mut header = whole.clone();
+        header[8..12].fill(0);
+        fails(&header, "header is damaged");
+        // A short file whose header agrees with its size.
+        let mut short = whole[..whole.len() - 8].to_vec();
+        let size = (short.len() as u32).to_le_bytes();
+        short[8..12].copy_from_slice(&size);
+        fails(&short, "BIN");
+        fails(b"\x89PNG\r\n", "not a GLB");
+        let edits: [(Edit, &str); 6] = [
+            (
+                |t| t["bufferViews"][2]["byteLength"] = 9999.into(),
+                "buffer view 2",
+            ),
+            (|t| t["accessors"][0]["count"] = 7.into(), "accessor 0"),
+            (|t| t["accessors"][1]["count"] = 0.into(), "accessor 1"),
+            (
+                |t| t["buffers"][0]["byteLength"] = 9999.into(),
+                "9999 bytes",
+            ),
+            (|t| t["nodes"][0]["mesh"] = 5.into(), "nodes[0].mesh"),
+            (|t| t["nodes"] = Value::Array(vec![]), "no mesh"),
+        ];
+        for (edit, reason) in edits {
+            fails(&edited(edit), reason);
+        }
+    }
+
+    #[test]
+    fn a_mirrored_part_keeps_its_front() {
+        for (node, scale) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            let glb = sheet(
+                gltf::texture::WrappingMode::Repeat,
+                false,
+                [node, 1.0, 1.0],
+                None,
+            );
+            let model = Model {
+                scale,
+                ..Model::new(0)
+            };
+            let posed = load(&glb).unwrap().pose(&model);
+            for [a, b, c] in posed[0].as_chunks::<3>().0 {
+                let [p, q, r] = [a, b, c].map(|v| v.position * scale);
+                let front = (q - p).cross(r - p);
+                assert!(front.dot(a.normal * scale) > 0.0, "{node} {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_chooses_what_alpha_cuts() {
+        for (cutout, cutoff) in [(None, 0.0), (Some(0.2), 0.2)] {
+            let glb = sheet(gltf::texture::WrappingMode::Repeat, false, [1.0; 3], cutout);
+            assert_eq!(load(&glb).unwrap().parts[0].cutoff, cutoff);
+        }
+    }
+
+    #[test]
+    fn normals_follow_uneven_scale_and_survive_joints_that_cancel() {
+        let glb = sheet(
+            gltf::texture::WrappingMode::Repeat,
+            false,
+            [2.0, 1.0, 1.0],
+            None,
+        );
+        let mut asset = load(&glb).unwrap();
+        let slanted = Vec3::new(1.0, 0.0, 1.0).normalize();
+        let part = &mut Arc::get_mut(&mut asset).unwrap().parts[0];
+        for v in &mut part.vertices {
+            v.normal = slanted;
+        }
+        let seen = |asset: &Asset| asset.pose(&Model::new(0))[0][0].normal;
+        let tilted = Vec3::new(0.5, 0.0, 1.0).normalize();
+        assert!(seen(&asset).abs_diff_eq(tilted, 1e-5), "{}", seen(&asset));
+
+        // Two joints that turn opposite ways, half each.
+        let asset = Arc::get_mut(&mut asset).unwrap();
+        let back = Mat4::from_rotation_y(std::f32::consts::PI);
+        asset.skins = vec![vec![(0, Mat4::IDENTITY), (0, back)]];
+        asset.parts[0].skin = Some(0);
+        for v in &mut asset.parts[0].vertices {
+            (v.joints, v.weights) = ([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]);
+        }
+        assert!(seen(asset).length() > 0.99, "{}", seen(asset));
+
+        // A joint shrunk to hide its part barely counts at a small weight.
+        let turned = Mat4::from_rotation_y(1.5) * Mat4::from_scale(Vec3::splat(0.01));
+        asset.skins = vec![vec![(0, Mat4::IDENTITY), (0, turned)]];
+        asset.rest[0].2 = Vec3::ONE;
+        for v in &mut asset.parts[0].vertices {
+            v.weights = [0.9, 0.1, 0.0, 0.0];
+        }
+        assert!(seen(asset).dot(slanted) > 0.98, "{}", seen(asset));
+    }
+
+    #[test]
+    fn playback_modes_wrap_time() {
+        assert_eq!(Playback::Once.time(1.75, 1.), 1.);
+        assert_eq!(Playback::Loop.time(1.75, 1.), 0.75);
+        assert_eq!(Playback::PingPong.time(1.75, 1.), 0.25);
+    }
+
+    #[test]
+    fn a_fade_starts_at_the_old_pose_and_ends_at_the_new_one() {
+        let asset = load(include_bytes!("../fixtures/clips.glb")).unwrap();
+        let points = |m: &Model| -> Vec<Vec3> {
+            asset.pose(m).iter().flatten().map(|v| v.position).collect()
+        };
+        let same = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).all(|(a, b)| a.abs_diff_eq(*b, 1e-4));
+        let mut old = Model::new(0).play("turn");
+        old.time = 0.3;
+        old.speed = 0.0;
+        let mut fading = old.clone().fade_to("reach", 0.5);
+        fading.time = 0.5;
+        let mut new = Model::new(0).play("reach");
+        new.time = 0.5;
+        assert!(!same(&points(&old), &points(&new)), "the clips differ");
+        assert!(same(&points(&fading), &points(&old)));
+        for _ in 0..15 {
+            fading.advance(1.0 / 60.0);
+        }
+        assert!(!same(&points(&fading), &points(&old)) && !same(&points(&fading), &points(&new)));
+        for _ in 0..16 {
+            fading.advance(1.0 / 60.0);
+        }
+        assert!(fading.fade.is_none() && same(&points(&fading), &points(&new)));
+        assert!(fading.fade_to("reach", 0.5).fade.is_none());
+    }
+
+    #[test]
+    #[ignore = "a measure, not a check: run with --release --nocapture"]
+    fn skin_time() {
+        let mut asset = load(include_bytes!("../fixtures/clips.glb")).unwrap();
+        for part in &mut Arc::get_mut(&mut asset).unwrap().parts {
+            let one = part.indices.clone();
+            while part.indices.len() < 15_000 {
+                part.indices.extend_from_slice(&one);
+            }
+            let one = part.vertices.clone();
+            while part.vertices.len() < 5_000 {
+                part.vertices.extend_from_slice(&one);
+            }
+        }
+        for count in [2, 10, 50] {
+            let models: Vec<_> = (0..count)
+                .map(|i| {
+                    let mut model = Model::new(0).play("turn");
+                    model.time = f64::from(i) * 0.01;
+                    model
+                })
+                .collect();
+            for on in [false, true] {
+                let start = std::time::Instant::now();
+                for _ in 0..50 {
+                    std::hint::black_box(crate::threads::map(on, &models, |m| asset.pose(m)));
+                }
+                let each = start.elapsed().as_secs_f64() * 20.0;
+                println!("{count} models, every core {on}: {each:.2} ms a frame");
+            }
+        }
+    }
+}

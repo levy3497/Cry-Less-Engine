@@ -1,0 +1,407 @@
+//! The shadows of the sun: depth maps drawn from its side, each for a farther and
+//! wider part of the view.
+
+use super::{bytes, depth_to, group};
+use crate::World;
+use crate::describe::FAR;
+use glam::camera::rh::proj::directx::orthographic;
+use glam::camera::rh::view::look_to_mat4;
+use glam::{Mat4, Vec3};
+
+pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const SHADOW_SIZE: u32 = 2048;
+pub(super) const CASCADES: usize = 3;
+/// How far each map reaches, as a part of `World::shadows`. A camera whose target
+/// is farther than that stretches the last one.
+const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0];
+/// The last part of each map mixes with the next one; `render.wgsl` has the same.
+const BLEND: f32 = 0.1;
+/// How far toward the sun an object still casts a shadow into the view.
+const REACH: f32 = 1000.0;
+
+/// The part of the view that one map covers, as the sun sees it.
+pub(crate) struct Cascade {
+    pub matrix: Mat4,
+    end: f32,
+    half: f32,
+    /// `World::shadows` is zero: nothing is drawn into the map.
+    off: bool,
+}
+
+impl Cascade {
+    fn texel(&self) -> f32 {
+        2.0 * self.half / SHADOW_SIZE as f32
+    }
+
+    fn depth(&self) -> f32 {
+        REACH + self.half
+    }
+
+    /// What the shader needs to choose this map and to read it.
+    pub fn measures(&self) -> [f32; 4] {
+        // A surface must not shade itself: the bias is 8 cm toward the sun, and
+        // the offset along the normal grows with the texels.
+        let (bias, offset) = (0.08 / self.depth(), 0.02 + 1.4 * self.texel());
+        [self.end, bias, offset, 0.0]
+    }
+
+    /// Whether a ball may shade what this map covers. In doubt, such as with NaN, it may.
+    pub fn catches(&self, center: Vec3, radius: f32) -> bool {
+        let p = self.matrix.transform_point3(center);
+        let (beside, along) = (1.0 + radius / self.half, radius / self.depth());
+        let outside = p.x.abs() > beside || p.y.abs() > beside || p.z < -along || p.z > 1.0 + along;
+        !self.off && !outside
+    }
+}
+
+pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; CASCADES] {
+    let camera = world.camera;
+    let eye = Vec3::from(camera.eye);
+    let [_, _, forward] = camera.basis();
+    let sun = world.sky.toward_sun();
+    let up = if sun.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
+    let turn = look_to_mat4(Vec3::ZERO, -sun, up);
+    let aspect = width.max(1) as f32 / height.max(1) as f32;
+    // From the middle to a corner of a straight frame.
+    let corner = camera.span.abs() * 0.5 * aspect.hypot(1.0);
+    let tangent = (camera.fov_degrees.to_radians() * 0.5).tan() * aspect.hypot(1.0);
+    // Of the angle between the middle and a corner of the frame.
+    let cos = 1.0 / tangent.hypot(1.0);
+    let target = eye.distance(camera.target.into());
+    let off = world.shadows.is_nan() || world.shadows <= 0.0;
+    // The maps still need a size when off.
+    let reach = if off { 1.0 } else { world.shadows.min(FAR) };
+    let mut ends = ENDS.map(|part| part * reach);
+    ends[CASCADES - 1] = ends[CASCADES - 1].max(target * 1.25).min(FAR);
+    std::array::from_fn(|i| {
+        let start = if i == 0 {
+            0.0
+        } else {
+            ends[i - 1] * (1.0 - BLEND)
+        };
+        let end = ends[i];
+        // The smallest ball around this part of the view. It keeps its size when the
+        // camera turns, and so do the texels.
+        let (middle, radius) = if camera.span == 0.0 {
+            let middle = ((start + end) / (2.0 * cos)).min(end * cos);
+            let radius = (end * end + middle * middle - 2.0 * end * middle * cos).sqrt();
+            (middle, radius)
+        } else {
+            // The nearest depth that is this far from the eye inside the frame.
+            let near = (start * start - corner * corner).max(0.0).sqrt();
+            ((near + end) * 0.5, ((end - near) * 0.5).hypot(corner))
+        };
+        let half = radius * 1.01;
+        // In whole texels, or the edges of the shadows crawl when the camera moves.
+        let texel = 2.0 * half / SHADOW_SIZE as f32;
+        let center = turn.transform_point3(eye + forward * middle);
+        let center = (center / texel).round() * texel;
+        let sides = orthographic(-half, half, -half, half, -REACH, half);
+        Cascade {
+            matrix: sides * Mat4::from_translation(-center) * turn,
+            end,
+            half,
+            off,
+        }
+    })
+}
+
+pub(super) struct Shadows {
+    pub pipeline: wgpu::RenderPipeline,
+    /// The matrix, its binding and the layer of each cascade.
+    cascades: [(wgpu::Buffer, wgpu::BindGroup, wgpu::TextureView); CASCADES],
+    pub map: wgpu::TextureView,
+    pub compare: wgpu::Sampler,
+}
+
+impl Shadows {
+    pub fn new(device: &wgpu::Device, pipeline: wgpu::RenderPipeline) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: CASCADES as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let compare = device.create_sampler(&wgpu::SamplerDescriptor {
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let cascades = std::array::from_fn(|i| {
+            let matrix = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bound = group(
+                device,
+                &pipeline.get_bind_group_layout(0),
+                &[matrix.as_entire_binding()],
+            );
+            let layer = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: i as u32,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            (matrix, bound, layer)
+        });
+        Self {
+            pipeline,
+            cascades,
+            map: texture.create_view(&Default::default()),
+            compare,
+        }
+    }
+
+    pub fn update(&self, queue: &wgpu::Queue, cascades: &[Cascade; CASCADES]) {
+        for (cascade, (matrix, ..)) in cascades.iter().zip(&self.cascades) {
+            queue.write_buffer(matrix, 0, &bytes(&cascade.matrix.to_cols_array()));
+        }
+    }
+
+    /// The pass that fills one map; the caller draws the casters in it.
+    pub fn pass<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        cascade: usize,
+    ) -> wgpu::RenderPass<'a> {
+        let (_, matrix, layer) = &self.cascades[cascade];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(depth_to(layer)),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, matrix, &[]);
+        pass
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::scene::Scene;
+    use crate::render::tests::{EDGE, look, world};
+    use crate::{Pos, Rotation, Shape};
+    use gltf::texture::WrappingMode;
+
+    /// Smaller moves than a texel, in every direction and also with a turn.
+    #[test]
+    fn a_moving_camera_moves_the_maps_by_whole_texels() {
+        let frame = (160, 90);
+        let mut w = World::default();
+        crate::lit(&mut w);
+        (w.camera.eye, w.camera.target) = ([3.0, 7.0, -9.0], [1.0, 0.0, 4.0]);
+        let before = cascades(&w, frame);
+        let mut moved = 0;
+        for step in 1..200 {
+            let way = Vec3::new(0.0004, 0.0003, -0.0007) * step as f32;
+            w.camera.eye = (Vec3::new(3.0, 7.0, -9.0) + way).to_array();
+            // Half of the steps also turn it.
+            let turn = if step % 2 == 0 { Vec3::ZERO } else { way };
+            w.camera.target = (Vec3::new(1.0, 0.0, 4.0) + way + turn).to_array();
+            for (a, b) in before.iter().zip(&cascades(&w, frame)) {
+                let (a, b) = (a.matrix, b.matrix);
+                assert_eq!(
+                    [a.x_axis, a.y_axis, a.z_axis],
+                    [b.x_axis, b.y_axis, b.z_axis]
+                );
+                let texels = (b.w_axis - a.w_axis) * SHADOW_SIZE as f32 / 2.0;
+                for v in [texels.x, texels.y] {
+                    assert!((v - v.round()).abs() < 0.01, "{step}: {v} texels");
+                    moved += u32::from(v.round() != 0.0);
+                }
+            }
+        }
+        assert!(moved > 100, "the maps follow the camera: {moved}");
+    }
+
+    #[test]
+    fn each_map_covers_its_part_of_the_view() {
+        for (fov, frame) in [(50.0, (160, 90)), (20.0, (90, 160)), (110.0, (100, 100))] {
+            for eye in [[0.0, 6.0, -8.0], [5.0, 90.0, 0.1], [0.0, 400.0, 1.0]] {
+                let mut w = World::default();
+                crate::lit(&mut w);
+                (w.camera.eye, w.camera.fov_degrees) = (eye, fov);
+                let view = crate::describe::View::new(&w, frame);
+                let mut start = 0.0;
+                for (i, cascade) in cascades(&w, frame).iter().enumerate() {
+                    for n in 0..27 {
+                        let [x, y, z] = [n % 3, n / 3 % 3, n / 9].map(|v| v as f32 / 2.0);
+                        let (from, to) = view.ray([x, y]);
+                        let way = (Vec3::from(to) - Vec3::from(from)).normalize();
+                        let at = Vec3::from(from) + way * (start + (cascade.end - start) * z);
+                        let p = cascade.matrix.transform_point3(at);
+                        let inside = p.x.abs() < 1.0 && p.y.abs() < 1.0 && p.z > 0.0 && p.z < 1.0;
+                        assert!(inside, "{fov} {eye:?} {i}: {p}");
+                    }
+                    start = cascade.end * (1.0 - BLEND);
+                }
+                assert!(start > Vec3::from(eye).length(), "the target has shadows");
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_takes_only_what_can_shade_its_part_of_the_view() {
+        let count = |at: Vec3| {
+            let mut w = World::default();
+            crate::lit(&mut w);
+            w.sky.sun = [0.0, 1.0, 0.0];
+            w.spawn((Pos(at.to_array()), Shape::Box([1.0; 3])));
+            let told = crate::describe::describe(&w, &serde_json::json!({}), (160, 90), &mut None);
+            told.unwrap()["shadows"].clone()
+        };
+        for (at, told) in [
+            ([0.0, 0.0, 0.0], [1, 1, 1]),
+            // Out of view, toward the sun.
+            ([0.0, 600.0, 0.0], [1, 1, 1]),
+            ([0.0, -600.0, 0.0], [0, 0, 0]),
+            ([0.0, 0.0, 30.0], [0, 1, 1]),
+            ([0.0, 0.0, 90.0], [0, 0, 1]),
+            ([900.0, 0.0, 0.0], [0, 0, 0]),
+        ] {
+            assert_eq!(count(at.into()), serde_json::json!(told), "{at:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_box_far_from_the_camera_and_its_target_shades_the_floor() {
+        let floor = |roof: bool| {
+            let world = world(|w| {
+                // The middle of the view is 60 metres away, at [0, 0, 45].
+                w.camera.eye = [0.0, 40.0, 0.0];
+                w.camera.target = [0.0, 36.0, 4.5];
+                w.sky.sun = [1.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 45.0]), Shape::Box([40.0, 1.0, 40.0])));
+                if roof {
+                    w.spawn((Pos([4.0, 4.0, 45.0]), Shape::Box([4.0, 0.2, 6.0])));
+                }
+            });
+            look(&world, [[50, 50]])[0][0]
+        };
+        let (open, shaded) = (floor(false), floor(true));
+        assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+    }
+
+    /// Down the middle of the view, from 6 to 130 metres: a floor in the shadow of a
+    /// long wall, and without it, is all of one brightness.
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn no_seam_shows_where_a_map_gives_way_to_the_next() {
+        let column = |wall: bool| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 7.0, 0.0];
+                w.camera.target = [0.0, 0.0, 14.0];
+                w.sky.sun = [1.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 100.0]), Shape::Box([80.0, 1.0, 300.0])));
+                if wall {
+                    w.spawn((Pos([5.0, 5.0, 100.0]), Shape::Box([1.0, 10.0, 300.0])));
+                }
+            });
+            // The first of these rows sees the floor 130 metres away.
+            look(&world, std::array::from_fn::<_, 98, _>(|i| [50, i + 3])).map(|c| c[0])
+        };
+        let (open, shaded) = (column(false), column(true));
+        let even = |c: &[u8]| c.iter().all(|v| v.abs_diff(c[97]) <= 1);
+        assert!(even(&open), "{open:?}");
+        assert!(even(&shaded), "{shaded:?}");
+        assert!(shaded[97] + 30 < open[97]);
+    }
+
+    /// Brightness of the floor under the middle of the view, seen from above.
+    fn floor_under(box_above: bool, sun: [f32; 3]) -> u8 {
+        let world = world(|w| {
+            w.camera.eye = [0.0, 12.0, -0.1];
+            w.sky.sun = sun;
+            w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            if box_above {
+                // Beside the view ray, so only its shadow is in the middle.
+                w.spawn((Pos([1.2, 3.0, -0.9]), Shape::Box([1.0, 0.2, 1.0])));
+            }
+        });
+        look(&world, [[50, 50]])[0][0]
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_box_above_shades_the_floor() {
+        let sun = crate::Sky::day().sun;
+        let (open, shaded) = (floor_under(false, sun), floor_under(true, sun));
+        assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+        // The other way around, the shadow falls on the other side.
+        let turned = floor_under(true, [-0.4, 1.0, 0.3]);
+        assert!(turned.abs_diff(open) <= 2, "open {open}, turned {turned}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_sun_straight_above_still_casts_shadows() {
+        let world = world(|w| {
+            w.camera.eye = [0.0, 4.0, 8.0];
+            w.sky.sun = [0.0, 1.0, 0.0];
+            w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            w.spawn((Pos([0.0, 3.0, 0.0]), Shape::Box([2.0, 0.2, 2.0])));
+        });
+        let [shaded, open] = look(&world, [[50, 50], [90, 50]]);
+        assert!(shaded[0] + 30 < open[0], "open {open:?}, shaded {shaded:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_cut_surface_casts_a_shadow_with_the_same_holes() {
+        // The sun is tilted, so the shadow falls beside the sheet, where the
+        // camera looks. The sheet has four stripes: red, blue, red, blue.
+        let stripes = |cutout| {
+            let world = world(|w| {
+                w.camera.eye = [-2.0, 8.0, -0.1];
+                w.camera.target = [-2.0, 0.0, 0.0];
+                w.sky.sun = [1.0, 1.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                let glb = crate::model::sheet(WrappingMode::Repeat, true, [1.0; 3], cutout);
+                let model = w.load_model(&glb);
+                w.spawn((Pos([0.0, 2.0, 0.0]), Rotation([90.0, 0.0, 0.0]), model));
+            });
+            let [open, stripes @ ..] =
+                look(&world, [[50, 90], [40, 50], [47, 50], [53, 50], [60, 50]]);
+            stripes.map(|c| c[0] + 30 < open[0])
+        };
+        assert_eq!(stripes(None), [true; 4]);
+        let cut = stripes(Some(0.5));
+        assert!(
+            cut == [true, false, true, false] || cut == [false, true, false, true],
+            "{cut:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_box_out_of_view_is_culled_but_still_casts_its_shadow() {
+        let floor = |wall: bool| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 6.0, -0.1];
+                w.sky.sun = [1.0, 0.5, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                if wall {
+                    w.spawn((Pos([6.0, 2.0, 0.0]), Shape::Box([0.5, 4.0, 4.0])));
+                }
+            });
+            let scene = Scene::new(&world, (EDGE, EDGE), &mut Default::default());
+            assert_eq!((scene.drawn, scene.culled), (1, usize::from(wall)));
+            look(&world, [[50, 50]])[0][0]
+        };
+        let (open, shaded) = (floor(false), floor(true));
+        assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+    }
+}

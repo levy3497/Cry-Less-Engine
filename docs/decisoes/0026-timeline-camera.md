@@ -1,6 +1,8 @@
 # 0026 — Marcacoes no tempo e camera interpolada
 
-Estado: Proposta, 2026-12-22. Formato aprovado pelo mantenedor. Complementa 0018 e 0022.
+> **Estado da implementação:** Integrada. A lógica de cenas e gatilhos foi estendida em [0046](0046-scene-change.md) e [0049](0049-game-logic.md).
+
+Estado original: Proposta, 2026-12-22. Formato aprovado pelo mantenedor. Complementa 0018 e 0022.
 
 ## Contexto
 

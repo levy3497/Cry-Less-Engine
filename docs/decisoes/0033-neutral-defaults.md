@@ -1,5 +1,7 @@
 # 0033 — Aparência padrão neutra
 
+> **Estado da implementação:** Integrada; os defaults atuais também incluem a serialização compacta do [0042](0042-default-values.md).
+
 Estado: Aceita, 2026-12-22.
 
 ## Contexto
