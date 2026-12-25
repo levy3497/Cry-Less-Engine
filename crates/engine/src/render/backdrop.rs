@@ -34,7 +34,10 @@ impl Backdrop {
         data.extend([f32::from(u8::from(real)), 0.0, 0.0, 0.0]);
         queue.write_buffer(&self.uniform, 0, &super::bytes(&data));
         let pipeline = self.pipelines[usize::from(real)].get_or_insert_with(|| {
-            let module = device.create_shader_module(wgpu::include_wgsl!("../panorama.wgsl"));
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(super::shaders::source("panorama.wgsl").into()),
+            });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: None,

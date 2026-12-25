@@ -609,7 +609,16 @@ impl Game {
                 reply
             }
             Some("files") => {
-                let (reloaded, failed) = self.world.reload_files();
+                #[allow(unused_mut)]
+                let (mut reloaded, mut failed) = self.world.reload_files();
+                // The engine's own, for who works on it. Not in a release build,
+                // which would keep the path of this computer.
+                #[cfg(all(feature = "drawing", debug_assertions))]
+                render::shaders::reload(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/src").as_ref(),
+                    &mut reloaded,
+                    &mut failed,
+                );
                 json!({"tick": self.world.tick, "reloaded": reloaded, "failed": failed})
             }
             Some("set") => self

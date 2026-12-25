@@ -286,5 +286,13 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
         if real { fog = lit(fog); }
         color = mix(color, fog, clamp(away / span, 0.0, 1.0));
     }
-    return vec4f(color, v.sides.z);
+    var alpha = v.sides.z;
+    // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.
+    if frame.fog_end.z > 0.0 && alpha >= 1.0 {
+        let polish = clamp(1.0 - v.glow.w, 0.0, 1.0);
+        let f0 = mix(0.04, dot(base, vec3f(0.299, 0.587, 0.114)), v.sides.w);
+        let f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(normal, to_eye), 0.0, 1.0), 5.0);
+        alpha = 1.0 - f * polish * polish;
+    }
+    return vec4f(color, alpha);
 }

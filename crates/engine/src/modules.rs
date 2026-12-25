@@ -154,10 +154,7 @@ pub fn drawing(game: Game) -> Game {
 /// The time of one frame, drawn and waited for, after one that loads what it needs.
 #[cfg(feature = "drawing")]
 fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Value, String> {
-    let image = match image {
-        Some(image) => image,
-        empty => empty.insert(render::Camera2Image::new()?),
-    };
+    let image = render::Camera2Image::of(image)?;
     image.time(w, FRAME.0, FRAME.1)?;
     let time = image.time(w, FRAME.0, FRAME.1)?;
     Ok(json!({"frame_ms": (time.as_secs_f64() * 1e6).round() / 1e3}))
@@ -335,10 +332,7 @@ fn shot(
     };
     let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
     let path = request["path"].as_str().ok_or("`path` is required")?;
-    let image = match image {
-        Some(image) => image,
-        empty => empty.insert(render::Camera2Image::new()?),
-    };
+    let image = render::Camera2Image::of(image)?;
     use serde::Deserialize as _;
     let free = |key: &str| match &request[key] {
         Value::Null => Ok(None),
