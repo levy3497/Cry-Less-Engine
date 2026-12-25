@@ -43,7 +43,7 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
 }
 
 // How open each pixel is: 1 with nothing near it over its surface.
-// shortcut: 16 samples within half a metre; make the reach a choice when a game
+// shortcut: 16 samples within 0.7 m; make the reach a choice when a game
 // needs another scale.
 @fragment fn occlude(v: Out) -> @location(0) vec4f {
     let px = vec2i(v.position.xy);
@@ -52,7 +52,7 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
     let p = placed(px, d);
     var n = normalize(cross(along(px, p, vec2i(0, 1)), along(px, p, vec2i(1, 0))));
     if dot(n, shape.eye.xyz - p) < 0.0 { n = -n; }
-    let reach = 0.5;
+    let reach = 0.7;
     let texel = max(distance(p, placed(px + vec2i(1, 0), d)), 0.00001);
     let radius = min(reach / texel, f32(textureDimensions(depth).y) * 0.2);
     // Each pixel turns the spiral its own way; the blur after it evens that out.
@@ -64,10 +64,10 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
         let to = seen(px + vec2i(vec2f(cos(angle), sin(angle)) * far * radius)) - p;
         let away = length(to);
         if away > 0.0001 {
-            covered += max(dot(n, to / away) - 0.1, 0.0) * clamp(1.0 - away / reach, 0.0, 1.0);
+            covered += max(dot(n, to / away) - 0.1, 0.0) * clamp(1.0 - away * away / (reach * reach), 0.0, 1.0);
         }
     }
-    return vec4f(vec3f(clamp(1.0 - covered * 0.25 * shape.what.x, 0.0, 1.0)), 1.0);
+    return vec4f(vec3f(clamp(1.0 - covered * 0.6 * shape.what.x, 0.0, 1.0)), 1.0);
 }
 
 // How blurred a surface at this depth is, from 0 to 1.
