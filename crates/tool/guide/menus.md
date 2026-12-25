@@ -42,3 +42,28 @@ fn pause_menu(w: &mut cryless::World) {
     });
 }
 ```
+
+## Fonte própria
+
+A fonte é parte do visual: não deixe a padrão. Ponha um `.ttf` ou `.otf` em `resources/` e registre no `setup`:
+
+```rust
+use cryless::egui::{FontData, FontDefinitions, FontFamily, FontId};
+
+/// No `setup`: `fonte(w, include_bytes!("../resources/titulo.ttf"))`.
+fn fonte(w: &mut cryless::World, arquivo: &'static [u8]) {
+    let mut fontes = FontDefinitions::default();
+    fontes.font_data.insert("titulo".into(), FontData::from_static(arquivo).into());
+    fontes.families.insert(FontFamily::Name("titulo".into()), vec!["titulo".into()]);
+    w.ui().set_fonts(fontes);
+}
+
+/// Use no `Painter` (`p.text`) ou em `RichText::font`.
+fn titulo() -> FontId {
+    FontId::new(32.0, FontFamily::Name("titulo".into()))
+}
+```
+
+- Use só fonte com licença livre (OFL, por exemplo) e ponha a licença num arquivo `LICENSE-fonte.txt` do projeto, que vai no pacote. **Não copie fontes do sistema.** Se não houver fonte no projeto, peça uma ao dono, sugerindo qual combina.
+- Confira se ela tem os acentos.
+- O componente `Text` usa sempre a fonte padrão: texto com a sua fonte é desenhado no `egui`.
