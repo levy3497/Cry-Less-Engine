@@ -102,7 +102,6 @@ pub(crate) struct Renderer {
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
     post: Option<post::Post>,
-    #[cfg(feature = "effects")]
     format: wgpu::TextureFormat,
     #[cfg(feature = "effects")]
     backdrop: Option<backdrop::Backdrop>,
@@ -183,7 +182,6 @@ impl Renderer {
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
-            #[cfg(feature = "effects")]
             format,
             #[cfg(feature = "effects")]
             backdrop: None,
