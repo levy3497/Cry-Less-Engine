@@ -146,19 +146,19 @@ impl Lands {
     }
 
     /// Draws what the pass of the camera, or of one cascade, needs.
-    pub fn draw(
+    pub fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass,
         lands: &[Land],
         cascade: Option<usize>,
-        skin: &wgpu::BindGroup,
+        skin: impl Fn(u32) -> &'a wgpu::BindGroup,
     ) {
         let Some((indices, levels)) = &self.indices else {
             return;
         };
-        pass.set_bind_group(1, skin, &[]);
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
         for land in lands {
+            pass.set_bind_group(1, skin(land.instance), &[]);
             pass.set_vertex_buffer(0, self.made[&land.id].1.slice(..));
             for (i, block) in land.blocks_in(cascade) {
                 let first = (i * BLOCK_VERTICES) as i32;

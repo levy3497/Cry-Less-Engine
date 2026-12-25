@@ -92,6 +92,10 @@ pub(crate) struct Renderer {
     /// Textures of each loaded model, uploaded on first use, and of which file:
     /// one for each pair of color and normal map that its parts use.
     images: Vec<(Option<Weak<Asset>>, Skins)>,
+    /// The pictures of `load_image` on the GPU, and the groups of each with its
+    /// normal map, as `scene::picture` names them.
+    pictures: Vec<(Weak<Image>, wgpu::TextureView)>,
+    tiles: HashMap<(usize, usize), Skin>,
     lands: Lands,
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
@@ -170,6 +174,8 @@ impl Renderer {
             uniform,
             shadows,
             white,
+            pictures: vec![],
+            tiles: HashMap::new(),
             images: vec![],
             lands: Lands::default(),
             #[cfg(feature = "effects")]
@@ -313,6 +319,35 @@ impl Renderer {
                 None => self.images.push(entry),
             }
         }
+        let same = self.pictures.len() <= world.pictures.len()
+            && self
+                .pictures
+                .iter()
+                .zip(&world.pictures)
+                .all(|((was, _), now)| was.as_ptr() == Arc::as_ptr(now));
+        if !same {
+            self.pictures.clear();
+            self.tiles.clear();
+        }
+        for image in &world.pictures[self.pictures.len()..] {
+            let view = upload(&self.device, &self.queue, image);
+            self.pictures.push((Arc::downgrade(image), view));
+        }
+        for i in 0..(scene.instances.len() / INSTANCE_FLOATS) as u32 {
+            let Some(key) = scene::picture(&scene.instances, i) else {
+                continue;
+            };
+            let Some((_, color)) = self.pictures.get(key.0) else {
+                continue;
+            };
+            self.tiles.entry(key).or_insert_with(|| {
+                let bumps = key.1.checked_sub(1).and_then(|i| self.pictures.get(i));
+                let bumps = bumps.map_or(&self.flat, |(_, view)| view);
+                let pipelines = [&self.pipeline, &self.shadows.pipeline];
+                let repeat = [wgpu::AddressMode::Repeat; 2];
+                skin(&self.device, pipelines, color, bumps, repeat)
+            });
+        }
         let mut lights: Vec<f32> = lamps
             .iter()
             .flat_map(|(_, [x, y, z], l)| {
@@ -366,10 +401,28 @@ impl Renderer {
                     }
                 }
             };
+            // The same for plain shapes, each run with its picture.
+            // shortcut: neighbors with different pictures are a draw each; sort the
+            // instances by picture when a game has thousands of them.
+            let tile = |i: u32| {
+                let key = scene::picture(&scene.instances, i);
+                key.and_then(|key| self.tiles.get(&key))
+                    .map(|skins| (key, &skins[skin]))
+            };
+            let tiled = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
+                let instances: Vec<u32> = (first..first + count).collect();
+                for run in instances.chunk_by(|a, b| tile(*a).map(|t| t.0) == tile(*b).map(|t| t.0))
+                {
+                    let group = tile(run[0]).map_or(&self.white[skin], |t| t.1);
+                    pass.set_bind_group(1, group, &[]);
+                    draw(pass, vertices.clone(), run[0], run.len() as u32);
+                }
+                pass.set_bind_group(1, &self.white[skin], &[]);
+            };
             let (mut vertex, mut instance) = (0, 0);
             for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
                 let count = if camera { visible } else { all };
-                draw(pass, vertex..vertex + size, instance, count);
+                tiled(pass, vertex..vertex + size, instance, count);
                 (vertex, instance) = (vertex + size, instance + all);
             }
             for part in &scene.posed {
@@ -384,8 +437,9 @@ impl Renderer {
                 let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
                 draw(pass, 0..size, part.instance, count);
             }
-            self.lands
-                .draw(pass, &scene.lands, cascade, &self.white[skin]);
+            self.lands.draw(pass, &scene.lands, cascade, |i| {
+                tile(i).map_or(&self.white[skin], |t| t.1)
+            });
         };
         for i in 0..shadow::CASCADES {
             objects(&mut self.shadows.pass(encoder, i), Some(i));
@@ -503,7 +557,9 @@ impl Renderer {
                     None => {
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
                         let first: u32 = self.sizes[..one.shape].iter().sum();
-                        (first..first + self.sizes[one.shape], None)
+                        let key = scene::picture(&scene.instances, one.instance);
+                        let texture = key.and_then(|key| self.tiles.get(&key));
+                        (first..first + self.sizes[one.shape], texture)
                     }
                 };
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
@@ -1165,6 +1221,44 @@ mod tests {
         world.sky.soft = 4.0;
         let soft = look(&world, row);
         assert!(steps(&soft) < steps(&hard), "{hard:?} {soft:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_picture_is_upright_on_a_box_and_a_missing_one_is_white() {
+        // Red over blue, green to the right of red.
+        let mut image = vec![];
+        let mut encoder = png::Encoder::new(&mut image, 64, 64);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        let row = |a: [u8; 3], b: [u8; 3]| [a.repeat(32), b.repeat(32)].concat().repeat(32);
+        let top = row([255, 0, 0], [0, 255, 0]);
+        let bottom = row([0, 0, 255], [0, 0, 255]);
+        writer.write_image_data(&[top, bottom].concat()).unwrap();
+        writer.finish().unwrap();
+        let mut world = world(|w| {
+            (w.sky.sun_color, w.sky.ambient) = ([0.0; 3], [1.0; 3]);
+            w.camera.eye = FRONT;
+        });
+        let picture = world.load_image(&image);
+        let painted = |image| Material {
+            pattern: Some(Pattern::Image {
+                image,
+                size: 4.0,
+                relief: None,
+            }),
+            ..Material::default()
+        };
+        let wall = Shape::Box([4.0, 4.0, 1.0]);
+        let id = world.spawn((Pos::default(), wall, Color([1.0; 3]), painted(picture)));
+        let at = [[40, 40], [60, 40], [40, 60]];
+        let [left, right, below] = look(&world, at);
+        assert!(left[0] > 200 && left[1] < 60, "{left:?}");
+        assert!(right[1] > 200 && right[0] < 60, "{right:?}");
+        assert!(below[2] > 200 && below[0] < 60, "{below:?}");
+        world.set(id, painted(crate::Picture(7)));
+        let [plain] = look(&world, [[40, 40]]);
+        assert!(near(plain, [255; 3], 4), "{plain:?}");
     }
 
     #[cfg(feature = "effects")]
