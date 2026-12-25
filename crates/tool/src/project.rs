@@ -102,7 +102,7 @@ opt-level = 3
         (".mcp.json", &mcp),
         ("src/main.rs", include_str!("../template/main.rs")),
         ("src/tests.rs", include_str!("../template/tests.rs")),
-        ("assets/.gitkeep", ""),
+        ("resources/.gitkeep", ""),
     ];
     for (file, text) in files {
         let path = folder.join(file);

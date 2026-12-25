@@ -196,6 +196,10 @@ pub fn pack(project: &Path) -> Result<String, String> {
     }
 
     for path in within(&project.join("resources"))? {
+        // Only there so that git keeps the empty folder.
+        if path.ends_with(".gitkeep") {
+            continue;
+        }
         let bytes = fs::read(&path).map_err(|e| e.to_string())?;
         let inside = path.strip_prefix(project).map_err(|e| e.to_string())?;
         files.push((inside.display().to_string().replace('\\', "/"), bytes));

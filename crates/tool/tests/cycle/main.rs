@@ -75,12 +75,14 @@ fn edit_rebuild_and_return_to_the_same_point() {
     for asset in ["bear.glb", "gate.wav"] {
         std::fs::copy(
             workspace.join("crates/demo/assets").join(asset),
-            project.join("assets").join(asset),
+            project.join("resources").join(asset),
         )
         .unwrap();
     }
     let main = project.join("src/main.rs");
-    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs"))
+        .unwrap()
+        .replace("../assets/", "../resources/");
     // A click leaves a mark that records the mouse.
     let good = demo.replace(
         ".tick(walk)",
@@ -297,7 +299,7 @@ fn a_test_clicks_a_menu_and_types_into_it() {
                     if ui.add_sized([200.0, 40.0], egui::Button::new("+")).clicked() {
                         name += "!";
                         w.pause(true);
-                        let sound = w.load_sound(include_bytes!("../assets/gate.wav"));
+                        let sound = w.load_sound(include_bytes!("../resources/gate.wav"));
                         w.name_sound(&sound, "gate");
                         w.play(cryless::Sound { volume: 0.5, ..sound });
                     }
@@ -308,7 +310,7 @@ fn a_test_clicks_a_menu_and_types_into_it() {
     assert_ne!(with_menu, code);
     std::fs::write(&main, with_menu).unwrap();
     let sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/assets/gate.wav");
-    std::fs::copy(sound, project.join("assets/gate.wav")).unwrap();
+    std::fs::copy(sound, project.join("resources/gate.wav")).unwrap();
     let test = r#"
 #[test]
 fn a_click_and_a_text_reach_the_menu() {
