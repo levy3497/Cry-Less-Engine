@@ -186,10 +186,24 @@ pub(super) fn instance(
     let [a, b, c, d] = measure;
     out.extend([a.max(0.001), b.max(0.001), c, d]);
     let metal = finish.metal.clamp(0.0, 1.0);
-    out.extend([f32::from(u8::from(both_sides)), cutoff, 1.0, metal]);
+    // Under 0 in place of which faces show: glass, one face, and how much it bends.
+    let sides = match glass(finish) {
+        true => -finish.refraction.min(1.0),
+        false => f32::from(u8::from(both_sides)),
+    };
+    out.extend([sides, cutoff, 1.0, metal]);
 }
 
 /// Something half seen through: one instance of a shape's mesh or of a model's part.
+/// Whether the instance at `i` bends what is behind it.
+pub(super) fn bends(instances: &[f32], i: u32) -> bool {
+    instances[(i as usize + 1) * INSTANCE_FLOATS - 4] < 0.0
+}
+
+fn glass(finish: Material) -> bool {
+    finish.refraction > 0.0
+}
+
 /// The picture and normal map of one instance, if it has a `Pattern::Image`.
 pub(super) fn picture(instances: &[f32], i: u32) -> Option<(usize, usize)> {
     let at = i as usize * INSTANCE_FLOATS;
@@ -208,6 +222,14 @@ type Far = (f32, usize, Option<Posed>, Vec<f32>);
 
 fn opacity(world: &World, id: crate::Id) -> f32 {
     world.get(id).map_or(1.0, |Opacity(a)| a.clamp(0.0, 1.0))
+}
+
+/// The `Opacity` of an object; glass without one is nearly all seen through.
+fn seen_through(world: &World, id: crate::Id, finish: Material) -> f32 {
+    match world.get::<Opacity>(id) {
+        None if glass(finish) => 0.15,
+        _ => opacity(world, id),
+    }
 }
 
 /// The same model at the last pose of `World::pose_rate`.
@@ -461,9 +483,9 @@ impl Scene {
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
-            let alpha = opacity(world, id);
-            if alpha < 1.0 {
-                if hidden == 0 && alpha > 0.0 {
+            let alpha = seen_through(world, id, finish);
+            if alpha < 1.0 || glass(finish) {
+                if hidden == 0 && (alpha > 0.0 || glass(finish)) {
                     for (mesh, piece) in pieces(shape) {
                         let color = [r, g, b, piece.w_axis.y];
                         let mut one = vec![];
@@ -543,10 +565,10 @@ impl Scene {
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
             let level = lod::level(camera.pixels(center, ball), world.detail);
-            let alpha = opacity(world, id);
-            if alpha < 1.0 {
-                if visible && alpha > 0.0 {
-                    let finish: Material = world.get(id).unwrap_or_default();
+            let finish: Material = world.get(id).unwrap_or_default();
+            let alpha = seen_through(world, id, finish);
+            if alpha < 1.0 || glass(finish) {
+                if visible && (alpha > 0.0 || glass(finish)) {
                     let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
                     for (part, mesh) in pose.asset.parts.iter().zip(pose.level(level)) {
                         if mesh.vertices.is_empty() {

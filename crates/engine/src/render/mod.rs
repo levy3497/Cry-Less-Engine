@@ -390,21 +390,27 @@ impl Renderer {
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
-        let frame = group(
-            &self.device,
-            &self.pipeline.get_bind_group_layout(0),
-            &[
-                self.uniform.as_entire_binding(),
-                wgpu::BindingResource::TextureView(&self.shadows.map),
-                wgpu::BindingResource::Sampler(&self.shadows.compare),
-                lights.as_entire_binding(),
-                wgpu::BindingResource::TextureView(&self.panorama.1),
-                wgpu::BindingResource::Sampler(&self.around),
-                wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
-                faces.as_entire_binding(),
-                reaching.as_entire_binding(),
-            ],
-        );
+        let blank = upload(&self.device, &self.queue, &blank());
+        // The bindings of the frame, with what glass bends.
+        let bound = |renderer: &Renderer, behind: &wgpu::TextureView| {
+            group(
+                &renderer.device,
+                &renderer.pipeline.get_bind_group_layout(0),
+                &[
+                    self.uniform.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(&renderer.shadows.map),
+                    wgpu::BindingResource::Sampler(&renderer.shadows.compare),
+                    lights.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(&renderer.panorama.1),
+                    wgpu::BindingResource::Sampler(&renderer.around),
+                    wgpu::BindingResource::TextureView(&renderer.shadows.lamp_map),
+                    faces.as_entire_binding(),
+                    reaching.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(behind),
+                ],
+            )
+        };
+        let frame = bound(self, &blank);
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
         let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
@@ -506,8 +512,16 @@ impl Renderer {
         let mut deep = depth.clone();
         #[allow(unused_mut)]
         let mut extent = size;
+        // Glass needs the solid things as an image of their own.
+        #[cfg_attr(not(feature = "effects"), allow(unused_variables))]
+        let glass = cfg!(feature = "effects")
+            && scene
+                .clear
+                .iter()
+                .any(|one| scene::bends(&scene.instances, one.instance));
         #[cfg(feature = "effects")]
         if real
+            || glass
             || sky.smooth
             || !world.effect.is_empty()
             || sky.antialias > 0.0
@@ -521,7 +535,7 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= whole_image(&sky) || sky.taa || sky.smaa;
+            after |= whole_image(&sky) || sky.taa || sky.smaa || glass;
             // As large as the device takes.
             let most = self.device.limits().max_texture_dimension_2d;
             let times = 1.0
@@ -620,6 +634,39 @@ impl Renderer {
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
+        // With glass, the solid things are copied aside and the pass starts again.
+        #[cfg(feature = "effects")]
+        if glass {
+            drop(pass);
+            let kept = self
+                .post
+                .as_ref()
+                .and_then(|post| post.keep_behind(encoder));
+            let second = bound(self, kept.as_ref().unwrap_or(&blank));
+            pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: color,
+                        depth_slice: None,
+                        resolve_target: resolve,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: hidden,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            pass.set_bind_group(0, &second, &[]);
+        }
         // From the farthest, so that the nearer ones mix over them.
         if let Some(placed) = placed.as_ref().filter(|_| !scene.clear.is_empty()) {
             pass.set_pipeline(mixed);
@@ -850,6 +897,10 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         (
             Stages::FRAGMENT,
             buffer(Buffer::Storage { read_only: true }),
+        ),
+        (
+            Stages::FRAGMENT,
+            texture(Sample::Float { filterable: true }, Shape::D2),
         ),
     ]);
     let float = Sample::Float { filterable: true };
@@ -1585,6 +1636,43 @@ mod tests {
         let changed = plain.chunks(4).zip(smooth.chunks(4));
         let changed = changed.filter(|(a, b)| a != b).count();
         assert!(changed < 600, "{changed}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn glass_bends_what_is_behind_it() {
+        use crate::Opacity;
+        // A white bar behind a ball of glass, seen from the front.
+        let shot = |refraction: f32| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                let glow = Material {
+                    glow: [1.0; 3],
+                    ..Material::default()
+                };
+                let bar = Pos([0.3, 0.0, -1.5]);
+                w.spawn((bar, Shape::Box([0.15, 4.0, 0.1]), glow));
+                let finish = Material {
+                    refraction,
+                    ..Material::default()
+                };
+                let ball = Shape::Sphere(0.8);
+                w.spawn((Pos::default(), ball, finish, Opacity(0.05)));
+            });
+            let png = Camera2Image::new().unwrap().png(&world, EDGE, EDGE, &[]);
+            decode(png.unwrap())
+        };
+        // Where the bar is on the middle row.
+        let bar = |pixels: &[u8]| {
+            let row = (EDGE / 2 * EDGE) as usize;
+            (0..EDGE as usize)
+                .filter(|x| pixels[(row + x) * 4] > 150)
+                .collect::<Vec<_>>()
+        };
+        let (thin, bent) = (bar(&shot(0.0)), bar(&shot(1.0)));
+        assert!(!thin.is_empty() && thin != bent, "{thin:?} {bent:?}");
     }
 
     #[cfg(feature = "effects")]

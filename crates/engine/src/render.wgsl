@@ -31,6 +31,8 @@ struct Lamp { place: vec4f, color: vec4f }
 // For each of 16 by 9 parts of the screen, where its list of lamps starts and how
 // long it is; then the lists.
 @group(0) @binding(8) var<storage, read> reaching: array<u32>;
+// What was drawn before the glass, for it to bend; one blank pixel until then.
+@group(0) @binding(9) var behind: texture_2d<f32>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -273,6 +275,15 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     }
     return light;
 }
+// What was drawn behind a pixel of glass, moved against the slope of its surface.
+fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
+    let here = frame.view * vec4f(world, 1.0);
+    let out = frame.view * vec4f(world + normal * 0.3 * how, 1.0);
+    let way = (here.xy / here.w - out.xy / out.w) * vec2f(0.5, -0.5);
+    let size = vec2f(textureDimensions(behind));
+    let at = clamp(pixel + way * size, vec2f(0.0), size - 1.0);
+    return textureLoad(behind, vec2i(at), 0).rgb;
+}
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
     let texel = textureSample(image, image_sampler, uv) * v.color;
@@ -281,7 +292,7 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     // Before any pixel is dropped: it looks at its neighbors.
     var normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let rough = bumped(normal, v.world, uv, map);
-    if texel.a < v.sides.y || (!front && v.sides.x == 0.0) { discard; }
+    if texel.a < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
     if real { normal = rough; }
     let base = lit(patterned(v, texel.rgb));
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
@@ -333,6 +344,13 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
         color += shine;
     }
     var alpha = v.sides.z;
+    if v.sides.x < 0.0 {
+        // What is behind, taken from where the slope of the surface points to,
+        // tinted by its color, under the surface itself.
+        let through = bent(v.world, normal, -v.sides.x, v.position.xy);
+        color = mix(through * mix(vec3f(1.0), base, 0.5), color, alpha);
+        alpha = 1.0;
+    }
     // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.
     if frame.fog_end.z > 0.0 && alpha >= 1.0 {
         let polish = clamp(1.0 - v.glow.w, 0.0, 1.0);

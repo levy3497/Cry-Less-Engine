@@ -29,6 +29,8 @@ struct Images {
     /// The light each pixel gets from those around it, at half the size.
     bounced: wgpu::TextureView,
     shaped: wgpu::TextureView,
+    /// The solid things of the scene, for glass to bend.
+    behind: wgpu::TextureView,
     /// The scene smeared by the movement of the camera.
     moved: wgpu::TextureView,
     /// This frame and the one before, mixed with those before them, for TAA.
@@ -106,6 +108,14 @@ impl Post {
         }
     }
 
+    /// Copies what the scene has so far, and gives the copy.
+    pub fn keep_behind(&self, encoder: &mut wgpu::CommandEncoder) -> Option<wgpu::TextureView> {
+        let images = self.images.as_ref()?;
+        let [from, to] = [&images.scene, &images.behind].map(|view| view.texture());
+        encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), from.size());
+        Some(images.behind.clone())
+    }
+
     /// The depth that goes with a scene larger than the screen.
     pub fn depth(&self) -> Option<wgpu::TextureView> {
         let images = self.images.as_ref()?;
@@ -159,7 +169,9 @@ impl Post {
                     dimension: wgpu::TextureDimension::D2,
                     format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
                 texture.create_view(&Default::default())
@@ -174,6 +186,7 @@ impl Post {
                 bounced: image(size, 1, format),
                 shaped: image(size, 0, format),
                 moved: image(size, 0, format),
+                behind: image(size, 0, format),
                 history: std::array::from_fn(|_| image(size, 0, format)),
                 done: image(size, 0, self.format),
                 edges: image(size, 0, MARKS),

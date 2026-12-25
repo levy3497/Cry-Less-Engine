@@ -197,6 +197,10 @@ pub struct Material {
     pub pattern: Option<Pattern>,
     /// From 0, not a metal, to 1, a metal. Seen with `Sky::exposure`.
     pub metal: f32,
+    /// Glass that bends what is behind it: above 0 and up to 1. `Opacity` is then
+    /// how much of the surface itself shows, 0.15 without one. Bent with the
+    /// `effects` feature; only solid things are seen through it.
+    pub refraction: f32,
 }
 
 impl Default for Material {
@@ -206,6 +210,7 @@ impl Default for Material {
             glow: [0.0; 3],
             pattern: None,
             metal: 0.0,
+            refraction: 0.0,
         }
     }
 }
