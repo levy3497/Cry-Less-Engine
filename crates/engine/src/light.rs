@@ -49,6 +49,22 @@ pub struct Sky {
     /// made smaller for the screen. 1 draws twice the pixels each way, four
     /// times the work; 0.5 draws 1.5 times; 0 off. Needs the `effects` feature.
     pub antialias: f32,
+    /// Color correction of the finished image, 0 leaves it as it is. -1 takes
+    /// all color away, 1 doubles it. Needs the `effects` feature, like the four
+    /// below.
+    pub saturation: f32,
+    /// -1 flat gray, 1 doubles the distance from the middle gray.
+    pub contrast: f32,
+    /// -1 bluish, 1 orange.
+    pub warmth: f32,
+    /// Sunlight seen in the air, cut into beams by what shades it, and a glow
+    /// around lamps. 1 is a light mist; 0 none. Only in front of objects, not
+    /// against the background.
+    pub shafts: f32,
+    /// What moves across the screen because the camera moved in the last step is
+    /// smeared that way. 1 is the whole movement; 0 off. Objects that move by
+    /// themselves stay sharp.
+    pub motion_blur: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -81,6 +97,11 @@ impl Sky {
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,
+            saturation: 0.0,
+            contrast: 0.0,
+            warmth: 0.0,
+            shafts: 0.0,
+            motion_blur: 0.0,
         }
     }
 

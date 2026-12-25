@@ -1,6 +1,6 @@
 // What needs the depth of the scene: the shade where surfaces meet, the blur of
-// what is out of focus, what smooth surfaces mirror and the light that goes from
-// one surface to the next.
+// what is out of focus, what smooth surfaces mirror, the light that goes from one
+// surface to the next and the smear of a moving camera.
 struct Shape {
     // From the screen back to the world.
     back: mat4x4f,
@@ -10,6 +10,8 @@ struct Shape {
     what: vec4f,
     // From the world to the screen.
     front: mat4x4f,
+    // The view before the last step; then in x how much of the movement smears.
+    before: mat4x4f, blur: vec4f,
 }
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
@@ -239,4 +241,21 @@ fn mirrored(px: vec2i) -> vec4f {
         color *= open / 16.0;
     }
     return vec4f(color, 1.0);
+}
+
+// The mean along the way the pixel came on the screen since the last step.
+@fragment fn smear(v: Out) -> @location(0) vec4f {
+    let px = vec2i(v.position.xy);
+    let now = textureSampleLevel(image, linear, v.uv, 0.0);
+    let old = shape.before * vec4f(placed(px, deep(px)), 1.0);
+    if old.w <= 0.0 { return now; }
+    var way = (v.uv - (old.xy / old.w * vec2f(0.5, -0.5) + 0.5)) * shape.blur.x;
+    // A jump of the camera must not smear the whole screen.
+    way *= min(1.0, 0.06 / max(length(way), 0.000001));
+    var color = vec3f(0.0);
+    for (var i = 0; i < 16; i++) {
+        let along = (f32(i) + 0.5) / 16.0 - 0.5;
+        color += textureSampleLevel(image, linear, v.uv + way * along, 0.0).rgb;
+    }
+    return vec4f(color / 16.0, now.a);
 }

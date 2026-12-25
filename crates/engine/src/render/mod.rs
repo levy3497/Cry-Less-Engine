@@ -55,8 +55,7 @@ fn buffer(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgp
     })
 }
 
-fn view(world: &World, aspect: f32) -> Mat4 {
-    let camera = world.camera;
+fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
     let [_, up, forward] = camera.basis();
     let project = if camera.span == 0.0 {
         perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
@@ -232,7 +231,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let lamps = lamps(world);
-        let seen = view(world, width as f32 / height as f32);
+        let seen = view(world.camera, width as f32 / height as f32);
         let mut frame = seen.to_cols_array().to_vec();
         let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
@@ -278,7 +277,11 @@ impl Renderer {
         let shown = f32::from(u8::from(panorama.is_some()));
         // Whether `fs` notes in the alpha how much each pixel mirrors.
         let mirrors = cfg!(feature = "effects") && sky.reflections > 0.0;
-        frame.extend([sky.fog.end, shown, f32::from(u8::from(mirrors)), 0.0]);
+        let shafts = match cfg!(feature = "effects") {
+            true => sky.shafts.clamp(0.0, 8.0),
+            false => 0.0,
+        };
+        frame.extend([sky.fog.end, shown, f32::from(u8::from(mirrors)), shafts]);
         frame.extend(sky.ground);
         frame.push(match cfg!(feature = "effects") {
             true => sky.soft.clamp(0.0, 8.0),
@@ -486,15 +489,7 @@ impl Renderer {
             || sky.smooth
             || !world.effect.is_empty()
             || sky.antialias > 0.0
-            || [
-                sky.bloom,
-                sky.contact,
-                sky.focus,
-                sky.reflections,
-                sky.bounce,
-            ]
-            .iter()
-            .any(|&v| v > 0.0)
+            || whole_image(&sky)
         {
             let format = self.format;
             let post = self
@@ -502,15 +497,7 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= [
-                sky.bloom,
-                sky.contact,
-                sky.focus,
-                sky.reflections,
-                sky.bounce,
-            ]
-            .iter()
-            .any(|&v| v > 0.0);
+            after |= whole_image(&sky);
             // As large as the device takes.
             let most = self.device.limits().max_texture_dimension_2d;
             let times = 1.0
@@ -621,6 +608,9 @@ impl Renderer {
                 let shown = post::Seen {
                     depth: &deep,
                     back: seen.inverse(),
+                    before: world
+                        .before
+                        .map_or(seen, |camera| view(camera, width as f32 / height as f32)),
                     eye: world.camera.eye,
                     seconds: world.tick as f32 / 60.0,
                 };
@@ -649,6 +639,21 @@ impl Renderer {
             self.menus.draw(&mut pass, &menus);
         }
     }
+}
+
+/// Whether something asked for is done to the image after the scene.
+#[cfg(feature = "effects")]
+fn whole_image(sky: &crate::Sky) -> bool {
+    let added = [
+        sky.bloom,
+        sky.contact,
+        sky.focus,
+        sky.reflections,
+        sky.bounce,
+        sky.motion_blur,
+    ];
+    let changed = [sky.saturation, sky.contrast, sky.warmth];
+    added.iter().any(|&v| v > 0.0) || changed.iter().any(|&v| v != 0.0 && v.is_finite())
 }
 
 /// The shader of the objects.
@@ -1462,6 +1467,52 @@ mod tests {
         };
         let (plain, mixed) = (grays(0.0), grays(1.0));
         assert!(mixed > plain + 40, "{plain} {mixed}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn color_correction_shafts_and_motion_blur_change_the_image() {
+        // A red box on black, in the middle and beside it.
+        let shot = |change: &dyn Fn(&mut World)| {
+            let world = world(|w| {
+                w.sky.background = [0.0; 3];
+                let glow = Material {
+                    glow: [0.6, 0.1, 0.1],
+                    ..Material::default()
+                };
+                w.spawn((Pos::default(), Shape::Box([2.0; 3]), glow));
+                change(w);
+            });
+            let png = Camera2Image::new().unwrap().png(&world, EDGE, EDGE, &[]);
+            decode(png.unwrap())
+        };
+        let middle = |pixels: &[u8]| {
+            let at = ((EDGE / 2 * EDGE + EDGE / 2) * 4) as usize;
+            [pixels[at], pixels[at + 1], pixels[at + 2]]
+        };
+        let plain = shot(&|_| {});
+        let gray = middle(&shot(&|w| w.sky.saturation = -1.0));
+        assert!(gray[0].abs_diff(gray[1]) < 3, "{gray:?}");
+        let misty = middle(&shot(&|w| {
+            w.sky.shafts = 4.0;
+            w.sky.sun = [0.0, 1.0, -1.0];
+        }));
+        assert!(misty[1] > middle(&plain)[1] + 5, "{misty:?}");
+        // The camera came from the side: inside its edge the box mixes with what is
+        // behind.
+        let blurred = shot(&|w| {
+            w.sky.motion_blur = 1.0;
+            let mut old = w.camera;
+            old.eye[0] += 0.5;
+            old.target[0] += 0.5;
+            w.before = Some(old);
+        });
+        let reds = |pixels: &[u8]| {
+            let soft = pixels.chunks(4).filter(|p| (30..240).contains(&p[0]));
+            soft.count()
+        };
+        assert!(reds(&blurred) > reds(&plain) + 30);
     }
 
     #[cfg(feature = "effects")]

@@ -27,6 +27,8 @@ struct Images {
     /// The light each pixel gets from those around it, at half the size.
     bounced: wgpu::TextureView,
     shaped: wgpu::TextureView,
+    /// The scene smeared by the movement of the camera.
+    moved: wgpu::TextureView,
     /// The finished image, for the game's effect to read.
     done: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
@@ -37,6 +39,8 @@ struct Images {
 pub(super) struct Seen<'a> {
     pub depth: &'a wgpu::TextureView,
     pub back: glam::Mat4,
+    /// The view before the last step.
+    pub before: glam::Mat4,
     pub eye: [f32; 3],
     pub seconds: f32,
 }
@@ -49,8 +53,8 @@ pub(super) struct Post {
     glows: [Option<Glow>; 2],
     finish: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline,
-    /// `occlude`, `gather` and `apply`.
-    shapes: [Option<[wgpu::RenderPipeline; 3]>; 2],
+    /// `occlude`, `gather`, `apply` and `smear`.
+    shapes: [Option<[wgpu::RenderPipeline; 4]>; 2],
     shape: wgpu::Buffer,
     /// The last effect asked for, and its pipeline if it compiled.
     effect: (String, Option<wgpu::RenderPipeline>),
@@ -73,7 +77,7 @@ impl Post {
             module,
             glows: Default::default(),
             shapes: Default::default(),
-            shape: uniform(device, 160),
+            shape: uniform(device, 240),
             effect: Default::default(),
             info: uniform(device, 16),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -81,7 +85,7 @@ impl Post {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            uniform: uniform(device, 16),
+            uniform: uniform(device, 32),
             images: None,
         }
     }
@@ -135,6 +139,7 @@ impl Post {
                 shade: image(size, 0, format),
                 bounced: image(size, 1, format),
                 shaped: image(size, 0, format),
+                moved: image(size, 0, format),
                 done: image(size, 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
                 glow: std::array::from_fn(|i| image(out, i + 1, format)),
@@ -164,9 +169,15 @@ impl Post {
                 up: step("up", Some(add)),
             });
         }
-        if [sky.contact, sky.focus, sky.reflections, sky.bounce]
-            .iter()
-            .any(|&v| v > 0.0)
+        if [
+            sky.contact,
+            sky.focus,
+            sky.reflections,
+            sky.bounce,
+            sky.motion_blur,
+        ]
+        .iter()
+        .any(|&v| v > 0.0)
             && self.shapes[i].is_none()
         {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -174,7 +185,7 @@ impl Post {
                 source: wgpu::ShaderSource::Wgsl(super::shaders::source("shape.wgsl").into()),
             });
             self.shapes[i] = Some(
-                ["occlude", "gather", "apply"]
+                ["occlude", "gather", "apply", "smear"]
                     .map(|entry| pipeline(device, &module, entry, None, format)),
             );
         }
@@ -232,7 +243,16 @@ impl Post {
         ]
         .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         let smooth = f32::from(u8::from(sky.smooth));
-        let with = [bloom, smooth, exposure, 0.0];
+        let [saturation, contrast, warmth] = [sky.saturation, sky.contrast, sky.warmth].map(|v| {
+            if v.is_finite() {
+                v.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        let with = [
+            bloom, smooth, exposure, 0.0, saturation, contrast, warmth, 0.0,
+        ];
         queue.write_buffer(&self.uniform, 0, &super::bytes(&with));
         let mut pass = |pipeline: &wgpu::RenderPipeline,
                         entries: &[(u32, wgpu::BindingResource)],
@@ -276,8 +296,13 @@ impl Post {
         let mut source = &images.scene;
         let i = usize::from(images.wide);
         let (glows, shapes) = (&self.glows[i], &self.shapes[i]);
-        if let Some([occlude, gather, apply]) = shapes.as_ref().filter(|_| {
-            [contact, focus, reflections, bounce]
+        let blur = if sky.motion_blur > 0.0 {
+            sky.motion_blur.min(1.0)
+        } else {
+            0.0
+        };
+        if let Some([occlude, gather, apply, smear]) = shapes.as_ref().filter(|_| {
+            [contact, focus, reflections, bounce, blur]
                 .iter()
                 .any(|&v| v > 0.0)
         }) {
@@ -285,25 +310,37 @@ impl Post {
             shape.extend(seen.eye);
             shape.extend([0.0, contact, focus, reflections, bounce]);
             shape.extend(seen.back.inverse().to_cols_array());
+            shape.extend(seen.before.to_cols_array());
+            shape.extend([blur, 0.0, 0.0, 0.0]);
             queue.write_buffer(&self.shape, 0, &super::bytes(&shape));
             let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
             let shape = (3, self.shape.as_entire_binding());
-            pass(
-                occlude,
-                &[depth.clone(), shape.clone()],
-                &images.shade,
-                clear,
-            );
-            let [scene, sampler] = from(source);
-            if bounce > 0.0 {
-                let entries = [scene.clone(), depth.clone(), shape.clone()];
-                pass(gather, &entries, &images.bounced, clear);
+            if [contact, focus, reflections, bounce]
+                .iter()
+                .any(|&v| v > 0.0)
+            {
+                pass(
+                    occlude,
+                    &[depth.clone(), shape.clone()],
+                    &images.shade,
+                    clear,
+                );
+                let [scene, sampler] = from(source);
+                if bounce > 0.0 {
+                    let entries = [scene.clone(), depth.clone(), shape.clone()];
+                    pass(gather, &entries, &images.bounced, clear);
+                }
+                let shade = (4, wgpu::BindingResource::TextureView(&images.shade));
+                let bounced = (5, wgpu::BindingResource::TextureView(&images.bounced));
+                let entries = [scene, sampler, depth.clone(), shape.clone(), shade, bounced];
+                pass(apply, &entries, &images.shaped, clear);
+                source = &images.shaped;
             }
-            let shade = (4, wgpu::BindingResource::TextureView(&images.shade));
-            let bounced = (5, wgpu::BindingResource::TextureView(&images.bounced));
-            let entries = [scene, sampler, depth, shape, shade, bounced];
-            pass(apply, &entries, &images.shaped, clear);
-            source = &images.shaped;
+            if blur > 0.0 {
+                let [scene, sampler] = from(source);
+                pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
+                source = &images.moved;
+            }
         }
         // Without bloom its strength is 0, and what the small images hold is not seen.
         if let Some(glows) = glows.as_ref().filter(|_| bloom > 0.0) {
