@@ -3,9 +3,13 @@
 @group(0) @binding(1) var linear: sampler;
 @group(0) @binding(2) var glow: texture_2d<f32>;
 // x: how strong the glow is. y: 1 to smooth the edges. z: the exposure of the
-// realistic look, whose scene is light past white; 0 without it.
-// The second: saturation, contrast and warmth, 0 leaving each as it is.
+// realistic look, whose scene is light past white; 0 without it. w: how much the
+// exposure adapts to `adapted`.
+// The second: saturation, contrast and warmth, 0 leaving each as it is. w: how much
+// of what `measure` sees now goes into `adapted`.
 @group(0) @binding(3) var<uniform> finish_with: array<vec4f, 2>;
+// One pixel: how many times the light seen should double to be a middle gray.
+@group(0) @binding(4) var adapted: texture_2d<f32>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -24,11 +28,29 @@ fn around(uv: vec2f, reach: f32) -> vec3f {
     return 0.25 * (at(uv + d) + at(uv - d) + at(uv + vec2f(d.x, -d.y)) + at(uv + vec2f(-d.x, d.y)));
 }
 
+// Mixed over the value before by its alpha. The mean is of the logarithms, so that a
+// small lamp does not darken all.
+@fragment fn measure() -> @location(0) vec4f {
+    var sum = 0.0;
+    for (var y = 0; y < 36; y++) {
+        for (var x = 0; x < 64; x++) {
+            let light = dot(at((vec2f(f32(x), f32(y)) + 0.5) / vec2f(64.0, 36.0)), vec3f(0.2126, 0.7152, 0.0722));
+            sum += log2(clamp(light, 0.0001, 10000.0));
+        }
+    }
+    let doubles = clamp(log2(0.18) - sum / (64.0 * 36.0), -3.0, 3.0);
+    return vec4f(doubles, 0.0, 0.0, finish_with[1].w);
+}
+
+fn exposure() -> f32 {
+    return finish_with[0].z * exp2(finish_with[0].w * textureLoad(adapted, vec2i(0), 0).r);
+}
+
 // Only what is near white glows, or past it in the realistic look.
 @fragment fn bright(v: Out) -> @location(0) vec4f {
     let c = around(v.uv, 1.0);
     let wide = finish_with[0].z > 0.0;
-    let top = max(c.r, max(c.g, c.b)) * select(1.0, finish_with[0].z, wide);
+    let top = max(c.r, max(c.g, c.b)) * select(1.0, exposure(), wide);
     let least = select(0.8, 1.0, wide);
     return vec4f(c * max(top - least, 0.0) / max(top, 0.001) * select(5.0, 1.0, wide), 1.0);
 }
@@ -69,7 +91,7 @@ fn corrected(color: vec3f) -> vec3f {
 fn toned(uv: vec2f) -> vec3f {
     var c = at(uv) + textureSampleLevel(glow, linear, uv, 0.0).rgb * finish_with[0].x * 0.25;
     if finish_with[0].z == 0.0 { return c; }
-    c *= finish_with[0].z;
+    c *= exposure();
     c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
     return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }

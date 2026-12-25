@@ -1,6 +1,8 @@
 //! What is done to the whole image: the scene is drawn into an image of its own,
 //! shaded and blurred by its depth, then glow, edges and the game's effect.
 
+use std::cell::Cell;
+
 /// What the scene of the realistic look is drawn in: light past white is kept.
 /// What SMAA notes of each pixel.
 const MARKS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -77,6 +79,11 @@ pub(super) struct Post {
     info: wgpu::Buffer,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
+    /// For `Sky::auto_exposure`: its step, the one pixel it keeps, and the game's
+    /// time when it last ran.
+    measure: Option<wgpu::RenderPipeline>,
+    adapted: wgpu::TextureView,
+    measured: Cell<Option<f32>>,
     images: Option<Images>,
 }
 
@@ -104,8 +111,29 @@ impl Post {
                 ..Default::default()
             }),
             uniform: uniform(device, 32),
+            measure: None,
+            adapted: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: Default::default(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: WIDE,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default()),
+            measured: Cell::new(None),
             images: None,
         }
+    }
+
+    /// The next image owes nothing to the ones before.
+    pub fn forget(&self) {
+        self.taa.forget();
+        self.measured.set(None);
     }
 
     /// Copies what the scene has so far, and gives the copy.
@@ -203,6 +231,10 @@ impl Post {
     fn prepare(&mut self, device: &wgpu::Device, wide: bool, sky: &crate::Sky) {
         let format = if wide { WIDE } else { self.format };
         let i = usize::from(wide);
+        if wide && sky.auto_exposure > 0.0 && self.measure.is_none() {
+            let mix = Some(wgpu::BlendState::ALPHA_BLENDING);
+            self.measure = Some(pipeline(device, &self.module, "measure", mix, WIDE));
+        }
         if sky.bloom > 0.0 && self.glows[i].is_none() {
             let step = |entry, blend| pipeline(device, &self.module, entry, blend, format);
             let add = wgpu::BlendComponent {
@@ -301,8 +333,15 @@ impl Post {
                 0.0
             }
         });
+        let adapt = match images.wide && sky.auto_exposure > 0.0 {
+            true => sky.auto_exposure.min(1.0),
+            false => 0.0,
+        };
+        let now = (adapt > 0.0).then_some(seen.seconds);
+        let part = now.map_or(0.0, |now| adapts(self.measured.get(), now));
+        self.measured.set(now);
         let with = [
-            bloom, smooth, exposure, 0.0, saturation, contrast, warmth, 0.0,
+            bloom, smooth, exposure, adapt, saturation, contrast, warmth, part,
         ];
         queue.write_buffer(&self.uniform, 0, &super::bytes(&with));
         let mut pass = |pipeline: &wgpu::RenderPipeline,
@@ -411,11 +450,18 @@ impl Post {
             pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
             source = &images.moved;
         }
+        if let Some(measure) = self.measure.as_ref().filter(|_| adapt > 0.0) {
+            let [scene, sampler] = from(source);
+            let with = (3, self.uniform.as_entire_binding());
+            let load = wgpu::LoadOp::Load;
+            pass(measure, &[scene, sampler, with], &self.adapted, load);
+        }
+        let adapted = (4, wgpu::BindingResource::TextureView(&self.adapted));
         // Without bloom its strength is 0, and what the small images hold is not seen.
         if let Some(glows) = glows.as_ref().filter(|_| bloom > 0.0) {
             let [scene, sampler] = from(source);
             let with = (3, self.uniform.as_entire_binding());
-            let entries = [scene, sampler, with];
+            let entries = [scene, sampler, with, adapted.clone()];
             pass(&glows.bright, &entries, &images.glow[0], clear);
             for i in 1..LEVELS {
                 pass(
@@ -433,7 +479,7 @@ impl Post {
         let [scene, sampler] = from(source);
         let glow = (2, wgpu::BindingResource::TextureView(&images.glow[0]));
         let with = (3, self.uniform.as_entire_binding());
-        let entries = [scene, sampler, glow, with];
+        let entries = [scene, sampler, glow, with, adapted];
         let effect = self.effect.1.as_ref();
         let smaa = self.smaa.as_ref().filter(|_| sky.smaa);
         // As large as the screen and with nothing after it, a step goes there.
@@ -465,6 +511,15 @@ impl Post {
         let [done, sampler] = from(done);
         let info = (2, self.info.as_entire_binding());
         pass(effect, &[done, sampler, info], target, clear);
+    }
+}
+
+/// How much of the light seen `now` replaces what the eye was used to: all of it at
+/// first or when time went back, as in a loaded game, and none while time is still.
+fn adapts(before: Option<f32>, now: f32) -> f32 {
+    match before {
+        Some(before) if before <= now => 1.0 - (2.0 * (before - now)).exp(),
+        _ => 1.0,
     }
 }
 
@@ -509,4 +564,20 @@ pub(super) fn pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adapts;
+
+    #[test]
+    fn the_eye_adapts_with_the_time_of_the_game() {
+        assert_eq!(adapts(None, 5.0), 1.0);
+        assert_eq!(adapts(Some(5.0), 1.0), 1.0);
+        assert_eq!(adapts(Some(5.0), 5.0), 0.0);
+        // Two halves of a second leave as much as a whole one.
+        let left = |seconds| 1.0 - adapts(Some(0.0), seconds);
+        assert!((left(0.5) * left(0.5) - left(1.0)).abs() < 1e-6);
+        assert!(left(1.0) < 0.2 && left(1.0 / 60.0) > 0.9);
+    }
 }

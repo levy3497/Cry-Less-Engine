@@ -25,6 +25,12 @@ pub struct Sky {
     /// go past white and a tone curve brings it back, surfaces answer as physical
     /// materials, `metal` mirrors the sky and models show their normal maps.
     pub exposure: f32,
+    /// With `exposure`, the image adapts to how much light is seen, as an eye does
+    /// in about a second: dark places get lighter and bright ones darker, up to 8
+    /// times, and `exposure` multiplies the result. 1 adapts fully, 0.5 half way,
+    /// 0 off. Images taken by a tool or a test are already adapted. Needs the
+    /// `effects` feature.
+    pub auto_exposure: f32,
     /// With `exposure`, what lights surfaces from below, as `ambient` does from
     /// above. Both are what smooth surfaces mirror.
     pub ground: [f32; 3],
@@ -101,6 +107,7 @@ impl Sky {
             bloom: 0.0,
             smooth: false,
             exposure: 0.0,
+            auto_exposure: 0.0,
             ground: [0.16, 0.13, 0.1],
             contact: 0.0,
             focus: 0.0,
