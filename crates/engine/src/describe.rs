@@ -810,32 +810,13 @@ mod tests {
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 12] = [
-            (
-                |t| t["materials"][0]["occlusionTexture"] = json!({"index": 0}),
-                &["occlusion_map"],
-            ),
+        let cases: [(Edit, &[&str]); 8] = [
             (
                 |t| {
                     t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
                     t["materials"][0]["emissiveTexture"] = json!({"index": 0});
                 },
                 &["emission"],
-            ),
-            (
-                |t| t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(1),
-                &["metalness"],
-            ),
-            (
-                |t| t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.5),
-                &["roughness"],
-            ),
-            (
-                |t| {
-                    t["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
-                        json!({"index": 0})
-                },
-                &["metalness", "roughness"],
             ),
             (
                 |t| t["materials"][0]["alphaMode"] = json!("BLEND"),

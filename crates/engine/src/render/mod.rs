@@ -76,7 +76,7 @@ fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
 
 /// A texture as the camera pass and as the shadow pass bind it.
 type Skin = [wgpu::BindGroup; 2];
-type Skins = HashMap<(Option<usize>, Option<usize>), Skin>;
+type Skins = HashMap<[Option<usize>; 3], Skin>;
 
 pub(crate) struct Renderer {
     pub device: wgpu::Device,
@@ -98,7 +98,7 @@ pub(crate) struct Renderer {
     /// The normal map of what has none.
     flat: wgpu::TextureView,
     /// Textures of each loaded model, uploaded on first use, and of which file:
-    /// one for each pair of color and normal map that its parts use.
+    /// one for each set of color, normal map and map of finish that its parts use.
     images: Vec<(Option<Weak<Asset>>, Skins)>,
     decals: decals::Decals,
     /// The pictures of `load_image` on the GPU, and the groups of each with its
@@ -160,6 +160,7 @@ impl Renderer {
             [&pipeline, &shadows.pipeline],
             &blank,
             &flat,
+            &blank,
             repeat,
         );
         #[cfg(feature = "ui")]
@@ -261,21 +262,23 @@ impl Renderer {
                     .map(|i| upload(&self.device, &self.queue, i))
                     .collect();
                 for part in &asset.parts {
-                    let key = (part.texture, part.relief);
-                    if key == (None, None) {
+                    let key = [part.texture, part.relief, part.finish];
+                    if key == [None; 3] {
                         continue;
                     }
-                    let [color, bumps] = [key.0, key.1].map(|t| t.map(|t| &asset.textures[t]));
+                    let [color, bumps, shine] = key.map(|t| t.map(|t| &asset.textures[t]));
                     groups.entry(key).or_insert_with(|| {
                         let white = || upload(&self.device, &self.queue, &blank());
-                        // shortcut: both are sampled as the color one asks, if there is one.
+                        // shortcut: all are sampled as the color one asks, if there is one.
                         let wrap = color
                             .or(bumps)
+                            .or(shine)
                             .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
                         let color = color.map_or_else(white, |t| images[t.image].clone());
                         let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
+                        let shine = shine.map_or_else(white, |t| images[t.image].clone());
                         let pipelines = [&self.pipeline, &self.shadows.pipeline];
-                        skin(&self.device, pipelines, &color, bumps, wrap)
+                        skin(&self.device, pipelines, &color, bumps, &shine, wrap)
                     });
                 }
             }
@@ -311,7 +314,8 @@ impl Renderer {
                 let bumps = bumps.map_or(&self.flat, |(_, view)| view);
                 let pipelines = [&self.pipeline, &self.shadows.pipeline];
                 let repeat = [wgpu::AddressMode::Repeat; 2];
-                skin(&self.device, pipelines, color, bumps, repeat)
+                let none = upload(&self.device, &self.queue, &blank());
+                skin(&self.device, pipelines, color, bumps, &none, repeat)
             });
         }
     }
@@ -398,7 +402,9 @@ impl Renderer {
             let Some(vertices) = part.mesh.buffer.get() else {
                 continue;
             };
-            let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
+            let texture = self.images[part.asset]
+                .1
+                .get(&[part.texture, part.relief, part.finish]);
             pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
             let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
@@ -749,7 +755,11 @@ impl Renderer {
                         };
                         pass.set_vertex_buffer(0, buffer.slice(..));
                         let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
-                        let texture = self.images[part.asset].1.get(&(part.texture, part.relief));
+                        let texture = self.images[part.asset].1.get(&[
+                            part.texture,
+                            part.relief,
+                            part.finish,
+                        ]);
                         (0..size, texture)
                     }
                     None => {
@@ -994,6 +1004,7 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         (Stages::FRAGMENT, texture(float, Shape::D2)),
         (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
+        (Stages::FRAGMENT, texture(float, Shape::D2)),
     ]);
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
@@ -1041,6 +1052,7 @@ fn skin(
     [camera, shadow]: [&wgpu::RenderPipeline; 2],
     color: &wgpu::TextureView,
     bumps: &wgpu::TextureView,
+    shine: &wgpu::TextureView,
     [across, down]: [wgpu::AddressMode; 2],
 ) -> Skin {
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1055,6 +1067,7 @@ fn skin(
         wgpu::BindingResource::TextureView(color),
         wgpu::BindingResource::Sampler(&sampler),
         wgpu::BindingResource::TextureView(bumps),
+        wgpu::BindingResource::TextureView(shine),
     ];
     [
         group(device, &camera.get_bind_group_layout(1), &resources),
@@ -1280,6 +1293,41 @@ mod tests {
     fn dark(w: &mut World) {
         w.sky.sun_color = [0.0; 3];
         w.sky.ambient = [0.0; 3];
+    }
+
+    #[test]
+    #[cfg(feature = "effects")]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_models_own_finish_shows_only_in_the_realistic_look() {
+        let drawn = |exposure: f32, pbr: serde_json::Value, material: bool| {
+            let wrap = WrappingMode::Repeat;
+            let glb = crate::model::sheet_with(wrap, true, [2.0; 3], |t| {
+                for (key, value) in pbr.as_object().unwrap() {
+                    t["materials"][0]["pbrMetallicRoughness"][key] = value.clone();
+                }
+            });
+            let world = world(|w| {
+                w.camera.eye = FRONT;
+                w.sky.exposure = exposure;
+                let model = w.load_model(&glb);
+                let id = w.spawn((crate::Pos::default(), model));
+                if material {
+                    w.set(id, crate::Material::default());
+                }
+            });
+            look(&world, [[40, 50]])[0]
+        };
+        use serde_json::json;
+        let silent = || json!({});
+        let metal = || json!({"metallicFactor": 1.0, "roughnessFactor": 0.3});
+        assert_eq!(drawn(0.0, silent(), false), drawn(0.0, metal(), false));
+        let matte = drawn(1.0, silent(), false);
+        assert_ne!(matte, drawn(1.0, metal(), false));
+        // The `Material` of the object wins over the file.
+        assert_eq!(drawn(1.0, silent(), true), drawn(1.0, metal(), true));
+        // A map whose green and blue are 0 takes the metal and the roughness away.
+        let mapped = json!({"metallicFactor": 1.0, "metallicRoughnessTexture": {"index": 0}});
+        assert_ne!(drawn(1.0, mapped, false), drawn(1.0, metal(), false));
     }
 
     #[test]

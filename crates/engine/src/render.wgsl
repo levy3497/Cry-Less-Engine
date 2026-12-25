@@ -47,6 +47,8 @@ struct Mark { to: mat4x4f, color: vec4f, look: vec4f }
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
+// Of a model's file: red is how open to the light around, then roughness and metal.
+@group(1) @binding(3) var finish: texture_2d<f32>;
 struct In {
     @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) tint: vec4f,
     @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) d: vec4f,
@@ -54,7 +56,8 @@ struct In {
     @location(8) color: vec4f,
     // w: roughness.
     @location(9) glow: vec4f,
-    // w: 0 none, 1 checker, 2 grid, 3 a picture, whose x and y say which.
+    // w: 0 none, 1 checker, 2 grid, 3 a picture, whose x and y say which, 4 the
+    // finish of a model's file.
     @location(10) pattern: vec4f,
     // Size, then line width.
     @location(11) measure: vec4f,
@@ -118,7 +121,7 @@ fn tiled(v: Out) -> vec2f {
     return at / v.measure.xy + 0.5;
 }
 fn patterned(v: Out, base: vec3f) -> vec3f {
-    if v.pattern.w == 0.0 || v.pattern.w == 3.0 { return base; }
+    if v.pattern.w == 0.0 || v.pattern.w >= 3.0 { return base; }
     let at = flat_on(v);
     let size = v.measure.xy;
     var on = false;
@@ -352,6 +355,10 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
     let texel = textureSample(image, image_sampler, uv) * v.color;
     let map = textureSample(relief, image_sampler, uv).xyz;
+    var shine = textureSample(finish, image_sampler, uv).rgb;
+    if v.pattern.w != 4.0 { shine = vec3f(1.0); }
+    let roughness = v.glow.w * shine.g;
+    let metal = v.sides.w * shine.b;
     let real = frame.sun_color.w == 1.0;
     // Before any pixel is dropped: it looks at its neighbors.
     var normal = normalize(v.normal) * select(-1.0, 1.0, front);
@@ -365,12 +372,12 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let open = sunlit(v.world, normalize(v.normal));
     var light: vec3f;
     if real {
-        light = around(v.world, base, v.glow.w, v.sides.w, normal, to_eye)
-            + physical(base, v.glow.w, v.sides.w, normal, to_eye, frame.sun.xyz)
+        light = around(v.world, base, roughness, metal, normal, to_eye) * shine.r
+            + physical(base, roughness, metal, normal, to_eye, frame.sun.xyz)
                 * frame.sun_color.rgb * open;
     } else {
         light = base * frame.ambient.rgb
-            + answer(base, v.glow.w, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
+            + answer(base, roughness, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     }
     // shortcut: parts of the screen only; also cut by depth when lamps pile up
     // one behind the other.
@@ -382,9 +389,9 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         let fade = clamp(1.0 - distance / lamps[i].place.w, 0.0, 1.0);
         var gives: vec3f;
         if real {
-            gives = physical(base, v.glow.w, v.sides.w, normal, to_eye, away / distance);
+            gives = physical(base, roughness, metal, normal, to_eye, away / distance);
         } else {
-            gives = answer(base, v.glow.w, normal, to_eye, away / distance);
+            gives = answer(base, roughness, normal, to_eye, away / distance);
         }
         var seen = 1.0;
         let maps = u32(lamps[i].color.w);
@@ -404,9 +411,9 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         color = mix(color, fog, clamp(away / span, 0.0, 1.0));
     }
     if frame.fog_end.w > 0.0 {
-        var shine = aired(v.world, v.position.xy);
-        if real { shine = lit(shine); }
-        color += shine;
+        var mist = aired(v.world, v.position.xy);
+        if real { mist = lit(mist); }
+        color += mist;
     }
     var alpha = v.sides.z;
     if v.sides.x < 0.0 {
@@ -418,8 +425,8 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     }
     // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.
     if frame.fog_end.z > 0.0 && alpha >= 1.0 {
-        let polish = clamp(1.0 - v.glow.w, 0.0, 1.0);
-        let f0 = mix(0.04, dot(base, vec3f(0.299, 0.587, 0.114)), v.sides.w);
+        let polish = clamp(1.0 - roughness, 0.0, 1.0);
+        let f0 = mix(0.04, dot(base, vec3f(0.299, 0.587, 0.114)), metal);
         let f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(normal, to_eye), 0.0, 1.0), 5.0);
         alpha = 1.0 - f * polish * polish;
     }
