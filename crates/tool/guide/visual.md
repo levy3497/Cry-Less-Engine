@@ -41,7 +41,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
-- Os itens abaixo (brilho, bordas, `exposure`, `contact`, `focus`, `reflections`, `bounce`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
+- Os itens abaixo (brilho, bordas, `exposure`, `contact`, `focus`, `reflections`, `bounce`, `antialias`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
 - Em `bloom`, `exposure`, `contact` e `soft`, 0 desliga e 1 é o normal: ligue só os que servem à cena, e ache a força com `compare`.
 - Brilho: `w.sky.bloom` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
 - Visual realista: `w.sky.exposure`. A luz passa do branco e uma curva de filme a traz de volta. Tetos, não metas: `sun_color` acima de 1.3, `ambient` acima de 0.2 ou lâmpada acima de 4.0 tende a lavar as cores. `Material` com `metal` 1.0 vira metal, que reflete o céu (quanto menor `roughness`, mais espelho), e o mapa de relevo do GLB aparece. `w.sky.ambient` é a luz de cima e `w.sky.ground` a de baixo.
@@ -49,6 +49,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Efeito de tela próprio: `w.effect` recebe WGSL com `fn effect(uv: vec2f) -> vec3f`, e pode chamar `color(uv)`, `time()` e `size()`. O que não muda nada é `"fn effect(uv: vec2f) -> vec3f { return color(uv); }"`: parta dele e escreva o que o seu jogo pede, se pedir. Não pode ter `@binding` nem `override` próprios. Ache o efeito ao vivo com `set` (`field` `effect`), que responde o erro com a linha; no código, um que não compila é ignorado e `describe` avisa `bad_effect`. Não entra no save.
 - Reflexo de objetos: `w.sky.reflections` espelha nas superfícies lisas (`Material` com `roughness` baixo; `metal` espelha mais) o que aparece na tela. O que está fora dela ou escondido não reflete.
 - Luz rebatida: `w.sky.bounce` leva a luz e a cor de uma superfície para as vizinhas (até 2 m, só do que aparece na tela).
+- Bordas que não tremem: `w.sky.antialias` (até 1) desenha a cena maior e reduz. Custa caro: 1 desenha quatro vezes os pixels. `smooth` é o barato.
 - Sombras de borda macia: `w.sky.soft`.
 - Céu em imagem: `w.set_panorama(include_bytes!("../resources/ceu.png"));` (PNG 2:1, panorama 360°; faça o do seu jogo). Com `exposure`, ele ilumina e os metais refletem.
 - Textura (sem feature): `let p = w.load_image(include_bytes!("../resources/textura.png"));` no `setup`; no `Material`: `pattern: Some(Pattern::Image { image: p, size, relief: None })` com `Color([1.0; 3])`. Uma imagem a cada `size` metros, em `Shape` ou `Terrain`. Faça PNGs que se repetem sem emenda, do material que o seu mundo tem: é o que mais tira a cara de brinquedo.

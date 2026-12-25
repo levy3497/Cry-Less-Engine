@@ -45,6 +45,10 @@ pub struct Sky {
     /// wall reddens the floor beside it. 1 is normal, 0 none. It reaches 2 m and
     /// only comes from what is on the screen. Needs the `effects` feature.
     pub bounce: f32,
+    /// Edges that keep still while things move: the scene is drawn larger and
+    /// made smaller for the screen. 1 draws twice the pixels each way, four
+    /// times the work; 0.5 draws 1.5 times; 0 off. Needs the `effects` feature.
+    pub antialias: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -76,6 +80,7 @@ impl Sky {
             soft: 0.0,
             reflections: 0.0,
             bounce: 0.0,
+            antialias: 0.0,
         }
     }
 

@@ -36,6 +36,11 @@ fn around(uv: vec2f, reach: f32) -> vec3f {
     return vec4f(around(v.uv, 1.0), 1.0);
 }
 
+// The larger image on the screen: each pixel is the mean of those it covers.
+@fragment fn shrink(v: Out) -> @location(0) vec4f {
+    return vec4f(at(v.uv), 1.0);
+}
+
 // Added over the next larger one.
 @fragment fn up(v: Out) -> @location(0) vec4f {
     return vec4f(around(v.uv, 0.5), 1.0);

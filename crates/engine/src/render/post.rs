@@ -16,7 +16,11 @@ struct Glow {
 
 struct Images {
     size: (u32, u32),
+    /// That of the screen, smaller than `size` with `Sky::antialias`.
+    out: (u32, u32),
     wide: bool,
+    /// The depth of the scene when it is larger than the screen.
+    depth: wgpu::TextureView,
     scene: wgpu::TextureView,
     /// How open each pixel is, and the scene with that and the focus applied.
     shade: wgpu::TextureView,
@@ -44,6 +48,7 @@ pub(super) struct Post {
     // for a wide one.
     glows: [Option<Glow>; 2],
     finish: wgpu::RenderPipeline,
+    shrink: wgpu::RenderPipeline,
     /// `occlude`, `gather` and `apply`.
     shapes: [Option<[wgpu::RenderPipeline; 3]>; 2],
     shape: wgpu::Buffer,
@@ -64,6 +69,7 @@ impl Post {
         Self {
             format,
             finish: pipeline(device, &module, "finish", None, format),
+            shrink: pipeline(device, &module, "shrink", None, format),
             module,
             glows: Default::default(),
             shapes: Default::default(),
@@ -80,11 +86,18 @@ impl Post {
         }
     }
 
-    /// Where the scene is drawn before `run`.
+    /// The depth that goes with a scene larger than the screen.
+    pub fn depth(&self) -> Option<wgpu::TextureView> {
+        let images = self.images.as_ref()?;
+        (images.size != images.out).then(|| images.depth.clone())
+    }
+
+    /// Where the scene is drawn before `run`, `size` large for a screen of `out`.
     pub fn scene(
         &mut self,
         device: &wgpu::Device,
         size: (u32, u32),
+        out: (u32, u32),
         wide: bool,
         sky: &crate::Sky,
     ) -> wgpu::TextureView {
@@ -92,10 +105,10 @@ impl Post {
         if self
             .images
             .as_ref()
-            .is_none_or(|i| (i.size, i.wide) != (size, wide))
+            .is_none_or(|i| (i.size, i.out, i.wide) != (size, out, wide))
         {
             let format = if wide { WIDE } else { self.format };
-            let image = |halved: usize, format| {
+            let image = |size: (u32, u32), halved: usize, format| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: None,
                     size: wgpu::Extent3d {
@@ -115,13 +128,16 @@ impl Post {
             };
             self.images = Some(Images {
                 size,
+                out,
                 wide,
-                scene: image(0, format),
-                shade: image(0, format),
-                bounced: image(1, format),
-                shaped: image(0, format),
-                done: image(0, self.format),
-                glow: std::array::from_fn(|i| image(i + 1, format)),
+                depth: image(size, 0, super::DEPTH),
+                scene: image(size, 0, format),
+                shade: image(size, 0, format),
+                bounced: image(size, 1, format),
+                shaped: image(size, 0, format),
+                done: image(size, 0, self.format),
+                // Of the screen, or the glow would spread less with a larger scene.
+                glow: std::array::from_fn(|i| image(out, i + 1, format)),
             });
         }
         let images = self.images.as_ref().expect("just made");
@@ -313,16 +329,16 @@ impl Post {
         let with = (3, self.uniform.as_entire_binding());
         let entries = [scene, sampler, glow, with];
         let Some(effect) = &self.effect.1 else {
-            pass(&self.finish, &entries, target, clear);
+            if images.size == images.out {
+                pass(&self.finish, &entries, target, clear);
+                return;
+            }
+            pass(&self.finish, &entries, &images.done, clear);
+            pass(&self.shrink, &from(&images.done), target, clear);
             return;
         };
         pass(&self.finish, &entries, &images.done, clear);
-        let info = [
-            seen.seconds,
-            images.size.0 as f32,
-            images.size.1 as f32,
-            0.0,
-        ];
+        let info = [seen.seconds, images.out.0 as f32, images.out.1 as f32, 0.0];
         queue.write_buffer(&self.info, 0, &super::bytes(&info));
         let [done, sampler] = from(&images.done);
         let info = (2, self.info.as_entire_binding());
