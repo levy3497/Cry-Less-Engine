@@ -75,21 +75,6 @@ fn change(word: &str) -> Option<Value> {
     Some(request)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_word_becomes_a_change_of_one_object_or_of_a_name() {
-        let named = json!({"op": "set", "name": "red", "field": "Pos", "value": [1, 0, 2]});
-        assert_eq!(change("red.Pos=[1,0,2]"), Some(named));
-        let one = json!({"op": "set", "id": 7, "field": "Walker.speed", "value": "fast"});
-        assert_eq!(change("7.Walker.speed=fast"), Some(one));
-        assert_eq!(change("red=1"), None);
-        assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
-    }
-}
-
 /// Compiles every example of the guide.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -441,5 +426,20 @@ impl Session {
             self.history.push(request);
         }
         reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_becomes_a_change_of_one_object_or_of_a_name() {
+        let named = json!({"op": "set", "name": "red", "field": "Pos", "value": [1, 0, 2]});
+        assert_eq!(change("red.Pos=[1,0,2]"), Some(named));
+        let one = json!({"op": "set", "id": 7, "field": "Walker.speed", "value": "fast"});
+        assert_eq!(change("7.Walker.speed=fast"), Some(one));
+        assert_eq!(change("red=1"), None);
+        assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
     }
 }
