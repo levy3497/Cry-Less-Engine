@@ -446,11 +446,37 @@ pub(crate) struct Scene {
 
 impl Scene {
     pub fn new(world: &World, frame: (u32, u32), poses: &mut Poses) -> Self {
+        Self::build(world, frame, poses, None)
+    }
+
+    /// What stands still, all of it and whole, wherever the camera is, with these
+    /// maps of the sun: what the light probes see.
+    #[cfg(feature = "effects")]
+    pub(super) fn still(world: &World, maps: [Cascade; CASCADES], poses: &mut Poses) -> Self {
+        Self::build(world, (1, 1), poses, Some(maps))
+    }
+
+    fn build(
+        world: &World,
+        frame: (u32, u32),
+        poses: &mut Poses,
+        still: Option<[Cascade; CASCADES]>,
+    ) -> Self {
         let camera = View::new(world, frame);
+        let all = still.is_some();
+        // Only physics moves things by itself; without it everything stands.
+        let moves = |_id: Id| {
+            #[cfg(feature = "physics")]
+            if all {
+                return world.get::<crate::Walker>(_id).is_some()
+                    || world.get::<crate::Body>(_id).is_some();
+            }
+            false
+        };
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 4] = Default::default();
         let mut masks: [[Vec<[bool; PASSES]>; 2]; 4] = Default::default();
-        let cascades = cascades(world, frame);
+        let cascades = still.unwrap_or_else(|| cascades(world, frame));
         let mut shadows = [0; CASCADES];
         let lanterns = lanterns(world);
         let mut catch = |id: Id, center: Vec3, radius: f32| {
@@ -469,6 +495,7 @@ impl Scene {
         let eye = Vec3::from(world.camera.eye);
         for (id, shape) in world.each::<Shape>() {
             if world.hides(id)
+                || moves(id)
                 || world.get::<Model>(id).is_some()
                 || world.get::<Terrain>(id).is_some()
             {
@@ -481,11 +508,11 @@ impl Scene {
             let finish = world.get(id).unwrap_or_default();
             let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
             let place = Mat4::from_rotation_translation(turn, at.into());
-            let hidden = usize::from(!camera.sees(at.into(), reach(shape)));
+            let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
             let alpha = seen_through(world, id, finish);
             if alpha < 1.0 || glass(finish) {
-                if hidden == 0 && (alpha > 0.0 || glass(finish)) {
+                if !all && hidden == 0 && (alpha > 0.0 || glass(finish)) {
                     for (mesh, piece) in pieces(shape) {
                         let color = [r, g, b, piece.w_axis.y];
                         let mut one = vec![];
@@ -505,7 +532,9 @@ impl Scene {
             }
         }
         let before_particles = lists[0][0].len();
-        particles(world, &mut lists[0][0]);
+        if !all {
+            particles(world, &mut lists[0][0]);
+        }
         let sparks = (lists[0][0].len() - before_particles) / INSTANCE_FLOATS;
         masks[0][0].extend(vec![[false; PASSES]; sparks]);
         let shapes = [0, 1, 2, 3].map(|i| {
@@ -543,7 +572,9 @@ impl Scene {
         let mut groups: Vec<Group> = vec![];
         let mut found = HashMap::new();
         for (id, model) in world.each::<Model>() {
-            let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
+            let shown = !world.hides(id) && !moves(id);
+            let playing = all && (model.clip.is_some() || model.fade.is_some());
+            let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
                 continue;
             };
             let model = stepped(world, asset, model);
@@ -560,15 +591,19 @@ impl Scene {
             let place = world.place(id, &model);
             let ball = pose.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.center);
-            let visible = camera.sees(center, ball);
+            let visible = all || camera.sees(center, ball);
             let caught = catch(id, center, ball);
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
-            let level = lod::level(camera.pixels(center, ball), world.detail);
+            let level = if all {
+                0
+            } else {
+                lod::level(camera.pixels(center, ball), world.detail)
+            };
             let finish: Material = world.get(id).unwrap_or_default();
             let alpha = seen_through(world, id, finish);
             if alpha < 1.0 || glass(finish) {
-                if visible && (alpha > 0.0 || glass(finish)) {
+                if !all && visible && (alpha > 0.0 || glass(finish)) {
                     let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
                     for (part, mesh) in pose.asset.parts.iter().zip(pose.level(level)) {
                         if mesh.vertices.is_empty() {
@@ -643,6 +678,7 @@ impl Scene {
             world,
             &camera,
             (&cascades, &lanterns),
+            all,
             &mut count,
             &mut instances,
         );

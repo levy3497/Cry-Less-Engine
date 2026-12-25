@@ -194,6 +194,29 @@ pub struct Light {
     pub shadow: bool,
 }
 
+/// A box of light probes around the object's `Pos`: points that see what stands
+/// still around them, its colors, lamps and the sky. Surfaces inside take that in
+/// place of `ambient` and `ground`, so a room is dark but for what gets in, and a
+/// red wall reddens what is near it, on screen or not. Only the first one counts.
+/// What has a `Walker`, a `Body` or a playing clip is lit but not seen by them.
+/// Needs `Sky::exposure` and the `effects` feature.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Probes {
+    /// Width, height and length of the box, in metres.
+    pub size: [f32; 3],
+    /// Metres between two probes; widened when the box would have more than 256.
+    pub spacing: f32,
+}
+
+impl Default for Probes {
+    fn default() -> Self {
+        Self {
+            size: [10.0, 4.0, 10.0],
+            spacing: 2.0,
+        }
+    }
+}
+
 /// A mark painted on whatever surfaces are inside its box: blood, a bullet hole,
 /// a sign, a shadow blob. The object needs a `Pos`; `Rotation` turns the box,
 /// `Color` tints the mark and `Opacity` fades it. It looks down its own Y, onto

@@ -44,6 +44,20 @@ impl Cascade {
         REACH + self.half
     }
 
+    /// One map over a ball, wherever the camera is: for the light probes.
+    #[cfg(feature = "effects")]
+    pub fn around(world: &World, center: Vec3, radius: f32) -> Self {
+        let half = radius.max(1.0);
+        let turn = turned(world);
+        let sides = orthographic(-half, half, -half, half, -REACH, half);
+        Self {
+            matrix: sides * Mat4::from_translation(-turn.transform_point3(center)) * turn,
+            end: 1.0e9,
+            half,
+            off: world.shadows.is_nan() || world.shadows <= 0.0,
+        }
+    }
+
     /// What the shader needs to choose this map and to read it.
     pub fn measures(&self) -> [f32; 4] {
         // A surface must not shade itself: the bias is 8 cm toward the sun, and
@@ -61,13 +75,18 @@ impl Cascade {
     }
 }
 
+/// Into the sun's view.
+fn turned(world: &World) -> Mat4 {
+    let sun = world.sky.toward_sun();
+    let up = if sun.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
+    look_to_mat4(Vec3::ZERO, -sun, up)
+}
+
 pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; CASCADES] {
     let camera = world.camera;
     let eye = Vec3::from(camera.eye);
     let [_, _, forward] = camera.basis();
-    let sun = world.sky.toward_sun();
-    let up = if sun.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
-    let turn = look_to_mat4(Vec3::ZERO, -sun, up);
+    let turn = turned(world);
     let aspect = width.max(1) as f32 / height.max(1) as f32;
     // From the middle to a corner of a straight frame.
     let corner = camera.span.abs() * 0.5 * aspect.hypot(1.0);
