@@ -29,6 +29,8 @@ struct Images {
     shaped: wgpu::TextureView,
     /// The scene smeared by the movement of the camera.
     moved: wgpu::TextureView,
+    /// This frame and the one before, mixed with those before them, for TAA.
+    history: [wgpu::TextureView; 2],
     /// The finished image, for the game's effect to read.
     done: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
@@ -38,7 +40,10 @@ struct Images {
 /// screen back to the world, where the eye is and the game's time.
 pub(super) struct Seen<'a> {
     pub depth: &'a wgpu::TextureView,
+    /// From the screen, as this frame was drawn, to the world.
     pub back: glam::Mat4,
+    /// The view of this frame, without the step aside of TAA.
+    pub now: glam::Mat4,
     /// The view before the last step.
     pub before: glam::Mat4,
     pub eye: [f32; 3],
@@ -53,6 +58,7 @@ pub(super) struct Post {
     glows: [Option<Glow>; 2],
     finish: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline,
+    pub taa: super::taa::Taa,
     /// `occlude`, `gather`, `apply` and `smear`.
     shapes: [Option<[wgpu::RenderPipeline; 4]>; 2],
     shape: wgpu::Buffer,
@@ -74,6 +80,7 @@ impl Post {
             format,
             finish: pipeline(device, &module, "finish", None, format),
             shrink: pipeline(device, &module, "shrink", None, format),
+            taa: super::taa::Taa::new(device),
             module,
             glows: Default::default(),
             shapes: Default::default(),
@@ -106,11 +113,19 @@ impl Post {
         sky: &crate::Sky,
     ) -> wgpu::TextureView {
         self.prepare(device, wide, sky);
+        if sky.taa {
+            let format = if wide { WIDE } else { self.format };
+            self.taa.prepare(device, wide, format);
+        } else {
+            self.taa.forget();
+        }
         if self
             .images
             .as_ref()
             .is_none_or(|i| (i.size, i.out, i.wide) != (size, out, wide))
         {
+            // The history is of the old size.
+            self.taa.forget();
             let format = if wide { WIDE } else { self.format };
             let image = |size: (u32, u32), halved: usize, format| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -140,6 +155,7 @@ impl Post {
                 bounced: image(size, 1, format),
                 shaped: image(size, 0, format),
                 moved: image(size, 0, format),
+                history: std::array::from_fn(|_| image(size, 0, format)),
                 done: image(size, 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
                 glow: std::array::from_fn(|i| image(out, i + 1, format)),
@@ -301,7 +317,7 @@ impl Post {
         } else {
             0.0
         };
-        if let Some([occlude, gather, apply, smear]) = shapes.as_ref().filter(|_| {
+        if let Some([occlude, gather, apply, _]) = shapes.as_ref().filter(|_| {
             [contact, focus, reflections, bounce, blur]
                 .iter()
                 .any(|&v| v > 0.0)
@@ -336,11 +352,29 @@ impl Post {
                 pass(apply, &entries, &images.shaped, clear);
                 source = &images.shaped;
             }
-            if blur > 0.0 {
-                let [scene, sampler] = from(source);
-                pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
-                source = &images.moved;
-            }
+        }
+        let smear = shapes.as_ref().filter(|_| blur > 0.0).map(|all| &all[3]);
+        let turn = self.taa.turn();
+        if let Some((resolve, past)) = sky
+            .taa
+            .then(|| self.taa.next(queue, images.wide, seen.back, seen.now))
+            .flatten()
+        {
+            let [scene, sampler] = from(source);
+            let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
+            let past = (3, past.as_entire_binding());
+            let history = &images.history[1 - turn];
+            let history = (4, wgpu::BindingResource::TextureView(history));
+            let entries = [scene, sampler, depth, past, history];
+            pass(resolve, &entries, &images.history[turn], clear);
+            source = &images.history[turn];
+        }
+        if let Some(smear) = smear {
+            let [scene, sampler] = from(source);
+            let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
+            let shape = (3, self.shape.as_entire_binding());
+            pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
+            source = &images.moved;
         }
         // Without bloom its strength is 0, and what the small images hold is not seen.
         if let Some(glows) = glows.as_ref().filter(|_| bloom > 0.0) {
@@ -393,7 +427,7 @@ fn uniform(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 }
 
 /// A step over the whole image: the `whole` vertices and one fragment entry.
-fn pipeline(
+pub(super) fn pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     entry: &str,

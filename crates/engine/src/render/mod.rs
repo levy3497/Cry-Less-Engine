@@ -11,6 +11,8 @@ mod post;
 mod scene;
 pub(crate) mod shaders;
 mod shadow;
+#[cfg(feature = "effects")]
+mod taa;
 mod terrain;
 
 pub(crate) use scene::{Scene, meshes, pieces};
@@ -233,7 +235,18 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let lamps = lamps(world);
-        let seen = view(world.camera, width as f32 / height as f32);
+        let straight = view(world.camera, width as f32 / height as f32);
+        // With TAA, moved by a fraction of a pixel that changes each frame.
+        #[allow(unused_mut)]
+        let mut seen = straight;
+        #[cfg(feature = "effects")]
+        if world.sky.taa {
+            let format = self.format;
+            let post = self
+                .post
+                .get_or_insert_with(|| post::Post::new(&self.device, format));
+            seen = post.taa.aside(straight, (width, height));
+        }
         let mut frame = seen.to_cols_array().to_vec();
         let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
@@ -493,6 +506,7 @@ impl Renderer {
             || sky.smooth
             || !world.effect.is_empty()
             || sky.antialias > 0.0
+            || sky.taa
             || whole_image(&sky)
         {
             let format = self.format;
@@ -501,7 +515,7 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= whole_image(&sky);
+            after |= whole_image(&sky) || sky.taa;
             // As large as the device takes.
             let most = self.device.limits().max_texture_dimension_2d;
             let times = 1.0
@@ -638,9 +652,10 @@ impl Renderer {
                 let shown = post::Seen {
                     depth: &deep,
                     back: seen.inverse(),
-                    before: world
-                        .before
-                        .map_or(seen, |camera| view(camera, width as f32 / height as f32)),
+                    now: straight,
+                    before: world.before.map_or(straight, |camera| {
+                        view(camera, width as f32 / height as f32)
+                    }),
                     eye: world.camera.eye,
                     seconds: world.tick as f32 / 60.0,
                 };
@@ -977,6 +992,15 @@ impl Camera2Image {
         Ok(start.elapsed())
     }
 
+    /// A frame, drawn and sent to the device by itself.
+    #[cfg(feature = "effects")]
+    fn alone(r: &mut Renderer, world: &World, size: (u32, u32), color: &wgpu::TextureView) {
+        let mut encoder = r.device.create_command_encoder(&Default::default());
+        let depth = r.depth(size.0, size.1);
+        r.draw(world, color, &depth, size, &mut encoder);
+        r.queue.submit([encoder.finish()]);
+    }
+
     pub fn png(
         &mut self,
         world: &World,
@@ -999,6 +1023,18 @@ impl Camera2Image {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // TAA mixes frames, so an image takes all the places of a pixel, from none:
+        // the same world always gives the same image.
+        #[cfg(feature = "effects")]
+        if world.sky.taa {
+            if let Some(post) = &r.post {
+                post.taa.forget();
+            }
+            let view = color.create_view(&Default::default());
+            for _ in 1..taa::PLACES {
+                Self::alone(r, world, (width, height), &view);
+            }
+        }
         let mut encoder = r.device.create_command_encoder(&Default::default());
         let depth = r.depth(width, height);
         r.draw(
@@ -1476,6 +1512,35 @@ mod tests {
         }
         // 0.5 as written is 0.214 of the light, twice.
         assert!(near(face(true, 1.0, half, half), [176; 3], 1));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn taa_smooths_an_edge_and_gives_the_same_image_again() {
+        let tilted = |taa: bool| {
+            let world = world(|w| {
+                w.sky.background = [0.0; 3];
+                w.sky.taa = taa;
+                let turn = Rotation([0.0, 0.0, 10.0]);
+                let glow = Material {
+                    glow: [1.0; 3],
+                    ..Material::default()
+                };
+                w.spawn((Pos::default(), turn, Shape::Box([2.0; 3]), glow));
+            });
+            let mut kept = Camera2Image::new().unwrap();
+            let mut shot = || decode(kept.png(&world, EDGE, EDGE, &[]).unwrap());
+            [shot(), shot()]
+        };
+        let grays = |pixels: &[u8]| {
+            let mixed = pixels.chunks(4).filter(|p| (20..235).contains(&p[0]));
+            mixed.count()
+        };
+        let [plain, _] = tilted(false);
+        let [first, again] = tilted(true);
+        assert!(first == again);
+        assert!(grays(&first) > grays(&plain) + 40);
     }
 
     #[cfg(feature = "effects")]
