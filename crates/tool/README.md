@@ -24,17 +24,17 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
-| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Walker.speed"`, `"Pos.1"`, `"Pos"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
+| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
 | `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
-Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual se não disser outra. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+Pela linha de comando: `cle guide`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual por padrão. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar`, `set=heroi.Pos=[1,0,2]` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
 ## Registro e linhas de ajuda
 
-`w.log(Level::Warn, "sem chave")` anota com a origem (arquivo e linha): sai no stderr e em `events` de `step`, como `{"log":"warn","at":"src/main.rs:12","text":"sem chave"}`. `w.line(de, ate, cor)` desenha um raio por um passo, só no `shot` com `lines`.
+`w.log(Level::Warn, "sem chave")` anota com a origem (arquivo e linha): sai no stderr e em `events` de `step`. `w.line(de, ate, cor)` desenha um raio por um passo, só no `shot` com `lines`.
 
 ## Avisos do `describe`
 
@@ -43,7 +43,7 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `code` | O que quer dizer |
 | --- | --- |
 | `left_world` | um `Body` saiu do mundo e foi desligado |
-| `walker_off_camera` | um `Walker` está fora do quadro ou atrás da câmera |
+| `walker_off_camera` | um `Walker` fora do quadro |
 | `overlap` | os dois objetos de `ids` estão um dentro do outro, `depth` metros. Um deles tem de ser `Body` ou `Walker`; `Sensor` não conta. Olhe antes do primeiro passo, quando mais de 1 cm já conta: depois a física separa os corpos, e só aparece o que passa de 20 cm |
 | `text_overlap`, `text_shrunk`, `text_not_drawable` | textos um sobre o outro, texto reduzido para caber, letra que a fonte não tem |
 | `model_ignored` | o arquivo do modelo tem recursos que a engine não mostra. Sai uma vez por modelo carregado; `model` é a posição dele em `models` de `query` |
@@ -119,10 +119,10 @@ fn the_door_opens() {
 
 Menus são do [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), refeitos em todo passo dentro de um `tick`: `egui::Area::new(..).show(&w.ui(), ..)`. Veja "Pausa e menus".
 
-- Os menus aparecem na janela e no `shot`, por cima da cena e dos `Text`.
+- Os menus aparecem na janela e no `shot`.
 - `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique.
-- Uma janela nova leva um ou dois passos para se medir. Avance antes de ler o retângulo.
-- A tela tem sempre 540 pontos de altura, em qualquer janela.
+- Janela nova leva um ou dois passos; só `click` já espera.
+- A tela tem sempre 540 pontos de altura.
 - O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
 - Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.
 

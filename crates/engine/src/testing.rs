@@ -244,7 +244,7 @@ impl Play {
     }
 
     /// Clicks the only menu item with this label, waiting for it to appear and
-    /// to stay in place. Takes 2 steps more.
+    /// to stay in place. Takes 4 steps more, so that a window it opens is there.
     #[track_caller]
     pub fn click(&mut self, label: &str) {
         if let Err(error) = click(self, |p| &mut p.game, Play::one, label) {
@@ -346,7 +346,11 @@ pub(crate) fn click<T>(
                 input.press("mouse1".into());
                 step(target);
                 game(target).world.input.release("mouse1");
-                step(target);
+                // A window opened by the click only measures itself in its first
+                // step, and may open a step after the click.
+                for _ in 0..3 {
+                    step(target);
+                }
                 return Ok(());
             }
             Ok(at) => last = Some(at),

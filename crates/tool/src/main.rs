@@ -130,7 +130,7 @@ impl Server {
         description = "Read this first: how to work with this tool and everything a game can use from the engine, with examples"
     )]
     fn guide(&self) -> CallToolResult {
-        answer(Ok(cle::GUIDE))
+        answer(Ok(cle::guide()))
     }
 
     #[tool(
@@ -253,7 +253,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [] => None,
-        ["guide"] => Some(Ok(cle::GUIDE.into())),
+        ["guide"] => Some(Ok(cle::guide())),
         ["new", folder] => Some(cle::create(folder.as_ref())),
         ["test"] => Some(cle::test(".".as_ref())),
         ["test", folder] => Some(cle::test(folder.as_ref())),
