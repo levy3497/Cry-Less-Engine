@@ -131,6 +131,7 @@ pub fn drawing(game: Game) -> Game {
     game.register::<Model>()
         .register::<Light>()
         .register::<Material>()
+        .register::<Decal>()
         .register::<Opacity>()
         .register::<Particles>()
         .register::<Terrain>()

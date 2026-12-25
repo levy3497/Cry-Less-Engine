@@ -33,6 +33,12 @@ struct Lamp { place: vec4f, color: vec4f }
 @group(0) @binding(8) var<storage, read> reaching: array<u32>;
 // What was drawn before the glass, for it to bend; one blank pixel until then.
 @group(0) @binding(9) var behind: texture_2d<f32>;
+// From the world into the box of each mark; `look` is its layer, then its up.
+struct Mark { to: mat4x4f, color: vec4f, look: vec4f }
+@group(0) @binding(10) var<storage, read> marks: array<Mark>;
+@group(0) @binding(11) var layers: texture_2d_array<f32>;
+// The marks of each part of the screen, listed as `reaching` lists the lamps.
+@group(0) @binding(12) var<storage, read> marked: array<u32>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -240,6 +246,25 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     }
     return lit / 16.0;
 }
+// The color of a surface with the marks that lie on it.
+fn painted(base: vec3f, world: vec3f, normal: vec3f, across: vec3f, down: vec3f) -> vec3f {
+    let p = frame.view * vec4f(world, 1.0);
+    let at = p.xy / p.w * vec2f(0.5, -0.5) + 0.5;
+    let part = vec2u(clamp(at * vec2f(16.0, 9.0), vec2f(0.0), vec2f(15.0, 8.0)));
+    let tile = (part.y * 16u + part.x) * 2u;
+    var color = base;
+    for (var k = 0u; k < marked[tile + 1u]; k++) {
+        let i = marked[marked[tile] + k];
+        let inside = (marks[i].to * vec4f(world, 1.0)).xyz;
+        if any(abs(inside) > vec3f(0.5)) || dot(normal, marks[i].look.yzw) < 0.3 { continue; }
+        let x = (marks[i].to * vec4f(across, 0.0)).xz;
+        let y = (marks[i].to * vec4f(down, 0.0)).xz;
+        let ink = textureSampleGrad(layers, image_sampler, 0.5 - inside.xz,
+            i32(marks[i].look.x), -x, -y) * marks[i].color;
+        color = mix(color, lit(ink.rgb), ink.a);
+    }
+    return color;
+}
 // Where the lamps that may reach a point, or anything between it and the eye, are
 // listed: the first and how many.
 fn near_lamps(world: vec3f) -> vec2u {
@@ -294,7 +319,8 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let rough = bumped(normal, v.world, uv, map);
     if texel.a < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
     if real { normal = rough; }
-    let base = lit(patterned(v, texel.rgb));
+    var base = lit(patterned(v, texel.rgb));
+    base = painted(base, v.world, normalize(v.normal), dpdx(v.world), dpdy(v.world));
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
 
     let open = sunlit(v.world, normalize(v.normal));
