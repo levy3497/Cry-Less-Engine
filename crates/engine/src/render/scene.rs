@@ -464,9 +464,14 @@ impl Scene {
     ) -> Self {
         let camera = View::new(world, frame);
         let all = still.is_some();
-        let moves = |id: Id| {
-            all && (world.get::<crate::Walker>(id).is_some()
-                || world.get::<crate::Body>(id).is_some())
+        // Only physics moves things by itself; without it everything stands.
+        let moves = |_id: Id| {
+            #[cfg(feature = "physics")]
+            if all {
+                return world.get::<crate::Walker>(_id).is_some()
+                    || world.get::<crate::Body>(_id).is_some();
+            }
+            false
         };
         let mut count = [0; 2];
         let mut lists: [[Vec<f32>; 2]; 4] = Default::default();

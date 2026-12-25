@@ -63,7 +63,11 @@ pub(super) fn gather(
 ) -> Vec<Land> {
     let mut lands = vec![];
     for (id, terrain) in world.each::<Terrain>() {
-        if world.hides(id) || all && world.get::<crate::Body>(id).is_some() {
+        #[cfg(feature = "physics")]
+        if all && world.get::<crate::Body>(id).is_some() {
+            continue;
+        }
+        if world.hides(id) {
             continue;
         }
         let Some(Pos(at)) = world.get(id) else {
