@@ -34,6 +34,8 @@ pub struct Sky {
     /// How far from the eye what is seen is sharp, in metres; nearer and farther
     /// blur. 0 has everything sharp.
     pub focus: f32,
+    /// How soft the edges of the sun's shadows are: 1 is normal, 0 leaves them hard.
+    pub soft: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -62,12 +64,55 @@ impl Sky {
             ground: [0.16, 0.13, 0.1],
             contact: 0.0,
             focus: 0.0,
+            soft: 0.0,
         }
     }
 
     pub(crate) fn toward_sun(&self) -> glam::Vec3 {
         glam::Vec3::from(self.sun).normalize_or(glam::Vec3::Y)
     }
+}
+
+impl crate::World {
+    /// Puts a picture all around the scene, behind everything, from the bytes of a
+    /// PNG twice as wide as tall (an equirectangular panorama), normally
+    /// `include_bytes!`. With `Sky::exposure` it also lights the surfaces and they
+    /// mirror it, instead of `ambient` and `ground`. No bytes takes it away. Not
+    /// part of a save. Needs the `effects` feature.
+    pub fn set_panorama(&mut self, png: &[u8]) {
+        self.panorama = (!png.is_empty()).then(|| match decode(png) {
+            Ok(image) => std::sync::Arc::new(image),
+            Err(error) => panic!("cannot load the panorama: {error}"),
+        });
+    }
+}
+
+/// A PNG as 8-bit red, green, blue and alpha.
+fn decode(bytes: &[u8]) -> Result<crate::model::Image, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut data = vec![0; reader.output_buffer_size().ok_or("too large")?];
+    let info = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
+    let (width, height) = (info.width, info.height);
+    if width.max(height) > 8192 {
+        return Err("larger than 8192".into());
+    }
+    let data = &data[..info.buffer_size()];
+    let rgba = data
+        .chunks(info.color_type.samples())
+        .flat_map(|p| match *p {
+            [v] => [v, v, v, 255],
+            [v, a] => [v, v, v, a],
+            [r, g, b] => [r, g, b, 255],
+            _ => [p[0], p[1], p[2], p[3]],
+        })
+        .collect();
+    Ok(crate::model::Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// A lamp at the object's `Pos`. It fades to nothing at `range` and casts no shadow.

@@ -11,6 +11,7 @@ struct Frame {
     look: vec4f,
     // Its color, then in w where it starts; where it ends, 0 without fog.
     fog: vec4f, fog_end: vec4f,
+    // In w, how soft the sun's shadows are.
     ground: vec4f,
 }
 // The range is in place.w.
@@ -21,6 +22,9 @@ struct Lamp { place: vec4f, color: vec4f }
 @group(0) @binding(1) var shadows: texture_depth_2d_array;
 @group(0) @binding(2) var compare: sampler_comparison;
 @group(0) @binding(3) var<storage, read> lamps: array<Lamp>;
+// The game's panorama, when the y of `fog_end` is 1.
+@group(0) @binding(4) var panorama: texture_2d<f32>;
+@group(0) @binding(5) var panorama_sampler: sampler;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -117,13 +121,25 @@ fn physical(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f, l: vec3
     // A light of 1 shows a white matte surface as white, so there is no 1/pi.
     return (base * (1.0 - metal) * (1.0 - f) + f * (a * a / (d * d)) * seen) * nl;
 }
+// The panorama in a direction, as light; the higher the level, the more blurred.
+fn skyward(d: vec3f, level: f32) -> vec3f {
+    let uv = vec2f(0.5 - atan2(d.x, d.z) / 6.2831853, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+    return lit(textureSampleLevel(panorama, panorama_sampler, uv, level).rgb);
+}
 // What reaches a surface from all around: the ambient light from above, the
 // ground's from below, and on smooth surfaces the line between them, mirrored.
 fn around(base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
-    let soft = mix(frame.ground.rgb, frame.ambient.rgb, n.y * 0.5 + 0.5);
+    var soft = mix(frame.ground.rgb, frame.ambient.rgb, n.y * 0.5 + 0.5);
     let back = reflect(-v, n);
     let sky = clamp(back.y / (roughness + 0.05) * 0.5 + 0.5, 0.0, 1.0);
-    let mirrored = mix(frame.ground.rgb, frame.ambient.rgb, sky);
+    var mirrored = mix(frame.ground.rgb, frame.ambient.rgb, sky);
+    if frame.fog_end.y == 1.0 {
+        // shortcut: the small levels stand for the light from all around; filter
+        // the panorama properly when a game shows that it is not enough.
+        let blurred = max(f32(textureNumLevels(panorama)) - 3.0, 0.0);
+        soft = skyward(n, blurred);
+        mirrored = skyward(back, roughness * blurred);
+    }
     let f0 = mix(vec3f(0.04), base, metal);
     let grazing = max(vec3f(1.0 - roughness), f0) - f0;
     let f = f0 + grazing * pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -148,7 +164,17 @@ fn bumped(n: vec3f, world: vec3f, uv: vec2f, map: vec3f) -> vec3f {
 fn open_in(i: i32, world: vec3f, normal: vec3f) -> f32 {
     let p = (frame.shade[i] * vec4f(world + normal * frame.reach[i].z, 1.0)).xyz;
     let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
-    return textureSampleCompareLevel(shadows, compare, uv, i, p.z - frame.reach[i].y);
+    let at = p.z - frame.reach[i].y;
+    if frame.ground.w == 0.0 { return textureSampleCompareLevel(shadows, compare, uv, i, at); }
+    // shortcut: the softness is in texels, so it is wider in the far cascades.
+    let reach = frame.ground.w * 7.0 / f32(textureDimensions(shadows).x);
+    var lit = 0.0;
+    for (var k = 0; k < 16; k++) {
+        let angle = f32(k) * 2.39996;
+        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 16.0) * reach;
+        lit += textureSampleCompareLevel(shadows, compare, uv + step, i, at);
+    }
+    return lit / 16.0;
 }
 // The nearest cascade that reaches this far. Its last tenth fades into the next
 // one, and that of the last one into no shadow.

@@ -1,6 +1,8 @@
 //! Draws the world's shapes and models, with one sun and its shadows and any
 //! number of lamps, into a window or into an image for the agent.
 
+#[cfg(feature = "effects")]
+mod backdrop;
 #[cfg(feature = "ui")]
 mod menus;
 #[cfg(feature = "effects")]
@@ -96,6 +98,11 @@ pub(crate) struct Renderer {
     post: Option<post::Post>,
     #[cfg(feature = "effects")]
     format: wgpu::TextureFormat,
+    #[cfg(feature = "effects")]
+    backdrop: Option<backdrop::Backdrop>,
+    /// The panorama on the GPU and which one it is; one white pixel without any.
+    panorama: (Option<Weak<Image>>, wgpu::TextureView),
+    around: wgpu::Sampler,
     poses: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
@@ -141,6 +148,14 @@ impl Renderer {
         let texts = menus::Texts::new(&device, format);
         #[cfg(feature = "ui")]
         let menus = menus::Menus::new(&device, format);
+        let panorama = (None, upload(&device, &queue, &self::blank()));
+        let around = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         Ok(Self {
             device,
             queue,
@@ -161,6 +176,10 @@ impl Renderer {
             post: None,
             #[cfg(feature = "effects")]
             format,
+            #[cfg(feature = "effects")]
+            backdrop: None,
+            panorama,
+            around,
             poses: Default::default(),
             #[cfg(feature = "ui")]
             menus,
@@ -237,9 +256,24 @@ impl Renderer {
         frame.push(f32::from(u8::from(world.camera.span != 0.0)));
         frame.extend(sky.fog.color);
         frame.push(sky.fog.start);
-        frame.extend([sky.fog.end, 0.0, 0.0, 0.0]);
+        let panorama = world
+            .panorama
+            .as_ref()
+            .filter(|_| cfg!(feature = "effects"));
+        if self.panorama.0.as_ref().map(Weak::as_ptr) != panorama.map(Arc::as_ptr) {
+            let image = match panorama {
+                Some(image) => upload(&self.device, &self.queue, image),
+                None => upload(&self.device, &self.queue, &blank()),
+            };
+            self.panorama = (panorama.map(Arc::downgrade), image);
+        }
+        let shown = f32::from(u8::from(panorama.is_some()));
+        frame.extend([sky.fog.end, shown, 0.0, 0.0]);
         frame.extend(sky.ground);
-        frame.push(0.0);
+        frame.push(match cfg!(feature = "effects") {
+            true => sky.soft.clamp(0.0, 8.0),
+            false => 0.0,
+        });
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
         for (i, asset) in world.parts.models.iter().enumerate() {
             let now = asset.as_ref().map(Arc::as_ptr);
@@ -297,6 +331,8 @@ impl Renderer {
                 wgpu::BindingResource::TextureView(&self.shadows.map),
                 wgpu::BindingResource::Sampler(&self.shadows.compare),
                 lights.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&self.panorama.1),
+                wgpu::BindingResource::Sampler(&self.around),
             ],
         );
         let placed = (!scene.instances.is_empty())
@@ -428,6 +464,24 @@ impl Renderer {
                 ..Default::default()
             })
             .forget_lifetime();
+        #[cfg(feature = "effects")]
+        if panorama.is_some() {
+            let backdrop = self
+                .backdrop
+                .get_or_insert_with(|| backdrop::Backdrop::new(&self.device));
+            let format = if real { post::WIDE } else { self.format };
+            let (pipeline, group) = backdrop.prepare(
+                &self.device,
+                &self.queue,
+                (format, real),
+                seen.inverse(),
+                &self.panorama.1,
+                &self.around,
+            );
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         objects(&mut pass, None);
@@ -618,6 +672,11 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
             Stages::FRAGMENT,
             buffer(Buffer::Storage { read_only: true }),
         ),
+        (
+            Stages::FRAGMENT,
+            texture(Sample::Float { filterable: true }, Shape::D2),
+        ),
+        (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
     ]);
     let float = Sample::Float { filterable: true };
     let image = group(&[
@@ -1048,6 +1107,64 @@ mod tests {
         assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
         world.effect = "fn effect(uv: vec2f) -> vec3f { return nothing; }".into();
         assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_panorama_is_behind_and_a_metal_mirrors_it() {
+        // Red above the horizon and blue below.
+        let mut image = vec![];
+        let mut encoder = png::Encoder::new(&mut image, 8, 4);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        let [red, blue] = [[255u8, 0, 0], [0, 0, 255]].map(|c| c.repeat(16));
+        writer.write_image_data(&[red, blue].concat()).unwrap();
+        writer.finish().unwrap();
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+        });
+        world.set_panorama(&image);
+        let [above, below] = [[50, 10], [50, 90]].map(|at| look(&world, [at])[0]);
+        assert!(near(above, [255, 0, 0], 30), "{above:?}");
+        assert!(near(below, [0, 0, 255], 30), "{below:?}");
+        world.sky.exposure = 1.0;
+        let finish = Material {
+            metal: 1.0,
+            roughness: 0.0,
+            ..Material::default()
+        };
+        world.spawn((Pos::default(), Shape::Sphere(1.0), Color([1.0; 3]), finish));
+        let [top, bottom] = [[50, 38], [50, 62]].map(|at| look(&world, [at])[0]);
+        assert!(top[0] > top[2], "{top:?}");
+        assert!(bottom[2] > bottom[0], "{bottom:?}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn soft_shadows_have_a_wide_edge() {
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            (w.sky.sun, w.sky.sun_color) = ([1.0, 0.0, 1.0], [1.0; 3]);
+            w.shadows = 40.0;
+            let wall = Pos([0.0, 0.0, -0.5]);
+            w.spawn((wall, Shape::Box([20.0, 20.0, 1.0]), Color([1.0; 3])));
+            let near = Pos([0.0, 0.0, 1.0]);
+            w.spawn((near, Shape::Box([1.0, 1.0, 0.2]), Color([1.0; 3])));
+        });
+        let row: [[usize; 2]; 101] = std::array::from_fn(|x| [x, 50]);
+        let steps = |row: &[[u8; 3]]| {
+            row.windows(2)
+                .filter(|w| w[0][0].abs_diff(w[1][0]) > 90)
+                .count()
+        };
+        let hard = look(&world, row);
+        world.sky.soft = 4.0;
+        let soft = look(&world, row);
+        assert!(steps(&soft) < steps(&hard), "{hard:?} {soft:?}");
     }
 
     #[cfg(feature = "effects")]
