@@ -194,6 +194,32 @@ pub(super) fn instance(
     out.extend([sides, cutoff, 1.0, metal]);
 }
 
+/// The instance of one part of a model. The file says its finish when the image is
+/// real and the object has no `Material`.
+fn of_part(
+    out: &mut Vec<f32>,
+    world: &World,
+    id: Id,
+    part: &model::Part,
+    place: Mat4,
+    color: [f32; 4],
+    mut finish: Material,
+) {
+    finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
+    let real = cfg!(feature = "effects") && world.sky.exposure > 0.0;
+    let own = real && world.get::<Material>(id).is_none();
+    if own {
+        finish.roughness = part.roughness;
+        finish.metal = part.metal;
+    }
+    instance(out, place, color, finish, part.both_sides, part.cutoff);
+    // Where the kind of `Pattern` goes: 4 reads the map of finish of the file.
+    if own && finish.pattern.is_none() {
+        let at = out.len() - INSTANCE_FLOATS + 27;
+        out[at] = 4.0;
+    }
+}
+
 /// Something half seen through: one instance of a shape's mesh or of a model's part.
 /// Whether the instance at `i` bends what is behind it.
 pub(super) fn bends(instances: &[f32], i: u32) -> bool {
@@ -397,6 +423,7 @@ pub(crate) struct Posed {
     pub asset: usize,
     pub texture: Option<usize>,
     pub relief: Option<usize>,
+    pub finish: Option<usize>,
 }
 
 impl Posed {
@@ -407,7 +434,7 @@ impl Posed {
 }
 
 /// Place, finish, whether the camera sees it, which shadow maps take it and tint.
-type Member = (Mat4, Material, bool, [bool; PASSES], [f32; 4]);
+type Member = (Id, Mat4, Material, bool, [bool; PASSES], [f32; 4]);
 
 /// The models that share a pose and a level.
 struct Group {
@@ -609,11 +636,9 @@ impl Scene {
                         if mesh.vertices.is_empty() {
                             continue;
                         }
-                        let mut finish = finish;
-                        finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
                         let mut one = vec![];
-                        let (both, cutoff) = (part.both_sides, part.cutoff);
-                        instance(&mut one, place, [r, g, b, 0.0], finish, both, cutoff);
+                        let color = [r, g, b, 0.0];
+                        of_part(&mut one, world, id, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
                         let posed = Posed {
                             mesh: mesh.clone(),
@@ -622,6 +647,7 @@ impl Scene {
                             asset: model.asset,
                             texture: part.texture,
                             relief: part.relief,
+                            finish: part.finish,
                         };
                         far.push((eye.distance(center), 0, Some(posed), one));
                     }
@@ -642,14 +668,14 @@ impl Scene {
             let color = [r, g, b, 0.0];
             groups[group]
                 .members
-                .push((place, finish, visible, caught, color));
+                .push((id, place, finish, visible, caught, color));
         }
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
         for mut group in groups {
-            group.members.sort_by_key(|member| !member.2);
+            group.members.sort_by_key(|member| !member.3);
             let all = group.members.len() as u32;
-            let visible = group.members.iter().filter(|member| member.2).count() as u32;
+            let visible = group.members.iter().filter(|member| member.3).count() as u32;
             let meshes = group.pose.level(group.level);
             for (part, mesh) in group.pose.asset.parts.iter().zip(meshes) {
                 if mesh.vertices.is_empty() {
@@ -664,12 +690,10 @@ impl Scene {
                     asset: group.asset,
                     texture: part.texture,
                     relief: part.relief,
+                    finish: part.finish,
                 });
-                let (both, cutoff) = (part.both_sides, part.cutoff);
-                for &(place, finish, _, caught, color) in &group.members {
-                    let mut finish = finish;
-                    finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
-                    instance(&mut instances, place, color, finish, both, cutoff);
+                for &(id, place, finish, _, caught, color) in &group.members {
+                    of_part(&mut instances, world, id, part, place, color, finish);
                     casts.push(caught);
                 }
             }

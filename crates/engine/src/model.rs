@@ -171,6 +171,13 @@ pub(crate) struct Part {
     pub texture: Option<usize>,
     /// Its normal map, also into `Asset::textures`.
     pub relief: Option<usize>,
+    /// How rough and how much of a metal it is, as the file says. They times
+    /// `finish` show with `Sky::exposure`, on an object without a `Material`.
+    pub roughness: f32,
+    pub metal: f32,
+    /// Also into `Asset::textures`: in red what the light from around reaches,
+    /// in green the roughness and in blue the metal.
+    pub finish: Option<usize>,
     pub both_sides: bool,
     /// Alpha under this is not drawn; 0 draws all of it.
     pub cutoff: f32,
@@ -259,34 +266,23 @@ fn ignored(file: &Value) -> Vec<String> {
     }
     let positive = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
     let materials = list(&file["materials"]);
-    let finish = |test: &dyn Fn(&Value, bool) -> bool| {
-        materials.iter().any(|m| {
-            let pbr = &m["pbrMetallicRoughness"];
-            test(pbr, pbr["metallicRoughnessTexture"].is_object())
-        })
-    };
-    let has = |key: &str| materials.iter().any(|m| m[key].is_object());
     let glows = |m: &Value| {
         m["emissiveTexture"].is_object() && list(&m["emissiveFactor"]).iter().any(positive)
     };
-    let second_uv =
-        |m: &Value| positive(&m["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]);
+    let second_uv = |m: &Value| {
+        let pbr = &m["pbrMetallicRoughness"];
+        [
+            &pbr["baseColorTexture"],
+            &pbr["metallicRoughnessTexture"],
+            &m["occlusionTexture"],
+        ]
+        .iter()
+        .any(|t| positive(&t["texCoord"]))
+    };
     let meshes = list(&file["meshes"]).iter();
     let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
     let found = [
-        ("occlusion_map", has("occlusionTexture")),
         ("emission", materials.iter().any(glows)),
-        (
-            "metalness",
-            finish(&|pbr, map| {
-                let factor = &pbr["metallicFactor"];
-                positive(factor) || map && factor.is_null()
-            }),
-        ),
-        (
-            "roughness",
-            finish(&|pbr, map| map || pbr["roughnessFactor"].as_f64().is_some_and(|v| v < 1.0)),
-        ),
         (
             "half_transparency",
             materials.iter().any(|m| m["alphaMode"] == "BLEND"),
@@ -319,6 +315,36 @@ fn ignored(file: &Value) -> Vec<String> {
         .collect()
 }
 
+/// One image out of the map of roughness and metal and that of occlusion, as large
+/// as the first there is: red is how open to the light around, then the other two.
+#[cfg(feature = "models")]
+fn finish(mapped: Option<&Image>, shade: Option<(&Image, f32)>) -> Image {
+    let sizes = mapped.or(shade.map(|s| s.0));
+    let (width, height) = sizes.map_or((1, 1), |i| (i.width, i.height));
+    let at = |image: &Image, x: u32, y: u32| {
+        let [x, y] = [(x, image.width, width), (y, image.height, height)]
+            .map(|(v, its, all)| (u64::from(v) * u64::from(its) / u64::from(all)) as u32);
+        let i = (y * image.width + x) as usize * 4;
+        [image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]]
+    };
+    let rgba = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| {
+            let open = shade.map_or(255, |(image, strength)| {
+                let lost = f32::from(255 - at(image, x, y)[0]) * strength;
+                255 - lost.round() as u8
+            });
+            let [_, rough, metal] = mapped.map_or([255; 3], |i| at(i, x, y));
+            [open, rough, metal, 255]
+        })
+        .collect();
+    Image {
+        width,
+        height,
+        rgba,
+    }
+}
+
 #[cfg(not(feature = "models"))]
 pub(crate) fn load(_: &[u8]) -> Result<Arc<Asset>, String> {
     Err("this game has no `models` feature; add it to `cryless` in Cargo.toml".into())
@@ -342,7 +368,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         ));
     }
     let glb = gltf::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
-    let ignored = ignored(&serde_json::from_slice(&glb.json).map_err(|e| e.to_string())?);
+    let file: Value = serde_json::from_slice(&glb.json).map_err(|e| e.to_string())?;
+    let ignored = ignored(&file);
     let gltf::Gltf {
         document: doc,
         blob,
@@ -418,6 +445,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         .collect();
 
     let mut parts = vec![];
+    // Of each part, the textures that its `finish` is made of.
+    let mut maps = vec![];
     for node in doc.nodes() {
         let Some(mesh) = node.mesh() else { continue };
         let skin = node.skin().map(|s| s.index());
@@ -504,8 +533,32 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 Some(_) => [0.0; 3],
                 None => emission.emissive_factor().map(encode),
             };
+            // A material that says nothing about metal is not one here, though
+            // glTF would have it be; with a map and no number, the map says.
+            let said =
+                primitive.material().index().map_or(
+                    &Value::Null,
+                    |i| &file["materials"][i]["pbrMetallicRoughness"],
+                );
+            let mapped = material.metallic_roughness_texture();
+            let metal = match said["metallicFactor"].is_null() && mapped.is_none() {
+                true => 0.0,
+                false => material.metallic_factor(),
+            };
+            let shade = primitive.material().occlusion_texture();
+            maps.push((
+                mapped
+                    .filter(|t| t.tex_coord() == 0)
+                    .map(|t| t.texture().index()),
+                shade
+                    .filter(|t| t.tex_coord() == 0)
+                    .map(|t| (t.texture().index(), t.strength().clamp(0.0, 1.0))),
+            ));
             parts.push(Part {
                 glow,
+                roughness: material.roughness_factor(),
+                metal,
+                finish: None,
                 node: node.index(),
                 skin,
                 coarser: lod::coarser(&vertices, &indices),
@@ -529,7 +582,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         return Err("the file has no mesh".into());
     }
 
-    let images = images
+    let mut images: Vec<Image> = images
         .into_iter()
         .map(|image| {
             use gltf::image::Format;
@@ -564,6 +617,28 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             wrap: [wrap(t.sampler().wrap_s()), wrap(t.sampler().wrap_t())],
         })
         .collect();
+    let mut textures: Vec<Texture> = textures;
+    let mut made = std::collections::HashMap::new();
+    for (part, (mapped, shade)) in parts.iter_mut().zip(maps) {
+        if mapped.is_none() && shade.is_none() {
+            continue;
+        }
+        let key = (mapped, shade.map(|(t, strength)| (t, strength.to_bits())));
+        part.finish = Some(*made.entry(key).or_insert_with(|| {
+            let source = |t: usize| textures[t].image;
+            let image = finish(
+                mapped.map(|t| &images[source(t)]),
+                shade.map(|(t, strength)| (&images[source(t)], strength)),
+            );
+            let wrap = textures[mapped.or(shade.map(|s| s.0)).unwrap_or(0)].wrap;
+            images.push(image);
+            textures.push(Texture {
+                image: images.len() - 1,
+                wrap,
+            });
+            textures.len() - 1
+        }));
+    }
 
     let mut clips = vec![];
     for (number, animation) in doc.animations().enumerate() {
@@ -1152,5 +1227,36 @@ mod tests {
                 println!("{count} models, every core {on}: {each:.2} ms a frame");
             }
         }
+    }
+
+    #[test]
+    fn a_file_says_how_its_surface_shines() {
+        use serde_json::json;
+        let loaded = |edit: fn(&mut Value)| {
+            let wrap = gltf::texture::WrappingMode::Repeat;
+            load(&sheet_with(wrap, false, [1.0; 3], edit)).unwrap()
+        };
+        // Silent about it, it is matte and no metal.
+        let part = &loaded(|_| {}).parts[0];
+        assert_eq!((part.metal, part.roughness, part.finish), (0.0, 1.0, None));
+        let asset = loaded(|t| {
+            let pbr = &mut t["materials"][0]["pbrMetallicRoughness"];
+            pbr["metallicRoughnessTexture"] = json!({"index": 0});
+            t["materials"][0]["occlusionTexture"] = json!({"index": 0, "strength": 0.5});
+        });
+        // With a map and no number, the map says.
+        assert_eq!((asset.parts[0].metal, asset.parts[0].roughness), (1.0, 1.0));
+        let made = &asset.images[asset.textures[asset.parts[0].finish.unwrap()].image];
+        // Its texels are red and blue: open and neither rough nor metal, then half
+        // shaded and all metal.
+        assert_eq!(made.rgba, [255, 0, 0, 255, 127, 0, 255, 255]);
+
+        let shade = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![55, 0, 0, 255],
+        };
+        assert_eq!(finish(None, Some((&shade, 1.0))).rgba, [55, 255, 255, 255]);
+        assert_eq!(finish(None, Some((&shade, 0.5))).rgba, [155, 255, 255, 255]);
     }
 }
