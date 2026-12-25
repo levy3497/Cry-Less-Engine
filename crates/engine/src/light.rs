@@ -183,7 +183,7 @@ pub struct Light {
     pub color: [f32; 3],
     pub range: f32,
     /// What is between the lamp and a surface shades it; the object of the lamp
-    /// itself does not. Only the first four such lamps cast one.
+    /// itself does not. Only the first 16 such lamps cast one.
     pub shadow: bool,
 }
 

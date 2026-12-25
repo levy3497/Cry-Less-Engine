@@ -36,7 +36,7 @@ fn label(w: &mut World, text: &str, at: [f32; 2], size: u8, color: [f32; 3]) -> 
 
 As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na largura diminui.
 
-- Sombra de lâmpada: `shadow: true` no `Light` (ao vivo: `set` com `field` `Light.shadow`). Só as quatro primeiras; `describe` diz `"shadow": false` na que ficou de fora. Cada uma redesenha o que está no alcance dela: ligue só onde aparece.
+- Sombra de lâmpada: `shadow: true` no `Light` (ao vivo: `set` com `field` `Light.shadow`). Só as 16 primeiras; `describe` diz `"shadow": false` na que ficou de fora. Cada uma redesenha o que está no alcance dela: ligue só onde aparece.
 - Névoa: `w.sky.fog = cryless::Fog { color, start, end };`. Começa em `start` e cobre tudo em `end`, em metros do olho; dê ao fundo a mesma cor.
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.
@@ -57,6 +57,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Correção de cor: `w.sky.saturation`, `contrast` e `warmth` (-1 a 1; 0 não muda).
 - Feixes de luz no ar: `w.sky.shafts` mostra o sol recortado pelas sombras e um halo nas lâmpadas. Só na frente de objetos, não contra o fundo.
 - Borrão de movimento: `w.sky.motion_blur` borra o que anda na tela porque a câmera andou; objeto que se mexe sozinho fica nítido.
+- Muitas lâmpadas: podem ser centenas; cada pixel só conta as que alcançam a parte da tela em que está.
 - Sombras de borda macia: `w.sky.soft`.
 - Céu em imagem: `w.set_panorama(include_bytes!("../resources/ceu.png"));` (PNG 2:1, panorama 360°; faça o do seu jogo). Com `exposure`, ele ilumina e os metais refletem.
 - Textura (sem feature): `let p = w.load_image(include_bytes!("../resources/textura.png"));` no `setup`; no `Material`: `pattern: Some(Pattern::Image { image: p, size, relief: None })` com `Color([1.0; 3])`. Uma imagem a cada `size` metros, em `Shape` ou `Terrain`. Faça PNGs que se repetem sem emenda, do material que o seu mundo tem: é o que mais tira a cara de brinquedo.

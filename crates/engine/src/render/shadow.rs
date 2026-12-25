@@ -15,7 +15,7 @@ pub(super) const CASCADES: usize = 3;
 /// is farther than that stretches the last one.
 /// How many lamps cast a shadow, the side of each of their six maps and how near
 /// to the lamp they begin.
-pub(crate) const LAMPS: usize = 4;
+pub(crate) const LAMPS: usize = 16;
 const LAMP_SIZE: u32 = 512;
 const LAMP_NEAR: f32 = 0.05;
 /// The maps that the casters are told apart for: the cascades, then the lamps.

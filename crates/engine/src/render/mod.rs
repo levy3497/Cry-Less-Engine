@@ -14,6 +14,7 @@ mod shadow;
 #[cfg(feature = "effects")]
 mod taa;
 mod terrain;
+mod tiles;
 
 pub(crate) use scene::{Scene, meshes, pieces};
 
@@ -383,6 +384,9 @@ impl Renderer {
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
+        let reaching = tiles::tiles(seen, lamps.iter().map(|&(_, at, l)| (at.into(), l.range)));
+        let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
+        let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
@@ -398,6 +402,7 @@ impl Renderer {
                 wgpu::BindingResource::Sampler(&self.around),
                 wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
                 faces.as_entire_binding(),
+                reaching.as_entire_binding(),
             ],
         );
         let placed = (!scene.instances.is_empty())
@@ -838,6 +843,10 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         ),
         (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
         (Stages::FRAGMENT, texture(Sample::Depth, Shape::D2Array)),
+        (
+            Stages::FRAGMENT,
+            buffer(Buffer::Storage { read_only: true }),
+        ),
         (
             Stages::FRAGMENT,
             buffer(Buffer::Storage { read_only: true }),
