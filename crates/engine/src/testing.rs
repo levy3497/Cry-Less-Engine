@@ -548,4 +548,31 @@ mod tests {
         let error = click(&mut g, |g| g, Game::step, "door").unwrap_err();
         assert!(error.contains("click `door`"), "{error}");
     }
+
+    /// The window opens in the tick after the click, and measures itself in one more.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn a_window_that_a_click_opens_is_there_after_it() {
+        #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+        struct Open(bool);
+        let game = || {
+            Game::new()
+                .setup(|w| w.set_global(Open::default()))
+                .tick(|w| {
+                    let ui = w.ui();
+                    if w.global::<Open>().is_some_and(|open| open.0) {
+                        egui::Window::new("Nova").show(&ui, |ui| ui.label("dentro"));
+                    }
+                    egui::Area::new(egui::Id::unique("menu")).show(&ui, |ui| {
+                        if ui.button("abrir").clicked() {
+                            w.set_global(Open(true));
+                        }
+                    });
+                })
+        };
+        play(game, |p| {
+            p.click("abrir");
+            assert!(p.shows("dentro"));
+        });
+    }
 }
