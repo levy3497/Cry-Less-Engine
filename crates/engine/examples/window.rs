@@ -12,6 +12,7 @@ fn main() -> Result<(), String> {
             let light = Light {
                 color: [1.0; 3],
                 range: 8.0,
+                shadow: false,
             };
             w.spawn((Pos([2.0, 3.0, -2.0]), light));
         })

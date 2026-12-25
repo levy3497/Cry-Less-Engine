@@ -126,11 +126,14 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<crate::model::Image, String> {
     })
 }
 
-/// A lamp at the object's `Pos`. It fades to nothing at `range` and casts no shadow.
+/// A lamp at the object's `Pos`. It fades to nothing at `range`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Light {
     pub color: [f32; 3],
     pub range: f32,
+    /// What is between the lamp and a surface shades it; the object of the lamp
+    /// itself does not. Only the first four such lamps cast one.
+    pub shadow: bool,
 }
 
 /// The finish of a `Shape` or `Model`. Without one a surface is matte.

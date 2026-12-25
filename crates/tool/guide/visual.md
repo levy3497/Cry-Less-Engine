@@ -18,7 +18,7 @@ fn sky(sun: [f32; 3], sun_color: [f32; 3], ambient: [f32; 3], background: [f32; 
 /// O `glow` brilha, mas não ilumina; quem ilumina é `Light`.
 fn lamp(w: &mut World, at: [f32; 3], color: [f32; 3], range: f32) -> Id {
     let glow = Material { glow: color, ..Material::default() };
-    w.spawn((Pos(at), Shape::Sphere(0.1), glow, Light { color, range }))
+    w.spawn((Pos(at), Shape::Sphere(0.1), glow, Light { color, range, shadow: false }))
 }
 
 /// Há também `Pattern::Grid` (linhas ou listras) e `Pattern::Image`.
@@ -36,6 +36,7 @@ fn label(w: &mut World, text: &str, at: [f32; 2], size: u8, color: [f32; 3]) -> 
 
 As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na largura diminui.
 
+- Sombra de lâmpada: `shadow: true` no `Light` (ao vivo: `set` com `field` `Light.shadow`). Só as quatro primeiras; `describe` diz `"shadow": false` na que ficou de fora. Cada uma redesenha o que está no alcance dela: ligue só onde aparece.
 - Névoa: `w.sky.fog = cryless::Fog { color, start, end };`. Começa em `start` e cobre tudo em `end`, em metros do olho; dê ao fundo a mesma cor.
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.

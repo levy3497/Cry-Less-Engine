@@ -216,6 +216,7 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             let light = Light {
                 color: [1.0; 3],
                 range: 0.0,
+                shadow: false,
             };
             w.spawn((UP, light));
         }),
@@ -223,6 +224,7 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             let light = Light {
                 color: [1.0; 3],
                 range: 5.0,
+                shadow: false,
             };
             w.spawn((light,));
         }),

@@ -14,7 +14,7 @@ struct Frame {
     // In w, how soft the sun's shadows are.
     ground: vec4f,
 }
-// The range is in place.w.
+// The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
 struct Lamp { place: vec4f, color: vec4f }
 @group(0) @binding(0) var<uniform> frame: Frame;
 // The shadow pass has only this in its place.
@@ -25,6 +25,9 @@ struct Lamp { place: vec4f, color: vec4f }
 // The game's panorama, when the y of `fog_end` is 1.
 @group(0) @binding(4) var panorama: texture_2d<f32>;
 @group(0) @binding(5) var panorama_sampler: sampler;
+// Six maps for each lamp with a shadow, and what each sees.
+@group(0) @binding(6) var lamp_shadows: texture_depth_2d_array;
+@group(0) @binding(7) var<storage, read> faces: array<mat4x4f>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -203,6 +206,25 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
     }
     return 1.0;
 }
+// Whether the lamp in the maps `slot` reaches this point.
+fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
+    let away = distance(world, lamp);
+    // Off the surface by some texels, which grow with the distance, and toward the lamp.
+    let texel = 2.0 * away / f32(textureDimensions(lamp_shadows).x);
+    let at = world + normal * (0.01 + 1.5 * texel) + normalize(lamp - world) * 0.02;
+    let way = at - lamp;
+    let size = abs(way);
+    var face = select(4u, 5u, way.z < 0.0);
+    if size.x >= max(size.y, size.z) {
+        face = select(0u, 1u, way.x < 0.0);
+    } else if size.y >= size.z {
+        face = select(2u, 3u, way.y < 0.0);
+    }
+    let layer = slot * 6u + face;
+    let p = faces[layer] * vec4f(at, 1.0);
+    let uv = p.xy / p.w * vec2f(0.5, -0.5) + 0.5;
+    return textureSampleCompareLevel(lamp_shadows, compare, uv, i32(layer), p.z / p.w);
+}
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
     let texel = textureSample(image, image_sampler, uv) * v.color;
@@ -237,7 +259,12 @@ fn sunlit(world: vec3f, normal: vec3f) -> f32 {
         } else {
             gives = answer(base, v.glow.w, normal, to_eye, away / distance);
         }
-        light += gives * lamps[i].color.rgb * fade * fade;
+        var seen = 1.0;
+        let maps = u32(lamps[i].color.w);
+        if maps > 0u && fade > 0.0 {
+            seen = lamp_open(maps - 1u, lamps[i].place.xyz, v.world, normalize(v.normal));
+        }
+        light += gives * lamps[i].color.rgb * fade * fade * seen;
     }
     // The realistic look stays as light: the tone curve comes after, over the image.
     var color = light + lit(v.glow.rgb);

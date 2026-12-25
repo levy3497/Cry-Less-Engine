@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x0a";
+const HEAD: [u8; 4] = *b"CLE\x0b";
 
 type Values = Vec<(Id, Saved)>;
 
@@ -710,6 +710,7 @@ mod tests {
                     Light {
                         color: [1.0, 0.5, 0.0],
                         range: 4.0,
+                        shadow: false,
                     },
                     Material {
                         pattern: Some(Pattern::Checker {

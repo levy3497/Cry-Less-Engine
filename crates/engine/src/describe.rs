@@ -603,7 +603,12 @@ pub(crate) fn describe(
         .iter()
         .take(MAX_LIGHTS)
         .map(|(id, at, light)| {
-            json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range})
+            let mut one = json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range});
+            // Asked for: false says that this one is past the limit.
+            if light.shadow {
+                one["shadow"] = json!(scene.lanterns.iter().any(|l| l.id == *id));
+            }
+            one
         })
         .collect();
     data["lights"] = json!(lights);
@@ -1121,6 +1126,7 @@ mod tests {
         let light = Light {
             color: [1.0, 0.5, 0.0],
             range: 4.0,
+            shadow: false,
         };
         let lamp = w.spawn((Pos([0.0, 2.5, 0.0]), light));
         w.sky.ambient = [0.1; 3];
