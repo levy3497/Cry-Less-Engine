@@ -170,6 +170,22 @@ fn edit_rebuild_and_return_to_the_same_point() {
         .call(json!({"op": "query", "name": "mark"}))
         .unwrap();
     assert_eq!(marked["objects"][0]["Pos"][0], 9.0);
+
+    // A kept state comes back after other things, and an earlier tick too.
+    let here = session.call(json!({"op": "query"})).unwrap();
+    session.keep("here").unwrap();
+    session
+        .call(json!({"op": "spawn", "copy": "mark", "parts": {"Name": "twin"}}))
+        .unwrap();
+    session.call(json!({"op": "step", "n": 30})).unwrap();
+    session.back(Some("here"), None).unwrap();
+    assert_eq!(session.call(json!({"op": "query"})).unwrap(), here);
+    assert_eq!(session.back(None, Some(10)).unwrap()["tick"], 10);
+    assert_eq!(
+        session.back(Some("here"), None).unwrap()["tick"],
+        here["tick"]
+    );
+    assert!(session.keep("../out").is_err());
 }
 
 #[test]
@@ -397,8 +413,8 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "click", "describe", "files", "guide", "input", "new", "pack", "profile", "query",
-            "reload", "set", "shot", "start", "step", "test"
+            "back", "click", "describe", "despawn", "files", "guide", "input", "keep", "new",
+            "pack", "profile", "query", "reload", "set", "shot", "spawn", "start", "step", "test"
         ]
     );
 }

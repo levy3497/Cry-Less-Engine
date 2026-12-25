@@ -122,9 +122,10 @@ impl Game {
         if !fields.is_empty() {
             rows.push_back(row(self.world.tick, &last));
         }
-        let (mut reached, mut dropped) = (false, 0);
+        let (mut reached, mut dropped, mut ran) = (false, 0, 0);
         for _ in 0..n {
             self.step();
+            ran += 1;
             let now = look(self);
             if now != last {
                 if rows.len() == KEPT {
@@ -142,6 +143,7 @@ impl Game {
         let mut reply = self.stepped();
         if until.is_some() {
             reply["reached"] = json!(reached);
+            reply["ran"] = json!(ran);
         }
         if !rows.is_empty() {
             reply["watched"] = json!(rows);

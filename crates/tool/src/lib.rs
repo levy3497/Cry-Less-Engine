@@ -376,6 +376,8 @@ pub struct Session {
     project: Option<PathBuf>,
     game: Option<Game>,
     history: Vec<Value>,
+    /// What runs now, to run it again without building.
+    built: Option<PathBuf>,
 }
 
 impl Session {
@@ -393,6 +395,7 @@ impl Session {
         self.game = None;
         self.game = Some(Game::spawn(&built, project)?);
         self.project = Some(project.to_owned());
+        self.built = Some(built);
         self.history.clear();
         Ok(json!({"tick": 0}))
     }
@@ -401,14 +404,82 @@ impl Session {
     pub fn reload(&mut self) -> Result<Value, String> {
         let project = self.project.as_deref().ok_or("call start first")?;
         let built = self.build(project)?;
-        let mut game = Game::spawn(&built, project)?;
+        let reply = self.replay(&built, self.history.clone(), None)?;
+        self.built = Some(built);
+        Ok(reply)
+    }
+
+    /// Saves the way to this point under a name, in `states/` of the game.
+    pub fn keep(&mut self, name: &str) -> Result<Value, String> {
+        let path = self.state(name)?;
+        let text = json!({"history": self.history}).to_string();
+        std::fs::create_dir_all(path.parent().ok_or("no folder")?)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("cannot keep the state: {e}"))?;
+        Ok(json!({"kept": name, "requests": self.history.len()}))
+    }
+
+    /// Returns to a kept state, or to an earlier tick of this run or of that
+    /// state, by playing the same input again. What came after is dropped:
+    /// `keep` it first to have both.
+    pub fn back(&mut self, name: Option<&str>, tick: Option<u64>) -> Result<Value, String> {
+        if name.is_none() && tick.is_none() {
+            return Err("`name` or `tick` is required".into());
+        }
+        let history = match name {
+            None => self.history.clone(),
+            Some(name) => {
+                let text = std::fs::read_to_string(self.state(name)?)
+                    .map_err(|e| format!("no kept state `{name}`: {e}"))?;
+                let mut state: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                serde_json::from_value(state["history"].take()).map_err(|e| e.to_string())?
+            }
+        };
+        let built = self.built.clone().ok_or("call start first")?;
+        self.replay(&built, history, tick)
+    }
+
+    fn state(&self, name: &str) -> Result<PathBuf, String> {
+        let project = self.project.as_deref().ok_or("call start first")?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        if name.is_empty() || !name.chars().all(plain) {
+            return Err("`name` must be letters, numbers, `-` or `_`".into());
+        }
+        Ok(project.join("states").join(format!("{name}.json")))
+    }
+
+    /// Runs a new game through `history`, up to the tick `goal` if there is one.
+    fn replay(
+        &mut self,
+        built: &Path,
+        history: Vec<Value>,
+        goal: Option<u64>,
+    ) -> Result<Value, String> {
+        let project = self.project.as_deref().ok_or("call start first")?;
+        let mut game = Game::spawn(built, project)?;
+        let mut now = 0;
+        let mut kept = vec![];
         let mut tick = json!(0);
         let (mut live, mut lost) = (vec![], vec![]);
-        for request in &self.history {
-            let set = request["op"] == "set";
+        for mut request in history {
+            if let Some(goal) = goal {
+                if now >= goal {
+                    break;
+                }
+                // shortcut: a `click` or a game that loads a save may pass the goal.
+                if let Some(n) = request["n"].as_u64() {
+                    request["n"] = json!(n.min(goal - now));
+                }
+            }
+            let set = ["set", "spawn", "despawn"]
+                .iter()
+                .any(|op| request["op"] == *op);
+            kept.push(request.clone());
+            let request = &request;
             match game.call(request) {
                 Ok(mut reply) => {
                     tick = reply["tick"].take();
+                    now = tick.as_u64().unwrap_or(now);
                     if set {
                         live.push(request.clone());
                     }
@@ -421,7 +492,8 @@ impl Session {
             }
         }
         self.game = Some(game);
-        let mut reply = json!({"tick": tick, "replayed": self.history.len()});
+        let mut reply = json!({"tick": tick, "replayed": kept.len()});
+        self.history = kept;
         if !live.is_empty() {
             reply["live_changes"] = json!(live);
             reply["note"] = json!("live changes are not in the code; `start` drops them");
@@ -444,17 +516,23 @@ impl Session {
         png
     }
 
-    pub fn call(&mut self, request: Value) -> Result<Value, String> {
+    pub fn call(&mut self, mut request: Value) -> Result<Value, String> {
         let game = self.game.as_mut().ok_or("call start first")?;
         let reply = game.call(&request);
         // A click that found nothing has still advanced the game.
         let click = request["op"] == "click";
         if click
             || reply.is_ok()
-                && ["step", "profile", "input", "set", "files"]
-                    .iter()
-                    .any(|op| request["op"] == *op)
+                && [
+                    "step", "profile", "input", "set", "spawn", "despawn", "files",
+                ]
+                .iter()
+                .any(|op| request["op"] == *op)
         {
+            // A `step` that stopped early is repeated by its count alone.
+            if let Some(ran) = reply.as_ref().ok().and_then(|r| r["ran"].as_u64()) {
+                request = json!({"op": "step", "n": ran});
+            }
             self.history.push(request);
         }
         reply
