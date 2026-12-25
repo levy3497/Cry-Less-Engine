@@ -74,6 +74,11 @@ serde = {{ version = "1", features = ["derive"] }}
 [profile.dev]
 debug = 0
 
+# After a change, `profile` and `start` in release build several times faster.
+# The game runs the same. `pack` turns it off.
+[profile.release]
+incremental = true
+
 # Finding ways stalls the game without it.
 [profile.dev.package.rerecast]
 opt-level = 3
