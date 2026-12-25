@@ -1,7 +1,7 @@
 //! What the tool changes with the game running: objects made and removed, and the
 //! world itself.
 
-use crate::{Game, Id, Name, World};
+use crate::{Game, Id, Name, World, save::Undo};
 use serde_json::{Value, from_value, json};
 
 /// What `set` reaches in the world, and `describe` tells, under the names of its fields.
@@ -31,6 +31,22 @@ fn fits(value: &Value) -> bool {
         Value::Object(map) => map.values().all(fits),
         _ => true,
     }
+}
+
+/// How much of an image differs from another, in percent of its pixels.
+fn differs(a: &[u8], b: &[u8]) -> f64 {
+    let pairs = a.chunks(4).zip(b.chunks(4));
+    let other = pairs.filter(|(a, b)| a != b).count();
+    (other * 40_000 / a.len().max(1)) as f64 / 100.0
+}
+
+/// The mean color of an image, from 0 to 1.
+fn mean(pixels: &[u8]) -> [f64; 3] {
+    let count = (pixels.len() / 4).max(1) as f64;
+    [0, 1, 2].map(|channel| {
+        let sum: u64 = pixels.chunks(4).map(|p| u64::from(p[channel])).sum();
+        (sum as f64 / count / 255.0 * 1000.0).round() / 1000.0
+    })
 }
 
 /// `sky.fog.end` as a JSON pointer.
@@ -101,6 +117,68 @@ impl Game {
             }
             kept
         });
+    }
+
+    /// `shot` with `set`, a list of changes for that image only: the game stays as it
+    /// was, and so does what its next step sees. Tells how the image changed.
+    pub(crate) fn shot_with(&mut self, request: &Value) -> Result<Value, String> {
+        let before = self.picture(request)?;
+        let w = &mut self.world;
+        let (camera, sky, shadows, effect) = (w.camera, w.sky, w.shadows, w.effect.clone());
+        let marks = std::mem::take(&mut w.changes.now);
+        let live = self.live.clone();
+        let mut undo = vec![];
+        let made = self.picture_with(request, &mut undo);
+        let w = &mut self.world;
+        for undo in undo.into_iter().rev() {
+            undo(&mut w.ecs);
+        }
+        (w.camera, w.sky, w.shadows, w.effect) = (camera, sky, shadows, effect);
+        w.changes.now = marks;
+        self.live = live;
+        let (set, after) = made?;
+        Ok(json!({
+            "tick": self.world.tick,
+            "set": set,
+            "changed": differs(&before, &after),
+            "mean": {"was": mean(&before), "now": mean(&after)},
+        }))
+    }
+
+    /// Makes the changes, leaving in `undo` how to take them back, and draws.
+    fn picture_with(
+        &mut self,
+        request: &Value,
+        undo: &mut Vec<Undo>,
+    ) -> Result<(Vec<Value>, Vec<u8>), String> {
+        let mut done = vec![];
+        for change in request["set"].as_array().into_iter().flatten() {
+            let kind = change["field"].as_str().unwrap_or_default();
+            let kind = kind.split('.').next();
+            let who = match &change["id"] {
+                Value::Null => &change["name"],
+                id => id,
+            };
+            if let Some((.., codec)) = self.types.iter().find(|t| Some(t.0.as_str()) == kind) {
+                for id in self.named(who) {
+                    undo.push((codec.keep)(&self.world.ecs, self.world.ids[&id]));
+                }
+            }
+            done.push(self.change(change)?);
+        }
+        Ok((done, self.picture(request)?))
+    }
+
+    /// The pixels of a `shot`, which also stays at its `path`.
+    fn picture(&mut self, request: &Value) -> Result<Vec<u8>, String> {
+        let shot = self.ops.iter_mut().find(|(name, _)| *name == "shot");
+        let (_, run) = shot.ok_or("this game draws nothing")?;
+        if let Some(error) = run(&mut self.world, request)["error"].as_str() {
+            return Err(error.into());
+        }
+        let path = request["path"].as_str().unwrap_or_default();
+        let png = std::fs::read(path).map_err(|e| format!("cannot read the image: {e}"))?;
+        Ok(crate::light::decode(&png)?.rgba)
     }
 
     /// The objects that a request names, by `id` or `name`.
@@ -226,6 +304,66 @@ mod tests {
             assert!(error.contains(why), "{field}: {error}");
         }
         assert_eq!(super::settings(&g.world), before);
+    }
+
+    #[test]
+    fn changes_for_one_image_leave_the_game_as_it_was() {
+        // Draws one pixel: the sky, and in blue how far the object is.
+        let mut g = Game::empty()
+            .register::<Name>()
+            .watch::<Pos>()
+            .register::<Color>()
+            .setup(|w| {
+                w.spawn((Name("a".into()), Pos([0.0; 3])));
+            })
+            .op("shot", |w, request| {
+                let [r, g, _] = w.sky.background;
+                let pixel = [r, g, w.each::<Pos>()[0].1.0[0], 1.0].map(|v| (v * 255.0) as u8);
+                let file = std::fs::File::create(request["path"].as_str().unwrap()).unwrap();
+                let mut image = png::Encoder::new(file, 1, 1);
+                image.set_color(png::ColorType::Rgba);
+                let mut image = image.write_header().unwrap();
+                image.write_image_data(&pixel).unwrap();
+                json!({})
+            });
+        g.handle(&json!({"op":"step","n":2}));
+        g.handle(&json!({"op":"set","field":"sky.bloom","value":0.5}));
+        let path = std::env::temp_dir().join(format!("cle-with-{}.png", std::process::id()));
+        let shot = |g: &mut Game, set: serde_json::Value| {
+            let path = path.display().to_string();
+            g.handle(&json!({"op":"shot","path":path,"set":set}))
+        };
+        let world = super::settings(&g.world);
+        let objects = g.handle(&json!({"op":"query"}));
+        let reply = shot(
+            &mut g,
+            json!([
+                {"field": "sky.background", "value": [1, 0, 0]},
+                {"field": "sky.bloom", "value": 2},
+                {"name": "a", "field": "Pos.0", "value": 1},
+                {"name": "a", "field": "Color", "value": [1, 1, 1]},
+                {"name": "a", "field": "Name", "value": "b"},
+                {"name": "b", "field": "Pos.1", "value": 5},
+            ]),
+        );
+        assert_eq!(reply["changed"], 100.0, "{reply}");
+        let mean = json!({"was": [0.0, 0.0, 0.0], "now": [1.0, 0.0, 1.0]});
+        assert_eq!(reply["mean"], mean);
+        assert_eq!(reply["set"].as_array().unwrap().len(), 6);
+        // What came before a wrong change is taken back too.
+        let wrong = json!([
+            {"name": "a", "field": "Pos.0", "value": 1},
+            {"field": "sky.blom", "value": 1},
+        ]);
+        assert!(shot(&mut g, wrong)["error"].is_string());
+        assert_eq!(shot(&mut g, json!([]))["changed"], 0.0);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(super::settings(&g.world), world);
+        assert_eq!(g.handle(&json!({"op":"query"})), objects);
+        let next = g.handle(&json!({"op":"step","n":1}));
+        assert!(next["overwritten"].is_null(), "{next}");
+        assert!(g.world.changed::<Pos>().is_empty());
     }
 
     #[test]

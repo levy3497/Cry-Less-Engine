@@ -613,6 +613,9 @@ impl Game {
             Some("set") => self
                 .change(request)
                 .unwrap_or_else(|error| json!({"error": error})),
+            Some("shot") if request["set"].is_array() => self
+                .shot_with(request)
+                .unwrap_or_else(|error| json!({"error": error})),
             Some("spawn") => self
                 .spawn_live(request)
                 .unwrap_or_else(|error| json!({"error": error})),

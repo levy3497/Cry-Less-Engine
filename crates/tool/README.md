@@ -28,6 +28,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `keep`, `back` | `keep` guarda este ponto com um nome (em `states/` do jogo); `back` volta a ele, ou a um `tick` anterior, repetindo a mesma entrada. Para comparar dois caminhos: `keep`, tente um, `keep`, `back` |
 | `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
+| `compare` | uma imagem de cada variação (até 8) num pedido só; cada uma é uma lista de `set` que vale só na imagem dela |
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
@@ -43,6 +44,7 @@ Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]
 - Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
 - `effect` recebe o WGSL (veja a página `visual`). Se não compilar, a resposta traz o erro com a linha, e o efeito de antes continua. `""` tira o efeito.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
+- Para escolher entre valores, `compare`: `variations` `[[{"field":"sky.bloom","value":0.5}], [{"field":"sky.bloom","value":1}]]`, com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
 - `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos o `effect`; carregar um save traz o dele, e `step` avisa.
 - Achou o valor bom? Escreva no `main.rs`: `start` esquece tudo.
 

@@ -143,6 +143,39 @@ struct Shot {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct Compare {
+    /// One to eight images. Each is a list of changes as `set` takes them, such as
+    /// [{"field": "sky.bloom", "value": 1}]; an empty list shows the game as it is.
+    variations: Vec<Vec<Set>>,
+    #[serde(flatten)]
+    shot: Shot,
+}
+
+impl Set {
+    fn request(&self) -> Value {
+        json!({
+            "op": "set", "name": self.name, "id": self.id, "field": self.field, "value": self.value,
+        })
+    }
+}
+
+impl Shot {
+    fn request(&self) -> Value {
+        json!({
+            "lines": self.lines, "name": self.name, "id": self.id,
+            "eye": self.eye, "target": self.target,
+        })
+    }
+}
+
+fn image(png: Vec<u8>) -> ContentBlock {
+    ContentBlock::image(
+        base64::engine::general_purpose::STANDARD.encode(png),
+        "image/png",
+    )
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct Describe {
     /// Only what differs from the previous description.
     #[serde(default)]
@@ -265,11 +298,7 @@ impl Server {
         description = "Change a component of a running game, or the sky, camera, shadows and screen effect of its world, without rebuilding. The code does not change: reload repeats it, start drops it. When the game's code writes over a change of the world, `step` says so in `overwritten`"
     )]
     fn set(&self, Parameters(p): Parameters<Set>) -> CallToolResult {
-        self.with(|s| {
-            s.call(json!({
-                "op": "set", "name": p.name, "id": p.id, "field": p.field, "value": p.value,
-            }))
-        })
+        self.with(|s| s.call(p.request()))
     }
 
     #[tool(
@@ -310,15 +339,40 @@ impl Server {
     )]
     fn shot(&self, Parameters(p): Parameters<Shot>) -> CallToolResult {
         let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match session.shot(json!({
-            "lines": p.lines, "name": p.name, "id": p.id, "eye": p.eye, "target": p.target,
-        })) {
-            Ok(png) => CallToolResult::success(vec![ContentBlock::image(
-                base64::engine::general_purpose::STANDARD.encode(png),
-                "image/png",
-            )]),
+        match session.shot(p.request()) {
+            Ok(png) => CallToolResult::success(vec![image(png)]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
         }
+    }
+
+    #[tool(
+        description = "Try several looks at once: one image of each variation, a list of changes as `set` takes them that holds for that image only. The game stays as it was. The text before each image tells what was set, `changed` (percent of the pixels that differ from the game as it is) and `mean` (the mean color, `was` and `now`)"
+    )]
+    fn compare(&self, Parameters(p): Parameters<Compare>) -> CallToolResult {
+        let lists = p.variations.iter();
+        let lists = lists.map(|sets| sets.iter().map(Set::request).collect());
+        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let made = match session.compare(lists.collect(), p.shot.request()) {
+            Ok(made) => made,
+            Err(error) => return CallToolResult::error(vec![ContentBlock::text(error)]),
+        };
+        let failed = made.iter().all(Result::is_err);
+        let mut blocks = vec![];
+        for (i, one) in made.into_iter().enumerate() {
+            match one {
+                Ok((reply, png)) => {
+                    blocks.push(ContentBlock::text(format!("{}: {reply}", i + 1)));
+                    blocks.push(image(png));
+                }
+                Err(error) => {
+                    blocks.push(ContentBlock::text(format!("{}: error: {error}", i + 1)));
+                }
+            }
+        }
+        if failed {
+            return CallToolResult::error(blocks);
+        }
+        CallToolResult::success(blocks)
     }
 
     #[tool(description = "Read objects and their registered components")]
