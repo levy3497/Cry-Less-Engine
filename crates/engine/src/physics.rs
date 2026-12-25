@@ -3,8 +3,10 @@
 //! after the game's systems.
 
 use crate::model::Geometry;
-use crate::{Id, Model, Pos, Rotation, Shape, Terrain, World};
-use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use crate::{Id, Model, Pos, Rotation, Shape, Terrain, World, threads};
+use rapier3d::control::{
+    CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
+};
 use rapier3d::parry::query::{
     DefaultQueryDispatcher, PersistentQueryDispatcher, ShapeCastOptions, cast_shapes, contact,
     intersection_test,
@@ -336,6 +338,16 @@ struct Made {
     mass: f32,
 }
 
+/// What the sweeps of one walker found, to put in the world.
+struct Stride {
+    id: Id,
+    walker: Walker,
+    start: Pose,
+    moved: Vector,
+    hits: Vec<CharacterCollision>,
+    touches: Vec<(Id, f32)>,
+}
+
 /// A solid that the game moved in this step.
 struct Mover {
     collider: ColliderHandle,
@@ -358,6 +370,15 @@ struct Touch {
     impulse: f32,
     /// They were not touching one step before.
     started: bool,
+}
+
+fn up_of(gravity: Vector) -> Vector {
+    let strength = gravity.length();
+    if strength > 0.0 {
+        -gravity / strength
+    } else {
+        Vector::Y
+    }
 }
 
 fn touch(pairs: &mut BTreeMap<(Id, Id), Touch>, a: Id, b: Id, impulse: f32) {
@@ -470,7 +491,8 @@ pub(crate) fn step(w: &mut World) {
     for made in p.made.values_mut() {
         let body = &mut p.rapier.bodies[made.handle];
         (made.before, made.speed) = (*body.position(), body.linvel());
-        if made.kind == Kind::Walker {
+        // In a light crowd they stay out of each other's sweeps instead.
+        if made.kind == Kind::Walker && !w.light_crowd {
             // To one another they are solids while they walk: Rapier's controller goes
             // along with a kinematic body, at its speed of the previous step.
             body.set_body_type(RigidBodyType::Fixed, false);
@@ -725,165 +747,354 @@ impl Physics {
         (current.translation - start.translation, turned)
     }
 
-    /// Says what the walkers ran into.
-    fn walk(&mut self, w: &mut World, movers: &[Mover]) -> BTreeMap<(Id, Id), Touch> {
-        let mut pairs = BTreeMap::new();
+    /// Where one walker goes: it reads the world and changes nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn stride(
+        &self,
+        id: Id,
+        mut walker: Walker,
+        fall_scale: f32,
+        push: Vector,
+        light: bool,
+        movers: &[Mover],
+    ) -> Stride {
+        let made = &self.made[&id];
         let dt = self.rapier.integration_parameters.dt;
         let gravity = self.rapier.gravity;
         let strength = gravity.length();
-        let up = if strength > 0.0 {
-            -gravity / strength
-        } else {
-            Vector::Y
+        let up = up_of(gravity);
+        let mut controller = KinematicCharacterController {
+            offset: CharacterLength::Absolute(0.001),
+            snap_to_ground: None,
+            autostep: None,
+            max_slope_climb_angle: walker.slope.min(90.0).to_radians(),
+            up,
+            ..Default::default()
         };
-        for (id, made) in &self.made {
-            let Some(mut walker) = w.get::<Walker>(*id) else {
-                continue;
-            };
-            if !walker.velocity.iter().all(|v| v.is_finite()) {
-                continue;
-            }
-            let mut controller = KinematicCharacterController {
-                offset: CharacterLength::Absolute(0.001),
-                snap_to_ground: None,
-                autostep: None,
-                max_slope_climb_angle: walker.slope.min(90.0).to_radians(),
-                up,
-                ..Default::default()
-            };
-            let mut start = *self.rapier.bodies[made.handle].position();
-            start.translation += self.carry(&controller, made, movers).0;
-            let pull = strength * w.get::<Fall>(*id).map_or(1.0, |f| f.0);
-            // Split in how fast it goes up, and the rest; with no pull it is all the rest.
-            let velocity = vector(walker.velocity);
-            let mut along = if pull == 0.0 { 0.0 } else { velocity.dot(up) };
-            let side = velocity - up * along;
-            let fall = &mut along;
-            let resting = walker.grounded && *fall <= 0.0 && pull > 0.0;
-            let rise = if resting {
-                // At rest a probe keeps contact with the ground.
-                *fall = 0.0;
-                -GROUND_PROBE
-            } else {
-                *fall = (*fall - pull * dt).max(-MAX_FALL);
-                *fall * dt
-            };
-            let filter = QueryFilter::default()
-                .exclude_rigid_body(made.handle)
-                .exclude_sensors()
-                .groups(self.rapier.colliders[made.collider].collision_groups());
-            let shape = self.rapier.colliders[made.collider].shared_shape().clone();
-            let mut hits = vec![];
-            let queries = self.rapier.query_pipeline_with_filter(filter);
-            let mut moved = controller.move_shape(
+        let mut start = *self.rapier.bodies[made.handle].position();
+        start.translation += self.carry(&controller, made, movers).0;
+        let pull = strength * fall_scale;
+        // Split in how fast it goes up, and the rest; with no pull it is all the rest.
+        let velocity = vector(walker.velocity);
+        let mut along = if pull == 0.0 { 0.0 } else { velocity.dot(up) };
+        let side = velocity - up * along;
+        let fall = &mut along;
+        let resting = walker.grounded && *fall <= 0.0 && pull > 0.0;
+        let rise = if resting {
+            // At rest a probe keeps contact with the ground.
+            *fall = 0.0;
+            -GROUND_PROBE
+        } else {
+            *fall = (*fall - pull * dt).max(-MAX_FALL);
+            *fall * dt
+        };
+        let filter = self.sweep_filter(made, light);
+        let shape = self.rapier.colliders[made.collider].shared_shape().clone();
+        let mut hits = vec![];
+        let queries = self.rapier.query_pipeline_with_filter(filter);
+        let mut moved = controller.move_shape(
+            dt,
+            &queries,
+            &*shape,
+            &start,
+            side * dt + up * rise + push,
+            |hit| hits.push(hit),
+        );
+        // Looking for a step costs many sweeps, and in a crowd every
+        // neighbor looks like one: only for a wall that is not a walker.
+        let steep = walker.slope.min(90.0).to_radians().cos() + 0.01;
+        let blocked = walker.step > 0.0
+            && hits.iter().any(|hit| {
+                let other = Id(self.rapier.colliders[hit.handle].user_data as u64);
+                self.made[&other].kind != Kind::Walker && hit.hit.normal1.dot(up).abs() < steep
+            });
+        if blocked {
+            controller.autostep = Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(walker.step),
+                min_width: CharacterLength::Absolute(0.1),
+                // Those are pushed instead.
+                include_dynamic_bodies: false,
+            });
+            hits.clear();
+            moved = controller.move_shape(
                 dt,
                 &queries,
                 &*shape,
                 &start,
-                side * dt + up * rise,
+                side * dt + up * rise + push,
                 |hit| hits.push(hit),
             );
-            // Looking for a step costs many sweeps, and in a crowd every
-            // neighbor looks like one: only for a wall that is not a walker.
-            let steep = walker.slope.min(90.0).to_radians().cos() + 0.01;
-            let blocked = walker.step > 0.0
-                && hits.iter().any(|hit| {
-                    let other = Id(self.rapier.colliders[hit.handle].user_data as u64);
-                    self.made[&other].kind != Kind::Walker && hit.hit.normal1.dot(up).abs() < steep
-                });
-            if blocked {
-                controller.autostep = Some(CharacterAutostep {
-                    max_height: CharacterLength::Absolute(walker.step),
-                    min_width: CharacterLength::Absolute(0.1),
-                    // Those are pushed instead.
-                    include_dynamic_bodies: false,
-                });
-                hits.clear();
-                moved = controller.move_shape(
-                    dt,
-                    &queries,
-                    &*shape,
-                    &start,
-                    side * dt + up * rise,
-                    |hit| hits.push(hit),
-                );
-            }
-            // Sweeps can miss an almost tangent contact. Rapier resolves residual
-            // penetration when called at the candidate pose with zero movement.
-            // A step that met no ground goes downhill: follow it, on any slope that
-            // can be climbed, instead of hopping.
-            let downhill = resting && moved.translation.dot(up) < -0.9 * GROUND_PROBE;
-            let follow = if downhill { side.length() * dt } else { 0.0 };
-            let down = up * -follow;
-            let mut candidate = start;
-            candidate.translation += moved.translation;
-            moved.translation += controller
-                .move_shape(dt, &queries, &*shape, &candidate, down, |_| {})
-                .translation;
-            // The solver leaves out walkers against solids and each other, and the
-            // sweeps above miss some landings.
-            let velocity = side + up * *fall;
-            let mut end = start;
-            end.translation += moved.translation;
-            let near = shape.compute_aabb(&end).loosened(WALKER_REACH);
-            for (_, other) in queries.intersect_aabb_conservative(near) {
-                let id2 = Id(other.user_data as u64);
-                let place = end.inv_mul(other.position());
-                let mut found: Vec<ContactManifold> = vec![];
-                // An unsupported pair of shapes leaves `found` empty.
-                let _ = DefaultQueryDispatcher.contact_manifolds(
-                    &place,
-                    &*shape,
-                    other.shape(),
-                    WALKER_REACH,
-                    &mut found,
-                    &mut None,
-                );
-                let other = &self.made[&id2];
-                for manifold in found {
-                    if manifold.points.iter().any(|p| p.dist <= WALKER_REACH) {
-                        let normal = end.rotation * manifold.local_n1;
-                        let closing = (velocity - other.speed).dot(normal);
-                        touch(&mut pairs, *id, id2, self.blow(made, other, closing));
-                    }
+        }
+        // Sweeps can miss an almost tangent contact. Rapier resolves residual
+        // penetration when called at the candidate pose with zero movement.
+        // A step that met no ground goes downhill: follow it, on any slope that
+        // can be climbed, instead of hopping.
+        let downhill = resting && moved.translation.dot(up) < -0.9 * GROUND_PROBE;
+        let follow = if downhill { side.length() * dt } else { 0.0 };
+        let down = up * -follow;
+        let mut candidate = start;
+        candidate.translation += moved.translation;
+        moved.translation += controller
+            .move_shape(dt, &queries, &*shape, &candidate, down, |_| {})
+            .translation;
+        // The solver leaves out walkers against solids and each other, and the
+        // sweeps above miss some landings.
+        let velocity = side + up * *fall;
+        let mut end = start;
+        end.translation += moved.translation;
+        let mut touches = vec![];
+        let near = shape.compute_aabb(&end).loosened(WALKER_REACH);
+        for (_, other) in queries.intersect_aabb_conservative(near) {
+            let id2 = Id(other.user_data as u64);
+            let place = end.inv_mul(other.position());
+            let mut found: Vec<ContactManifold> = vec![];
+            // An unsupported pair of shapes leaves `found` empty.
+            let _ = DefaultQueryDispatcher.contact_manifolds(
+                &place,
+                &*shape,
+                other.shape(),
+                WALKER_REACH,
+                &mut found,
+                &mut None,
+            );
+            let other = &self.made[&id2];
+            for manifold in found {
+                if manifold.points.iter().any(|p| p.dist <= WALKER_REACH) {
+                    let normal = end.rotation * manifold.local_n1;
+                    let closing = (velocity - other.speed).dot(normal);
+                    touches.push((id2, self.blow(made, other, closing)));
                 }
             }
-            let rising = *fall > 0.0;
-            // A ceiling ends the rise, and the ground the fall.
-            if moved.translation.dot(up).abs() < rise.abs() * 0.5 {
-                *fall = 0.0;
+        }
+        let rising = *fall > 0.0;
+        // A ceiling ends the rise, and the ground the fall.
+        if moved.translation.dot(up).abs() < rise.abs() * 0.5 {
+            *fall = 0.0;
+        }
+        walker.grounded = pull > 0.0 && !rising && moved.grounded;
+        if pull != 0.0 {
+            walker.velocity = array(side + up * *fall);
+        }
+        Stride {
+            id,
+            walker,
+            start,
+            moved: moved.translation,
+            hits,
+            touches,
+        }
+    }
+
+    fn sweep_filter(&self, made: &Made, light: bool) -> QueryFilter<'static> {
+        let mut filter = QueryFilter::default()
+            .exclude_rigid_body(made.handle)
+            .exclude_sensors()
+            .groups(self.rapier.colliders[made.collider].collision_groups());
+        // Only walkers are kinematic: a moved solid is fixed.
+        if light {
+            filter.flags |= QueryFilterFlags::EXCLUDE_KINEMATIC;
+        }
+        filter
+    }
+
+    /// Puts a walker where its sweeps took it.
+    fn arrive(
+        &mut self,
+        w: &mut World,
+        stride: Stride,
+        light: bool,
+        pairs: &mut BTreeMap<(Id, Id), Touch>,
+    ) {
+        let Stride {
+            id,
+            walker,
+            start,
+            moved,
+            hits,
+            touches,
+        } = stride;
+        for (other, impulse) in touches {
+            touch(pairs, id, other, impulse);
+        }
+        let made = &self.made[&id];
+        let at = made.collider;
+        let dt = self.rapier.integration_parameters.dt;
+        let filter = self.sweep_filter(made, light);
+        let shape = self.rapier.colliders[at].shared_shape().clone();
+        let mut end = start;
+        end.translation += moved;
+        let r = &mut self.rapier;
+        let mut queries = r.broad_phase.as_query_pipeline_mut(
+            r.narrow_phase.query_dispatcher(),
+            &mut r.bodies,
+            &mut r.colliders,
+            filter,
+        );
+        KinematicCharacterController::default().solve_character_collision_impulses(
+            dt,
+            &mut queries,
+            &*shape,
+            walker.mass,
+            &hits,
+        );
+        // The next walkers must see this one where it is now, or two that push each
+        // other both take the same place.
+        if end.translation.abs().max_element() <= EDGE {
+            let collider = &mut r.colliders[at];
+            collider.set_position(end);
+            r.broad_phase
+                .set_aabb(&r.integration_parameters, at, collider.compute_aabb());
+        }
+        w.update(id, walker);
+    }
+
+    /// For a light crowd: how far the others move each walker in this step, taking all
+    /// as upright circles. Only where they started is read, so no order matters.
+    // shortcut: a box walker is a circle and none stands on another; walkers of very
+    // unlike sizes make the search slow.
+    fn apart(
+        &self,
+        walkers: &[(Id, Walker, f32)],
+        pairs: &mut BTreeMap<(Id, Id), Touch>,
+    ) -> Vec<Vector> {
+        const ROUNDS: usize = 16;
+        let dt = self.rapier.integration_parameters.dt;
+        let up = up_of(self.rapier.gravity);
+        let flat = |v: Vector| v - up * v.dot(up);
+        let circles: Vec<_> = walkers
+            .iter()
+            .map(|(id, walker, _)| {
+                let made = &self.made[id];
+                let collider = &self.rapier.colliders[made.collider];
+                let size = collider.shape().compute_local_aabb().half_extents();
+                let velocity = vector(walker.velocity);
+                let goes = if velocity.is_finite() {
+                    velocity
+                } else {
+                    Vector::ZERO
+                };
+                let at = collider.position().translation + flat(goes) * dt;
+                (
+                    at,
+                    size.x.max(size.z),
+                    size.y,
+                    collider.collision_groups(),
+                    goes,
+                )
+            })
+            .collect();
+        let widest = circles.iter().fold(0.1_f32, |m, c| m.max(c.1).max(c.2));
+        let cell = |v: Vector| (v / (2.0 * widest + 0.5)).floor().as_ivec3();
+        let mut grid: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
+        for (i, c) in circles.iter().enumerate() {
+            grid.entry(cell(c.0).to_array()).or_default().push(i);
+        }
+        let near: Vec<Vec<usize>> = circles
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let [x, y, z] = cell(a.0).to_array();
+                let mut near = vec![];
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let key = [x + dx, y + dy, z + dz];
+                            let found = grid.get(&key).into_iter().flatten();
+                            near.extend(found.copied().filter(|&j| {
+                                let b = &circles[j];
+                                j != i
+                                    && (a.0 - b.0).dot(up).abs() < a.2 + b.2
+                                    && a.3.test(b.3)
+                                    && flat(a.0 - b.0).length() < a.1 + b.1 + 0.5
+                            }));
+                        }
+                    }
+                }
+                near
+            })
+            .collect();
+        // From `b` to `a`, and how far; two at the same spot part along a fixed line.
+        let between = |at: &[Vector], a: usize, b: usize| {
+            let d = flat(at[a] - at[b]);
+            let length = d.length();
+            if length > 1.0e-6 {
+                (d / length, length)
+            } else {
+                let side = flat(if up.x.abs() < 0.9 {
+                    Vector::X
+                } else {
+                    Vector::Z
+                });
+                (side.normalize() * if a < b { -1.0 } else { 1.0 }, 0.0)
             }
-            walker.grounded = pull > 0.0 && !rising && moved.grounded;
-            if pull != 0.0 {
-                walker.velocity = array(side + up * *fall);
+        };
+        let start: Vec<Vector> = circles.iter().map(|c| c.0).collect();
+        let mut at = start.clone();
+        for _ in 0..ROUNDS {
+            at = (0..at.len())
+                .map(|i| {
+                    let mut push = Vector::ZERO;
+                    let mut count = 0;
+                    for &j in &near[i] {
+                        let (normal, length) = between(&at, i, j);
+                        let gap = circles[i].1 + circles[j].1 + 0.002 - length;
+                        if gap > 0.0 {
+                            let (mine, theirs) = (walkers[i].1.mass, walkers[j].1.mass);
+                            push += normal * gap * (theirs / (mine + theirs));
+                            count += 1;
+                        }
+                    }
+                    at[i] + push / (count as f32 / 1.5).max(1.0)
+                })
+                .collect();
+        }
+        for (i, (id, ..)) in walkers.iter().enumerate() {
+            for &j in &near[i] {
+                let (normal, length) = between(&at, i, j);
+                if length <= circles[i].1 + circles[j].1 + WALKER_REACH {
+                    let other = &self.made[&walkers[j].0];
+                    let closing = (circles[i].4 - other.speed).dot(-normal);
+                    let impulse = self.blow(&self.made[id], other, closing);
+                    touch(pairs, *id, walkers[j].0, impulse);
+                }
             }
-            let next = start.translation + moved.translation;
-            let r = &mut self.rapier;
-            let mut queries = r.broad_phase.as_query_pipeline_mut(
-                r.narrow_phase.query_dispatcher(),
-                &mut r.bodies,
-                &mut r.colliders,
-                filter,
-            );
-            controller.solve_character_collision_impulses(
-                dt,
-                &mut queries,
-                &*shape,
-                walker.mass,
-                &hits,
-            );
-            // The next walkers must see this one where it is now, or two that push each
-            // other both take the same place.
-            if next.abs().max_element() <= EDGE {
-                let collider = &mut r.colliders[made.collider];
-                collider.set_position(end);
-                r.broad_phase.set_aabb(
-                    &r.integration_parameters,
-                    made.collider,
-                    collider.compute_aabb(),
-                );
+        }
+        at.iter()
+            .zip(start)
+            .map(|(end, start)| *end - start)
+            .collect()
+    }
+
+    /// Says what the walkers ran into.
+    fn walk(&mut self, w: &mut World, movers: &[Mover]) -> BTreeMap<(Id, Id), Touch> {
+        let mut pairs = BTreeMap::new();
+        let dt = self.rapier.integration_parameters.dt;
+        let walkers: Vec<(Id, Walker, f32)> = self
+            .made
+            .keys()
+            .filter_map(|id| {
+                let walker = w.get::<Walker>(*id)?;
+                Some((*id, walker, w.get::<Fall>(*id).map_or(1.0, |f| f.0)))
+            })
+            .collect();
+        let finite = |walker: &Walker| walker.velocity.iter().all(|v| v.is_finite());
+        if w.light_crowd {
+            let pushes = self.apart(&walkers, &mut pairs);
+            let work: Vec<_> = walkers.into_iter().zip(pushes).collect();
+            let strides = threads::map(w.multithread, &work, |((id, walker, fall), push)| {
+                finite(walker).then(|| self.stride(*id, *walker, *fall, *push, true, movers))
+            });
+            for stride in strides.into_iter().flatten() {
+                self.arrive(w, stride, true, &mut pairs);
             }
-            w.update(*id, walker);
+        } else {
+            // One at a time: each sees where the ones before it went.
+            for (id, walker, fall) in walkers {
+                if finite(&walker) {
+                    let stride = self.stride(id, walker, fall, Vector::ZERO, false, movers);
+                    self.arrive(w, stride, false, &mut pairs);
+                }
+            }
         }
         // The solver moves them again, from where they were, to push the bodies.
         for made in self.made.values().filter(|m| m.kind == Kind::Walker) {
@@ -1783,11 +1994,55 @@ mod tests {
     }
 
     #[test]
+    fn a_light_crowd_keeps_apart_stays_inside_walls_and_uses_the_cores_alike() {
+        let play = |multithread| {
+            let mut g = Game::new()
+                .setup(move |w| {
+                    (w.light_crowd, w.multithread) = (true, multithread);
+                    w.gravity = [0.0, -9.81, 0.0];
+                    floor(w);
+                    // A wall that the whole crowd is pressed against, at x = 0.
+                    w.spawn((Pos([0.5, 1.0, 0.0]), Collider::Box([1.0, 2.0, 20.0]), Solid));
+                    for i in 0..30 {
+                        let z = (i % 6) as f32 - 2.5;
+                        person(w, [-1.0 - (i / 6) as f32, 0.9, z], [0.0; 3]);
+                    }
+                })
+                .tick(|w| {
+                    for (id, mut walker) in w.each::<Walker>() {
+                        let Pos([_, _, z]) = w.get(id).unwrap();
+                        walker.velocity[0] = 2.0;
+                        walker.velocity[2] = -z;
+                        w.set(id, walker);
+                    }
+                });
+            meet(&mut g, 30, 400)
+        };
+        let (started, nearest, paths) = play(false);
+        assert!(!started.is_empty());
+        // Capsules of radius 0.3: pressed, they overlap less than half.
+        assert!(nearest > 0.35, "{nearest}");
+        assert!(paths.iter().all(|v| v.is_finite()));
+        assert_eq!((started, nearest, paths), play(true));
+    }
+
+    #[test]
     #[ignore = "a measure, not a check: run with --release --nocapture"]
     fn crowd_time() {
-        for count in [100, 300] {
+        let modes = [
+            ("full", false, false),
+            ("light", true, false),
+            ("light+cores", true, true),
+        ];
+        for (count, (mode, light, cores)) in [100, 300, 1000]
+            .into_iter()
+            .flat_map(|count| modes.map(|mode| (count, mode)))
+        {
             let mut g = Game::new()
-                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    (w.light_crowd, w.multithread) = (light, cores);
+                    w.gravity = [0.0, -9.81, 0.0];
+                })
                 .setup(move |w| {
                     floor(w);
                     let side = (count as f32).sqrt().ceil() as usize;
@@ -1810,9 +2065,29 @@ mod tests {
                 let start = std::time::Instant::now();
                 run(&mut g, 30);
                 let each = start.elapsed().as_secs_f64() * 1000.0 / 30.0;
-                println!("{count} {label}: {each:.2} ms");
+                println!("{count} {mode} {label}: {each:.2} ms");
             }
         }
+    }
+
+    #[test]
+    fn piled_bodies_repeat_exactly() {
+        let play = || {
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(|w| {
+                    floor(w);
+                    for i in 0..125 {
+                        let at = [i % 5, i / 25, i / 5 % 5].map(|n| n as f32 * 0.41);
+                        let at = [at[0], 0.3 + at[1], at[2]];
+                        w.spawn((Pos(at), Collider::Box([0.4; 3]), Body::new(1.0)));
+                    }
+                });
+            run(&mut g, 90);
+            let places = g.world.each::<Pos>();
+            places.iter().map(|(_, p)| p.0).collect::<Vec<_>>()
+        };
+        assert_eq!(play(), play());
     }
 
     #[test]

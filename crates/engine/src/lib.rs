@@ -223,6 +223,11 @@ pub struct World {
     /// Poses of models, floors for paths and the paths of `Follow` are made on every
     /// core. The game plays the same. Off by default and not part of a save.
     pub multithread: bool,
+    /// Walkers push each other apart as upright circles instead of sweeping against one
+    /// another: a crowd costs far less, and uses every core with `multithread`. None
+    /// stands on another, and they may overlap a little when pressed. Off by default and
+    /// not part of a save.
+    pub light_crowd: bool,
 }
 
 impl World {

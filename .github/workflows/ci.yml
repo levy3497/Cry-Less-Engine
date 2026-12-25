@@ -96,7 +96,7 @@ jobs:
       - if: steps.scope.outputs.docs_only != 'true' && runner.os == 'Linux'
         shell: bash
         run: |
-          for part in "" ui models paths physics attach animation sound drawing gamepad; do
+          for part in "" ui models paths physics physics-multicore attach animation sound drawing gamepad; do
             cargo +stable check -p cryless-engine --locked --no-default-features --features "$part"
           done
       - if: steps.scope.outputs.docs_only != 'true'
