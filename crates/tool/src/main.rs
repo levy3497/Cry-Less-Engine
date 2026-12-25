@@ -30,6 +30,13 @@ struct Project {
 struct Step {
     /// Fixed steps to advance; 60 are one second.
     n: u64,
+    /// Stop early when this comes true: `door.Door.open=true`, `hero.Pos.1<0`
+    /// (also `>`), or an event: `hit`, `enter`, `leave` or a text of `World::tell`.
+    #[serde(default)]
+    until: Option<String>,
+    /// Fields to follow, such as `hero.Pos`: the reply lists each change.
+    #[serde(default)]
+    watch: Vec<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -175,7 +182,7 @@ impl Server {
 
     #[tool(description = "Advance the game by fixed steps")]
     fn step(&self, Parameters(p): Parameters<Step>) -> CallToolResult {
-        self.with(|s| s.call(json!({"op": "step", "n": p.n})))
+        self.with(|s| s.call(json!({"op": "step", "n": p.n, "until": p.until, "watch": p.watch})))
     }
 
     #[tool(
