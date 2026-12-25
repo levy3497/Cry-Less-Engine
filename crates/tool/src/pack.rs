@@ -162,6 +162,7 @@ pub fn pack(project: &Path) -> Result<String, String> {
         // An explicit target keeps these flags away from build scripts.
         cargo
             .args(["--release", "--target", host])
+            .args(["--config", "profile.release.incremental=false"])
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     })?;
     Game::spawn(&exe, project)?.call(&json!({"op": "step", "n": 1}))?;
