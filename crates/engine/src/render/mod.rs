@@ -221,7 +221,8 @@ impl Renderer {
     }
 
     pub fn depth(&self, width: u32, height: u32) -> wgpu::TextureView {
-        self.texture(width, height, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT)
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        self.texture(width, height, DEPTH, usage)
             .create_view(&Default::default())
     }
 
@@ -257,9 +258,8 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let lamps = lamps(world);
-        let mut frame = view(world, width as f32 / height as f32)
-            .to_cols_array()
-            .to_vec();
+        let seen = view(world, width as f32 / height as f32);
+        let mut frame = seen.to_cols_array().to_vec();
         let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
             frame.extend(cascade.matrix.to_cols_array());
@@ -422,7 +422,11 @@ impl Renderer {
         self.texts
             .update(&self.device, &self.queue, lines, size, encoder);
         // With something to do to the whole image, the scene goes to one of its own.
-        let after = real || sky.bloom > 0.0 || sky.smooth;
+        let effect = self.post.effect(&self.device, &world.effect);
+        let after = real
+            || effect
+            || sky.smooth
+            || [sky.bloom, sky.contact, sky.focus].iter().any(|&v| v > 0.0);
         let drawn = match after {
             true => self.post.scene(&self.device, size, real),
             false => target.clone(),
@@ -491,8 +495,16 @@ impl Renderer {
         // Text and menus go over the finished image, as sharp as they are.
         if after {
             drop(pass);
-            self.post
-                .run(&self.device, &self.queue, encoder, target, &sky);
+            self.post.run(
+                &self.device,
+                &self.queue,
+                encoder,
+                target,
+                &sky,
+                depth,
+                (seen.inverse(), world.camera.eye),
+                world.tick as f32 / 60.0,
+            );
             pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -932,6 +944,65 @@ mod tests {
         assert!(left > right.saturating_add(40), "{left} {right}");
         let [below, above] = [-1.0, 1.0].map(|y| blue([0.0, y, 1.0]));
         assert!(below > above.saturating_add(40), "{below} {above}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn contact_shade_darkens_the_corner_and_focus_blurs_the_far() {
+        let mut world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            let wall = Pos([0.0, 0.0, -0.5]);
+            w.spawn((wall, Shape::Box([20.0, 20.0, 1.0]), Color([0.8; 3])));
+            let near = Pos([0.0, 0.0, 0.1]);
+            w.spawn((near, Shape::Box([1.0, 1.0, 0.2]), Color([0.8; 3])));
+        });
+        let row: [[usize; 2]; 101] = std::array::from_fn(|x| [x, 50]);
+        let plain = look(&world, row);
+        world.sky.contact = 1.0;
+        let shaded = look(&world, row);
+        let darkest = |row: &[[u8; 3]]| row.iter().map(|c| c[0]).min();
+        assert!(darkest(&shaded) < darkest(&plain), "{shaded:?}");
+        // Far from the box the wall stays as it was.
+        assert!(near(shaded[3], plain[3], 8), "{shaded:?}");
+        (world.sky.contact, world.sky.focus) = (0.0, 1.0);
+        world.sky.background = [0.0; 3];
+        let tilted = Rotation([0.0, 0.0, 30.0]);
+        let ids: Vec<_> = world
+            .each::<Shape>()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            world.despawn(id);
+        }
+        world.spawn((
+            Pos::default(),
+            Shape::Box([1.0; 3]),
+            Color([1.0; 3]),
+            tilted,
+        ));
+        let between = |row: &[[u8; 3]]| row.iter().filter(|c| (20..235).contains(&c[0])).count();
+        let blurred = look(&world, row);
+        world.sky.focus = 0.0;
+        assert!(
+            between(&blurred) > between(&look(&world, row)),
+            "{blurred:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_games_own_effect_runs_and_a_broken_one_is_left_out() {
+        let mut world = world(|w| {
+            dark(w);
+            w.sky.background = [0.0; 3];
+        });
+        world.effect = "fn effect(uv: vec2f) -> vec3f { return 1.0 - color(uv); }".into();
+        assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
+        world.effect = "fn effect(uv: vec2f) -> vec3f { return nothing; }".into();
+        assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
     }
 
     #[test]

@@ -29,3 +29,5 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - A emissão de um `.glb` brilha no escuro (sem textura de emissão).
 - Brilho: `w.sky.bloom = 1.0;` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
 - Visual realista: `w.sky.exposure = 1.0;` (0 desliga). A luz passa do branco e uma curva de filme a traz de volta (use sol e lâmpadas mais fortes, ex.: 2.0 a 5.0), `Material { metal: 1.0, roughness: 0.3, .. }` vira metal que reflete o céu, e o mapa de relevo do GLB aparece. `w.sky.ambient` é a luz de cima e `w.sky.ground` a de baixo.
+- Sombra nos cantos e sob o que encosta: `w.sky.contact = 1.0;`. Foco de câmera: `w.sky.focus = 6.0;` (metros até o que fica nítido).
+- Efeito de tela próprio (crie o do seu jogo, não copie este): `w.effect` recebe WGSL com `fn effect(uv: vec2f) -> vec3f`, e pode chamar `color(uv)`, `time()` e `size()`. Ex.: `"fn effect(uv: vec2f) -> vec3f { return color(uv) * (1.0 - distance(uv, vec2f(0.5))); }"`. Se não compilar, o erro sai uma vez no stderr e o efeito é ignorado. Não entra no save.
