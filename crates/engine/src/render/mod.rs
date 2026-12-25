@@ -8,6 +8,7 @@ mod menus;
 #[cfg(feature = "effects")]
 mod post;
 mod scene;
+pub(crate) mod shaders;
 mod shadow;
 mod terrain;
 
@@ -41,7 +42,6 @@ const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eight vectors.
 const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 128;
 const LAMP_FLOATS: usize = 8;
-const SHADER: &str = include_str!("../render.wgsl");
 
 fn bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -628,7 +628,7 @@ impl Renderer {
 fn shader(device: &wgpu::Device) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(shaders::source("render.wgsl").into()),
     })
 }
 
@@ -857,7 +857,8 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::Te
 }
 
 /// Renders one frame without a window and returns it as PNG.
-pub(crate) struct Camera2Image(Renderer);
+/// With it, how many shader changes it was made after.
+pub(crate) struct Camera2Image(Renderer, u64);
 
 impl Camera2Image {
     pub fn new() -> Result<Self, String> {
@@ -865,8 +866,16 @@ impl Camera2Image {
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .map_err(|e| format!("no GPU adapter: {e}; install a graphics driver"))?;
         Renderer::new(&adapter, wgpu::TextureFormat::Rgba8Unorm)
-            .map(Self)
+            .map(|renderer| Self(renderer, shaders::changes()))
             .map_err(|e| format!("no GPU device: {e}"))
+    }
+
+    /// The one in `kept`, made now if there is none or its shaders are old.
+    pub fn of(kept: &mut Option<Self>) -> Result<&mut Self, String> {
+        if kept.as_ref().is_none_or(|one| one.1 != shaders::changes()) {
+            *kept = Some(Self::new()?);
+        }
+        Ok(kept.as_mut().expect("just made"))
     }
 
     /// How long one frame takes, from the scene to the GPU done with it.

@@ -328,7 +328,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read again the files of resources/ that changed on disk, with the game running"
+        description = "Read again the files of resources/, and the engine's shaders, that changed on disk, with the game running"
     )]
     fn files(&self) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "files"})))

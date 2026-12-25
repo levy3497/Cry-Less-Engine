@@ -26,7 +26,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem. Sem `name` nem `id` muda o mundo: veja "Ajustar ao vivo" |
 | `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
 | `keep`, `back` | `keep` guarda este ponto com um nome (em `states/` do jogo); `back` volta a ele, ou a um `tick` anterior, repetindo a mesma entrada. Para comparar dois caminhos: `keep`, tente um, `keep`, `back` |
-| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
+| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando, e os shaders da engine |
 | `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
 | `compare` | uma imagem de cada variação (até 8) num pedido só; cada uma é uma lista de `set` que vale só na imagem dela |
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
@@ -43,6 +43,8 @@ Compilar é a parte lenta. Junte o que precisa dela e faça o resto com o jogo a
 | criar, copiar e apagar objetos (`spawn`, `despawn`) | regra, sistema ou componente novo |
 | valor de componente registrado, céu, câmera, sombra e efeito (`set`, `compare`) | feature nova no `Cargo.toml` |
 | arquivos de `resources/` pedidos com `model_file` ou `sound_file` (`files`) | arquivo posto com `include_bytes!` |
+
+Quem mexe na engine também acerta os shaders dela (`crates/engine/src/*.wgsl`) assim: salve, chame `files` e olhe. O erro do shader vem em `failed` e o de antes continua. Mudar o que o shader recebe (`@binding`, `struct` preenchida pelo Rust) pede `reload`.
 
 O que se faz ao vivo não vai para o código. Para guardar:
 

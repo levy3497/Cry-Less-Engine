@@ -55,7 +55,10 @@ pub(super) struct Post {
 
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::include_wgsl!("../post.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("post.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(super::shaders::source("post.wgsl").into()),
+        });
         Self {
             format,
             finish: pipeline(device, &module, "finish", None, format),
@@ -147,7 +150,10 @@ impl Post {
             .any(|&v| v > 0.0)
             && self.shapes[i].is_none()
         {
-            let module = device.create_shader_module(wgpu::include_wgsl!("../shape.wgsl"));
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("shape.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(super::shaders::source("shape.wgsl").into()),
+            });
             self.shapes[i] = Some(
                 ["occlude", "apply"].map(|entry| pipeline(device, &module, entry, None, format)),
             );
