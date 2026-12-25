@@ -367,10 +367,10 @@ fn dunes(w: &mut World) {
 ```rust
 use cryless::{Collider, Id, Model, Playback, Pos, Walker, World};
 
-/// `glb` é `include_bytes!("../assets/hero.glb")`, em `src/main.rs`.
-/// Modelo próprio: Blender (`blender -b -P criar.py` exporta o `.glb`).
-fn hero(w: &mut World, glb: &[u8]) -> Id {
-    let model = w.load_model(glb); // uma vez, no `setup`; clone para usar em vários objetos
+/// Modelo próprio: Blender (`blender -b -P criar.py` exporta o `.glb` para `resources/`).
+fn hero(w: &mut World) -> Id {
+    let model = w.model_file("hero.glb"); // `resources/hero.glb`; veja Arquivos
+    w.finish_loading();
     let model = Model { offset: [0.0, -0.9, 0.0], scale: 1.0, ..model.play("idle") };
     // O modelo é o que aparece; o `Collider` é o que colide.
     let shape = Collider::capsule(0.4, 1.8);
@@ -397,7 +397,7 @@ fn once(model: Model) -> Model {
 
 ## Arquivos
 
-Modelo e som também vêm da pasta `resources/` do jogo, lidos em outra thread.
+Ponha modelos e sons na pasta `resources/` do jogo: são lidos em outra thread e **recarregam com o jogo aberto**. Embutidos (`load_model(include_bytes!(..))`, `load_sound`) só mudam compilando.
 
 ```rust
 use cryless::{Model, Pos, Sound, World};
@@ -420,7 +420,7 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 
 - O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
-- Arquivo trocado com o jogo aberto: a janela de desenvolvimento recarrega; no `cle`, chame `files`.
+- Para recarregar: a janela de desenvolvimento faz sozinha; no `cle`, chame `files`.
 - `pack` leva a pasta `resources/` junto do executável.
 
 ## Luz, materiais e texto
@@ -453,9 +453,10 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 ```rust
 use cryless::{Sound, Voice, World};
 
-/// `file` é `include_bytes!("../assets/music.ogg")`, em WAV ou OGG.
-fn music(w: &mut World, file: &'static [u8]) -> Voice {
-    let sound = w.load_sound(file); // uma vez, no `setup`; guarde o `Sound` num componente
+/// WAV ou OGG.
+fn music(w: &mut World) -> Voice {
+    let sound = w.sound_file("music.ogg"); // no `setup`; guarde o `Sound` num componente
+    w.finish_loading();
     w.play(Sound { looped: true, volume: 0.4, ..sound })
 }
 
