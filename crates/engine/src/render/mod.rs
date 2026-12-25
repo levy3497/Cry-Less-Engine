@@ -479,10 +479,13 @@ impl Renderer {
         // With something to do to the whole image, the scene goes to one of its own.
         #[allow(unused_mut)]
         let (mut drawn, mut after) = (target.clone(), false);
+        #[allow(unused_mut)]
+        let mut deep = depth.clone();
         #[cfg(feature = "effects")]
         if real
             || sky.smooth
             || !world.effect.is_empty()
+            || sky.antialias > 0.0
             || [
                 sky.bloom,
                 sky.contact,
@@ -508,8 +511,20 @@ impl Renderer {
             ]
             .iter()
             .any(|&v| v > 0.0);
+            // As large as the device takes.
+            let most = self.device.limits().max_texture_dimension_2d;
+            let times = 1.0
+                + if sky.antialias > 0.0 {
+                    sky.antialias.min(1.0)
+                } else {
+                    0.0
+                };
+            let times = times.min(most as f32 / width.max(height) as f32).max(1.0);
+            let large = [width, height].map(|v| (v as f32 * times) as u32);
+            after |= large != [width, height];
             if after {
-                drawn = post.scene(&self.device, size, real, &sky);
+                drawn = post.scene(&self.device, large.into(), size, real, &sky);
+                deep = post.depth().unwrap_or(deep);
             }
             if real {
                 self.wide.get_or_insert_with(|| {
@@ -546,7 +561,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some(depth_to(depth)),
+                depth_stencil_attachment: Some(depth_to(&deep)),
                 ..Default::default()
             })
             .forget_lifetime();
@@ -604,7 +619,7 @@ impl Renderer {
             #[cfg(feature = "effects")]
             if let Some(post) = &self.post {
                 let shown = post::Seen {
-                    depth,
+                    depth: &deep,
                     back: seen.inverse(),
                     eye: world.camera.eye,
                     seconds: world.tick as f32 / 60.0,
@@ -1420,6 +1435,33 @@ mod tests {
         }
         // 0.5 as written is 0.214 of the light, twice.
         assert!(near(face(true, 1.0, half, half), [176; 3], 1));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn antialias_mixes_the_pixels_of_an_edge() {
+        // A tilted white box on black: how many pixels are neither.
+        let grays = |antialias: f32| {
+            let world = world(|w| {
+                w.sky.background = [0.0; 3];
+                w.sky.antialias = antialias;
+                let turn = Rotation([0.0, 0.0, 10.0]);
+                let glow = Material {
+                    glow: [1.0; 3],
+                    ..Material::default()
+                };
+                w.spawn((Pos::default(), turn, Shape::Box([2.0; 3]), glow));
+            });
+            let png = Camera2Image::new().unwrap().png(&world, EDGE, EDGE, &[]);
+            let pixels = decode(png.unwrap());
+            pixels
+                .chunks(4)
+                .filter(|p| (20..235).contains(&p[0]))
+                .count()
+        };
+        let (plain, mixed) = (grays(0.0), grays(1.0));
+        assert!(mixed > plain + 40, "{plain} {mixed}");
     }
 
     #[cfg(feature = "effects")]
