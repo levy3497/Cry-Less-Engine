@@ -21,7 +21,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos. Com `until` para antes, quando vem (`porta.Door.open=true`, `heroi.Pos.1<0`, `hit` ou o texto de um `tell`), e responde `reached`; com `watch` (`["heroi.Pos"]`) lista em `watched` cada mudança |
 | `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
-| `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
+| `describe` | diz em texto o que a câmera vê, o que mudou, os menus, quais sons tocam e os valores atuais de `camera`, `sky`, `shadows` e `effect` |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem. Sem `name` nem `id` muda o mundo: veja "Ajustar ao vivo" |
 | `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
@@ -38,6 +38,7 @@ Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]
 `set` sem `name` nem `id` muda o mundo com o jogo rodando, e o `shot` seguinte já mostra:
 
 - `field`: `sky`, `camera`, `shadows`, `effect` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
+- `describe` mostra os valores atuais com esses mesmos nomes: leia, mude e confira sem imagem.
 - A resposta traz `was` e `now`; para desfazer, mande o `was`.
 - Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.

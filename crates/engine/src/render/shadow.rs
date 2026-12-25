@@ -260,7 +260,7 @@ mod tests {
             w.sky.sun = [0.0, 1.0, 0.0];
             w.spawn((Pos(at.to_array()), Shape::Box([1.0; 3])));
             let told = crate::describe::describe(&w, &serde_json::json!({}), (160, 90), &mut None);
-            told.unwrap()["shadows"].clone()
+            told.unwrap()["shadow_casters"].clone()
         };
         for (at, told) in [
             ([0.0, 0.0, 0.0], [1, 1, 1]),

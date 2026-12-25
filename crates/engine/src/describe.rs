@@ -574,8 +574,13 @@ pub(crate) fn describe(
         "objects": page,
         "texts": texts,
         "warnings": warnings,
-        "camera": {"eye": short(world.camera.eye), "target": short(world.camera.target)},
     });
+    // The camera, the sky, the reach of the shadows and the effect, as `set` takes them.
+    if let (Some(data), Value::Object(mut now)) =
+        (data.as_object_mut(), crate::live::settings(world))
+    {
+        data.append(&mut now);
+    }
     for key in ["map", "key"] {
         if let Some(value) = pictured.get_mut(key) {
             data[key] = value.take();
@@ -588,16 +593,8 @@ pub(crate) fn describe(
     if let Some(blocks) = scene.terrain_blocks() {
         data["terrain_blocks"] = blocks;
     }
-    // In each cascade of the sun's shadows, the nearest first.
-    data["shadows"] = json!(scene.shadows);
-    let sky = world.sky;
-    data["sky"] = json!({
-        "sun": short(sky.sun),
-        "sun_color": short(sky.sun_color),
-        "ambient": short(sky.ambient),
-        "background": short(sky.background),
-        "linear": sky.linear,
-    });
+    // How many in each cascade of the sun's shadows, the nearest first.
+    data["shadow_casters"] = json!(scene.shadows);
     let lamps = lamps(world);
     let lights: Vec<Value> = lamps
         .iter()

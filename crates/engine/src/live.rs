@@ -4,8 +4,8 @@
 use crate::{Game, Id, Name, World};
 use serde_json::{Value, from_value, json};
 
-/// What `set` reaches in the world, under the names of its fields.
-fn settings(w: &World) -> Value {
+/// What `set` reaches in the world, and `describe` tells, under the names of its fields.
+pub(crate) fn settings(w: &World) -> Value {
     plain(json!({"camera": w.camera, "effect": w.effect, "shadows": w.shadows, "sky": w.sky}))
 }
 
@@ -201,7 +201,13 @@ mod tests {
         assert_eq!((w.camera.eye, w.shadows), ([1.0, 2.0, 3.0], 30.0));
         assert_eq!((w.camera.fov_degrees, w.effect.as_str()), (50.0, effect));
 
+        // `describe` tells the same values under the same names.
         let before = super::settings(&g.world);
+        let told = g.handle(&json!({"op":"describe"}));
+        for (field, value) in before.as_object().unwrap() {
+            assert_eq!(&told[field], value);
+        }
+        assert_eq!(told["sky"]["bloom"], json!(0.8));
         for (field, value, why) in [
             ("sky.blom", json!(1), "background, bloom"),
             ("Pos", json!([0, 0, 0]), "`name` or `id`"),

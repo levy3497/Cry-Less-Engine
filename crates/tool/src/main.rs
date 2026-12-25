@@ -122,8 +122,8 @@ struct Set {
     /// the world: `sky`, `camera`, `shadows`, `effect` or what is inside, such as
     /// "sky.bloom", "sky.fog.end" or "camera.eye".
     field: String,
-    /// The new value, as `query` shows it, or for the world as in `was` and `now` of
-    /// the reply.
+    /// The new value, as `query` shows it, or for the world as `describe`
+    /// shows it.
     value: Value,
 }
 
@@ -250,7 +250,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, and which sounds play or just played. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, which sounds play or just played, and the current `camera`, `sky`, `shadows` and `effect` as `set` takes them. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
     )]
     fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
         self.with(|s| {
