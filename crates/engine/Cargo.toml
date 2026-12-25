@@ -13,6 +13,8 @@ ui = ["dep:egui", "dep:egui-wgpu"]
 models = ["dep:gltf", "dep:meshopt"]
 paths = ["physics", "dep:rerecast"]
 physics = ["dep:rapier3d"]
+# The solver of bodies uses every core; the game plays the same. Not in `default`.
+physics-multicore = ["physics", "rapier3d/parallel"]
 attach = []
 animation = []
 sound = ["dep:kira"]

@@ -63,7 +63,8 @@ edition = "2024"
 
 [dependencies]
 # A new game is empty. Add to `features` only what it uses: "ui" (menus and text),
-# "models" (GLB), "physics", "paths", "sound", "animation", "attach", "gamepad".
+# "models" (GLB), "physics", "physics-multicore", "paths", "sound", "animation",
+# "attach", "gamepad".
 # "drawing" is what `describe` and `shot` see.
 cryless = {{ package = "cryless-engine", path = {path}, default-features = false, features = ["drawing"] }}
 serde = {{ version = "1", features = ["derive"] }}
