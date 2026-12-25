@@ -5,6 +5,7 @@
 mod backdrop;
 #[cfg(feature = "ui")]
 mod menus;
+mod msaa;
 #[cfg(feature = "effects")]
 mod post;
 mod scene;
@@ -78,6 +79,8 @@ pub(crate) struct Renderer {
     clear: wgpu::RenderPipeline,
     /// The same two, drawing into the 16 bits of the realistic look.
     wide: Option<[wgpu::RenderPipeline; 2]>,
+    /// Made while `Sky::msaa` asks.
+    msaa: Option<msaa::Msaa>,
     mesh: wgpu::Buffer,
     /// Vertices of each mesh in `mesh`.
     sizes: [u32; 4],
@@ -99,7 +102,6 @@ pub(crate) struct Renderer {
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
     post: Option<post::Post>,
-    #[cfg(feature = "effects")]
     format: wgpu::TextureFormat,
     #[cfg(feature = "effects")]
     backdrop: Option<backdrop::Backdrop>,
@@ -118,9 +120,9 @@ impl Renderer {
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let module = shader(&device);
-        let caster = object_pipeline(&device, &module, None);
+        let caster = object_pipeline(&device, &module, None, 1);
         // Both draw with the same bind groups, so the layout is written once.
-        let [pipeline, clear] = object_pipelines(&device, &module, format);
+        let [pipeline, clear] = object_pipelines(&device, &module, format, 1);
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -165,6 +167,7 @@ impl Renderer {
             pipeline,
             clear,
             wide: None,
+            msaa: None,
             flat,
             mesh,
             sizes,
@@ -179,7 +182,6 @@ impl Renderer {
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
-            #[cfg(feature = "effects")]
             format,
             #[cfg(feature = "effects")]
             backdrop: None,
@@ -484,6 +486,8 @@ impl Renderer {
         let (mut drawn, mut after) = (target.clone(), false);
         #[allow(unused_mut)]
         let mut deep = depth.clone();
+        #[allow(unused_mut)]
+        let mut extent = size;
         #[cfg(feature = "effects")]
         if real
             || sky.smooth
@@ -512,10 +516,11 @@ impl Renderer {
             if after {
                 drawn = post.scene(&self.device, large.into(), size, real, &sky);
                 deep = post.depth().unwrap_or(deep);
+                extent = large.into();
             }
             if real {
                 self.wide.get_or_insert_with(|| {
-                    object_pipelines(&self.device, &shader(&self.device), post::WIDE)
+                    object_pipelines(&self.device, &shader(&self.device), post::WIDE, 1)
                 });
             }
         }
@@ -532,12 +537,34 @@ impl Renderer {
                 false => c,
             }
         });
+        // With MSAA the scene goes to four samples, mixed into `drawn` at the end.
+        let many = sky.msaa.then(|| {
+            let format = match real {
+                true => wgpu::TextureFormat::Rgba16Float,
+                false => self.format,
+            };
+            if self.msaa.as_ref().is_none_or(|one| one.format != format) {
+                let module = shader(&self.device);
+                let pipelines = object_pipelines(&self.device, &module, format, msaa::SAMPLES);
+                self.msaa = Some(msaa::Msaa::new(&self.device, format, pipelines));
+            }
+            let msaa = self.msaa.as_mut().expect("just made");
+            msaa.images(&self.device, extent)
+        });
+        let [solid, mixed] = match &self.msaa {
+            Some(msaa) if many.is_some() => [&msaa.pipelines[0], &msaa.pipelines[1]],
+            _ => [solid, mixed],
+        };
+        let (color, resolve, hidden) = match &many {
+            Some([color, hidden]) => (color, Some(&drawn), hidden),
+            None => (&drawn, None, &deep),
+        };
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &drawn,
+                    view: color,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: resolve,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: background[0],
@@ -548,7 +575,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some(depth_to(&deep)),
+                depth_stencil_attachment: Some(depth_to(hidden)),
                 ..Default::default()
             })
             .forget_lifetime();
@@ -561,7 +588,7 @@ impl Renderer {
             let (pipeline, group) = backdrop.prepare(
                 &self.device,
                 &self.queue,
-                (format, real),
+                (format, real, if many.is_some() { msaa::SAMPLES } else { 1 }),
                 seen.inverse(),
                 &self.panorama.1,
                 &self.around,
@@ -601,10 +628,13 @@ impl Renderer {
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
-        if after {
+        if after || many.is_some() {
             drop(pass);
+            if let (Some(msaa), true) = (&self.msaa, many.is_some()) {
+                msaa.resolve_depth(&self.device, encoder, &deep);
+            }
             #[cfg(feature = "effects")]
-            if let Some(post) = &self.post {
+            if let Some(post) = self.post.as_ref().filter(|_| after) {
                 let shown = post::Seen {
                     depth: &deep,
                     back: seen.inverse(),
@@ -670,9 +700,11 @@ fn object_pipelines(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    samples: u32,
 ) -> [wgpu::RenderPipeline; 2] {
     let layout = layout(device);
-    [false, true].map(|clear| object_pipeline(device, module, Some((format, clear, &layout))))
+    [false, true]
+        .map(|clear| object_pipeline(device, module, Some((format, clear, &layout)), samples))
 }
 
 /// With `seen`, the camera's: into its format, mixing with what is behind when
@@ -681,6 +713,7 @@ fn object_pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     seen: Option<(wgpu::TextureFormat, bool, &wgpu::PipelineLayout)>,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let buffers = [
         Some(wgpu::VertexBufferLayout {
@@ -727,7 +760,10 @@ fn object_pipeline(
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
         multiview_mask: None,
         cache: None,
     })
@@ -1447,10 +1483,11 @@ mod tests {
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn antialias_mixes_the_pixels_of_an_edge() {
         // A tilted white box on black: how many pixels are neither.
-        let grays = |antialias: f32| {
+        let grays = |antialias: f32, msaa: bool| {
             let world = world(|w| {
                 w.sky.background = [0.0; 3];
                 w.sky.antialias = antialias;
+                w.sky.msaa = msaa;
                 let turn = Rotation([0.0, 0.0, 10.0]);
                 let glow = Material {
                     glow: [1.0; 3],
@@ -1465,8 +1502,12 @@ mod tests {
                 .filter(|p| (20..235).contains(&p[0]))
                 .count()
         };
-        let (plain, mixed) = (grays(0.0), grays(1.0));
+        let (plain, mixed) = (grays(0.0, false), grays(1.0, false));
         assert!(mixed > plain + 40, "{plain} {mixed}");
+        let sampled = grays(0.0, true);
+        assert!(sampled > plain + 40, "{plain} {sampled}");
+        // With the larger image too.
+        assert!(grays(1.0, true) > plain + 40);
     }
 
     #[cfg(feature = "effects")]
