@@ -407,6 +407,7 @@ pub(crate) fn effects_off(world: &World) -> bool {
         sky.warmth,
         sky.shafts,
         sky.motion_blur,
+        sky.atmosphere,
     ];
     let asked = sky.smooth
         || sky.taa

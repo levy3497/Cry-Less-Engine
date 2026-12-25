@@ -2,6 +2,8 @@
 //! number of lamps, into a window or into an image for the agent.
 
 #[cfg(feature = "effects")]
+mod air;
+#[cfg(feature = "effects")]
 mod backdrop;
 mod decals;
 #[cfg(feature = "ui")]
@@ -114,6 +116,9 @@ pub(crate) struct Renderer {
     backdrop: Option<backdrop::Backdrop>,
     /// The panorama on the GPU and which one it is; one white pixel without any.
     panorama: (Option<Weak<Image>>, wgpu::TextureView),
+    /// The panorama of `Sky::atmosphere`, while it is asked for.
+    #[cfg(feature = "effects")]
+    air: Option<(air::Key, Arc<Image>)>,
     around: wgpu::Sampler,
     poses: scene::Poses,
     /// The light of `Probes`, while a box of them is in the scene, and the poses of
@@ -201,6 +206,8 @@ impl Renderer {
             #[cfg(feature = "effects")]
             backdrop: None,
             panorama,
+            #[cfg(feature = "effects")]
+            air: None,
             around,
             poses: Default::default(),
             #[cfg(feature = "effects")]
@@ -239,6 +246,28 @@ impl Renderer {
             usage,
             view_formats: &[],
         })
+    }
+
+    /// Puts on the GPU the panorama of the game, or that of `Sky::atmosphere`.
+    fn surroundings(&mut self, world: &World) {
+        #[cfg(feature = "effects")]
+        let panorama = {
+            let key = air::wanted(&world.sky).filter(|_| world.panorama.is_none());
+            if self.air.as_ref().map(|a| a.0) != key {
+                self.air = key.map(|key| (key, Arc::new(air::image(key))));
+            }
+            world.panorama.as_ref().or(self.air.as_ref().map(|a| &a.1))
+        };
+        #[cfg(not(feature = "effects"))]
+        let panorama: Option<&Arc<Image>> = None;
+        if self.panorama.0.as_ref().map(Weak::as_ptr) != panorama.map(Arc::as_ptr) {
+            let image = match panorama {
+                Some(image) => upload(&self.device, &self.queue, image),
+                None => upload(&self.device, &self.queue, &blank()),
+            };
+            self.panorama = (panorama.map(Arc::downgrade), image);
+        }
+        let _ = world;
     }
 
     /// One white pixel, for a binding with nothing to show.
@@ -426,6 +455,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         // Before the frame: it uses the same shadow maps.
+        self.surroundings(world);
         #[cfg(feature = "effects")]
         self.bake(world);
         let lamps = lamps(world);
@@ -472,18 +502,8 @@ impl Renderer {
         frame.push(f32::from(u8::from(world.camera.span != 0.0)));
         frame.extend(sky.fog.color);
         frame.push(sky.fog.start);
-        let panorama = world
-            .panorama
-            .as_ref()
-            .filter(|_| cfg!(feature = "effects"));
-        if self.panorama.0.as_ref().map(Weak::as_ptr) != panorama.map(Arc::as_ptr) {
-            let image = match panorama {
-                Some(image) => upload(&self.device, &self.queue, image),
-                None => upload(&self.device, &self.queue, &blank()),
-            };
-            self.panorama = (panorama.map(Arc::downgrade), image);
-        }
-        let shown = f32::from(u8::from(panorama.is_some()));
+        let panorama = self.panorama.0.is_some();
+        let shown = f32::from(u8::from(panorama));
         // Whether `fs` notes in the alpha how much each pixel mirrors.
         let mirrors = cfg!(feature = "effects") && sky.reflections > 0.0;
         let shafts = match cfg!(feature = "effects") {
@@ -690,7 +710,7 @@ impl Renderer {
             })
             .forget_lifetime();
         #[cfg(feature = "effects")]
-        if panorama.is_some() {
+        if panorama {
             let backdrop = self
                 .backdrop
                 .get_or_insert_with(|| backdrop::Backdrop::new(&self.device));

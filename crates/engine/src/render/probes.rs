@@ -201,7 +201,7 @@ impl Renderer {
                 frame.extend(way.extend(0.0).to_array());
                 // No fog, mirrors or shafts: the light is what is measured.
                 frame.extend([0.0; 4]);
-                let shown = f32::from(u8::from(world.panorama.is_some()));
+                let shown = f32::from(u8::from(self.panorama.0.is_some()));
                 frame.extend([0.0, shown, 0.0, 0.0]);
                 frame.extend(Vec3::from(sky.ground).extend(0.0).to_array());
                 frame.extend(grid.measures(true));
@@ -239,7 +239,7 @@ impl Renderer {
                 cache: None,
             });
         // The sky that shows where a probe sees nothing.
-        let above = Vec3::from(sky.ambient).extend(f32::from(u8::from(world.panorama.is_some())));
+        let above = Vec3::from(sky.ambient).extend(f32::from(u8::from(self.panorama.0.is_some())));
         let below = Vec3::from(sky.ground).extend(0.0);
         let colors: Vec<f32> = [above.to_array(), below.to_array()].concat();
         let colors = buffer(&self.device, &colors, wgpu::BufferUsages::UNIFORM);

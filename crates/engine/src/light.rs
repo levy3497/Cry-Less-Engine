@@ -82,6 +82,11 @@ pub struct Sky {
     /// smeared that way. 1 is the whole movement; 0 off. Objects that move by
     /// themselves stay sharp.
     pub motion_blur: f32,
+    /// A sky made by the air under the sun of `sun`: blue at noon, red at sunset,
+    /// dark at night. 1 is a normal sky, 0 none. It takes the place of
+    /// `background` and, with `exposure`, lights the scene as a panorama does. A
+    /// panorama set by the game wins over it. Needs the `effects` feature.
+    pub atmosphere: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -123,6 +128,7 @@ impl Sky {
             warmth: 0.0,
             shafts: 0.0,
             motion_blur: 0.0,
+            atmosphere: 0.0,
         }
     }
 
