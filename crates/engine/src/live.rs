@@ -33,11 +33,13 @@ fn fits(value: &Value) -> bool {
     }
 }
 
-/// How much of an image differs from another, in percent of its pixels.
+/// How much of an image differs from another, in percent of its pixels. Not 0 even
+/// for one pixel of a `shot`.
 fn differs(a: &[u8], b: &[u8]) -> f64 {
     let pairs = a.chunks(4).zip(b.chunks(4));
     let other = pairs.filter(|(a, b)| a != b).count();
-    (other * 40_000 / a.len().max(1)) as f64 / 100.0
+    let percent = other as f64 * 400.0 / a.len().max(1) as f64;
+    (percent * 10_000.0).round() / 10_000.0
 }
 
 /// The mean color of an image, from 0 to 1.
@@ -304,6 +306,15 @@ mod tests {
             assert!(error.contains(why), "{field}: {error}");
         }
         assert_eq!(super::settings(&g.world), before);
+    }
+
+    #[test]
+    fn one_changed_pixel_of_a_frame_is_told() {
+        let before = vec![0; 960 * 540 * 4];
+        let mut after = before.clone();
+        assert_eq!(super::differs(&before, &after), 0.0);
+        after[5] = 1;
+        assert_eq!(super::differs(&before, &after), 0.0002);
     }
 
     #[test]
