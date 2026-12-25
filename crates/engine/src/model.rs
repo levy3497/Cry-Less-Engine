@@ -760,7 +760,7 @@ pub(crate) fn triangles(parts: &[Part], posed: &PosedVertices, level: usize) -> 
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
 /// twice; the blue has an alpha of 64.
 impl crate::World {
-    /// Loads a binary glTF, normally `include_bytes!("../assets/hero.glb")`.
+    /// Loads a binary glTF, normally `include_bytes!("../resources/hero.glb")`.
     #[track_caller]
     pub fn load_model(&mut self, glb: &[u8]) -> Model {
         match load(glb) {

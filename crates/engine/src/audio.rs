@@ -183,7 +183,7 @@ pub(crate) fn load(
 }
 
 impl World {
-    /// Loads a WAV or OGG file, normally `include_bytes!("../assets/door.wav")`.
+    /// Loads a WAV or OGG file, normally `include_bytes!("../resources/door.wav")`.
     #[track_caller]
     pub fn load_sound(&mut self, file: impl AsRef<[u8]> + Send + Sync + 'static) -> Sound {
         match load(file) {
