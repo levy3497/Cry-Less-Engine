@@ -14,6 +14,10 @@ const TOP: f32 = 6_420_000.0;
 const MOLECULES: Vec3 = Vec3::new(5.8e-6, 13.5e-6, 33.1e-6);
 const HAZE: f32 = 21e-6;
 const HEIGHT: [f32; 2] = [8000.0, 1200.0];
+/// What the ozone high up takes; it keeps the top of the sky blue at sunset.
+const OZONE: Vec3 = Vec3::new(0.65e-6, 1.881e-6, 0.085e-6);
+/// The little light of a night sky, so that night is not a black screen.
+const NIGHT: Vec3 = Vec3::new(0.008, 0.012, 0.025);
 
 /// What the image is made of: the direction of the sun and the strength, both
 /// rounded, so that a sun that moves a little does not make it again.
@@ -35,17 +39,28 @@ fn leaves(from: Vec3, to: Vec3) -> f32 {
             .sqrt()
 }
 
-/// Molecules and haze between two points, `length` apart along `to`.
-fn crossed(from: Vec3, to: Vec3, length: f32, steps: u32) -> [f32; 2] {
+/// How much of molecules, haze and ozone there is at a height.
+fn there(height: f32) -> [f32; 3] {
+    let [molecules, haze] = HEIGHT.map(|h| (-height.max(0.0) / h).exp());
+    // Ozone is a layer around 25 km.
+    [
+        molecules,
+        haze,
+        (1.0 - (height - 25_000.0).abs() / 15_000.0).max(0.0),
+    ]
+}
+
+/// Molecules, haze and ozone between two points, `length` apart along `to`.
+fn crossed(from: Vec3, to: Vec3, length: f32, steps: u32) -> [f32; 3] {
     let step = length / steps as f32;
-    (0..steps).fold([0.0; 2], |sum, i| {
-        let height = (from + to * ((i as f32 + 0.5) * step)).length() - GROUND;
-        [0, 1].map(|k| sum[k] + (-height.max(0.0) / HEIGHT[k]).exp() * step)
+    (0..steps).fold([0.0; 3], |sum, i| {
+        let thick = there((from + to * ((i as f32 + 0.5) * step)).length() - GROUND);
+        [0, 1, 2].map(|k| sum[k] + thick[k] * step)
     })
 }
 
-fn taken([molecules, haze]: [f32; 2]) -> Vec3 {
-    (-(MOLECULES * molecules + Vec3::splat(HAZE * 1.1 * haze))).exp()
+fn taken([molecules, haze, ozone]: [f32; 3]) -> Vec3 {
+    (-(MOLECULES * molecules + Vec3::splat(HAZE * 1.1 * haze) + OZONE * ozone)).exp()
 }
 
 /// The light that comes from the direction `to`, above the horizon.
@@ -53,20 +68,19 @@ fn scattered(to: Vec3, sun: Vec3) -> Vec3 {
     let eye = Vec3::new(0.0, GROUND + 500.0, 0.0);
     let (steps, length) = (16, leaves(eye, to));
     let step = length / steps as f32;
-    let mut here = [0.0; 2];
+    let mut here = [0.0; 3];
     let mut sum = [Vec3::ZERO; 2];
     for i in 0..steps {
         let at = eye + to * ((i as f32 + 0.5) * step);
-        let height = at.length() - GROUND;
-        let thick = [0, 1].map(|k| (-height.max(0.0) / HEIGHT[k]).exp() * step);
-        here = [0, 1].map(|k| here[k] + thick[k]);
+        let thick = there(at.length() - GROUND).map(|v| v * step);
+        here = [0, 1, 2].map(|k| here[k] + thick[k]);
         // In the shade of the planet.
         let toward = at.dot(sun);
         if toward < 0.0 && at.length_squared() - toward * toward < GROUND * GROUND {
             continue;
         }
         let from_sun = crossed(at, sun, leaves(at, sun), 8);
-        let left = taken([here[0] + from_sun[0], here[1] + from_sun[1]]);
+        let left = taken([0, 1, 2].map(|k| here[k] + from_sun[k]));
         sum = [0, 1].map(|k| sum[k] + left * thick[k]);
     }
     let same = to.dot(sun);
@@ -74,11 +88,17 @@ fn scattered(to: Vec3, sun: Vec3) -> Vec3 {
     let g = 0.76f32;
     let haze = 0.119_37 * (1.0 - g * g) * (1.0 + same * same)
         / ((2.0 + g * g) * (1.0 + g * g - 2.0 * g * same).powf(1.5));
-    let mut light = MOLECULES * sum[0] * molecules + Vec3::splat(HAZE) * sum[1] * haze;
-    // The sun itself, a little larger than it is so that it covers some pixels.
-    let disk = ((same - 0.9995) / 0.0003).clamp(0.0, 1.0);
-    light += taken(crossed(eye, sun, leaves(eye, sun), 16)) * disk;
-    light * 20.0
+    (MOLECULES * sum[0] * molecules + Vec3::splat(HAZE) * sum[1] * haze) * 20.0
+}
+
+/// The sun itself, a little larger than it is so that it covers some pixels.
+fn disk(to: Vec3, sun: Vec3) -> Vec3 {
+    let eye = Vec3::new(0.0, GROUND + 500.0, 0.0);
+    let inside = ((to.dot(sun) - 0.9995) / 0.0003).clamp(0.0, 1.0);
+    if inside == 0.0 || to.y < 0.0 {
+        return Vec3::ZERO;
+    }
+    taken(crossed(eye, sun, leaves(eye, sun), 16)) * inside * 20.0
 }
 
 pub(super) fn image([x, y, z, strength]: Key) -> Image {
@@ -92,10 +112,15 @@ pub(super) fn image([x, y, z, strength]: Key) -> Image {
             let turn = (0.5 - (column as f32 + 0.5) / width as f32) * std::f32::consts::TAU;
             let (up, out) = (polar.cos(), polar.sin());
             let to = Vec3::new(turn.sin() * out, up, turn.cos() * out);
-            // Below the horizon, the ground: the horizon that way, darker.
-            let level = Vec3::new(to.x, to.y.max(0.005), to.z).normalize();
-            let shade = if up < 0.0 { 0.25 } else { 1.0 };
-            let light = scattered(level, sun) * shade * strength;
+            // The horizon is taken a little above: with light scattered only once it
+            // would be browner than a real one. Below it, a dim gray ground.
+            let level = Vec3::new(to.x, to.y.max(0.035), to.z).normalize();
+            let mut light = scattered(level, sun) + disk(to, sun) + NIGHT;
+            if up < 0.0 {
+                let gray = Vec3::splat(light.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
+                light = light.lerp(gray.lerp(light, 0.3) * 0.2, (-up * 12.0).min(1.0));
+            }
+            let light = light * strength;
             let shown = (Vec3::ONE - (-light).exp()).to_array();
             rgba.extend(shown.map(|v| (v.powf(1.0 / 2.2) * 255.0).round() as u8));
             rgba.push(255);
