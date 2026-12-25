@@ -240,6 +240,8 @@ pub struct World {
     /// The only object drawn, while `shot` shows one.
     only: Option<Id>,
     pub camera: Camera,
+    /// The camera before the last step, for `Sky::motion_blur`.
+    before: Option<Camera>,
     pub sky: Sky,
     /// How far from the eye the sun casts shadows, in metres. None at zero.
     pub shadows: f32,
@@ -761,6 +763,7 @@ impl Game {
     /// `timed` receives how long each system took, with its stage.
     fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
         self.world.tick += 1;
+        self.world.before = Some(self.world.camera);
         self.world.lines.clear();
         self.world.changes.turn();
         for (stage, when, run) in &mut self.systems {

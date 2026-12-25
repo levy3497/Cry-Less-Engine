@@ -4,7 +4,8 @@
 @group(0) @binding(2) var glow: texture_2d<f32>;
 // x: how strong the glow is. y: 1 to smooth the edges. z: the exposure of the
 // realistic look, whose scene is light past white; 0 without it.
-@group(0) @binding(3) var<uniform> finish_with: vec4f;
+// The second: saturation, contrast and warmth, 0 leaving each as it is.
+@group(0) @binding(3) var<uniform> finish_with: array<vec4f, 2>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -26,8 +27,8 @@ fn around(uv: vec2f, reach: f32) -> vec3f {
 // Only what is near white glows, or past it in the realistic look.
 @fragment fn bright(v: Out) -> @location(0) vec4f {
     let c = around(v.uv, 1.0);
-    let wide = finish_with.z > 0.0;
-    let top = max(c.r, max(c.g, c.b)) * select(1.0, finish_with.z, wide);
+    let wide = finish_with[0].z > 0.0;
+    let top = max(c.r, max(c.g, c.b)) * select(1.0, finish_with[0].z, wide);
     let least = select(0.8, 1.0, wide);
     return vec4f(c * max(top - least, 0.0) / max(top, 0.001) * select(5.0, 1.0, wide), 1.0);
 }
@@ -53,9 +54,22 @@ fn luma(c: vec3f) -> f32 {
 // A color as it should look, with the glow. In the realistic look the light of the
 // scene goes through a film's tone curve (a fit of ACES) and then to sRGB.
 fn seen(uv: vec2f) -> vec3f {
-    var c = at(uv) + textureSampleLevel(glow, linear, uv, 0.0).rgb * finish_with.x * 0.25;
-    if finish_with.z == 0.0 { return c; }
-    c *= finish_with.z;
+    return corrected(toned(uv));
+}
+
+fn corrected(color: vec3f) -> vec3f {
+    let by = finish_with[1];
+    if all(by.xyz == vec3f(0.0)) { return color; }
+    var c = mix(vec3f(luma(color)), color, 1.0 + by.x);
+    c = (c - 0.5) * (1.0 + by.y) + 0.5;
+    c *= vec3f(1.0 + 0.2 * by.z, 1.0, 1.0 - 0.2 * by.z);
+    return clamp(c, vec3f(0.0), vec3f(1.0));
+}
+
+fn toned(uv: vec2f) -> vec3f {
+    var c = at(uv) + textureSampleLevel(glow, linear, uv, 0.0).rgb * finish_with[0].x * 0.25;
+    if finish_with[0].z == 0.0 { return c; }
+    c *= finish_with[0].z;
     c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
     return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
@@ -80,6 +94,6 @@ fn smoothed(uv: vec2f) -> vec3f {
 }
 
 @fragment fn finish(v: Out) -> @location(0) vec4f {
-    if finish_with.y > 0.5 { return vec4f(smoothed(v.uv), 1.0); }
+    if finish_with[0].y > 0.5 { return vec4f(smoothed(v.uv), 1.0); }
     return vec4f(seen(v.uv), 1.0);
 }

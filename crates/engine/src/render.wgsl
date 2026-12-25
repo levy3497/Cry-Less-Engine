@@ -235,6 +235,30 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     }
     return lit / 16.0;
 }
+// The light that the air between the eye and a point sends to the eye.
+fn aired(world: vec3f, pixel: vec2f) -> vec3f {
+    let way = world - frame.eye.xyz;
+    let far = min(length(way), frame.reach[2].x);
+    let to = way / max(length(way), 0.0001);
+    let thick = frame.fog_end.w;
+    let turn = fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
+    var open = 0.0;
+    for (var i = 0; i < 32; i++) {
+        let at = frame.eye.xyz + to * far * ((f32(i) + turn) / 32.0);
+        open += sunlit(at, vec3f(0.0));
+    }
+    // More toward the sun, as in real mist.
+    let ahead = pow(max(dot(to, frame.sun.xyz), 0.0), 4.0);
+    var light = frame.sun_color.rgb * (open / 32.0)
+        * (1.0 - exp(-far * thick * 0.03)) * (0.6 + ahead);
+    for (var i = 0u; i < u32(frame.eye.w); i++) {
+        let toward = lamps[i].place.xyz - frame.eye.xyz;
+        let near = distance(to * clamp(dot(toward, to), 0.0, far), toward);
+        let fade = clamp(1.0 - near / (lamps[i].place.w * 0.5), 0.0, 1.0);
+        light += lamps[i].color.rgb * fade * fade * thick * 0.15;
+    }
+    return light;
+}
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
     let texel = textureSample(image, image_sampler, uv) * v.color;
@@ -285,6 +309,11 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
         var fog = frame.fog.rgb;
         if real { fog = lit(fog); }
         color = mix(color, fog, clamp(away / span, 0.0, 1.0));
+    }
+    if frame.fog_end.w > 0.0 {
+        var shine = aired(v.world, v.position.xy);
+        if real { shine = lit(shine); }
+        color += shine;
     }
     var alpha = v.sides.z;
     // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.

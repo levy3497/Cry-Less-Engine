@@ -401,6 +401,11 @@ pub(crate) fn effects_off(world: &World) -> bool {
         sky.reflections,
         sky.bounce,
         sky.antialias,
+        sky.saturation,
+        sky.contrast,
+        sky.warmth,
+        sky.shafts,
+        sky.motion_blur,
     ];
     let asked = sky.smooth
         || numbers.iter().any(|&v| v > 0.0)

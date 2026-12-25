@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x0e";
+const HEAD: [u8; 4] = *b"CLE\x0f";
 
 type Values = Vec<(Id, Saved)>;
 
@@ -507,6 +507,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
+    w.before = None;
     (w.shadows, w.detail) = (file.shadows, file.detail);
     (w.gravity, w.slow) = (file.gravity, file.slow);
     #[cfg(feature = "sound")]
