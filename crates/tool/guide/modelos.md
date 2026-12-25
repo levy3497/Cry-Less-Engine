@@ -31,6 +31,8 @@ fn once(model: Model) -> Model {
 
 `Color` no objeto tinge o modelo.
 
+Rig do Blender: exporte o `.glb` com os padrões. Ossos e pesos valem até 4 por vértice, e as curvas tocam como no arquivo. Cada clipe começa na sua primeira chave, então o laço não para no primeiro quadro. Expressões por *shape keys* não tocam (`morph_targets`).
+
 ## Arquivos
 
 Ponha modelos e sons na pasta `resources/` do jogo: são lidos em outra thread e **recarregam com o jogo aberto**. Embutidos (`load_model(include_bytes!(..))`, `load_sound`) só mudam compilando.
