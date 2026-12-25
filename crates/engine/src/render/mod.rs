@@ -276,7 +276,9 @@ impl Renderer {
             self.panorama = (panorama.map(Arc::downgrade), image);
         }
         let shown = f32::from(u8::from(panorama.is_some()));
-        frame.extend([sky.fog.end, shown, 0.0, 0.0]);
+        // Whether `fs` notes in the alpha how much each pixel mirrors.
+        let mirrors = cfg!(feature = "effects") && sky.reflections > 0.0;
+        frame.extend([sky.fog.end, shown, f32::from(u8::from(mirrors)), 0.0]);
         frame.extend(sky.ground);
         frame.push(match cfg!(feature = "effects") {
             true => sky.soft.clamp(0.0, 8.0),
@@ -481,7 +483,9 @@ impl Renderer {
         if real
             || sky.smooth
             || !world.effect.is_empty()
-            || [sky.bloom, sky.contact, sky.focus].iter().any(|&v| v > 0.0)
+            || [sky.bloom, sky.contact, sky.focus, sky.reflections]
+                .iter()
+                .any(|&v| v > 0.0)
         {
             let format = self.format;
             let post = self
@@ -489,7 +493,9 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             let effect = post.effect(&self.device, &world.effect);
             after = real || effect || sky.smooth;
-            after |= [sky.bloom, sky.contact, sky.focus].iter().any(|&v| v > 0.0);
+            after |= [sky.bloom, sky.contact, sky.focus, sky.reflections]
+                .iter()
+                .any(|&v| v > 0.0);
             if after {
                 drawn = post.scene(&self.device, size, real, &sky);
             }
@@ -1393,6 +1399,33 @@ mod tests {
         }
         // 0.5 as written is 0.214 of the light, twice.
         assert!(near(face(true, 1.0, half, half), [176; 3], 1));
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_polished_floor_mirrors_what_stands_on_it() {
+        let floor = |reflections: f32, roughness: f32| {
+            let world = world(|w| {
+                w.camera.eye = [0.0, 2.0, -6.0];
+                w.sky.reflections = reflections;
+                let finish = Material {
+                    roughness,
+                    metal: 1.0,
+                    ..Material::default()
+                };
+                let floor = Shape::Box([20.0, 1.0, 20.0]);
+                w.spawn((Pos([0.0, -0.5, 0.0]), floor, Color([0.9; 3]), finish));
+                let wall = Shape::Box([4.0, 4.0, 0.5]);
+                w.spawn((Pos([0.0, 2.0, 2.0]), wall, Color([1.0, 0.0, 0.0])));
+            });
+            // Below the foot of the wall.
+            look(&world, [[50, 68]])[0]
+        };
+        let red = |c: [u8; 3]| i32::from(c[0]) - i32::from(c[1]);
+        let plain = red(floor(0.0, 0.0));
+        assert!(red(floor(1.0, 0.0)) > plain + 40, "{:?}", floor(1.0, 0.0));
+        assert!((red(floor(1.0, 1.0)) - red(floor(0.0, 1.0))).abs() <= 2);
     }
 
     #[test]

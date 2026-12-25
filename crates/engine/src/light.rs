@@ -36,6 +36,11 @@ pub struct Sky {
     pub focus: f32,
     /// How soft the edges of the sun's shadows are: 1 is normal, 0 leaves them hard.
     pub soft: f32,
+    /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
+    /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
+    /// nothing. What is off the screen or hidden is not mirrored. Needs the
+    /// `effects` feature.
+    pub reflections: f32,
 }
 
 /// What is far fades into `color`: none of it up to `start` metres from the eye,
@@ -65,6 +70,7 @@ impl Sky {
             contact: 0.0,
             focus: 0.0,
             soft: 0.0,
+            reflections: 0.0,
         }
     }
 

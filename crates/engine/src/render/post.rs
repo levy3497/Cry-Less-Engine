@@ -62,7 +62,7 @@ impl Post {
             module,
             glows: Default::default(),
             shapes: Default::default(),
-            shape: uniform(device, 96),
+            shape: uniform(device, 160),
             effect: Default::default(),
             info: uniform(device, 16),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -142,7 +142,11 @@ impl Post {
                 up: step("up", Some(add)),
             });
         }
-        if (sky.contact > 0.0 || sky.focus > 0.0) && self.shapes[i].is_none() {
+        if [sky.contact, sky.focus, sky.reflections]
+            .iter()
+            .any(|&v| v > 0.0)
+            && self.shapes[i].is_none()
+        {
             let module = device.create_shader_module(wgpu::include_wgsl!("../shape.wgsl"));
             self.shapes[i] = Some(
                 ["occlude", "apply"].map(|entry| pipeline(device, &module, entry, None, format)),
@@ -192,8 +196,14 @@ impl Post {
         seen: Seen,
     ) {
         let Some(images) = &self.images else { return };
-        let [bloom, exposure, contact, focus] = [sky.bloom, sky.exposure, sky.contact, sky.focus]
-            .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let [bloom, exposure, contact, focus, reflections] = [
+            sky.bloom,
+            sky.exposure,
+            sky.contact,
+            sky.focus,
+            sky.reflections,
+        ]
+        .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         let smooth = f32::from(u8::from(sky.smooth));
         let with = [bloom, smooth, exposure, 0.0];
         queue.write_buffer(&self.uniform, 0, &super::bytes(&with));
@@ -239,10 +249,14 @@ impl Post {
         let mut source = &images.scene;
         let i = usize::from(images.wide);
         let (glows, shapes) = (&self.glows[i], &self.shapes[i]);
-        if let Some([occlude, apply]) = shapes.as_ref().filter(|_| contact > 0.0 || focus > 0.0) {
+        if let Some([occlude, apply]) = shapes
+            .as_ref()
+            .filter(|_| contact > 0.0 || focus > 0.0 || reflections > 0.0)
+        {
             let mut shape = seen.back.to_cols_array().to_vec();
             shape.extend(seen.eye);
-            shape.extend([0.0, contact, focus, 0.0, 0.0]);
+            shape.extend([0.0, contact, focus, reflections, 0.0]);
+            shape.extend(seen.back.inverse().to_cols_array());
             queue.write_buffer(&self.shape, 0, &super::bytes(&shape));
             let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
             let shape = (3, self.shape.as_entire_binding());

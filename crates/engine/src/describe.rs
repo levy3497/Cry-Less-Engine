@@ -392,7 +392,14 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
 /// Whether something is on that only the `effects` feature draws, without it.
 pub(crate) fn effects_off(world: &World) -> bool {
     let sky = world.sky;
-    let numbers = [sky.exposure, sky.bloom, sky.contact, sky.focus, sky.soft];
+    let numbers = [
+        sky.exposure,
+        sky.bloom,
+        sky.contact,
+        sky.focus,
+        sky.soft,
+        sky.reflections,
+    ];
     let asked = sky.smooth
         || numbers.iter().any(|&v| v > 0.0)
         || !world.effect.is_empty()

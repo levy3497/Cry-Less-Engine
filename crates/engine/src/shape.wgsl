@@ -1,11 +1,14 @@
-// What needs the depth of the scene: the shade where surfaces meet, and the blur
-// of what is out of focus.
+// What needs the depth of the scene: the shade where surfaces meet, the blur of
+// what is out of focus, and what smooth surfaces mirror.
 struct Shape {
     // From the screen back to the world.
     back: mat4x4f,
     eye: vec4f,
     // x: how strong the contact shade is. y: how far the eye is focused, 0 off.
+    // z: how much is mirrored.
     what: vec4f,
+    // From the world to the screen.
+    front: mat4x4f,
 }
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
@@ -77,6 +80,85 @@ fn blurred(px: vec2i) -> f32 {
     return clamp((abs(away - focus) / focus - 0.1) * 1.5, 0.0, 1.0);
 }
 
+// The way from where the eye looks through a pixel to a point, in metres.
+fn far_at(px: vec2i, p: vec3f) -> f32 {
+    return distance(p, placed(px, 0.0));
+}
+
+// The pixel over a point of the world, or -1 off the screen.
+fn pixel(q: vec3f) -> vec2i {
+    let c = shape.front * vec4f(q, 1.0);
+    if c.w <= 0.0 { return vec2i(-1); }
+    let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5;
+    if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) { return vec2i(-1); }
+    return vec2i(uv * vec2f(textureDimensions(depth)));
+}
+
+// How far behind what is seen there a point is: under 0 in front of it.
+fn behind(px: vec2i, q: vec3f) -> f32 {
+    let d = deep(px);
+    if d >= 1.0 { return -1.0; }
+    return far_at(px, q) - far_at(px, placed(px, d));
+}
+
+// What a smooth surface mirrors at this pixel, and in w how much of it shows: it
+// walks the mirrored ray until it goes behind something on the screen.
+// shortcut: 96 steps that grow, about 35 m; the normal is that of the geometry,
+// so a normal map does not bend it and a ball mirrors in facets.
+fn mirrored(px: vec2i) -> vec4f {
+    let mirror = 1.0 - textureLoad(image, px, 0).a;
+    let d = deep(px);
+    if mirror < 0.005 || d >= 1.0 { return vec4f(0.0); }
+    let p = placed(px, d);
+    let way = normalize(p - placed(px, 0.0));
+    var n = normalize(cross(along(px, p, vec2i(0, 1)), along(px, p, vec2i(1, 0))));
+    if dot(n, way) > 0.0 { n = -n; }
+    let ray = reflect(way, n);
+    let start = p + n * 0.03;
+    var t = 0.0;
+    var step = 0.03;
+    for (var i = 0; i < 96; i++) {
+        let next = t + step;
+        let q = start + ray * next;
+        let at = pixel(q);
+        if at.x < 0 { break; }
+        let gone = behind(at, q);
+        // Far behind is something in front of the ray, not what it hits.
+        if gone > 0.0 && gone < max(0.3, step * 1.5) {
+            var low = t;
+            var high = next;
+            for (var k = 0; k < 8; k++) {
+                let middle = (low + high) * 0.5;
+                let m = start + ray * middle;
+                if behind(pixel(m), m) > 0.0 { high = middle; } else { low = middle; }
+            }
+            let found = start + ray * high;
+            let hit = pixel(found);
+            // Still well behind: the ray passed back of a thing, it did not hit it.
+            if behind(hit, found) > 0.25 {
+                t = next;
+                step *= 1.045;
+                continue;
+            }
+            let uv = (vec2f(hit) + 0.5) / vec2f(textureDimensions(depth));
+            // It fades toward the edges of the screen, where there is nothing more.
+            let edge = min(uv, vec2f(1.0) - uv);
+            let fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0);
+            // Four points around, so the edge of what is mirrored is not a staircase.
+            let texel = 1.0 / vec2f(textureDimensions(image));
+            var color = vec3f(0.0);
+            for (var k = 0; k < 4; k++) {
+                let side = vec2f(f32(k & 1), f32(k >> 1)) - 0.5;
+                color += textureSampleLevel(image, linear, uv + side * texel * 2.0, 0.0).rgb;
+            }
+            return vec4f(color * 0.25, min(mirror * shape.what.z, 1.0) * fade);
+        }
+        t = next;
+        step *= 1.045;
+    }
+    return vec4f(0.0);
+}
+
 @fragment fn apply(v: Out) -> @location(0) vec4f {
     let px = vec2i(v.position.xy);
     var color = textureLoad(image, px, 0).rgb;
@@ -90,6 +172,10 @@ fn blurred(px: vec2i) -> f32 {
             color += textureSampleLevel(image, linear, v.uv + step / size, 0.0).rgb;
         }
         color /= 25.0;
+    }
+    if shape.what.z > 0.0 {
+        let back = mirrored(px);
+        color = mix(color, back.rgb, back.w);
     }
     if shape.what.x > 0.0 {
         var open = 0.0;
