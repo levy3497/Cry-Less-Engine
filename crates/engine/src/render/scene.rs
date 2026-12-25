@@ -10,7 +10,7 @@ use crate::{
     Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
     Terrain, World, threads,
 };
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -138,6 +138,28 @@ pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
         Shape::Cylinder { radius, height } => {
             let size = [radius * 2.0, height, radius * 2.0];
             vec![piece(2, 0.0, size), piece(3, 0.0, size)]
+        }
+    }
+}
+
+/// The pieces of every `Lightning`, as thin boxes that only shine.
+fn bolts(world: &World, lists: &mut [Vec<f32>; 2], masks: &mut [Vec<[bool; PASSES]>; 2]) {
+    for (id, bolt) in world.each::<crate::Lightning>() {
+        let Some(Pos(from)) = world.get(id).filter(|_| !world.hides(id)) else {
+            continue;
+        };
+        let Color(color) = world.get(id).unwrap_or(Color([0.7, 0.8, 1.0]));
+        let finish = Material {
+            glow: color.map(|c| c * 3.0),
+            ..Default::default()
+        };
+        for (a, b, width) in bolt.pieces(from.into()) {
+            let along = b - a;
+            let turn = Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y));
+            let size = Vec3::new(width, along.length() + width / 2.0, width);
+            let place = Mat4::from_scale_rotation_translation(size, turn, (a + b) / 2.0);
+            instance(&mut lists[0], place, [0.0; 4], finish, true, 0.0);
+            masks[0].push([false; PASSES]);
         }
     }
 }
@@ -557,6 +579,10 @@ impl Scene {
                 instance(out, place * piece, color, finish, true, 0.0);
                 masks[mesh][hidden].push(caught);
             }
+        }
+        // Not in what stands still: a bolt that comes and goes would remake probes.
+        if !all {
+            bolts(world, &mut lists[0], &mut masks[0]);
         }
         let before_particles = lists[0][0].len();
         if !all {

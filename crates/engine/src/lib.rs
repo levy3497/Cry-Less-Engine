@@ -37,6 +37,7 @@ mod files;
 mod gamepad;
 mod input;
 mod light;
+mod lightning;
 mod lines;
 mod live;
 mod lod;
@@ -72,6 +73,7 @@ pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
 pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky};
+pub use lightning::Lightning;
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
