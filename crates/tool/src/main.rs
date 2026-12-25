@@ -114,13 +114,16 @@ struct Query {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct Set {
-    /// Every object with this name. Give it or `id`.
+    /// Every object with this name. Without it and `id`, the world is changed.
     name: Option<String>,
     /// One object.
     id: Option<u64>,
-    /// Component and what is inside it, such as "Walker.speed", "Pos.1" or "Pos".
+    /// Component and what is inside it, such as "Walker.speed", "Pos.1" or "Pos". Of
+    /// the world: `sky`, `camera`, `shadows`, `effect` or what is inside, such as
+    /// "sky.bloom", "sky.fog.end" or "camera.eye".
     field: String,
-    /// The new value, as `query` shows it.
+    /// The new value, as `query` shows it, or for the world as in `was` and `now` of
+    /// the reply.
     value: Value,
 }
 
@@ -215,7 +218,9 @@ impl Server {
         self.with(Session::reload)
     }
 
-    #[tool(description = "Advance the game by fixed steps")]
+    #[tool(
+        description = "Advance the game by fixed steps. `overwritten` lists what `set` changed in the world and the game's code wrote over: change the code there"
+    )]
     fn step(&self, Parameters(p): Parameters<Step>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "step", "n": p.n, "until": p.until, "watch": p.watch})))
     }
@@ -257,7 +262,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change a component of a running game without rebuilding. The code does not change: reload repeats it, start drops it"
+        description = "Change a component of a running game, or the sky, camera, shadows and screen effect of its world, without rebuilding. The code does not change: reload repeats it, start drops it. When the game's code writes over a change of the world, `step` says so in `overwritten`"
     )]
     fn set(&self, Parameters(p): Parameters<Set>) -> CallToolResult {
         self.with(|s| {

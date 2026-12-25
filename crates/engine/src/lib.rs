@@ -418,6 +418,10 @@ pub struct Game {
     loaded: Vec<fn(&mut World)>,
     title: Option<String>,
     size: Option<(u32, u32)>,
+    /// What the tool set in the world and the game has not written over, by field.
+    live: BTreeMap<String, Value>,
+    /// What the game wrote over since the last answer.
+    overwritten: Vec<Value>,
 }
 
 impl Game {
@@ -679,22 +683,26 @@ impl Game {
         if dropped > 0 {
             reply["events_dropped"] = json!(dropped);
         }
+        if !self.overwritten.is_empty() {
+            reply["overwritten"] = json!(std::mem::take(&mut self.overwritten));
+        }
         reply
     }
 
-    /// The `set` of the tool: one field of one component, in every object asked for.
+    /// The `set` of the tool: one field of one component, in every object asked for,
+    /// or of the world when none is.
     fn change(&mut self, request: &Value) -> Result<Value, String> {
         let field = request["field"].as_str().ok_or("`field` is required")?;
+        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
+        if wanted.is_none() && id.is_none() {
+            return self.change_world(field, &request["value"]);
+        }
         let mut path = field.split('.');
         let kind = path.next().unwrap_or_default();
         let inside: String = path.map(|part| format!("/{part}")).collect();
         let found = self.types.iter().find(|(name, ..)| name == kind);
         let (_, read, codec) = found.ok_or_else(|| format!("no registered component `{kind}`"))?;
         let w = &mut self.world;
-        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
-        if wanted.is_none() && id.is_none() {
-            return Err("`name` or `id` is required".into());
-        }
         let mut changes = vec![];
         for (&object, &entity) in &w.ids {
             let name = w.ecs.get::<&Name>(entity).ok();
@@ -752,6 +760,7 @@ impl Game {
             go(&mut self.world);
         }
         save::serve(self);
+        self.notice_overwritten();
     }
 
     /// Plays in a window, or serves the tool until stdin closes.

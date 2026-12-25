@@ -69,12 +69,17 @@ fn version(path: &Path) -> Vec<u32> {
 }
 
 /// The `set` request of a word such as `hero.Pos=[1,0,2]`; a number is an `id`.
-/// What is not JSON is text.
+/// Without a component it is of the world: `sky.bloom=1`. What is not JSON is text.
 fn change(word: &str) -> Option<Value> {
     let (target, value) = word.split_once('=')?;
-    let (object, field) = target.split_once('.')?;
     let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
-    let mut request = json!({"op": "set", "field": field, "value": value});
+    let mut request = json!({"op": "set", "field": target, "value": value});
+    // Components are Rust types, and the fields of the world are not.
+    let component = |(_, field): &(&str, &str)| field.starts_with(char::is_uppercase);
+    let Some((object, field)) = target.split_once('.').filter(component) else {
+        return Some(request);
+    };
+    request["field"] = field.into();
     match object.parse::<u64>() {
         Ok(id) => request["id"] = id.into(),
         Err(_) => request["name"] = object.into(),
@@ -460,7 +465,7 @@ impl Session {
         let mut now = 0;
         let mut kept = vec![];
         let mut tick = json!(0);
-        let (mut live, mut lost) = (vec![], vec![]);
+        let (mut live, mut lost, mut overwritten) = (vec![], vec![], vec![]);
         for mut request in history {
             if let Some(goal) = goal {
                 if now >= goal {
@@ -480,6 +485,9 @@ impl Session {
                 Ok(mut reply) => {
                     tick = reply["tick"].take();
                     now = tick.as_u64().unwrap_or(now);
+                    if let Value::Array(rows) = reply["overwritten"].take() {
+                        overwritten.extend(rows);
+                    }
                     if set {
                         live.push(request.clone());
                     }
@@ -497,6 +505,9 @@ impl Session {
         if !live.is_empty() {
             reply["live_changes"] = json!(live);
             reply["note"] = json!("live changes are not in the code; `start` drops them");
+        }
+        if !overwritten.is_empty() {
+            reply["overwritten"] = json!(overwritten);
         }
         if !lost.is_empty() {
             reply["lost"] = json!(lost);
@@ -549,7 +560,9 @@ mod tests {
         assert_eq!(change("red.Pos=[1,0,2]"), Some(named));
         let one = json!({"op": "set", "id": 7, "field": "Walker.speed", "value": "fast"});
         assert_eq!(change("7.Walker.speed=fast"), Some(one));
-        assert_eq!(change("red=1"), None);
+        let world = json!({"op": "set", "field": "sky.bloom", "value": 1});
+        assert_eq!(change("sky.bloom=1"), Some(world));
+        assert_eq!(change("red.Pos"), None);
         assert!(version(Path::new("Blender 10.0/x")) > version(Path::new("Blender 4.5/x")));
     }
 

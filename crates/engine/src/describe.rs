@@ -389,14 +389,15 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     (shown, warnings)
 }
 
-/// Whether the game turned on something that only the `effects` feature draws.
-fn asks_effects(world: &World) -> bool {
+/// Whether something is on that only the `effects` feature draws, without it.
+pub(crate) fn effects_off(world: &World) -> bool {
     let sky = world.sky;
     let numbers = [sky.exposure, sky.bloom, sky.contact, sky.focus, sky.soft];
-    sky.smooth
+    let asked = sky.smooth
         || numbers.iter().any(|&v| v > 0.0)
         || !world.effect.is_empty()
-        || world.panorama.is_some()
+        || world.panorama.is_some();
+    asked && !cfg!(feature = "effects")
 }
 
 /// Lamps that shine, in creation order, with the place of each.
@@ -535,7 +536,7 @@ pub(crate) fn describe(
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
     let mut told = vec![];
-    if !cfg!(feature = "effects") && asks_effects(world) {
+    if effects_off(world) {
         told.push(json!({"code": "effects_off"}));
     }
     for check in &world.parts.checks {

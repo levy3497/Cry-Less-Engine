@@ -23,7 +23,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
 | `describe` | diz em texto o que a câmera vê, o que mudou, os menus e quais sons tocam |
 | `query` | lê os objetos e seus componentes registrados |
-| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem |
+| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem. Sem `name` nem `id` muda o mundo: veja "Ajustar ao vivo" |
 | `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
 | `keep`, `back` | `keep` guarda este ponto com um nome (em `states/` do jogo); `back` volta a ele, ou a um `tick` anterior, repetindo a mesma entrada. Para comparar dois caminhos: `keep`, tente um, `keep`, `back` |
 | `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando |
@@ -31,7 +31,18 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
 | `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
 
-Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual por padrão. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar`, `set=heroi.Pos=[1,0,2]` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual por padrão. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar`, `set=heroi.Pos=[1,0,2]`, `set=sky.bloom=1` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+
+## Ajustar ao vivo
+
+`set` sem `name` nem `id` muda o mundo com o jogo rodando, e o `shot` seguinte já mostra:
+
+- `field`: `sky`, `camera`, `shadows`, `effect` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
+- A resposta traz `was` e `now`; para desfazer, mande o `was`.
+- Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
+- Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
+- `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos o `effect`; carregar um save traz o dele, e `step` avisa.
+- Achou o valor bom? Escreva no `main.rs`: `start` esquece tudo.
 
 ## Registro e linhas de ajuda
 
