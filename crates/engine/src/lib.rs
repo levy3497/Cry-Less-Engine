@@ -30,6 +30,7 @@ mod attach;
 mod audio;
 mod beam;
 mod changes;
+mod crash;
 mod describe;
 mod effect;
 mod events;
@@ -495,6 +496,7 @@ pub struct Game {
 impl Game {
     /// Only the world: nothing moves, falls, sounds or draws. See `modules`.
     pub fn empty() -> Self {
+        crash::watch();
         Self::default()
     }
 
@@ -882,6 +884,10 @@ impl Game {
         save::load_options(&mut self);
         if let Err(error) = window::play(self) {
             eprintln!("{error}");
+            // A panic already told why; this keeps the errors that are returned.
+            if !cfg!(debug_assertions) {
+                crash::report(&error);
+            }
             std::process::exit(1);
         }
     }

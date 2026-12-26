@@ -20,3 +20,9 @@ A [CI](../../.github/workflows/ci.yml) verifica build e testes em Windows e Linu
 - Distribuições e bibliotecas de sistema Linux.
 - Versões de drivers e recuperação de falhas de backend.
 - Distribuição em ambientes independentes e validação física do pacote que `cle pack` gera.
+
+## Falhas no jogo publicado
+
+Na compilação de entrega, o primeiro erro ou pânico fica em `crash-<executável>.log`, na pasta de dados (`CryLessEngine` em `%LOCALAPPDATA%` no Windows, `cryless` em `$XDG_DATA_HOME` ou `~/.local/share` no Linux; `CRYLESS_DATA_DIR` troca). No Windows sem console, uma janela também o mostra. Sob `CLE_AGENT` e na compilação de desenvolvimento, nada muda.
+
+A placa é pedida com os limites padrão do `wgpu`, ou com os dela quando são menores, e na janela se prefere a de alto desempenho. Textura maior do que a placa aceita entra reduzida.

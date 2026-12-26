@@ -193,6 +193,8 @@ impl Renderer {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_features: adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE,
+                // A GPU below the usual limits still opens, asking only for its own.
+                required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
                 ..Default::default()
             }))?;
         let module = shader(&device);
@@ -1488,13 +1490,16 @@ fn skin(
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::TextureView {
     let (levels, texels) = crate::textures::mips(image);
+    let most = device.limits().max_texture_dimension_2d;
+    let (width, height, skipped, start) = crate::textures::fitting(image.width, image.height, most);
+    let (levels, texels) = (levels - skipped, &texels[start..]);
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
-                width: image.width,
-                height: image.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: levels,
@@ -1505,7 +1510,7 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::Te
             view_formats: &[],
         },
         Default::default(),
-        &texels,
+        texels,
     );
     texture.create_view(&Default::default())
 }
