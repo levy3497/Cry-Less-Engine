@@ -378,10 +378,11 @@ impl World {
 
     /// Every object with a `T`, in creation order.
     pub fn each<T: Component + Clone>(&self) -> Vec<(Id, T)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, self.get::<T>(*id)?)))
-            .collect()
+        let one = |(id, entity): (&Id, &hecs::Entity)| {
+            let found = self.ecs.get::<&T>(*entity).ok()?;
+            Some((*id, (*found).clone()))
+        };
+        self.ids.iter().filter_map(one).collect()
     }
 
     pub fn tick(&self) -> u64 {

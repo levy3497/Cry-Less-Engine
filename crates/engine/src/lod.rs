@@ -78,8 +78,7 @@ mod tests {
     /// Triangles sent to the GPU, for the shadow pass at least.
     fn sent(g: &Game) -> usize {
         let scene = render::Scene::new(&g.world, FRAME, &mut Default::default());
-        let floats: usize = scene.posed.iter().map(|p| p.vertices().len()).sum();
-        floats / render::VERTEX_FLOATS / 3
+        scene.posed.iter().map(|p| p.indices.len() / 3).sum()
     }
 
     #[test]

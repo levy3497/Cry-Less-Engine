@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(any(test, debug_assertions))]
 use wgpu::naga;
 
-const BUILT: [(&str, &str); 8] = [
+const BUILT: [(&str, &str); 9] = [
     ("render.wgsl", include_str!("../render.wgsl")),
     ("shape.wgsl", include_str!("../shape.wgsl")),
     ("post.wgsl", include_str!("../post.wgsl")),
@@ -17,6 +17,7 @@ const BUILT: [(&str, &str); 8] = [
     ("taa.wgsl", include_str!("../taa.wgsl")),
     ("smaa.wgsl", include_str!("../smaa.wgsl")),
     ("probes.wgsl", include_str!("../probes.wgsl")),
+    ("skin.wgsl", include_str!("../skin.wgsl")),
 ];
 
 // Of each thread: a game is served by one, and tests do not see each other's.

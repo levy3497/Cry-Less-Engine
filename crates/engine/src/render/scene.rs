@@ -5,13 +5,14 @@ use super::terrain::{self, Land};
 use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
 use crate::describe::View;
 use crate::lod;
-use crate::model::{self, Asset, PosedVertices, Vertex};
+use crate::model::{self, Asset, Skeleton};
 use crate::{
     Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
     Terrain, World, threads,
 };
 use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 /// A vertex of a plain shape: white, so the instance color shows.
@@ -269,16 +270,18 @@ pub(crate) struct Clear {
 /// Its distance from the eye, what it is and its instance.
 type Far = (f32, usize, Option<Posed>, Vec<f32>);
 
-fn opacity(world: &World, id: crate::Id) -> f32 {
-    world.get(id).map_or(1.0, |Opacity(a)| a.clamp(0.0, 1.0))
+/// The `Opacity` of an object; glass without one is nearly all seen through.
+fn seen_through(opacity: Option<Opacity>, finish: Material) -> f32 {
+    match opacity {
+        None if glass(finish) => 0.15,
+        None => 1.0,
+        Some(Opacity(a)) => a.clamp(0.0, 1.0),
+    }
 }
 
-/// The `Opacity` of an object; glass without one is nearly all seen through.
-fn seen_through(world: &World, id: crate::Id, finish: Material) -> f32 {
-    match world.get::<Opacity>(id) {
-        None if glass(finish) => 0.15,
-        _ => opacity(world, id),
-    }
+/// A component of an object already found: finding it by its id costs more.
+fn own<T: crate::Component + Clone>(object: hecs::EntityRef) -> Option<T> {
+    object.get::<&T>().map(|found| (*found).clone())
 }
 
 /// The same model at the last pose of `World::pose_rate`.
@@ -300,55 +303,48 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
     model
 }
 
-/// From -1 to 1, the same for the same particle on every computer.
-fn noise(seed: u64) -> f32 {
-    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 23) as f32 - 1.0
-}
+/// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
+pub(super) const EMITTER_FLOATS: usize = 16;
 
-/// The cubes of every emitter at this step, from the step alone.
-fn particles(world: &World, out: &mut Vec<f32>) {
+/// Every emitter at this step, from the step alone, and how many cubes it has.
+fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
     let now = world.tick as f64 / 60.0;
-    for (id, one) in world.each::<Particles>() {
-        let Some(Pos(at)) = world.get(id).filter(|_| !world.hides(id)) else {
-            continue;
-        };
+    let emitter = |(id, one): (Id, Particles)| {
+        let Pos([x, y, z]) = world.get(id).filter(|_| !world.hides(id))?;
         let (rate, life) = (f64::from(one.rate), f64::from(one.life));
         if !(rate > 0.0 && life > 0.0) {
-            continue;
+            return None;
         }
         let end = (now * rate).floor() as i64;
         // shortcut: at most 2000 of each emitter.
         let first = (((now - life) * rate).floor() as i64 + 1)
             .max(end - 2000)
             .max(0);
-        for i in first..=end {
-            let age = (now - i as f64 / rate) as f32;
-            let left = 1.0 - age / one.life;
-            if left <= 0.0 {
-                continue;
-            }
-            let seed = id.0.wrapping_mul(1_000_003).wrapping_add(i as u64) * 3;
-            let way = Vec3::from(one.velocity)
-                + Vec3::new(noise(seed), noise(seed + 1), noise(seed + 2)) * one.spread;
-            let place = Vec3::from(at) + way * age - Vec3::Y * (one.fall * age * age / 2.0);
-            let finish = Material {
-                glow: one.color,
-                ..Material::default()
-            };
-            let place = Mat4::from_translation(place)
-                * Mat4::from_scale(Vec3::splat((one.size * left).max(0.001)));
-            instance(out, place, [0.0; 4], finish, true, 0.0);
-        }
-    }
-}
-
-/// The triangles of one part in one pose, and their place in the GPU once sent.
-pub(crate) struct Mesh {
-    pub vertices: Vec<f32>,
-    pub(super) buffer: OnceLock<wgpu::Buffer>,
+        let ([vx, vy, vz], [r, g, b]) = (one.velocity, one.color);
+        let oldest = (now - first as f64 / rate) as f32;
+        let seed = id.0.wrapping_mul(1_000_003).wrapping_add(first as u64) as u32;
+        let floats = [
+            x,
+            y,
+            z,
+            one.size,
+            vx,
+            vy,
+            vz,
+            one.spread,
+            r,
+            g,
+            b,
+            one.fall,
+            oldest,
+            (1.0 / rate) as f32,
+            one.life,
+            f32::from_bits(seed),
+        ];
+        Some(((end - first + 1).max(0) as u32, floats))
+    };
+    let emitters = world.each::<Particles>().into_iter();
+    emitters.filter_map(emitter).collect()
 }
 
 /// What makes two models the same triangles.
@@ -382,55 +378,35 @@ impl Key {
     }
 }
 
-/// A model in one pose.
-struct Pose {
-    asset: Arc<Asset>,
-    vertices: PosedVertices,
-    /// The ball around it, in model space: of the pose, so a clip never leaves it.
-    center: Vec3,
-    radius: f32,
-    levels: [OnceLock<Vec<Arc<Mesh>>>; lod::LEVELS],
+/// A model in one pose, and its vertices on the GPU once it posed them.
+pub(crate) struct Pose {
+    pub asset: Arc<Asset>,
+    pub skeleton: Skeleton,
+    pub(super) buffer: OnceLock<wgpu::Buffer>,
 }
 
 impl Pose {
     fn new(asset: &Arc<Asset>, model: &Model) -> Self {
-        let vertices = asset.vertices(model);
-        let whole = model::triangles(&asset.parts, &vertices, 0);
-        let points = || whole.iter().flatten().map(|v| v.position);
-        let min = points().fold(Vec3::MAX, Vec3::min);
-        let max = points().fold(Vec3::MIN, Vec3::max);
-        let levels: [OnceLock<_>; lod::LEVELS] = Default::default();
-        let _ = levels[0].set(meshes_of(whole));
         Self {
             asset: asset.clone(),
-            vertices,
-            center: (min + max) / 2.0,
-            radius: (max - min).length() / 2.0,
-            levels,
+            skeleton: asset.skeleton(model),
+            buffer: OnceLock::new(),
         }
     }
 
-    fn level(&self, level: usize) -> &[Arc<Mesh>] {
-        self.levels[level]
-            .get_or_init(|| meshes_of(model::triangles(&self.asset.parts, &self.vertices, level)))
+    /// What to draw of each part at a level, but for those with no triangle in it.
+    fn parts(&self, level: usize) -> impl Iterator<Item = (&model::Part, Range<u32>, i32)> {
+        let rig = self.asset.rig();
+        let parts = self.asset.parts.iter().zip(&rig.parts);
+        parts
+            .zip(&self.skeleton.turned)
+            .map(move |((part, drawn), &turned)| {
+                let Range { start, end } = drawn.indices[level];
+                let to = if turned { rig.turned } else { 0 };
+                (part, start + to..end + to, drawn.vertex)
+            })
+            .filter(|(_, indices, _)| !indices.is_empty())
     }
-}
-
-fn meshes_of(parts: Vec<Vec<Vertex>>) -> Vec<Arc<Mesh>> {
-    let mesh = |vertices: Vec<Vertex>| {
-        let floats = vertices.iter().flat_map(|v| {
-            let [x, y, z] = v.position.to_array();
-            let [a, b, c] = v.normal.to_array();
-            let [u, w] = v.uv;
-            let [r, g, bl, al] = v.color;
-            [x, y, z, a, b, c, u, w, r, g, bl, al]
-        });
-        Arc::new(Mesh {
-            vertices: floats.collect(),
-            buffer: OnceLock::new(),
-        })
-    };
-    parts.into_iter().map(mesh).collect()
 }
 
 /// The poses of the last frame: a model that keeps still is not posed again.
@@ -439,7 +415,10 @@ pub(crate) struct Poses(HashMap<Key, Arc<Pose>>);
 
 /// One part of a pose, drawn once for every model that is in it.
 pub(crate) struct Posed {
-    pub mesh: Arc<Mesh>,
+    pub pose: Arc<Pose>,
+    /// Its triangles in the indices of the model, and what to add to each index.
+    pub indices: Range<u32>,
+    pub vertex: i32,
     /// The first of its instances: how many are visible, which come first, and in all.
     pub instance: u32,
     pub count: [u32; 2],
@@ -447,13 +426,6 @@ pub(crate) struct Posed {
     pub texture: Option<usize>,
     pub relief: Option<usize>,
     pub finish: Option<usize>,
-}
-
-impl Posed {
-    #[cfg(test)]
-    pub fn vertices(&self) -> &[f32] {
-        &self.mesh.vertices
-    }
 }
 
 /// Place, finish, whether the camera sees it, which shadow maps take it and tint.
@@ -479,6 +451,8 @@ pub(crate) struct Scene {
     /// Poses that had to be computed, not kept from the frame before.
     #[cfg(test)]
     pub new_poses: usize,
+    /// The emitters of particles, which only the camera sees.
+    pub(super) sparks: Vec<(u32, [f32; EMITTER_FLOATS])>,
     pub(super) lands: Vec<Land>,
     pub(super) cascades: [Cascade; CASCADES],
     /// Which shadow maps take each instance of the shapes and models.
@@ -544,23 +518,25 @@ impl Scene {
         let mut far: Vec<Far> = vec![];
         let eye = Vec3::from(world.camera.eye);
         for (id, shape) in world.each::<Shape>() {
-            if world.hides(id)
-                || moves(id)
-                || world.get::<Model>(id).is_some()
-                || world.get::<Terrain>(id).is_some()
-            {
+            if world.hides(id) || moves(id) {
                 continue;
             }
-            let Some(Pos(at)) = world.get(id) else {
+            let Ok(object) = world.ecs.entity(world.ids[&id]) else {
                 continue;
             };
-            let Color([r, g, b]) = world.get(id).unwrap_or(Color([0.8; 3]));
-            let finish = world.get(id).unwrap_or_default();
-            let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+            if object.has::<Model>() || object.has::<Terrain>() {
+                continue;
+            }
+            let Some(Pos(at)) = own(object) else {
+                continue;
+            };
+            let Color([r, g, b]) = own(object).unwrap_or(Color([0.8; 3]));
+            let finish = own(object).unwrap_or_default();
+            let turn = own::<Rotation>(object).unwrap_or_default().quat();
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
-            let alpha = seen_through(world, id, finish);
+            let alpha = seen_through(own(object), finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && hidden == 0 && (alpha > 0.0 || glass(finish)) {
                     for (mesh, piece) in pieces(shape) {
@@ -585,12 +561,7 @@ impl Scene {
         if !all {
             beams(world, &mut lists[0], &mut masks[0]);
         }
-        let before_particles = lists[0][0].len();
-        if !all {
-            particles(world, &mut lists[0][0]);
-        }
-        let sparks = (lists[0][0].len() - before_particles) / INSTANCE_FLOATS;
-        masks[0][0].extend(vec![[false; PASSES]; sparks]);
+        let sparks = if all { vec![] } else { particles(world) };
         let shapes = [0, 1, 2, 3].map(|i| {
             let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
             [seen, seen + hidden]
@@ -643,8 +614,8 @@ impl Scene {
                 })
             });
             let place = world.place(id, &model);
-            let ball = pose.radius * model.size().abs().max_element();
-            let center = place.transform_point3(pose.center);
+            let ball = pose.skeleton.radius * model.size().abs().max_element();
+            let center = place.transform_point3(pose.skeleton.center);
             let visible = all || camera.sees(center, ball);
             let caught = catch(id, center, ball);
             count[usize::from(!visible)] += 1;
@@ -655,20 +626,19 @@ impl Scene {
                 lod::level(camera.pixels(center, ball), world.detail)
             };
             let finish: Material = world.get(id).unwrap_or_default();
-            let alpha = seen_through(world, id, finish);
+            let alpha = seen_through(world.get(id), finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && visible && (alpha > 0.0 || glass(finish)) {
                     let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
-                    for (part, mesh) in pose.asset.parts.iter().zip(pose.level(level)) {
-                        if mesh.vertices.is_empty() {
-                            continue;
-                        }
+                    for (part, indices, vertex) in pose.parts(level) {
                         let mut one = vec![];
                         let color = [r, g, b, 0.0];
                         of_part(&mut one, world, id, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
                         let posed = Posed {
-                            mesh: mesh.clone(),
+                            pose: pose.clone(),
+                            indices,
+                            vertex,
                             instance: 0,
                             count: [1, 1],
                             asset: model.asset,
@@ -703,15 +673,12 @@ impl Scene {
             group.members.sort_by_key(|member| !member.3);
             let all = group.members.len() as u32;
             let visible = group.members.iter().filter(|member| member.3).count() as u32;
-            let meshes = group.pose.level(group.level);
-            for (part, mesh) in group.pose.asset.parts.iter().zip(meshes) {
-                if mesh.vertices.is_empty() {
-                    continue;
-                }
-                let triangles = mesh.vertices.len() / VERTEX_FLOATS / 3;
-                model_triangles[group.level] += triangles * visible as usize;
+            for (part, indices, vertex) in group.pose.parts(group.level) {
+                model_triangles[group.level] += indices.len() / 3 * visible as usize;
                 posed.push(Posed {
-                    mesh: mesh.clone(),
+                    pose: group.pose.clone(),
+                    indices,
+                    vertex,
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
                     count: [visible, all],
                     asset: group.asset,
@@ -760,6 +727,7 @@ impl Scene {
                         .filter(|l| l.blocks_in(Some(i)).count() > 0)
                         .count()
             }),
+            sparks,
             lands,
             cascades,
             casts,
@@ -846,8 +814,10 @@ mod tests {
         w.tick = 600;
         let sparks = |w: &World| Scene::new(w, (EDGE, EDGE), &mut Default::default());
         let one = sparks(&w);
-        assert_eq!(one.shapes[0], [11, 11], "the box and ten particles");
-        assert!(one.instances == sparks(&w).instances);
+        assert_eq!(one.shapes[0], [1, 1], "only the box");
+        assert_eq!((one.sparks.len(), one.sparks[0].0), (1, 10));
+        let bits = |scene: &Scene| scene.sparks[0].1.map(f32::to_bits);
+        assert_eq!(bits(&one), bits(&sparks(&w)));
     }
 
     #[test]
@@ -952,13 +922,42 @@ mod tests {
         }
         let drawn = |w: &crate::World| {
             let scene = Scene::new(w, (EDGE, EDGE), &mut Poses::default());
-            let meshes: Vec<_> = scene.posed.iter().map(|p| p.vertices().to_vec()).collect();
+            let bones = |p: &Posed| p.pose.skeleton.bones.clone();
+            let meshes: Vec<_> = scene.posed.iter().map(bones).collect();
             (scene.new_poses, scene.instances, meshes)
         };
         let one = drawn(&w);
         w.multithread = true;
         assert_eq!(one.0, 10);
         assert!(drawn(&w) == one);
+    }
+
+    #[test]
+    fn the_ball_of_a_pose_holds_all_of_it_and_the_indices_are_its_triangles() {
+        let bear: &[u8] = include_bytes!("../../../demo/assets/bear.glb");
+        for (glb, clip) in [
+            (bear, "0"),
+            (include_bytes!("../../fixtures/clips.glb"), "reach"),
+            (include_bytes!("../../fixtures/clips.glb"), "turn"),
+        ] {
+            let asset = model::load(glb).unwrap();
+            let all = asset.indices();
+            for (i, scale) in (0..20).flat_map(|i| [(i, 1.0), (i, -1.0)]) {
+                let mut model = Model::new(0).play(clip);
+                (model.time, model.scale) = (f64::from(i) * 0.1, scale);
+                let pose = Pose::new(&asset, &model);
+                let (center, radius) = (pose.skeleton.center, pose.skeleton.radius);
+                let whole = asset.pose(&model);
+                for v in whole.iter().flatten() {
+                    assert!(v.position.distance(center) <= radius + 1e-4, "{clip} {i}");
+                }
+                for ((part, indices, _), corners) in pose.parts(0).zip(&whole) {
+                    let list = &all[indices.start as usize..indices.end as usize];
+                    let uvs = list.iter().map(|&i| part.vertices[i as usize].uv);
+                    assert!(uvs.eq(corners.iter().map(|v| v.uv)));
+                }
+            }
+        }
     }
 
     /// Slides objects across every edge of the frame, and a model through its
