@@ -405,7 +405,7 @@ fn particles(world: &World) -> Vec<Sparks> {
 }
 
 /// What makes two models the same triangles.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     /// The address of the file, which `Pose` keeps alive.
     asset: usize,
@@ -494,6 +494,8 @@ pub(crate) struct Poses {
     kept: HashMap<Key, Arc<Pose>>,
     /// GPU buffers of the poses that are gone, for those of this frame.
     pub(super) freed: Vec<wgpu::Buffer>,
+    /// Of each model, in order, as it was placed last time.
+    stood: Vec<Option<Stood>>,
     /// Memory to write into. New memory for so much costs several times more than
     /// filling it.
     spare: Spare,
@@ -528,15 +530,43 @@ type Solid = (
     Option<Opacity>,
 );
 
+/// A shape as it was placed last time: while nothing of it changes, only whether it
+/// is seen is asked again.
+struct Placed {
+    of: Solid,
+    /// Its instances and the mesh of each.
+    pieces: [(usize, [f32; INSTANCE_FLOATS]); 3],
+    count: usize,
+}
+
+/// The same of a model: where it is drawn and as which pose.
+struct Stood {
+    id: Id,
+    model: Model,
+    at: Pos,
+    turn: Option<Rotation>,
+    /// The file and `World::pose_rate`, which the pose also comes from.
+    from: (usize, u32),
+    /// A `Limb` moves it without any of these changing.
+    limp: bool,
+    place: Mat4,
+    key: Key,
+}
+
 /// What one core makes of its run of the shapes.
 #[derive(Default)]
 struct Share {
     /// Of each mesh, the instances in view and the others, and the maps that take each.
     lists: [[Vec<f32>; 2]; 4],
+    /// One instance while it is made.
+    one: Vec<f32>,
     masks: [[Vec<[bool; PASSES]>; 2]; 4],
     far: Vec<Far>,
     count: [usize; 2],
     shadows: [usize; CASCADES],
+    /// Of each shape of its run, in order.
+    made: Vec<Option<Placed>>,
+    remade: usize,
 }
 
 impl Share {
@@ -550,7 +580,7 @@ impl Share {
             .iter_mut()
             .for_each(Vec::clear);
         self.far.clear();
-        (self.count, self.shadows) = Default::default();
+        (self.count, self.shadows, self.remade) = Default::default();
     }
 }
 
@@ -667,6 +697,8 @@ pub(crate) struct Scene {
     pub(super) casts: Vec<[bool; PASSES]>,
     /// The lamps that cast a shadow.
     pub(crate) lanterns: Vec<Lantern>,
+    /// Shapes and models placed anew, not taken from the frame before.
+    pub remade: usize,
     /// Objects in the camera pass, and left out of it.
     pub drawn: usize,
     pub culled: usize,
@@ -731,11 +763,14 @@ impl Scene {
             !world.hides(id) && !moves(id)
         });
         let unsorted = !all && poses.culled_by_gpu && solids.len() >= culling::LEAST;
-        let shape = |out: &mut Share, &(id, shape, Pos(at), color, finish, turn, clear): &Solid| {
-            let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
+        let shape = |out: &mut Share, k: usize, one: &Solid| {
+            let (id, shape, Pos(at), color, finish, turn, clear) = *one;
             let finish = finish.unwrap_or_default();
-            let turn = turn.unwrap_or_default().quat();
-            let place = Mat4::from_rotation_translation(turn, at.into());
+            let place = || {
+                let turn = turn.unwrap_or_default().quat();
+                Mat4::from_rotation_translation(turn, at.into())
+            };
+            let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
             let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
             out.count[hidden] += 1;
             let alpha = seen_through(clear, finish);
@@ -744,7 +779,7 @@ impl Scene {
                     for (mesh, piece) in pieces(shape) {
                         let color = [r, g, b, piece.w_axis.y];
                         let mut one = vec![];
-                        instance(&mut one, place * piece, color, finish, false, 0.0);
+                        instance(&mut one, place() * piece, color, finish, false, 0.0);
                         one[INSTANCE_FLOATS - 2] = alpha;
                         out.far.push((eye.distance(at.into()), mesh, None, one));
                     }
@@ -753,18 +788,38 @@ impl Scene {
             }
             let caught = catch(&mut out.shadows, id, at.into(), reach(shape));
             let hidden = if unsorted { 0 } else { hidden };
-            for (mesh, piece) in pieces(shape) {
-                let color = [r, g, b, piece.w_axis.y];
-                let list = &mut out.lists[mesh][hidden];
-                instance(list, place * piece, color, finish, true, 0.0);
-                out.masks[mesh][hidden].push(caught);
+            if out.made[k].as_ref().is_none_or(|made| made.of != *one) {
+                let mut made = Placed {
+                    of: *one,
+                    pieces: [(0, [0.0; INSTANCE_FLOATS]); 3],
+                    count: 0,
+                };
+                let at = place();
+                for (mesh, piece) in pieces(shape) {
+                    let color = [r, g, b, piece.w_axis.y];
+                    out.one.clear();
+                    instance(&mut out.one, at * piece, color, finish, true, 0.0);
+                    made.pieces[made.count].0 = mesh;
+                    made.pieces[made.count].1.copy_from_slice(&out.one);
+                    made.count += 1;
+                }
+                out.made[k] = Some(made);
+                out.remade += 1;
+            }
+            let made = out.made[k].as_ref().expect("just made");
+            for (mesh, floats) in &made.pieces[..made.count] {
+                out.lists[*mesh][hidden].extend_from_slice(floats);
+                out.masks[*mesh][hidden].push(caught);
             }
         };
         let cores = threads::cores(world.multithread, solids.len(), 4000);
         shares.resize_with(shares.len().max(cores), Share::default);
         shares.iter_mut().for_each(Share::clear);
         threads::split(&solids, &mut shares[..cores], |run, out| {
-            run.iter().for_each(|one| shape(out, one));
+            out.made.resize_with(run.len(), || None);
+            run.iter()
+                .enumerate()
+                .for_each(|(k, one)| shape(out, k, one));
         });
         // Not in what stands still: a beam that moves would remake probes.
         let mut beams = 0;
@@ -789,7 +844,9 @@ impl Scene {
             [seen, all]
         });
         let (mut count, mut shadows, mut far) = ([0; 2], [0; CASCADES], vec![]);
+        let mut remade = 0;
         for share in &mut shares {
+            remade += share.remade;
             (0..2).for_each(|i| count[i] += share.count[i]);
             (0..CASCADES).for_each(|i| shadows[i] += share.shadows[i]);
             far.append(&mut share.far);
@@ -799,18 +856,76 @@ impl Scene {
         #[cfg(test)]
         let mut new_poses = 0;
         let limbs = ragdoll::held(world);
+        // Read where they are kept: a copy of each would cost more than all the rest.
+        type Parts<'a> = (
+            hecs::Entity,
+            &'a Model,
+            Option<&'a Pos>,
+            Option<&'a Rotation>,
+            Option<&'a Material>,
+            Option<&'a Color>,
+            Option<&'a Opacity>,
+        );
+        let mut every = world.ecs.query::<Parts>();
+        let mut models: Vec<_> = every
+            .iter()
+            .filter_map(|(entity, model, at, turn, finish, color, clear)| {
+                let id = world.named(entity)?;
+                let limp = limbs.contains_key(&id);
+                let clips = model.clip.is_some() || model.fade.is_some();
+                let playing = all && (limp || clips || !model.layers.is_empty());
+                let shown = !world.hides(id) && !moves(id) && !playing;
+                let asset = world.asset(model).filter(|_| shown)?;
+                let at = at.copied().unwrap_or_default();
+                let how = (finish.copied(), color.copied(), clear.copied());
+                Some((id, asset, model, at, turn.copied(), how))
+            })
+            .collect();
+        models.sort_unstable_by_key(|one| one.0);
+        let mut stood = std::mem::take(&mut poses.stood);
+        stood.resize_with(models.len(), || None);
+        // Of one that changed, what it is posed from.
+        let posing = |id: Id, asset: &Asset, model: &Model, place: Mat4| {
+            let model = stepped(world, asset, model.clone());
+            let held = ragdoll::inside(limbs.get(&id), place);
+            (model, held)
+        };
+        for (slot, &(id, asset, model, at, turn, _)) in stood.iter_mut().zip(&models) {
+            let limp = limbs.contains_key(&id);
+            let from = (Arc::as_ptr(asset) as usize, world.pose_rate.to_bits());
+            let same = slot.as_ref().is_some_and(|was| {
+                !limp
+                    && !was.limp
+                    && (was.id, was.from, was.at, was.turn) == (id, from, at, turn)
+                    && was.model == *model
+            });
+            if same {
+                continue;
+            }
+            // Its size and offset are not changed by the steps of its pose.
+            let place = world.place(id, model);
+            let (stepped, held) = posing(id, asset, model, place);
+            *slot = Some(Stood {
+                id,
+                model: model.clone(),
+                at,
+                turn,
+                from,
+                limp,
+                place,
+                key: Key::new(asset, &stepped, &held),
+            });
+            remade += 1;
+        }
         // The new poses, made ahead on every core: the loop below then finds them kept.
         if world.multithread {
             let mut missing = HashMap::new();
-            for (id, model) in world.each::<Model>() {
-                let Some(asset) = world.asset(&model).filter(|_| !world.hides(id)) else {
-                    continue;
-                };
-                let model = stepped(world, asset, model);
-                let held = ragdoll::inside(limbs.get(&id), world.place(id, &model));
-                let key = Key::new(asset, &model, &held);
-                if !before.contains_key(&key) {
-                    missing.entry(key).or_insert((asset, model, held));
+            for (was, &(id, asset, model, ..)) in stood.iter().flatten().zip(&models) {
+                if !before.contains_key(&was.key) {
+                    missing.entry(was.key.clone()).or_insert_with(|| {
+                        let (model, held) = posing(id, asset, model, was.place);
+                        (asset, model, held)
+                    });
                 }
             }
             let (keys, missing): (Vec<_>, Vec<_>) = missing.into_iter().unzip();
@@ -825,27 +940,25 @@ impl Scene {
         }
         let mut groups: Vec<Group> = vec![];
         let mut found = HashMap::new();
-        for (id, model) in world.each::<Model>() {
-            let shown = !world.hides(id) && !moves(id);
-            let limp = limbs.contains_key(&id);
-            let clips = model.clip.is_some() || model.fade.is_some() || !model.layers.is_empty();
-            let playing = all && (limp || clips);
-            let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
-                continue;
+        let placed = stood.iter().flatten().zip(&models);
+        for (was, &(id, asset, model, _, _, (finish, color, clear))) in placed {
+            let pose = match poses.kept.get(&was.key) {
+                Some(pose) => pose.clone(),
+                None => {
+                    let (key, pose) = before.remove_entry(&was.key).unwrap_or_else(|| {
+                        #[cfg(test)]
+                        {
+                            new_poses += 1;
+                        }
+                        let (model, held) = posing(id, asset, model, was.place);
+                        (was.key.clone(), Arc::new(Pose::new(asset, &model, &held)))
+                    });
+                    poses.kept.insert(key, pose.clone());
+                    pose
+                }
             };
-            let model = stepped(world, asset, model);
-            let place = world.place(id, &model);
-            let held = ragdoll::inside(limbs.get(&id), place);
-            let key = Key::new(asset, &model, &held);
-            let pose = poses.kept.entry(key).or_insert_with_key(|key| {
-                before.remove(key).unwrap_or_else(|| {
-                    #[cfg(test)]
-                    {
-                        new_poses += 1;
-                    }
-                    Arc::new(Pose::new(asset, &model, &held))
-                })
-            });
+            let pose = &pose;
+            let place = was.place;
             let ball = pose.skeleton.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.skeleton.center);
             let visible = all || camera.sees(center, ball);
@@ -857,11 +970,11 @@ impl Scene {
             } else {
                 lod::level(camera.pixels(center, ball), world.detail)
             };
-            let finish: Material = world.get(id).unwrap_or_default();
-            let alpha = seen_through(world.get(id), finish);
+            let finish = finish.unwrap_or_default();
+            let alpha = seen_through(clear, finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && visible && (alpha > 0.0 || glass(finish)) {
-                    let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+                    let Color([r, g, b]) = color.unwrap_or(Color([1.0; 3]));
                     for (part, indices, vertex) in pose.parts(level) {
                         let mut one = vec![];
                         let color = [r, g, b, 0.0];
@@ -882,13 +995,14 @@ impl Scene {
                 });
                 groups.len() - 1
             });
-            let finish = world.get(id).unwrap_or_default();
-            let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
+            let Color([r, g, b]) = color.unwrap_or(Color([1.0; 3]));
             let color = [r, g, b, 0.0];
             groups[group]
                 .members
                 .push((id, place, finish, visible, caught, color));
         }
+        drop(every);
+        poses.stood = stood;
         poses.freed.clear();
         let gone = before.into_values().filter_map(Arc::into_inner);
         poses
@@ -978,6 +1092,7 @@ impl Scene {
             cascades,
             casts,
             lanterns,
+            remade,
             drawn: count[0],
             culled: count[1],
             model_triangles,
@@ -994,6 +1109,45 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::render::tests::{EDGE, FRONT, look, world};
+
+    #[test]
+    fn only_what_changed_is_placed_again_and_the_frame_is_the_same() {
+        let glb = include_bytes!("../../fixtures/clips.glb");
+        let mut ids = vec![];
+        let mut w = world(|w| {
+            let model = w.load_model(glb);
+            for i in 0..6 {
+                let at = Pos([i as f32, 0.0, 0.0]);
+                ids.push(w.spawn((at, Shape::Box([0.5; 3]))));
+                ids.push(w.spawn((at, model.clone())));
+            }
+        });
+        let mut poses = Poses::default();
+        let mut frame = |w: &World| {
+            let scene = Scene::new(w, (1280, 720), &mut poses);
+            let fresh = Scene::new(w, (1280, 720), &mut Poses::default());
+            assert_eq!(scene.instances, fresh.instances);
+            assert_eq!(scene.casts, fresh.casts);
+            assert_eq!(scene.drawn, fresh.drawn);
+            let remade = scene.remade;
+            poses.reuse(scene);
+            remade
+        };
+        assert_eq!(frame(&w), 12);
+        assert_eq!(frame(&w), 0, "a still world");
+        w.camera.eye = [3.0, 2.0, 9.0];
+        assert_eq!(frame(&w), 0, "only the camera moved");
+        w.set(ids[2], Pos([0.0, 1.0, 0.0]));
+        w.set(ids[3], Pos([0.0, 1.0, 0.0]));
+        assert_eq!(frame(&w), 2);
+        w.set(ids[4], Color([1.0, 0.0, 0.0]));
+        assert_eq!(frame(&w), 1);
+        // Those after it take its place.
+        w.despawn(ids[0]);
+        w.despawn(ids[1]);
+        assert_eq!(frame(&w), 10);
+        assert_eq!(frame(&w), 0);
+    }
 
     #[test]
     fn every_shape_faces_outward() {

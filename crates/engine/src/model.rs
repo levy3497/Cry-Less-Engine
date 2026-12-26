@@ -35,7 +35,7 @@ impl Playback {
 
 /// Draws a loaded model instead of the object's `Shape`. Get one from
 /// `World::load_model`; `play` picks a clip, and the engine advances `time`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub asset: usize,
     pub clip: Option<String>,
@@ -111,7 +111,7 @@ impl Layer {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fade {
     pub clip: Option<String>,
     pub time: f64,
@@ -369,10 +369,12 @@ pub(crate) struct Asset {
     /// Joint nodes and their inverse bind matrices.
     skins: Vec<Vec<(usize, Mat4)>>,
     pub parts: Vec<Part>,
-    pub images: Vec<Image>,
-    /// For a cooked file: the blocks of each image, which then has no texels, and
-    /// the GLB, to decode on a GPU that cannot read them.
-    pub cooked: Vec<Arc<[u8]>>,
+    /// The texels of its images, until the first GPU takes them; empty of a cooked file.
+    images: std::sync::Mutex<Vec<Image>>,
+    /// The file, if it has images: a fraction of their size, to decode them again
+    /// for another GPU, such as that of `shot`.
+    // shortcut: the triangles in it are kept twice; keep only the pictures of the
+    // file if one with few of them and many triangles weighs.
     pub source: Option<Arc<[u8]>>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
@@ -541,8 +543,8 @@ pub(crate) fn load(_: &[u8]) -> Result<Arc<Asset>, String> {
 }
 
 #[cfg(feature = "models")]
-pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
-    let (bytes, cooked) = crate::cooked::split(bytes)?;
+pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
+    let (bytes, cooked) = crate::cooked::split(whole)?;
     if !bytes.starts_with(b"glTF") {
         return Err("this is not a GLB file".into());
     }
@@ -941,17 +943,18 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
     {
         return Err("the cooked textures are of another file; cook it again".into());
     }
-    let source = cooked.is_some().then(|| bytes.into());
-    let cooked = cooked.unwrap_or_default();
+    let source = (!images.is_empty()).then(|| whole.into());
+    if cooked.is_some() {
+        images.clear();
+    }
     Ok(Arc::new(Asset {
-        cooked: cooked.iter().map(|c| c.blocks.into()).collect(),
         source,
         order,
         names: names.collect(),
         rest,
         skins,
         parts,
-        images,
+        images: images.into(),
         textures,
         clips,
         ignored,
@@ -967,10 +970,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
 pub(crate) fn cook_model(glb: &[u8]) -> Result<Vec<u8>, String> {
     let (glb, _) = crate::cooked::split(glb)?;
     let asset = load(glb)?;
-    if asset.images.is_empty() {
+    if asset.source.is_none() {
         return Err("the model has no textures to compress".into());
     }
-    Ok(crate::cooked::join(glb, &asset.images))
+    Ok(crate::cooked::join(glb, &asset.take_images()))
 }
 
 /// `cook_model` from one file to another.
@@ -996,10 +999,32 @@ impl Asset {
         let parts = self.parts.iter().map(|p| {
             std::mem::size_of_val(&p.vertices[..]) + std::mem::size_of_val(&p.indices[..])
         });
-        let texels = self.images.iter().map(|i| i.rgba.len());
-        let blocks = self.cooked.iter().map(|blocks| blocks.len());
-        let source = self.source.as_ref().map_or(0, |glb| glb.len());
-        parts.sum::<usize>() + texels.chain(blocks).sum::<usize>() + source
+        let texels = self.kept().iter().map(|i| i.rgba.len()).sum::<usize>();
+        let source = self.source.as_ref().map_or(0, |file| file.len());
+        parts.sum::<usize>() + texels + source
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<Image>> {
+        self.images
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The texels of its images, which it no longer holds after this: decoded from
+    /// the file again when another has taken them.
+    pub fn take_images(&self) -> Vec<Image> {
+        let kept = std::mem::take(&mut *self.kept());
+        match &self.source {
+            // Without the `models` feature no file is read, so none has images.
+            #[cfg(feature = "models")]
+            Some(file) if kept.is_empty() => {
+                // Not the cooked textures: whoever asks for texels cannot use them.
+                let glb = crate::cooked::split(file).expect("it loaded before").0;
+                let again = load(glb).expect("it loaded before");
+                std::mem::take(&mut *again.kept())
+            }
+            _ => kept,
+        }
     }
 
     pub fn geometry(&self) -> Geometry {
@@ -1740,7 +1765,7 @@ mod tests {
         });
         let part = &asset.parts[0];
         assert_eq!((part.glow, part.cutoff), ([0.0; 3], -1.0));
-        let made = &asset.images[asset.textures[part.shine.unwrap()].image];
+        let made = &asset.take_images()[asset.textures[part.shine.unwrap()].image];
         // Half the light of red looks like 188; the blue is not of this glow.
         assert_eq!(made.rgba, [188, 0, 0, 255, 0, 0, 0, 255]);
         // Without its picture nothing of it is seen through.
@@ -1767,7 +1792,7 @@ mod tests {
         });
         // With a map and no number, the map says.
         assert_eq!((asset.parts[0].metal, asset.parts[0].roughness), (1.0, 1.0));
-        let made = &asset.images[asset.textures[asset.parts[0].finish.unwrap()].image];
+        let made = &asset.take_images()[asset.textures[asset.parts[0].finish.unwrap()].image];
         // Its texels are red and blue: open and neither rough nor metal, then half
         // shaded and all metal.
         assert_eq!(made.rgba, [255, 0, 0, 255, 127, 0, 255, 255]);

@@ -1683,30 +1683,24 @@ fn model_images(
     asset: &crate::model::Asset,
 ) -> Vec<wgpu::TextureView> {
     #[cfg(feature = "models")]
-    if !asset.cooked.is_empty() {
-        if device
-            .features()
-            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-        {
-            let images = asset.images.iter().zip(&asset.cooked);
-            return images
-                .map(|(image, blocks)| upload_blocks(device, queue, image, blocks))
-                .collect();
-        }
-        let glb = asset.source.as_ref().expect("kept with the blocks");
-        let decoded = crate::model::load(glb).expect("it loaded before, but for the images");
-        return model_images(device, queue, &decoded);
+    if device
+        .features()
+        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        && let Some(file) = &asset.source
+        && let Ok((_, Some(images))) = crate::cooked::split(file)
+    {
+        let images = images.iter();
+        return images.map(|i| upload_blocks(device, queue, i)).collect();
     }
-    let images = asset.images.iter();
-    images.map(|i| upload(device, queue, i)).collect()
+    let images = asset.take_images();
+    images.iter().map(|i| upload(device, queue, i)).collect()
 }
 
 #[cfg(feature = "models")]
 fn upload_blocks(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    image: &Image,
-    blocks: &[u8],
+    image: &crate::cooked::Cooked,
 ) -> wgpu::TextureView {
     // The levels too large for this GPU are left out, as in `upload`.
     let most = device.limits().max_texture_dimension_2d;
@@ -1737,7 +1731,7 @@ fn upload_blocks(
             view_formats: &[],
         },
         Default::default(),
-        &blocks[start..],
+        &image.blocks[start..],
     );
     texture.create_view(&Default::default())
 }
@@ -1862,11 +1856,14 @@ impl Camera2Image {
 
     /// The work of the frame drawn since `draws` was `since`. Counts, not times:
     /// the same scene gives the same ones however busy the computer is.
-    pub fn work(&self, world: &World, size: (u32, u32), since: usize) -> serde_json::Value {
-        let scene = Scene::new(world, size, &mut Default::default());
-        serde_json::json!({
+    pub fn work(&mut self, world: &World, size: (u32, u32), since: usize) -> serde_json::Value {
+        // With the poses of the images drawn, so that `remade` says what a frame after
+        // them does not take from the last.
+        let scene = Scene::new(world, size, &mut self.0.poses);
+        let reply = serde_json::json!({
             "draws": self.draws() - since,
             "objects": scene.drawn,
+            "remade": scene.remade,
             "culled": scene.culled,
             "shadow_objects": scene.shadows,
             "model_triangles": scene.model_triangles,
@@ -1875,7 +1872,9 @@ impl Camera2Image {
             "gpu_bytes": self.0.device.generate_allocator_report()
                 .map(|report| report.total_allocated_bytes),
             "pixel_reads": pixel_reads(&world.sky, world.shadows > 0.0, scene.lanterns.len(), size),
-        })
+        });
+        self.0.poses.reuse(scene);
+        reply
     }
 
     /// How long one frame takes, from the scene to the GPU done with it.
@@ -3245,8 +3244,29 @@ mod tests {
         assert!(kept.contains("another file"), "{kept}");
         crate::model::cook_file(&from, &to).unwrap();
         let cooked = crate::model::load(&std::fs::read(&to).unwrap()).unwrap();
-        assert!(!cooked.cooked.is_empty());
+        let file = cooked.source.as_ref().unwrap();
+        assert!(crate::cooked::split(file).unwrap().1.is_some());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn texels_are_let_go_and_decoded_again_for_another_gpu() {
+        let edge = gltf::texture::WrappingMode::ClampToEdge;
+        let glb = crate::model::sheet(edge, true, [1.0; 3], None);
+        let world = world(|w| {
+            w.camera.eye = FRONT;
+            w.sky.ambient = [1.0; 3];
+            let model = w.load_model(&glb);
+            w.spawn((Pos::default(), model));
+        });
+        let asset = world.parts.models[0].as_ref().unwrap();
+        let held = asset.bytes();
+        let first = look(&world, [[35, 50], [65, 50]]);
+        // Two texels of 4 bytes.
+        assert_eq!(asset.bytes(), held - 8);
+        assert_eq!(look(&world, [[35, 50], [65, 50]]), first);
+        assert_eq!(asset.bytes(), held - 8, "decoded and not kept");
     }
 
     /// A PNG with a red pixel and a blue one beside it.

@@ -145,12 +145,12 @@ pub enum Shape {
 }
 
 /// Red, green and blue from 0 to 1.
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize, Default)]
 pub struct Color(pub [f32; 3]);
 
 /// How much a `Shape` or `Model` hides what is behind it, from 0 to 1. Below 1 it
 /// is drawn after everything else and casts no shadow. Without one it is solid.
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Opacity(pub f32);
 
 /// Small glowing cubes that leave the object's `Pos` without stopping: sparks and
@@ -191,7 +191,7 @@ pub struct Particles {
     pub add: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize, Default)]
 pub struct Camera {
     pub eye: [f32; 3],
     pub target: [f32; 3],
