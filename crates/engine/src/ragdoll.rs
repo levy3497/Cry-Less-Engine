@@ -320,7 +320,9 @@ mod limp {
                 let mut poses = Default::default();
                 let scene = crate::render::Scene::new(&g.world, (64, 64), &mut poses);
                 let parts = scene.posed.iter();
-                parts.map(|p| p.vertices().to_vec()).collect::<Vec<_>>()
+                parts
+                    .map(|p| p.pose.skeleton.bones.clone())
+                    .collect::<Vec<_>>()
             };
             let limbs = g.world.ragdoll(Id(2), 80.0);
             let start = drawn(&g);
