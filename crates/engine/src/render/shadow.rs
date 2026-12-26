@@ -322,7 +322,7 @@ mod tests {
     use super::*;
     use crate::render::scene::Scene;
     use crate::render::tests::{EDGE, look, world};
-    use crate::{Pos, Rotation, Shape};
+    use crate::{Light, Pos, Rotation, Shape};
     use gltf::texture::WrappingMode;
 
     /// Smaller moves than a texel, in every direction and also with a turn.
