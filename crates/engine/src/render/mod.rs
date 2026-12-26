@@ -147,6 +147,9 @@ pub(crate) struct Renderer {
     /// Frames since what the probes see changed.
     #[cfg(feature = "effects")]
     stale: u32,
+    #[cfg(feature = "effects")]
+    /// Frames since the probes last looked for a change.
+    unseen: u32,
     around: wgpu::Sampler,
     poses: scene::Poses,
     /// The light of `Probes`, while a box of them is in the scene, and the poses of
@@ -312,6 +315,8 @@ impl Renderer {
             making: None,
             #[cfg(feature = "effects")]
             stale: 0,
+            #[cfg(feature = "effects")]
+            unseen: 0,
             frame_buffers: Default::default(),
             #[cfg(test)]
             sent: 0,
