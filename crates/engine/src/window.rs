@@ -3,6 +3,7 @@
 use crate::Game;
 #[cfg(feature = "sound")]
 use crate::audio::Speakers;
+use crate::between::Between;
 use crate::input::{Cursor, CursorImage, Input};
 use crate::render::{Gathered, Renderer};
 use std::collections::HashMap;
@@ -389,6 +390,7 @@ struct App {
     speakers: Speakers,
     last: Instant,
     owed: f64,
+    between: Between,
     /// Presented so far.
     frames: u64,
     #[cfg(feature = "gamepad")]
@@ -499,6 +501,10 @@ impl ApplicationHandler for App {
                 self.pads
                     .read(&mut self.game.world.input, screen.window.has_focus());
                 while self.owed >= STEP && !self.game.world.quit {
+                    // Only the last step of the frame is drawn between.
+                    if self.owed < 2.0 * STEP {
+                        self.between.remember(&mut self.game.world);
+                    }
                     self.game.step();
                     self.owed -= STEP;
                 }
@@ -519,7 +525,11 @@ impl ApplicationHandler for App {
                 #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
                 screen.follow(events, &self.game.world.input);
-                match screen.draw(&self.game) {
+                let far = (self.owed / STEP).clamp(0.0, 1.0) as f32;
+                self.between.apply(&mut self.game.world, far);
+                let drawn = screen.draw(&self.game);
+                self.between.undo(&mut self.game.world);
+                match drawn {
                     Ok(true) => self.frames += 1,
                     // No display to pace the loop: wait, instead of spinning.
                     Ok(false) => std::thread::sleep(Duration::from_secs_f64(STEP)),
@@ -558,6 +568,7 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
+        between: Between::default(),
         frames: 0,
         #[cfg(feature = "gamepad")]
         pads: crate::gamepad::Pads::open(),
