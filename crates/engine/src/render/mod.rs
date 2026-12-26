@@ -167,6 +167,8 @@ pub(crate) struct Renderer {
     menus: menus::Menus,
     /// The instances of the last frame, on the GPU and as they were sent.
     placed: Option<(wgpu::Buffer, Vec<f32>)>,
+    /// Whether the last `place` found an instance that changed.
+    moved: bool,
     /// Draw calls of objects, in every pass, since the renderer was made.
     draws: std::cell::Cell<usize>,
     /// Where `paint` notes the GPU time between its parts, while one is timed.
@@ -315,6 +317,7 @@ impl Renderer {
             #[cfg(feature = "ui")]
             menus,
             placed: None,
+            moved: true,
             draws: Default::default(),
             marks: None,
             live: false,
@@ -546,10 +549,12 @@ impl Renderer {
             self.placed = Some((new, vec![]));
         }
         let (buffer, kept) = self.placed.as_mut().expect("just made");
+        let resized = kept.len() != instances.len();
         let place = |i: usize| i * INSTANCE_FLOATS..(i + 1) * INSTANCE_FLOATS;
         let changed: Vec<usize> = (0..instances.len() / INSTANCE_FLOATS)
             .filter(|&i| kept.get(place(i)) != Some(&instances[place(i)]))
             .collect();
+        self.moved = resized || !changed.is_empty();
         kept.resize(instances.len(), 0.0);
         // Those near each other go together, with the few between them.
         for run in changed.chunk_by(|a, b| b - a <= 8) {
@@ -1003,7 +1008,8 @@ impl Renderer {
             scene.chosen = culler.choose(&self.device, encoder, placed, &views, batches);
         }
         self.mark(encoder, 0);
-        for i in 0..shadow::CASCADES {
+        let old = self.shadows.old(&scene, self.moved);
+        for i in (0..shadow::CASCADES).filter(|&i| old[i]) {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
                 &scene,

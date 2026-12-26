@@ -287,6 +287,8 @@ pub(super) struct Shadows {
     lamps: Vec<Layer>,
     /// What the six maps of each lamp were last drawn from.
     drawn: Vec<Option<u64>>,
+    /// The same for the maps of the sun, but for the instances themselves.
+    sun: [Option<u64>; CASCADES],
     pub map: wgpu::TextureView,
     pub lamp_map: wgpu::TextureView,
     pub compare: wgpu::Sampler,
@@ -308,6 +310,7 @@ impl Shadows {
             cascades,
             lamps: vec![],
             drawn: vec![],
+            sun: [None; CASCADES],
             map,
             lamp_map,
             compare,
@@ -352,10 +355,37 @@ impl Shadows {
         stale.collect()
     }
 
-    /// Something else drew in the maps of the lamps.
+    /// Which maps of the sun have to be drawn again. `moved` says whether an
+    /// instance changed since the frame before, which the upload already saw, so
+    /// nothing is compared twice; the others keep what is in them.
+    pub fn old(&mut self, scene: &Scene, moved: bool) -> [bool; CASCADES] {
+        std::array::from_fn(|i| {
+            let cascade = &scene.cascades[i];
+            let key = hash(|h| {
+                cascade.matrix.to_cols_array().map(f32::to_bits).hash(h);
+                (cascade.off, scene.instances.len()).hash(h);
+                // The same instances cut in other shapes are another shadow.
+                scene.shapes.iter().for_each(|[_, all]| all.hash(h));
+                for land in &scene.lands {
+                    land.hash_cast(i, h);
+                }
+                for part in &scene.posed {
+                    let [_, all] = part.count;
+                    (part.pose.serial, part.indices.start, part.indices.end).hash(h);
+                    (part.vertex, part.texture, part.instance, all).hash(h);
+                }
+            });
+            let same = self.sun[i] == Some(key);
+            self.sun[i] = Some(key);
+            moved || !same
+        })
+    }
+
+    /// Something else drew in the maps.
     #[cfg(feature = "effects")]
     pub fn forget(&mut self) {
         self.drawn.clear();
+        self.sun = [None; CASCADES];
     }
 
     /// The pass that fills one map of the sun; the caller draws the casters in it.
@@ -593,6 +623,33 @@ mod tests {
         assert!(shaded != open, "a caster that moved in shades");
         w.set(boxed.unwrap(), Pos([30.0, 2.0, 0.0]));
         assert_eq!(seen(&w), open, "and its shadow leaves with it");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_maps_of_the_sun_are_drawn_again_only_when_something_changes() {
+        let mut boxed = None;
+        let mut w = world(|w| {
+            w.camera.eye = [0.0, 12.0, -0.1];
+            w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            boxed = Some(w.spawn((Pos([30.0, 3.0, 0.0]), Shape::Box([2.0, 0.2, 2.0]))));
+        });
+        let mut camera = Camera2Image::new().unwrap();
+        let mut seen = |w: &World| {
+            let before = camera.draws();
+            let png = camera.png(w, EDGE, EDGE, &[]).unwrap();
+            (png, camera.draws() - before)
+        };
+        let (open, first) = seen(&w);
+        let (again, kept) = seen(&w);
+        assert_eq!(again, open, "kept maps draw the same");
+        assert!(kept < first, "{kept} {first}");
+        w.set(boxed.unwrap(), Pos([0.0, 3.0, 0.0]));
+        assert!(seen(&w).0 != open, "a caster that moved in shades");
+        w.set(boxed.unwrap(), Pos([30.0, 3.0, 0.0]));
+        assert_eq!(seen(&w).0, open, "and its shadow leaves with it");
+        w.sky.sun = [-0.5, 1.0, 0.2];
+        assert_eq!(seen(&w).1, first, "another sun draws them all");
     }
 
     #[test]
