@@ -4,6 +4,7 @@
 | --- | --- |
 | Primeiros passos | [Instalação](guias/instalacao.md) e [desenvolvimento](guias/desenvolvimento.md) |
 | Fazer um jogo | [Guia do `cle`](../crates/tool/README.md), para a IA que programa o jogo |
+| Medir um agente | [Prova de IA](../bench/README.md), pedidos de jogo com correção automática |
 | Referência | [Plataformas](referencia/plataformas.md) |
 | Projeto | [Visão](projeto/visao.md), [arquitetura](projeto/arquitetura.md), [roadmap](projeto/roadmap.md) e [manutenção](projeto/manutencao.md) |
 | Decisões técnicas | [Registros de decisão](decisoes/README.md); o contrato vigente é o [ADR 0063](decisoes/0063-rewrite-for-agents.md) |

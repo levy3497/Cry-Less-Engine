@@ -1,0 +1,7 @@
+{
+  "o_inimigo_da_a_volta_na_parede": ["w.set(wall, Solid);", ""],
+  "perde_uma_vida_por_segundo": ["life.safe = 1.0;", "life.safe = 0.2;"],
+  "o_fim_para_os_dois": ["w.pause(true);", ""],
+  "r_recomeca": ["just_pressed(\"r\")", "just_pressed(\"t\")"],
+  "a_parede_barra_o_jogador": ["w.set(wall, Solid);", ""]
+}

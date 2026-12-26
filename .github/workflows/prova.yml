@@ -1,0 +1,30 @@
+name: Prova de IA
+
+# Checks the exam itself, with the answers written by hand. It calls no model.
+on:
+  push:
+    branches: [next]
+    paths: [bench/**, crates/engine/**, crates/tool/**, Cargo.toml, Cargo.lock, .github/workflows/prova.yml]
+  pull_request:
+    paths: [bench/**, crates/tool/src/project.rs, crates/tool/template/**, .github/workflows/prova.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exam:
+    name: Gabaritos e defeitos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s bench -p test_prova.py
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: python3 -B -u bench/prova.py conferir
