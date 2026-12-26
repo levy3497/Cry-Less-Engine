@@ -186,7 +186,7 @@ pub(crate) struct Store {
     last_options: Vec<u8>,
     /// The tick of the last write of the options.
     options_at: Option<u64>,
-    place: Place,
+    pub(crate) place: Place,
     /// In a window the game does not wait for the disk to confirm a file.
     behind: bool,
     /// The file being confirmed, one at a time.
@@ -204,7 +204,7 @@ impl Drop for Store {
     }
 }
 
-enum Place {
+pub(crate) enum Place {
     Memory(BTreeMap<String, Vec<u8>>),
     /// None when the system tells no data folder.
     Folder(Option<PathBuf>),
