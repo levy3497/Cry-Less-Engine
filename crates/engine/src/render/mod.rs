@@ -46,6 +46,9 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
 const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
+/// Of an emitter of particles, in place of an instance.
+const EMITTER: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
@@ -94,8 +97,9 @@ pub(crate) struct Renderer {
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
-    /// The same two, drawing into the 16 bits of the realistic look.
-    wide: Option<[wgpu::RenderPipeline; 2]>,
+    sparks: wgpu::RenderPipeline,
+    /// The same three, drawing into the 16 bits of the realistic look.
+    wide: Option<[wgpu::RenderPipeline; 3]>,
     /// Made while `Sky::msaa` asks.
     msaa: Option<msaa::Msaa>,
     mesh: wgpu::Buffer,
@@ -156,9 +160,9 @@ impl Renderer {
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let module = shader(&device);
-        let caster = object_pipeline(&device, &module, None, 1);
+        let caster = object_pipeline(&device, &module, None, "shadow", 1);
         // Both draw with the same bind groups, so the layout is written once.
-        let [pipeline, clear] = object_pipelines(&device, &module, format, 1);
+        let [pipeline, clear, sparks] = object_pipelines(&device, &module, format, 1);
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -204,6 +208,7 @@ impl Renderer {
             queue,
             pipeline,
             clear,
+            sparks,
             wide: None,
             msaa: None,
             flat,
@@ -781,9 +786,9 @@ impl Renderer {
                 });
             }
         }
-        let [solid, mixed] = match &self.wide {
-            Some([solid, mixed]) if real => [solid, mixed],
-            _ => [&self.pipeline, &self.clear],
+        let [solid, mixed, sparks] = match &self.wide {
+            Some(wide) if real => wide.each_ref(),
+            _ => [&self.pipeline, &self.clear, &self.sparks],
         };
         // The background is a color as it should look; as light it is darker.
         let background = sky.background.map(|c| {
@@ -808,9 +813,9 @@ impl Renderer {
             let msaa = self.msaa.as_mut().expect("just made");
             msaa.images(&self.device, extent)
         });
-        let [solid, mixed] = match &self.msaa {
-            Some(msaa) if many.is_some() => [&msaa.pipelines[0], &msaa.pipelines[1]],
-            _ => [solid, mixed],
+        let [solid, mixed, sparks] = match &self.msaa {
+            Some(msaa) if many.is_some() => msaa.pipelines.each_ref(),
+            _ => [solid, mixed, sparks],
         };
         let (color, resolve, hidden) = match &many {
             Some([color, hidden]) => (color, Some(&drawn), hidden),
@@ -857,6 +862,20 @@ impl Renderer {
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         self.objects(&mut pass, &scene, placed.as_ref(), None);
+        if !scene.sparks.is_empty() {
+            let emitters: Vec<f32> = scene.sparks.iter().flat_map(|one| one.1).collect();
+            let emitters = buffer(&self.device, &emitters, wgpu::BufferUsages::VERTEX);
+            pass.set_pipeline(sparks);
+            pass.set_bind_group(1, &self.white[0], &[]);
+            pass.set_vertex_buffer(0, self.mesh.slice(..));
+            for (i, (count, _)) in scene.sparks.iter().enumerate() {
+                #[cfg(test)]
+                self.draws.set(self.draws.get() + 1);
+                let own = (i * scene::EMITTER_FLOATS * 4) as u64;
+                pass.set_vertex_buffer(1, emitters.slice(own..));
+                pass.draw(0..self.sizes[0], 0..*count);
+            }
+        }
         // With glass, the solid things are copied aside and the pass starts again.
         #[cfg(feature = "effects")]
         if glass {
@@ -996,17 +1015,19 @@ fn shader(device: &wgpu::Device) -> wgpu::ShaderModule {
     })
 }
 
-/// The pipelines that draw objects into `format`: the solid ones, and the ones
-/// half seen through.
+/// The pipelines that draw objects into `format`: the solid ones, the ones half
+/// seen through and particles.
 fn object_pipelines(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     samples: u32,
-) -> [wgpu::RenderPipeline; 2] {
+) -> [wgpu::RenderPipeline; 3] {
     let layout = layout(device);
-    [false, true]
-        .map(|clear| object_pipeline(device, module, Some((format, clear, &layout)), samples))
+    [(false, "vs"), (true, "vs"), (false, "spark")].map(|(clear, entry)| {
+        let seen = Some((format, clear, &layout));
+        object_pipeline(device, module, seen, entry, samples)
+    })
 }
 
 /// With `seen`, the camera's: into its format, mixing with what is behind when
@@ -1015,8 +1036,10 @@ fn object_pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     seen: Option<(wgpu::TextureFormat, bool, &wgpu::PipelineLayout)>,
+    entry: &str,
     samples: u32,
 ) -> wgpu::RenderPipeline {
+    let sparks = entry == "spark";
     let buffers = [
         Some(wgpu::VertexBufferLayout {
             array_stride: VERTEX_FLOATS as u64 * 4,
@@ -1024,14 +1047,19 @@ fn object_pipeline(
             attributes: &VERTEX,
         }),
         Some(wgpu::VertexBufferLayout {
-            array_stride: INSTANCE_FLOATS as u64 * 4,
+            // Every particle reads the same emitter.
+            array_stride: if sparks {
+                0
+            } else {
+                INSTANCE_FLOATS as u64 * 4
+            },
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE,
+            attributes: if sparks { &EMITTER } else { &INSTANCE },
         }),
     ];
-    let (entry, fragment, depth) = match seen {
-        Some(_) => ("vs", "fs", DEPTH),
-        None => ("shadow", "cut", shadow::FORMAT),
+    let (fragment, depth) = match seen {
+        Some(_) => ("fs", DEPTH),
+        None => ("cut", shadow::FORMAT),
     };
     // What is half seen through mixes with what is behind and does not hide it.
     let clear = seen.is_some_and(|(_, clear, _)| clear);

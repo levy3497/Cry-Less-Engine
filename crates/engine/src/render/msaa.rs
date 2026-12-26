@@ -4,9 +4,9 @@
 pub(super) const SAMPLES: u32 = 4;
 
 pub(super) struct Msaa {
-    /// The format it draws, the solid and the half seen through.
+    /// The format it draws, then the pipelines of `object_pipelines`.
     pub format: wgpu::TextureFormat,
-    pub pipelines: [wgpu::RenderPipeline; 2],
+    pub pipelines: [wgpu::RenderPipeline; 3],
     resolve: wgpu::RenderPipeline,
     images: Option<((u32, u32), [wgpu::TextureView; 2])>,
 }
@@ -15,7 +15,7 @@ impl Msaa {
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-        pipelines: [wgpu::RenderPipeline; 2],
+        pipelines: [wgpu::RenderPipeline; 3],
     ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("resolve.wgsl"),

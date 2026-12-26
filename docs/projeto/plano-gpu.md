@@ -6,15 +6,17 @@ Proposta. Nada aqui é contrato atual. Detalha o item "Muita gente na tela" do [
 
 | Trabalho, a cada quadro | Onde | Cresce com |
 | --- | --- | --- |
-| Ossos e vértices dos modelos animados (`model.rs`, `render/scene.rs`), e um buffer novo na placa para cada pose nova | processador | poses × vértices |
-| Triângulos dos modelos expandidos sem índice | processador | poses × triângulos |
-| Lista de instâncias refeita inteira, com o que a câmera e as sombras veem | processador | objetos |
-| Partículas e `Beam` | processador | quantos há |
+| Matrizes dos ossos de cada pose nova (`model.rs`) | processador | poses × ossos |
+| Vértices de cada pose nova (`skin.wgsl`) | placa | poses × vértices |
+| Lista de instâncias montada inteira, com o que a câmera e as sombras veem | processador | objetos |
+| Envio das instâncias que mudaram | processador | mudanças |
+| Emissores de partículas; cada partícula é da placa | processador | emissores |
+| `Beam` | processador | quantos há |
 | Lâmpadas que alcançam cada parte da tela (`render/tiles.rs`) | processador | lâmpadas |
 | Céu de `atmosphere`, quando o sol muda (`render/air.rs`) | processador | tamanho da imagem |
 | Sondas de luz, desenho, sombras, efeitos de imagem | placa | pixels e triângulos |
 
-A engine não usa nenhum shader de cálculo (`compute`). O custo maior por quadro é a pose dos modelos, seguido da lista de instâncias com muitos objetos.
+`skin.wgsl` é o único shader de cálculo (`compute`). O cálculo faz parte do que o Vulkan e o DX12 têm em qualquer placa que a engine aceita, então não há caminho antigo de reserva.
 
 ## Regras que valem em todas as etapas
 
@@ -32,12 +34,15 @@ A engine não usa nenhum shader de cálculo (`compute`). O custo maior por quadr
 cargo test -p cryless-engine --release --locked a_heavy_scene -- --ignored --nocapture
 ```
 
-| Etapa | Contagem de antes |
-| --- | --- |
-| 1 | bytes de poses enviados |
-| 2 | poses e vértices calculados |
-| 3 | instâncias enviadas no quadro parado |
-| 4 e 5 | instâncias enviadas e chamadas de desenho |
+Antes das etapas 1 a 4, na CI:
+
+| Quadro | Poses | Vértices calculados no processador | Bytes de poses enviados | Instâncias enviadas | Chamadas de desenho |
+| --- | --- | --- | --- | --- | --- |
+| Primeiro | 50 | 63000 | 4377600 | 4050 | 158 |
+| Todos os modelos se movem | 50 | 63000 | 4377600 | 4050 | 158 |
+| Parado | 0 | 0 | 0 | 4050 | 158 |
+
+Os tempos num PC fraco não foram medidos.
 
 O pedido original:
 
@@ -45,14 +50,18 @@ O pedido original:
 - Contagens em texto: poses calculadas, vértices calculados, instâncias enviadas e chamadas de desenho.
 - **Aceite:** a mesma cena dá as mesmas contagens em duas execuções, e há um número de antes para cada etapa abaixo.
 
-## Etapa 1: índices nos modelos
+## Etapa 1: índices nos modelos (feita)
+
+Os índices de todas as partes e níveis vão uma vez por modelo, seguidos dos mesmos com os triângulos virados.
 
 Desenhar os modelos com buffer de índices em vez de triângulos expandidos. Partes espelhadas usam uma segunda lista, com os triângulos virados. Não usa shader novo, já reduz o trabalho do processador e é o que a etapa 2 precisa.
 
 - **Muda:** `render/scene.rs` (`Mesh`, `Posed`), o desenho em `render/mod.rs` e sombras.
 - **Aceite:** mesma imagem; menos bytes enviados por pose.
 
-## Etapa 2: pose dos vértices na placa
+## Etapa 2: pose dos vértices na placa (feita)
+
+A esfera de cada pose sai de uma caixa por osso e pode ser um pouco maior que a exata. Perto de um limite, um modelo pode contar como visível, ou trocar de nível de detalhe, um pouco antes ou depois do que antes. `describe` e o desenho usam a mesma esfera.
 
 Um shader de cálculo move os vértices **uma vez por pose e por quadro** e grava um buffer que todos os passes usam, no formato de hoje. O processador calcula só as matrizes dos ossos.
 
@@ -66,19 +75,25 @@ Escolhido em vez de mover os vértices no shader de vértices porque a câmera, 
   - Um adaptador sem shader de cálculo precisa dar erro claro ou manter o caminho antigo; verificar quais são suportados antes.
 - **Aceite:** em cada modelo de `fixtures`, posições da placa iguais às do processador dentro de uma tolerância pequena (leitura de volta **só no teste**); imagem e sombras sem diferença visível; `describe` idêntico.
 
-## Etapa 3: parar de refazer o que não mudou
+## Etapa 3: parar de refazer o que não mudou (envio feito)
+
+O buffer das instâncias é mantido, e só vai para a placa o que difere do quadro anterior. A lista ainda é montada inteira no processador e comparada: evitar isso com `changes.rs` fica para quando a medida mostrar que a montagem pesa.
 
 Antes de levar para a placa, não repetir: as instâncias de objetos parados ficam num buffer mantido, e só o que mudou é reescrito (`changes.rs` já marca mudanças).
 
 - **Aceite:** numa cena parada, nenhuma instância é reenviada; mover um objeto reenvia só o dele; imagem idêntica.
 
-## Etapa 4: partículas na placa
+## Etapa 4: partículas na placa (feita)
+
+Cada emissor é uma chamada de desenho. A ordem de criação e o limite de 2000 por emissor continuam.
 
 A posição de cada partícula já é uma conta só de emissor, passo e número. O shader de vértices pode fazê-la a partir do número da instância. O sorteio passa a ser um hash de inteiros de 32 bits: os desenhos das partículas mudam uma vez, sem compatibilidade a manter.
 
 - **Aceite:** o processador não cresce com a quantidade de partículas; duas execuções dão a mesma imagem. `Beam` fica no processador até alguma medida pedir.
 
-## Etapa 5: recorte e lâmpadas por cálculo
+## Etapa 5: recorte e lâmpadas por cálculo (não começou)
+
+Espera a medida que a condição abaixo pede. A lista de instâncias e as contagens de `describe` ainda passam por todos os objetos no processador, então recortar na placa não tiraria esse trabalho.
 
 Só com milhares de objetos ou centenas de lâmpadas na medida da etapa 0: um shader de cálculo escolhe o que a câmera vê (desenho indireto) e que lâmpadas alcançam cada parte da tela.
 

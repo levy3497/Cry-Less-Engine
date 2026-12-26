@@ -301,49 +301,48 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
     model
 }
 
-/// From -1 to 1, the same for the same particle on every computer.
-fn noise(seed: u64) -> f32 {
-    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    ((x ^ (x >> 31)) >> 40) as f32 / (1u64 << 23) as f32 - 1.0
-}
+/// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
+pub(super) const EMITTER_FLOATS: usize = 16;
 
-/// The cubes of every emitter at this step, from the step alone.
-fn particles(world: &World, out: &mut Vec<f32>) {
+/// Every emitter at this step, from the step alone, and how many cubes it has.
+fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
     let now = world.tick as f64 / 60.0;
-    for (id, one) in world.each::<Particles>() {
-        let Some(Pos(at)) = world.get(id).filter(|_| !world.hides(id)) else {
-            continue;
-        };
+    let emitter = |(id, one): (Id, Particles)| {
+        let Pos([x, y, z]) = world.get(id).filter(|_| !world.hides(id))?;
         let (rate, life) = (f64::from(one.rate), f64::from(one.life));
         if !(rate > 0.0 && life > 0.0) {
-            continue;
+            return None;
         }
         let end = (now * rate).floor() as i64;
         // shortcut: at most 2000 of each emitter.
         let first = (((now - life) * rate).floor() as i64 + 1)
             .max(end - 2000)
             .max(0);
-        for i in first..=end {
-            let age = (now - i as f64 / rate) as f32;
-            let left = 1.0 - age / one.life;
-            if left <= 0.0 {
-                continue;
-            }
-            let seed = id.0.wrapping_mul(1_000_003).wrapping_add(i as u64) * 3;
-            let way = Vec3::from(one.velocity)
-                + Vec3::new(noise(seed), noise(seed + 1), noise(seed + 2)) * one.spread;
-            let place = Vec3::from(at) + way * age - Vec3::Y * (one.fall * age * age / 2.0);
-            let finish = Material {
-                glow: one.color,
-                ..Material::default()
-            };
-            let place = Mat4::from_translation(place)
-                * Mat4::from_scale(Vec3::splat((one.size * left).max(0.001)));
-            instance(out, place, [0.0; 4], finish, true, 0.0);
-        }
-    }
+        let ([vx, vy, vz], [r, g, b]) = (one.velocity, one.color);
+        let oldest = (now - first as f64 / rate) as f32;
+        let seed = id.0.wrapping_mul(1_000_003).wrapping_add(first as u64) as u32;
+        let floats = [
+            x,
+            y,
+            z,
+            one.size,
+            vx,
+            vy,
+            vz,
+            one.spread,
+            r,
+            g,
+            b,
+            one.fall,
+            oldest,
+            (1.0 / rate) as f32,
+            one.life,
+            f32::from_bits(seed),
+        ];
+        Some(((end - first + 1).max(0) as u32, floats))
+    };
+    let emitters = world.each::<Particles>().into_iter();
+    emitters.filter_map(emitter).collect()
 }
 
 /// What makes two models the same triangles.
@@ -450,6 +449,8 @@ pub(crate) struct Scene {
     /// Poses that had to be computed, not kept from the frame before.
     #[cfg(test)]
     pub new_poses: usize,
+    /// The emitters of particles, which only the camera sees.
+    pub(super) sparks: Vec<(u32, [f32; EMITTER_FLOATS])>,
     pub(super) lands: Vec<Land>,
     pub(super) cascades: [Cascade; CASCADES],
     /// Which shadow maps take each instance of the shapes and models.
@@ -556,12 +557,7 @@ impl Scene {
         if !all {
             beams(world, &mut lists[0], &mut masks[0]);
         }
-        let before_particles = lists[0][0].len();
-        if !all {
-            particles(world, &mut lists[0][0]);
-        }
-        let sparks = (lists[0][0].len() - before_particles) / INSTANCE_FLOATS;
-        masks[0][0].extend(vec![[false; PASSES]; sparks]);
+        let sparks = if all { vec![] } else { particles(world) };
         let shapes = [0, 1, 2, 3].map(|i| {
             let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
             [seen, seen + hidden]
@@ -727,6 +723,7 @@ impl Scene {
                         .filter(|l| l.blocks_in(Some(i)).count() > 0)
                         .count()
             }),
+            sparks,
             lands,
             cascades,
             casts,
@@ -813,8 +810,10 @@ mod tests {
         w.tick = 600;
         let sparks = |w: &World| Scene::new(w, (EDGE, EDGE), &mut Default::default());
         let one = sparks(&w);
-        assert_eq!(one.shapes[0], [11, 11], "the box and ten particles");
-        assert!(one.instances == sparks(&w).instances);
+        assert_eq!(one.shapes[0], [1, 1], "only the box");
+        assert_eq!((one.sparks.len(), one.sparks[0].0), (1, 10));
+        let bits = |scene: &Scene| scene.sparks[0].1.map(f32::to_bits);
+        assert_eq!(bits(&one), bits(&sparks(&w)));
     }
 
     #[test]
