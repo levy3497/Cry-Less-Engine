@@ -924,6 +924,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
 }
 
 impl Asset {
+    /// Its corners, triangles and images, as the file left them.
+    pub fn bytes(&self) -> usize {
+        let parts = self.parts.iter().map(|p| {
+            std::mem::size_of_val(&p.vertices[..]) + std::mem::size_of_val(&p.indices[..])
+        });
+        parts.sum::<usize>() + self.images.iter().map(|i| i.rgba.len()).sum::<usize>()
+    }
+
     pub fn geometry(&self) -> Geometry {
         let make = || {
             let rest = self.pose(&Model::new(0));
