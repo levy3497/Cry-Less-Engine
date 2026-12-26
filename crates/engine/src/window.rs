@@ -117,9 +117,14 @@ impl Screen {
             .create_window(attributes)
             .map(Arc::new)
             .map_err(|e| format!("cannot open a window: {e}"))?;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(window.clone()),
-        ));
+        let mut descriptor =
+            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        // Checking every GPU call costs frame time: only when WGPU_VALIDATION=1 asks.
+        descriptor
+            .flags
+            .remove(wgpu::InstanceFlags::VALIDATION | wgpu::InstanceFlags::DEBUG);
+        descriptor.flags = descriptor.flags.with_env();
+        let instance = wgpu::Instance::new(descriptor);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| format!("cannot draw in the window: {e}"))?;
