@@ -112,7 +112,7 @@ impl Renderer {
             meshes: still
                 .posed
                 .iter()
-                .map(|p| Arc::as_ptr(&p.mesh) as usize)
+                .map(|p| Arc::as_ptr(&p.pose) as usize)
                 .collect(),
             lands: still.lands.iter().map(|l| l.terrain().clone()).collect(),
             pictures: (world.pictures.iter().map(|p| Arc::as_ptr(p) as usize))
@@ -171,7 +171,8 @@ impl Renderer {
         let blank = self.blank();
         let placed = (!still.instances.is_empty())
             .then(|| buffer(&self.device, &still.instances, wgpu::BufferUsages::VERTEX));
-        self.meshes(world, still);
+        self.lands.update(&self.device, world, &still.lands);
+        self.meshes(still, &mut clear);
         let pipeline = {
             let wide = self.wide.get_or_insert_with(|| {
                 object_pipelines(&self.device, &shader(&self.device), post::WIDE, 1)

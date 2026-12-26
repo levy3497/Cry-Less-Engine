@@ -186,6 +186,26 @@ pub(crate) struct Part {
     pub glow: [f32; 3],
 }
 
+/// The floats of each of `Skeleton::bones`.
+pub(crate) const BONE_FLOATS: usize = 28;
+
+/// Turns every triangle around.
+fn turn<T>(corners: &mut [T]) {
+    for triangle in corners.as_chunks_mut::<3>().0 {
+        triangle.swap(1, 2);
+    }
+}
+
+impl Part {
+    /// The bones of the part that move a vertex, and how much each.
+    fn pulls(&self, v: &Vertex) -> [(usize, f32); 4] {
+        match self.skin {
+            Some(_) => std::array::from_fn(|i| (v.joints[i] as usize, v.weights[i])),
+            None => [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+        }
+    }
+}
+
 enum Values {
     Translation(Vec<Vec3>),
     Rotation(Vec<Quat>),
@@ -249,6 +269,51 @@ pub(crate) struct Asset {
     pub ignored: Vec<String>,
     /// The triangles at rest, for colliders; made when first asked for.
     solid: std::sync::OnceLock<Geometry>,
+    /// Made when first drawn.
+    rig: std::sync::OnceLock<Rig>,
+}
+
+/// How the GPU poses and draws a model: every part in one list of vertices and one
+/// of indices, and the bones of all of them in one list.
+pub(crate) struct Rig {
+    bones: Vec<Bone>,
+    pub parts: Vec<Drawn>,
+    pub vertices: usize,
+    /// The indices again start here, with every triangle turned around.
+    pub turned: u32,
+}
+
+/// A joint of a skin, or the node of a part without one.
+struct Bone {
+    node: usize,
+    bind: Mat4,
+    /// The box, before the bone moves it, around the vertices that it pulls.
+    reach: Option<[Vec3; 2]>,
+}
+
+pub(crate) struct Drawn {
+    /// The first of its bones.
+    bone: usize,
+    /// The first of its vertices.
+    pub vertex: i32,
+    /// Of each level of `lod`.
+    pub indices: [std::ops::Range<u32>; lod::LEVELS],
+}
+
+/// What the GPU needs to pose a model, and the ball around it.
+pub(crate) struct Skeleton {
+    /// Of each bone, its matrix and, in three columns of four, that of the normals.
+    pub bones: Vec<f32>,
+    /// Whether the triangles of each part are turned around.
+    pub turned: Vec<bool>,
+    pub center: Vec3,
+    /// Never smaller than the pose needs, but it can be larger.
+    pub radius: f32,
+}
+
+/// Uneven scale tilts normals the other way than it moves points.
+fn tilt(m: Mat4) -> Mat3 {
+    Mat3::from_mat4(m).inverse().transpose()
 }
 
 /// Equal only when it is the same model: comparing triangles each step would cost.
@@ -702,6 +767,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         clips,
         ignored,
         solid: Default::default(),
+        rig: Default::default(),
     }))
 }
 
@@ -756,7 +822,16 @@ impl Asset {
 
     /// The same, with some of its bones held where objects are; see `Limb`.
     pub fn pose_held(&self, model: &Model, held: &[Held]) -> Vec<Vec<Vertex>> {
-        triangles(&self.parts, &self.vertices(model, held), 0)
+        let parts = self.parts.iter().zip(self.vertices(model, held));
+        let triangles = parts.map(|(part, (vertices, turned))| {
+            let corners = part.indices.iter().map(|&i| vertices[i as usize]);
+            let mut out: Vec<Vertex> = corners.collect();
+            if turned {
+                turn(&mut out);
+            }
+            out
+        });
+        triangles.collect()
     }
 
     /// Where every node is in model space, and of each one the points that it moves
@@ -776,6 +851,133 @@ impl Asset {
             }
         }
         (global, flesh)
+    }
+
+    pub fn rig(&self) -> &Rig {
+        self.rig.get_or_init(|| {
+            let (mut bones, mut parts) = (vec![], vec![]);
+            let (mut vertices, mut indices) = (0, 0);
+            for part in &self.parts {
+                let first = bones.len();
+                let bone = |&(node, bind): &(usize, Mat4)| Bone {
+                    node,
+                    bind,
+                    reach: None,
+                };
+                match part.skin {
+                    Some(skin) => bones.extend(self.skins[skin].iter().map(bone)),
+                    None => bones.push(bone(&(part.node, Mat4::IDENTITY))),
+                }
+                for &i in &part.indices {
+                    let v = &part.vertices[i as usize];
+                    for (joint, weight) in part.pulls(v) {
+                        if weight > 0.0 {
+                            let reach = &mut bones[first + joint].reach;
+                            let [low, high] = reach.get_or_insert([v.position; 2]);
+                            (*low, *high) = (low.min(v.position), high.max(v.position));
+                        }
+                    }
+                }
+                let mut list = |level: &Vec<u32>| {
+                    let start = indices;
+                    indices += level.len() as u32;
+                    start..indices
+                };
+                let whole = list(&part.indices);
+                let [a, b, c] = part.coarser.each_ref().map(&mut list);
+                parts.push(Drawn {
+                    bone: first,
+                    vertex: vertices as i32,
+                    indices: [whole, a, b, c],
+                });
+                vertices += part.vertices.len();
+            }
+            Rig {
+                bones,
+                parts,
+                vertices,
+                turned: indices,
+            }
+        })
+    }
+
+    /// Of every vertex, what `skin.wgsl` reads.
+    pub fn at_rest(&self) -> Vec<f32> {
+        let mut out = vec![];
+        for (part, drawn) in self.parts.iter().zip(&self.rig().parts) {
+            for v in &part.vertices {
+                out.extend(v.position.to_array());
+                out.extend(v.normal.to_array());
+                out.extend(v.uv);
+                out.extend(v.color);
+                let pulls = part.pulls(v);
+                out.extend(pulls.map(|(joint, _)| (drawn.bone + joint) as f32));
+                out.extend(pulls.map(|(_, weight)| weight));
+            }
+        }
+        out
+    }
+
+    /// The indices that `Rig` tells the places of.
+    pub fn indices(&self) -> Vec<u32> {
+        let lists = |part: &Part| {
+            [&part.indices]
+                .into_iter()
+                .chain(&part.coarser)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut lists: Vec<Vec<u32>> = self.parts.iter().flat_map(lists).collect();
+        let mut out = lists.concat();
+        for list in &mut lists {
+            turn(list);
+        }
+        out.extend(lists.concat());
+        out
+    }
+
+    /// The bones of `model` as it is now, those of `held` where objects are, for the GPU to move the vertices.
+    pub fn skeleton(&self, model: &Model, held: &[Held]) -> Skeleton {
+        let rig = self.rig();
+        let global = self.global(model, held);
+        let places: Vec<Mat4> = rig.bones.iter().map(|b| global[b.node] * b.bind).collect();
+        let mut bones = Vec::with_capacity(places.len() * BONE_FLOATS);
+        let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+        for (bone, &place) in rig.bones.iter().zip(&places) {
+            bones.extend(place.to_cols_array());
+            // A bone without size has no normals; numbers that are not would spread.
+            let tilt = Some(tilt(place))
+                .filter(Mat3::is_finite)
+                .unwrap_or(Mat3::ZERO);
+            for column in [tilt.x_axis, tilt.y_axis, tilt.z_axis] {
+                bones.extend(column.extend(0.0).to_array());
+            }
+            // Each vertex is between the places where its bones would put it.
+            for corner in 0..8 {
+                let Some(reach) = bone.reach else { break };
+                let at = |axis: usize| reach[corner >> axis & 1][axis];
+                let p = place.transform_point3(Vec3::new(at(0), at(1), at(2)));
+                (min, max) = (min.min(p), max.max(p));
+            }
+        }
+        let parts = self.parts.iter().zip(&rig.parts);
+        let turned = parts.map(|(part, drawn)| {
+            let first = part.indices.first().map(|&i| &part.vertices[i as usize]);
+            let mirrored = first.is_some_and(|v| {
+                let pulls = part.pulls(v).into_iter();
+                let matrix = pulls.fold(Mat4::ZERO, |sum, (joint, weight)| {
+                    sum + places[drawn.bone + joint] * weight
+                });
+                matrix.determinant() < 0.0
+            });
+            mirrored != model.mirrored()
+        });
+        Skeleton {
+            turned: turned.collect(),
+            bones,
+            center: (min + max) / 2.0,
+            radius: (max - min).length() / 2.0,
+        }
     }
 
     /// Where every node is in model space.
@@ -802,8 +1004,9 @@ impl Asset {
         global
     }
 
-    /// The vertices of every part as `model` is now, for any level.
-    pub fn vertices(&self, model: &Model, held: &[Held]) -> PosedVertices {
+    /// The vertices of every part as `model` is now, for what reads triangles, and
+    /// whether its triangles are turned around. `skin.wgsl` does the same.
+    fn vertices(&self, model: &Model, held: &[Held]) -> Vec<(Vec<Vertex>, bool)> {
         let global = self.global(model, held);
         self.parts
             .iter()
@@ -820,8 +1023,6 @@ impl Asset {
                     }),
                     None => global[part.node],
                 };
-                // Uneven scale tilts normals the other way than it moves points.
-                let tilt = |m: Mat4| Mat3::from_mat4(m).inverse().transpose();
                 let tilts: Option<Vec<Mat3>> = joints
                     .as_ref()
                     .map(|joints| joints.iter().map(|&m| tilt(m)).collect());
@@ -859,28 +1060,6 @@ impl Asset {
             })
             .collect()
     }
-}
-
-/// Of each part, and whether its triangles are turned around.
-pub(crate) type PosedVertices = Vec<(Vec<Vertex>, bool)>;
-
-/// Of every part at a level of `lod`; 0 is the whole model.
-pub(crate) fn triangles(parts: &[Part], posed: &PosedVertices, level: usize) -> Vec<Vec<Vertex>> {
-    let parts = parts.iter().zip(posed);
-    let triangles = parts.map(|(part, (vertices, turned))| {
-        let indices = match level {
-            0 => &part.indices,
-            _ => &part.coarser[level - 1],
-        };
-        let mut out: Vec<Vertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
-        if *turned {
-            for triangle in out.as_chunks_mut::<3>().0 {
-                triangle.swap(1, 2);
-            }
-        }
-        out
-    });
-    triangles.collect()
 }
 
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it

@@ -32,7 +32,7 @@ pub(crate) struct Cascade {
     end: f32,
     half: f32,
     /// `World::shadows` is zero: nothing is drawn into the map.
-    off: bool,
+    pub off: bool,
 }
 
 impl Cascade {

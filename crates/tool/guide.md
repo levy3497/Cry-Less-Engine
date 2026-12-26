@@ -72,6 +72,7 @@ O mundo nasce com tudo desligado. Ligue só o que o jogo pede:
 - Multidão: `w.light_crowd = true;` faz os `Walker`s só se afastarem uns dos outros, muito mais leve; `w.pose_rate` são as poses por segundo da animação, e quem está na mesma pose usa uma malha só.
 
 - Em cada passo rodam as funções de `tick`, depois as rotas, a física e a animação. O que o jogo lê da física é do passo anterior.
+- Regra pesada que só mexe em componentes: `.task(Uses::new().reads::<Vida>().writes::<Pos>(), |t| ...)`. Com `multithread`, tarefas seguidas que não gravam o que a outra usa rodam ao mesmo tempo, e o jogo se repete igual. Dentro dela há `t.each`, `t.get`, `t.has`, `t.set`, `t.tick()` e `t.delta()`; o que `set` grava só aparece quando ela termina. Não roda na pausa.
 - Guarde o estado do jogo em componentes; o que é único, como o placar, em um global. Variável capturada por um `tick` não é salva nem aparece em `query`.
 - Sorteio: `w.random(1..=6)`, `w.random(-1.0..1.0)`, `w.chance(0.2)`, `w.pick(&lista)` e `w.seed(n)`. Repete os mesmos números a cada execução.
 

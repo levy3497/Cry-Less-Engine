@@ -52,6 +52,7 @@ mod ragdoll;
 mod random;
 mod render;
 mod save;
+mod task;
 mod terrain;
 mod testing;
 #[cfg(feature = "ui")]
@@ -84,6 +85,7 @@ pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
 pub use ragdoll::Limb;
+pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
 #[cfg(feature = "ui")]
@@ -218,6 +220,9 @@ impl Camera {
 pub struct World {
     ecs: hecs::World,
     ids: BTreeMap<Id, hecs::Entity>,
+    /// The other way of `ids`, by the place of each entity: what reads whole blocks
+    /// of components finds in it whose they are. The global entity has none.
+    names: Vec<Option<Id>>,
     next: u64,
     tick: u64,
     input: input::Input,
@@ -254,8 +259,10 @@ pub struct World {
     pub detail: f32,
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
-    /// Poses of models, floors for paths and the paths of `Follow` are made on every
-    /// core. The game plays the same. Off by default and not part of a save.
+    /// What is drawn, poses of models, floors for paths, the paths of `Follow` and each
+    /// `Game::task` that meets no other are made on every core, and a window
+    /// shows one frame while the game takes its next step. The game plays the same.
+    /// Off by default and not part of a save.
     pub multithread: bool,
     /// Walkers push each other apart as upright circles instead of sweeping against one
     /// another: a crowd costs far less, and uses every core with `multithread`. None
@@ -286,7 +293,7 @@ impl World {
         self.next += 1;
         let id = Id(self.next);
         let entity = self.ecs.spawn(components);
-        self.ids.insert(id, entity);
+        self.name(id, entity);
         if !self.changes.watched.is_empty()
             && let Ok(object) = self.ecs.entity(entity)
         {
@@ -297,10 +304,26 @@ impl World {
         id
     }
 
+    /// Makes an entity the object of an id.
+    fn name(&mut self, id: Id, entity: hecs::Entity) {
+        self.ids.insert(id, entity);
+        let place = entity.id() as usize;
+        if self.names.len() <= place {
+            self.names.resize(place + 1, None);
+        }
+        self.names[place] = Some(id);
+    }
+
+    /// The object that an entity is.
+    fn named(&self, entity: hecs::Entity) -> Option<Id> {
+        self.names.get(entity.id() as usize).copied().flatten()
+    }
+
     pub fn despawn(&mut self, id: Id) -> bool {
         let Some(entity) = self.ids.remove(&id) else {
             return false;
         };
+        self.names[entity.id() as usize] = None;
         if let Ok(object) = self.ecs.entity(entity) {
             for kind in object.component_types() {
                 self.changes.removed(kind, id);
@@ -380,15 +403,22 @@ impl World {
 
     /// Every object with a `T`, in creation order.
     pub fn each<T: Component + Clone>(&self) -> Vec<(Id, T)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, self.get::<T>(*id)?)))
-            .collect()
+        every(&self.ecs, &self.names)
     }
 
     pub fn tick(&self) -> u64 {
         self.tick
     }
+}
+
+/// Every object with a `T`, in creation order; `names` is that of the world.
+fn every<T: Component + Clone>(ecs: &hecs::World, names: &[Option<Id>]) -> Vec<(Id, T)> {
+    let mut every = ecs.query::<(hecs::Entity, &T)>();
+    let named = |entity: hecs::Entity| names.get(entity.id() as usize).copied().flatten();
+    let one = |(entity, found): (_, &T)| Some((named(entity)?, found.clone()));
+    let mut found: Vec<(Id, T)> = every.iter().filter_map(one).collect();
+    found.sort_unstable_by_key(|(id, _)| *id);
+    found
 }
 
 /// A group of components for `World::find`: a tuple of up to four.
@@ -411,6 +441,14 @@ parts!(A, B, C, D);
 
 type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
 type System = Box<dyn FnMut(&mut World)>;
+
+/// What runs at one turn of a step.
+enum Turn {
+    System(Option<Condition>, System),
+    /// Not while paused. Those next to each other may run together.
+    Task(task::Work),
+}
+
 type Change = Box<dyn FnOnce(&mut World)>;
 type Condition = Box<dyn Fn(&World) -> bool>;
 type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
@@ -421,7 +459,7 @@ pub struct Game {
     types: Vec<(String, Reader, save::Codec)>,
     store: save::Store,
     /// Sorted by stage.
-    systems: Vec<(Stage, Option<Condition>, System)>,
+    systems: Vec<(Stage, Turn)>,
     ops: Vec<(&'static str, Op)>,
     queries: Vec<fn(&World, &mut Value)>,
     loaded: Vec<fn(&mut World)>,
@@ -504,9 +542,13 @@ impl Game {
         self.add(stage, Some(Box::new(when)), Box::new(f))
     }
 
-    fn add(mut self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+    fn add(self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+        self.turn(stage, Turn::System(when, f))
+    }
+
+    fn turn(mut self, stage: Stage, turn: Turn) -> Self {
         let at = self.systems.partition_point(|s| s.0 <= stage);
-        self.systems.insert(at, (stage, when, f));
+        self.systems.insert(at, (stage, turn));
         self
     }
 
@@ -769,17 +811,36 @@ impl Game {
         self.step_timed(|_, _| {});
     }
 
-    /// `timed` receives how long each system took, with its stage.
+    /// `timed` receives how long each system, or group of tasks, took, with its stage.
     fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
         self.world.tick += 1;
         self.world.before = Some(self.world.camera);
         self.world.lines.clear();
         self.world.changes.turn();
-        for (stage, when, run) in &mut self.systems {
-            if when.as_ref().is_none_or(|when| when(&self.world)) {
+        let mut at = 0;
+        while let Some((stage, turn)) = self.systems.get_mut(at) {
+            let stage = *stage;
+            if let Turn::System(when, run) = turn {
+                at += 1;
+                if when.as_ref().is_none_or(|when| when(&self.world)) {
+                    let start = Instant::now();
+                    run(&mut self.world);
+                    timed(stage, start.elapsed());
+                }
+                continue;
+            }
+            let tasks = self.systems[at..]
+                .iter()
+                .map_while(|(of, turn)| match turn {
+                    Turn::Task(work) if *of == stage => Some(work),
+                    _ => None,
+                });
+            let count = task::together(tasks.clone());
+            at += count;
+            if !self.world.paused {
                 let start = Instant::now();
-                run(&mut self.world);
-                timed(*stage, start.elapsed());
+                task::run(&mut self.world, &tasks.take(count).collect::<Vec<_>>());
+                timed(stage, start.elapsed());
             }
         }
         self.world.input.end_step();

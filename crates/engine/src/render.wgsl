@@ -73,7 +73,8 @@ struct Out {
     @location(6) @interpolate(flat) glow: vec4f, @location(7) @interpolate(flat) pattern: vec4f,
     @location(8) @interpolate(flat) measure: vec4f, @location(9) @interpolate(flat) sides: vec4f,
 }
-@vertex fn vs(v: In) -> Out {
+@vertex fn vs(v: In) -> Out { return placed(v); }
+fn placed(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
     // Scale is per axis, so normals are divided by it before normalizing.
     let size = vec3f(dot(v.a.xyz, v.a.xyz), dot(v.b.xyz, v.b.xyz), dot(v.c.xyz, v.c.xyz));
@@ -82,6 +83,38 @@ struct Out {
     let local = v.p * sqrt(size) + vec3f(0.0, v.color.w, 0.0);
     return Out(frame.view * world, vec4f(v.color.rgb, 1.0) * v.tint, v.uv, normal,
         world.xyz, local, v.n / sqrt(size), v.glow, v.pattern, v.measure, v.sides);
+}
+// An emitter of `Particles`: the same for every one of its cubes.
+struct Emitter {
+    @location(0) p: vec3f, @location(1) n: vec3f,
+    // w: how large a new one is.
+    @location(4) place: vec4f,
+    // w: how much each one differs from it, along every axis.
+    @location(5) velocity: vec4f,
+    // w: how much it is pulled down.
+    @location(6) glow: vec4f,
+    // The age of the oldest one, the time between two and how long each lasts.
+    @location(7) time: vec3f,
+    @location(8) seed: u32,
+}
+// From -1 to 1, the same for the same particle on every computer.
+fn noise(seed: u32) -> f32 {
+    var x = seed * 747796405u + 2891336453u;
+    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    x = (x >> 22u) ^ x;
+    return f32(x >> 8u) / 8388608.0 - 1.0;
+}
+@vertex fn spark(v: Emitter, @builtin(instance_index) i: u32) -> Out {
+    let age = v.time.x - f32(i) * v.time.y;
+    let seed = (v.seed + i) * 3u;
+    let aside = vec3f(noise(seed), noise(seed + 1u), noise(seed + 2u));
+    let way = v.velocity.xyz + aside * v.velocity.w;
+    let at = v.place.xyz + way * age - vec3f(0.0, v.glow.w * age * age / 2.0, 0.0);
+    let size = max(v.place.w * (1.0 - age / v.time.z), 0.001);
+    return placed(In(v.p, v.n, vec2f(0.0), vec4f(1.0),
+        vec4f(size, 0.0, 0.0, 0.0), vec4f(0.0, size, 0.0, 0.0), vec4f(0.0, 0.0, size, 0.0),
+        vec4f(at, 1.0), vec4f(0.0), vec4f(v.glow.rgb, 1.0), vec4f(0.0),
+        vec4f(1.0, 1.0, 0.0, 0.0), vec4f(1.0, 0.0, 1.0, 0.0)));
 }
 struct Cast {
     @builtin(position) position: vec4f, @location(0) uv: vec2f,
