@@ -3,14 +3,14 @@
 //! from the step before to the last one, and put back before anything else reads them.
 
 use crate::{Camera, Pos, World};
-use std::collections::HashMap;
 
 /// Farther than this in one step is a jump, drawn where it landed.
 const JUMP: f32 = 4.0;
 
 #[derive(Default)]
 pub(crate) struct Between {
-    places: HashMap<hecs::Entity, [f32; 3]>,
+    /// By the number of the entity: looked up once for each object in a frame.
+    places: Vec<Option<(hecs::Entity, [f32; 3])>>,
     camera: Option<Camera>,
     /// What `apply` changed, for `undo`.
     moved: Vec<(hecs::Entity, [f32; 3])>,
@@ -29,8 +29,13 @@ impl Between {
     pub fn remember(&mut self, world: &mut World) {
         self.places.clear();
         let places = world.ecs.query_mut::<(hecs::Entity, &Pos)>();
-        self.places
-            .extend(places.into_iter().map(|(entity, at)| (entity, at.0)));
+        for (entity, at) in places {
+            let slot = entity.id() as usize;
+            if slot >= self.places.len() {
+                self.places.resize(slot + 1, None);
+            }
+            self.places[slot] = Some((entity, at.0));
+        }
         self.camera = Some(world.camera);
     }
 
@@ -38,7 +43,9 @@ impl Between {
     /// Written past the change detection: the game did not move anything.
     pub fn apply(&mut self, world: &mut World, far: f32) {
         for (entity, at) in world.ecs.query_mut::<(hecs::Entity, &mut Pos)>() {
-            if let Some(&from) = self.places.get(&entity).filter(|&&from| from != at.0) {
+            // A number given again, to another entity, is a new object.
+            let from = self.places.get(entity.id() as usize).copied().flatten();
+            if let Some((_, from)) = from.filter(|&(was, from)| was == entity && from != at.0) {
                 self.moved.push((entity, at.0));
                 at.0 = part(from, at.0, far);
             }
