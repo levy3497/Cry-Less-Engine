@@ -46,7 +46,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 | --- | --- | --- |
 | L1 | `get` e `each` devolvem cópias; `each` aloca e ordena a cada chamada. O uso normal é copiar, mudar e gravar | `lib.rs` |
 | L2 | `find` percorre **todos** os objetos e copia componente por componente | `lib.rs`, `find` |
-| L3 | **`ray` e `sweep` testam todos os colisores, um a um.** Muitos inimigos olhando o jogador crescem ao quadrado | `physics.rs`, `ray` |
+| L3 | `ray` e `sweep` testavam todos os colisores; agora os sólidos longe saem pela árvore da física. Andadores e corpos ainda são testados um a um | `physics.rs`, `ray` |
 | L4 | Cada andador é movido em sequência e troca de tipo de corpo duas vezes por passo; `light_crowd`, que evita isso, vem desligado | `physics.rs`, `walk` |
 | L5 | Com seguidores, cada passo copia todos os colisores e terrenos para ver se algo mudou; se mudou, o piso é refeito no mesmo passo | `navigation.rs`, `step`, `solids` |
 
