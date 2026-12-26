@@ -99,7 +99,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 
 | # | Achado | Onde |
 | --- | --- | --- |
-| S1 | Com `Probes`, uma segunda cena é montada todo quadro só para saber se algo mudou | `render/probes.rs` |
+| S1 | Com `Probes`, uma segunda cena é montada para saber se algo mudou; na janela, uma vez a cada 15 quadros | `render/probes.rs` |
 | S2 | **Se mudou, as sondas são refeitas nesse mesmo quadro:** até 256, 6 faces, 3 voltas | idem |
 | S3 | O céu com `atmosphere` é calculado no processador quando o sol anda | `render/air.rs` |
 | S4 | Uma marca com imagem nova refaz o conjunto inteiro | `render/decals.rs` |

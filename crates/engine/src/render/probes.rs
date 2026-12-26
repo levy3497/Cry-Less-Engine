@@ -17,6 +17,9 @@ const MOST: u32 = 256;
 /// In a window, how many frames a change waits before the probes are made again:
 /// what keeps changing then stops the game twice a second, not at every frame.
 const WAIT: u32 = 30;
+/// How many frames between two looks of a window for a change: a look builds the
+/// whole still scene.
+const LOOK: u32 = 15;
 /// Each pass carries the light one surface farther.
 const PASSES: usize = 3;
 
@@ -100,6 +103,13 @@ impl Renderer {
             self.probes = None;
             return;
         };
+        if self.live && self.probes.as_ref().is_some_and(|b| b.seen.grid == grid) {
+            self.unseen += 1;
+            if self.unseen < LOOK {
+                return;
+            }
+        }
+        self.unseen = 0;
         let size = grid.step * Vec3::from(grid.count.map(|c| (c - 1) as f32));
         let middle = grid.origin + size / 2.0;
         // What shades the box from somewhat outside of it, too.
@@ -132,7 +142,7 @@ impl Renderer {
                 .as_ref()
                 .is_some_and(|b| b.seen.grid == seen.grid)
         {
-            self.stale += 1;
+            self.stale += LOOK;
             if self.stale < WAIT {
                 return;
             }

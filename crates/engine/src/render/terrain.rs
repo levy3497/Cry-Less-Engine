@@ -26,6 +26,18 @@ impl Land {
         &self.terrain
     }
 
+    /// Everything that what this terrain casts in one pass depends on.
+    pub fn hash_cast(&self, pass: usize, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        let t = &self.terrain;
+        let floats = [t.size, t.height, t.hills, t.roughness].map(f32::to_bits);
+        (self.id.0, t.seed, t.cells, t.octaves, floats).hash(h);
+        t.map.as_ref().map(std::sync::Arc::as_ptr).hash(h);
+        for (i, block) in self.blocks_in(Some(pass)) {
+            (i, block.level).hash(h);
+        }
+    }
+
     /// The blocks that one pass draws, with their places in the mesh: that of the
     /// camera, or that of the shadows of one cascade.
     pub fn blocks_in(&self, cascade: Option<usize>) -> impl Iterator<Item = (usize, &Block)> {

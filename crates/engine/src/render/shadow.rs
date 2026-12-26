@@ -242,6 +242,44 @@ fn layers(
     ((0..count).map(layer).collect(), all)
 }
 
+/// For each lamp, everything that its maps are drawn from.
+fn lamp_keys(scene: &Scene) -> Vec<u64> {
+    if scene.lanterns.is_empty() {
+        return vec![];
+    }
+    let instances: Vec<u64> = scene
+        .instances
+        .chunks(INSTANCE_FLOATS)
+        .map(|one| hash(|h| one.iter().for_each(|v| v.to_bits().hash(h))))
+        .collect();
+    let lanterns = scene.lanterns.iter().enumerate();
+    let keys = lanterns.map(|(l, lantern)| {
+        let takes = |i: usize| scene.casts.get(i).is_some_and(|c| c[CASCADES + l]);
+        hash(|h| {
+            lantern.id.0.hash(h);
+            lantern.at.to_array().map(f32::to_bits).hash(h);
+            lantern.range.to_bits().hash(h);
+            for land in &scene.lands {
+                land.hash_cast(CASCADES + l, h);
+            }
+            for (i, one) in instances.iter().enumerate() {
+                if takes(i) {
+                    one.hash(h);
+                }
+            }
+            for part in &scene.posed {
+                let [_, all] = part.count;
+                let taken = part.instance..part.instance + all;
+                if taken.into_iter().any(|i| takes(i as usize)) {
+                    (part.pose.serial, part.indices.start, part.indices.end).hash(h);
+                    (part.vertex, part.texture, part.instance).hash(h);
+                }
+            }
+        })
+    });
+    keys.collect()
+}
+
 pub(super) struct Shadows {
     pub pipeline: wgpu::RenderPipeline,
     /// The maps of the cascades, then six for each lamp.
@@ -305,43 +343,10 @@ impl Shadows {
     /// changed since the last time. The others keep what is in them.
     pub fn stale(&mut self, scene: &Scene) -> Vec<bool> {
         self.drawn.resize(scene.lanterns.len(), None);
-        if scene.lanterns.is_empty() {
-            return vec![];
-        }
-        let instances: Vec<u64> = scene
-            .instances
-            .chunks(INSTANCE_FLOATS)
-            .map(|one| hash(|h| one.iter().for_each(|v| v.to_bits().hash(h))))
-            .collect();
-        let lanterns = scene.lanterns.iter().enumerate();
-        let keys = lanterns.map(|(l, lantern)| {
-            // The ground is drawn by blocks that come and go: always again.
-            if !scene.lands.is_empty() {
-                return None;
-            }
-            let takes = |i: usize| scene.casts.get(i).is_some_and(|c| c[CASCADES + l]);
-            Some(hash(|h| {
-                lantern.id.0.hash(h);
-                lantern.at.to_array().map(f32::to_bits).hash(h);
-                lantern.range.to_bits().hash(h);
-                for (i, one) in instances.iter().enumerate() {
-                    if takes(i) {
-                        one.hash(h);
-                    }
-                }
-                for part in &scene.posed {
-                    let [_, all] = part.count;
-                    let taken = part.instance..part.instance + all;
-                    if taken.into_iter().any(|i| takes(i as usize)) {
-                        (part.pose.serial, part.indices.start, part.indices.end).hash(h);
-                        (part.vertex, part.texture, part.instance).hash(h);
-                    }
-                }
-            }))
-        });
-        let stale = keys.zip(&mut self.drawn).map(|(key, drawn)| {
-            let changed = key.is_none() || key != *drawn;
-            *drawn = key;
+        let stale = lamp_keys(scene).into_iter().zip(&mut self.drawn);
+        let stale = stale.map(|(key, drawn)| {
+            let changed = Some(key) != *drawn;
+            *drawn = Some(key);
             changed
         });
         stale.collect()
@@ -391,7 +396,7 @@ mod tests {
     use super::*;
     use crate::render::Camera2Image;
     use crate::render::tests::{EDGE, look, world};
-    use crate::{Light, Pos, Rotation, Shape};
+    use crate::{Light, Pos, Rotation, Shape, Terrain};
     use gltf::texture::WrappingMode;
 
     /// Smaller moves than a texel, in every direction and also with a turn.
@@ -659,5 +664,28 @@ mod tests {
         };
         let (open, shaded) = (floor(false), floor(true));
         assert!(shaded + 30 < open, "open {open}, shaded {shaded}");
+    }
+
+    #[test]
+    fn a_lamp_over_still_terrain_keeps_its_maps() {
+        let lamp = Light {
+            color: [1.0; 3],
+            range: 100.0,
+            shadow: true,
+        };
+        let mut w = World::default();
+        crate::lit(&mut w);
+        w.spawn((Pos::default(), Terrain::default()));
+        w.spawn((Pos([0.0, 40.0, 0.0]), lamp));
+        let keys = |w: &World| lamp_keys(&Scene::new(w, (EDGE, EDGE), &mut Default::default()));
+        let first = keys(&w);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first, keys(&w));
+        let seed = Terrain {
+            seed: 2,
+            ..Terrain::default()
+        };
+        w.set(Id(1), seed);
+        assert_ne!(first, keys(&w));
     }
 }
