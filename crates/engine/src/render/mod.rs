@@ -80,6 +80,15 @@ fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
 type Skin = [wgpu::BindGroup; 2];
 type Skins = HashMap<[Option<usize>; 3], Skin>;
 
+/// What a loaded model keeps on the GPU: its vertices at rest, as `skin.wgsl` reads
+/// them, its indices and its textures, one skin for each set of color, normal map
+/// and map of finish that its parts use.
+struct Body {
+    rest: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    skins: Skins,
+}
+
 pub(crate) struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -99,9 +108,10 @@ pub(crate) struct Renderer {
     white: Skin,
     /// The normal map of what has none.
     flat: wgpu::TextureView,
-    /// Textures of each loaded model, uploaded on first use, and of which file:
-    /// one for each set of color, normal map and map of finish that its parts use.
-    images: Vec<(Option<Weak<Asset>>, Skins)>,
+    /// Of each loaded model, uploaded on first use, and of which file.
+    bodies: Vec<Option<(Weak<Asset>, Body)>>,
+    /// Moves the vertices of a model to a pose.
+    skinning: wgpu::ComputePipeline,
     decals: decals::Decals,
     /// The pictures of `load_image` on the GPU, and the groups of each with its
     /// normal map, as `scene::picture` names them.
@@ -154,6 +164,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let shadows = Shadows::new(&device, caster);
+        let skinning = skinning(&device);
         let repeat = [wgpu::AddressMode::Repeat; 2];
         let blank = upload(&device, &queue, &blank());
         // A normal map that changes nothing.
@@ -201,7 +212,8 @@ impl Renderer {
             decals: Default::default(),
             pictures: vec![],
             tiles: HashMap::new(),
-            images: vec![],
+            bodies: vec![],
+            skinning,
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
@@ -284,12 +296,12 @@ impl Renderer {
     fn textures(&mut self, world: &World, scene: &Scene) {
         for (i, asset) in world.parts.models.iter().enumerate() {
             let now = asset.as_ref().map(Arc::as_ptr);
-            let was = self.images.get(i);
-            if was.is_some_and(|(was, _)| was.as_ref().map(Weak::as_ptr) == now) {
+            let was = self.bodies.get(i);
+            if was.is_some_and(|was| was.as_ref().map(|(was, _)| was.as_ptr()) == now) {
                 continue;
             }
-            let mut groups = Skins::new();
-            if let Some(asset) = asset {
+            let entry = asset.as_ref().map(|asset| {
+                let mut groups = Skins::new();
                 let images: Vec<_> = asset
                     .images
                     .iter()
@@ -315,11 +327,27 @@ impl Renderer {
                         skin(&self.device, pipelines, &color, bumps, &shine, wrap)
                     });
                 }
-            }
-            let entry = (asset.as_ref().map(Arc::downgrade), groups);
-            match self.images.get_mut(i) {
+                let indices: Vec<u8> = asset
+                    .indices()
+                    .iter()
+                    .flat_map(|i| i.to_le_bytes())
+                    .collect();
+                let body = Body {
+                    rest: buffer(&self.device, &asset.at_rest(), wgpu::BufferUsages::STORAGE),
+                    indices: self
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: None,
+                            contents: &indices,
+                            usage: wgpu::BufferUsages::INDEX,
+                        }),
+                    skins: groups,
+                };
+                (Arc::downgrade(asset), body)
+            });
+            match self.bodies.get_mut(i) {
                 Some(old) => *old = entry,
-                None => self.images.push(entry),
+                None => self.bodies.push(entry),
             }
         }
         let same = self.pictures.len() <= world.pictures.len()
@@ -368,17 +396,55 @@ impl Renderer {
             .collect()
     }
 
-    /// Sends the meshes of the poses and terrains of the scene, once each.
-    fn meshes(&mut self, world: &World, scene: &Scene) {
+    /// Has the GPU make the vertices of the poses of the scene, and sends the meshes
+    /// of its terrains, once each.
+    fn meshes(&mut self, world: &World, scene: &Scene, encoder: &mut wgpu::CommandEncoder) {
         let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
+        let mut bones = vec![];
+        let mut fresh = vec![];
         for part in scene.posed.iter().chain(see_through) {
-            part.mesh.buffer.get_or_init(|| {
-                buffer(
-                    &self.device,
-                    &part.mesh.vertices,
-                    wgpu::BufferUsages::VERTEX,
-                )
+            let Some((_, body)) = &self.bodies[part.asset] else {
+                continue;
+            };
+            let vertices = part.pose.asset.rig().vertices;
+            part.pose.buffer.get_or_init(|| {
+                let mut usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX;
+                if cfg!(test) {
+                    usage |= wgpu::BufferUsages::COPY_SRC;
+                }
+                let posed = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: (vertices * VERTEX_FLOATS * 4) as u64,
+                    usage,
+                    mapped_at_creation: false,
+                });
+                let from = bones.len();
+                bones.extend(&part.pose.skeleton.bones);
+                fresh.push((body, posed.clone(), vertices, from..bones.len()));
+                // Each binding starts at a multiple of 256 bytes.
+                bones.resize(bones.len().next_multiple_of(64), 0.0);
+                posed
             });
+        }
+        if !fresh.is_empty() {
+            let bones = buffer(&self.device, &bones, wgpu::BufferUsages::STORAGE);
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.skinning);
+            for (body, posed, vertices, own) in fresh {
+                let own = wgpu::BufferBinding {
+                    buffer: &bones,
+                    offset: own.start as u64 * 4,
+                    size: wgpu::BufferSize::new(own.len() as u64 * 4),
+                };
+                let resources = [
+                    body.rest.as_entire_binding(),
+                    wgpu::BindingResource::Buffer(own),
+                    posed.as_entire_binding(),
+                ];
+                let layout = self.skinning.get_bind_group_layout(0);
+                pass.set_bind_group(0, &group(&self.device, &layout, &resources), &[]);
+                pass.dispatch_workgroups(vertices.div_ceil(64) as u32, 1, 1);
+            }
         }
         self.lands.update(&self.device, world, &scene.lands);
     }
@@ -398,16 +464,16 @@ impl Renderer {
         pass.set_vertex_buffer(0, self.mesh.slice(..));
         let skin = usize::from(!camera);
         pass.set_bind_group(1, &self.white[skin], &[]);
-        // Draws the instances from `first` that this pass takes.
-        let draw = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
+        // The instances from `first` that this pass takes, a draw for each range.
+        let taken = |first, count| {
             let instances: Vec<u32> = (first..first + count).collect();
-            for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
-                if casts(run[0]) {
-                    #[cfg(test)]
-                    self.draws.set(self.draws.get() + 1);
-                    pass.draw(vertices.clone(), run[0]..run[0] + run.len() as u32);
-                }
-            }
+            let runs = instances.chunk_by(|a, b| casts(*a) == casts(*b));
+            let taken = runs.filter(|run| casts(run[0]));
+            let taken: Vec<Range<u32>> =
+                taken.map(|run| run[0]..run[0] + run.len() as u32).collect();
+            #[cfg(test)]
+            self.draws.set(self.draws.get() + taken.len());
+            taken
         };
         // The same for plain shapes, each run with its picture.
         // shortcut: neighbors with different pictures are a draw each; sort the
@@ -422,7 +488,9 @@ impl Renderer {
             for run in instances.chunk_by(|a, b| tile(*a).map(|t| t.0) == tile(*b).map(|t| t.0)) {
                 let group = tile(run[0]).map_or(&self.white[skin], |t| t.1);
                 pass.set_bind_group(1, group, &[]);
-                draw(pass, vertices.clone(), run[0], run.len() as u32);
+                for instances in taken(run[0], run.len() as u32) {
+                    pass.draw(vertices.clone(), instances);
+                }
             }
             pass.set_bind_group(1, &self.white[skin], &[]);
         };
@@ -435,20 +503,28 @@ impl Renderer {
         for part in &scene.posed {
             let [visible, all] = part.count;
             let count = if camera { visible } else { all };
-            let Some(vertices) = part.mesh.buffer.get() else {
-                continue;
-            };
-            let texture = self.images[part.asset]
-                .1
-                .get(&[part.texture, part.relief, part.finish]);
-            pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
-            draw(pass, 0..size, part.instance, count);
+            if self.model(pass, part, skin) {
+                for instances in taken(part.instance, count) {
+                    pass.draw_indexed(part.indices.clone(), part.vertex, instances);
+                }
+            }
         }
         self.lands.draw(pass, &scene.lands, cascade, |i| {
             tile(i).map_or(&self.white[skin], |t| t.1)
         });
+    }
+
+    /// Readies a pass to draw one part of a model, if it is on the GPU.
+    fn model(&self, pass: &mut wgpu::RenderPass, part: &scene::Posed, skin: usize) -> bool {
+        let (Some(vertices), Some((_, body))) = (part.pose.buffer.get(), &self.bodies[part.asset])
+        else {
+            return false;
+        };
+        let texture = body.skins.get(&[part.texture, part.relief, part.finish]);
+        pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(body.indices.slice(..), wgpu::IndexFormat::Uint32);
+        true
     }
 
     // Without text and menus, nothing draws in the pass after the effects.
@@ -578,7 +654,7 @@ impl Renderer {
         let frame = bound(self, &blank);
         let placed = (!scene.instances.is_empty())
             .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
-        self.meshes(world, &scene);
+        self.meshes(world, &scene, encoder);
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
@@ -775,32 +851,21 @@ impl Renderer {
             pass.set_pipeline(mixed);
             pass.set_vertex_buffer(1, placed.slice(..));
             for one in &scene.clear {
-                let (vertices, texture) = match &one.part {
-                    Some(part) => {
-                        let Some(buffer) = part.mesh.buffer.get() else {
-                            continue;
-                        };
-                        pass.set_vertex_buffer(0, buffer.slice(..));
-                        let size = (part.mesh.vertices.len() / VERTEX_FLOATS) as u32;
-                        let texture = self.images[part.asset].1.get(&[
-                            part.texture,
-                            part.relief,
-                            part.finish,
-                        ]);
-                        (0..size, texture)
-                    }
-                    None => {
-                        pass.set_vertex_buffer(0, self.mesh.slice(..));
-                        let first: u32 = self.sizes[..one.shape].iter().sum();
-                        let key = scene::picture(&scene.instances, one.instance);
-                        let texture = key.and_then(|key| self.tiles.get(&key));
-                        (first..first + self.sizes[one.shape], texture)
-                    }
-                };
-                pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
                 #[cfg(test)]
                 self.draws.set(self.draws.get() + 1);
-                pass.draw(vertices, one.instance..one.instance + 1);
+                let instances = one.instance..one.instance + 1;
+                if let Some(part) = &one.part {
+                    if self.model(&mut pass, part, 0) {
+                        pass.draw_indexed(part.indices.clone(), part.vertex, instances);
+                    }
+                    continue;
+                }
+                pass.set_vertex_buffer(0, self.mesh.slice(..));
+                let first: u32 = self.sizes[..one.shape].iter().sum();
+                let key = scene::picture(&scene.instances, one.instance);
+                let texture = key.and_then(|key| self.tiles.get(&key));
+                pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
+                pass.draw(first..first + self.sizes[one.shape], instances);
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
@@ -861,6 +926,22 @@ fn whole_image(sky: &crate::Sky) -> bool {
     ];
     let changed = [sky.saturation, sky.contrast, sky.warmth];
     added.iter().any(|&v| v > 0.0) || changed.iter().any(|&v| v != 0.0 && v.is_finite())
+}
+
+/// The pipeline of `skin.wgsl`.
+fn skinning(device: &wgpu::Device) -> wgpu::ComputePipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("skin.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(shaders::source("skin.wgsl").into()),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("pose"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }
 
 /// The shader of the objects.
@@ -1359,6 +1440,68 @@ mod tests {
         assert_ne!(drawn(1.0, mapped, false), drawn(1.0, metal(), false));
     }
 
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_gpu_poses_a_model_as_the_processor_does() {
+        let bear: &[u8] = include_bytes!("../../../demo/assets/bear.glb");
+        let uneven = |x: f32| crate::model::sheet(WrappingMode::Repeat, false, [x, 1.0, 1.0], None);
+        for (glb, clip) in [
+            (bear, "0"),
+            (include_bytes!("../../fixtures/clips.glb"), "reach"),
+            (include_bytes!("../../fixtures/clips.glb"), "turn"),
+            (&uneven(2.0), ""),
+            (&uneven(-1.0), ""),
+        ] {
+            let mut w = world(|_| ());
+            let mut model = w.load_model(glb);
+            if !clip.is_empty() {
+                model = model.play(clip);
+            }
+            model.time = 0.4;
+            // Near enough to be whole.
+            w.detail = 0.0;
+            w.spawn((Pos::default(), model.clone()));
+            let r = &mut Camera2Image::new().unwrap().0;
+            let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
+            r.textures(&w, &scene);
+            let mut encoder = r.device.create_command_encoder(&Default::default());
+            r.meshes(&w, &scene, &mut encoder);
+            let posed = scene.posed[0].pose.buffer.get().unwrap();
+            let read = r.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: posed.size(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(posed, 0, &read, 0, posed.size());
+            r.queue.submit([encoder.finish()]);
+            read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let floats: Vec<f32> = read
+                .slice(..)
+                .get_mapped_range()
+                .unwrap()
+                .chunks(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect();
+            let asset = w.asset(&model).unwrap();
+            let (all, expected) = (asset.indices(), asset.pose(&model));
+            assert_eq!(scene.posed.len(), expected.len());
+            for (part, corners) in scene.posed.iter().zip(expected) {
+                assert_eq!(part.indices.len(), corners.len());
+                for (at, v) in part.indices.clone().zip(corners) {
+                    let first = (all[at as usize] as usize + part.vertex as usize) * VERTEX_FLOATS;
+                    let told = &floats[first..first + VERTEX_FLOATS];
+                    let near =
+                        |a: &[f32], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+                    assert!(near(&told[..3], v.position.to_array()), "{clip} {told:?}");
+                    assert!(near(&told[3..6], v.normal.to_array()), "{clip} {told:?}");
+                    assert_eq!((&told[6..8], &told[8..]), (&v.uv[..], &v.color[..]));
+                }
+            }
+        }
+    }
+
     /// The measure of `docs/projeto/plano-gpu.md`: models in different poses,
     /// objects, lamps and particles. Counts are checked; times are only shown.
     #[test]
@@ -1412,7 +1555,7 @@ mod tests {
             let mut w = heavy();
             let mut camera = Camera2Image::new().unwrap();
             let mut poses = Default::default();
-            let mut kept: Vec<Arc<scene::Mesh>> = vec![];
+            let mut kept: Vec<Arc<scene::Pose>> = vec![];
             [false, true, false].map(|moved| {
                 if moved {
                     step(&mut w);
@@ -1422,14 +1565,13 @@ mod tests {
                 camera.time(&w, FRAME.0, FRAME.1).unwrap();
                 let asset = w.parts.models[0].as_ref().unwrap();
                 let vertices: usize = asset.parts.iter().map(|p| p.vertices.len()).sum();
-                let new = |mesh: &&Arc<scene::Mesh>| !kept.iter().any(|k| Arc::ptr_eq(k, mesh));
-                let meshes = scene.posed.iter().map(|p| &p.mesh);
-                let sent: usize = meshes
-                    .clone()
-                    .filter(new)
-                    .map(|m| m.vertices.len() * 4)
-                    .sum();
-                kept = meshes.cloned().collect();
+                let mut sent = 0;
+                for part in &scene.posed {
+                    if !kept.iter().any(|k| Arc::ptr_eq(k, &part.pose)) {
+                        sent += part.pose.skeleton.bones.len() * 4;
+                        kept.push(part.pose.clone());
+                    }
+                }
                 [
                     scene.new_poses,
                     scene.new_poses * vertices,
