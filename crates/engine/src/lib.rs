@@ -252,6 +252,8 @@ pub struct World {
     /// The names that have a save.
     saves: std::collections::BTreeSet<String>,
     changes: changes::Changes,
+    /// What the systems did, for `profile`: counts, not times. Not for the game.
+    work: BTreeMap<&'static str, u64>,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
     /// For errors that must say which global.
@@ -312,6 +314,10 @@ pub struct World {
 }
 
 impl World {
+    fn count(&mut self, what: &'static str, n: usize) {
+        *self.work.entry(what).or_default() += n as u64;
+    }
+
     pub(crate) fn hides(&self, id: Id) -> bool {
         self.only.is_some_and(|only| only != id)
     }
@@ -751,11 +757,12 @@ impl Game {
 
     /// Steps like `step` and tells where the time went, in milliseconds: the
     /// mean and worst step, the mean of each stage and, where the game draws,
-    /// one frame. The times are of this computer; `draw.work` counts what the frame
-    /// did, which is not. Nothing in the game sees either.
+    /// one frame. The times are of this computer; `work` and `draw.work` count what
+    /// the steps and the frame did, which are not. Nothing in the game sees either.
     fn profile(&mut self, n: u64) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
         let mut times = Vec::with_capacity(n as usize);
+        self.world.work.clear();
         for _ in 0..n {
             let start = Instant::now();
             self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
@@ -779,6 +786,10 @@ impl Game {
         reply["step_ms"] = json!({"mean": per_step(total), "median": ms(median), "max": ms(worst)});
         reply["spikes"] = json!(spikes);
         reply["stages_ms"] = Value::Object(stages);
+        // Over all the steps, but for the objects there are at the end.
+        let objects = self.world.ids.len();
+        self.world.count("objects", objects);
+        reply["work"] = json!(self.world.work);
         reply["build"] = json!(if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -969,6 +980,7 @@ mod tests {
     fn profile_steps_the_game_and_times_each_stage() {
         let mut g = Game::empty().tick(|_| {});
         let reply = g.handle(&json!({"op": "profile", "n": 3}));
+        assert_eq!(reply["work"], json!({"objects": 0}), "{reply}");
         assert_eq!(reply["tick"], 3);
         assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
         assert!(reply["step_ms"]["median"].is_number(), "{reply}");

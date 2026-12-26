@@ -1004,7 +1004,9 @@ pub(crate) fn step(w: &mut World) {
     if w.parts.navigation.walls.is_none() {
         let walls = w.with::<Solid>().into_iter().chain(w.with::<Terrain>());
         w.parts.navigation.walls = Some(walls.collect());
-        w.parts.navigation.update(solids(w));
+        let solids = solids(w);
+        w.count("solids_read", solids.len());
+        w.parts.navigation.update(solids);
     }
     // The old way, every step: nothing that was not marked may differ.
     #[cfg(test)]
@@ -1062,6 +1064,7 @@ pub(crate) fn step(w: &mut World) {
         };
         all.push((id, walker, follow, route, [radius, height], at, search));
     }
+    w.count("path_searches", all.iter().filter(|one| one.6).count());
     let searches: Vec<_> = all
         .iter()
         .filter(|one| one.6)
