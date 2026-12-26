@@ -143,8 +143,9 @@ impl Screen {
         // Colors are written as authored, without sRGB conversion.
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
-        let renderer =
+        let mut renderer =
             Renderer::new(&adapter, config.format).map_err(|e| format!("no GPU device: {e}"))?;
+        renderer.live = true;
         let lost = Arc::new(OnceLock::new());
         let report = lost.clone();
         renderer
@@ -589,6 +590,7 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         error: None,
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
+    crate::save::keep_options(&mut app.game, true);
     app.error.map_or(Ok(app.frames), Err)
 }
 
