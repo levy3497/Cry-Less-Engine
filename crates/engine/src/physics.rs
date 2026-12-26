@@ -1511,38 +1511,64 @@ impl Physics {
         // All the way fits in this box: what is outside is not cast against.
         let (end, margin) = (origin + delta, Vector::splat(radius.max(0.0) + 0.01));
         let way = Aabb::new(origin.min(end) - margin, origin.max(end) + margin);
-        self.made
+        // How far the way meets one object, when it does.
+        let meets = |(id, made): (Id, &Made)| {
+            if ignore == Some(id) || made.kind == Kind::Sensor {
+                return None;
+            }
+            let collider = &self.rapier.colliders[made.collider];
+            if groups.is_some_and(|g| !g.test(collider.collision_groups())) {
+                return None;
+            }
+            let shape = collider.shape();
+            let at = self.rapier.bodies[made.handle].position();
+            if !way.intersects(&shape.compute_aabb(at)) {
+                return None;
+            }
+            let distance = match &ball {
+                None => shape.cast_ray(at, &ray, length, true)?,
+                Some(ball) => {
+                    let start = Pose::from_translation(origin);
+                    let options = ShapeCastOptions::with_max_time_of_impact(1.0);
+                    cast_shapes(&start, delta, &**ball, at, Vector::ZERO, shape, options)
+                        .ok()??
+                        .time_of_impact
+                        * length
+                }
+            };
+            Some((id, distance))
+        };
+        // Rapier's tree skips the solids that are far; the others moved after it
+        // was made, so each of them is looked at.
+        let tree = self
+            .rapier
+            .query_pipeline_with_filter(QueryFilter::default().exclude_sensors());
+        let solids = tree.intersect_aabb_conservative(way).filter_map(|(_, c)| {
+            let id = Id(c.user_data as u64);
+            Some((id, self.made.get(&id)?)).filter(|(_, m)| m.kind == Kind::Solid)
+        });
+        let moving = self
+            .made
             .iter()
-            .filter(|(id, made)| ignore != Some(**id) && made.kind != Kind::Sensor)
-            .filter_map(|(id, made)| {
-                let collider = &self.rapier.colliders[made.collider];
-                if groups.is_some_and(|g| !g.test(collider.collision_groups())) {
-                    return None;
-                }
-                let shape = collider.shape();
-                let at = self.rapier.bodies[made.handle].position();
-                if !way.intersects(&shape.compute_aabb(at)) {
-                    return None;
-                }
-                let distance = match &ball {
-                    None => shape.cast_ray(at, &ray, length, true)?,
-                    Some(ball) => {
-                        let start = Pose::from_translation(origin);
-                        let options = ShapeCastOptions::with_max_time_of_impact(1.0);
-                        cast_shapes(&start, delta, &**ball, at, Vector::ZERO, shape, options)
-                            .ok()??
-                            .time_of_impact
-                            * length
-                    }
-                };
-                Some((*id, distance))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, distance)| Hit {
-                id,
-                distance,
-                point: array(ray.point_at(distance)),
-            })
+            .filter(|(_, m)| matches!(m.kind, Kind::Walker | Kind::Body))
+            .map(|(id, m)| (*id, m));
+        // Of two as near, the older: the tree has no order to rely on.
+        let nearer = |a: &(Id, f32), b: &(Id, f32)| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0));
+        let hit = moving.chain(solids).filter_map(meets).min_by(nearer);
+        // The old way, over every object: it must find the same.
+        #[cfg(test)]
+        assert_eq!(
+            hit,
+            self.made
+                .iter()
+                .filter_map(|(id, m)| meets((*id, m)))
+                .min_by(nearer)
+        );
+        hit.map(|(id, distance)| Hit {
+            id,
+            distance,
+            point: array(ray.point_at(distance)),
+        })
     }
 
     /// Pairs that are inside each other, and how deep. Two solids may cross, and so may
