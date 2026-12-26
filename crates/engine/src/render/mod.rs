@@ -182,6 +182,8 @@ pub(crate) struct Gathered {
     #[cfg(feature = "effects")]
     tick: u64,
     #[cfg(feature = "effects")]
+    scale: f32,
+    #[cfg(feature = "effects")]
     effect: String,
 }
 
@@ -772,6 +774,8 @@ impl Renderer {
             #[cfg(feature = "effects")]
             tick: world.tick,
             #[cfg(feature = "effects")]
+            scale: world.render_scale,
+            #[cfg(feature = "effects")]
             effect: world.effect.clone(),
         }
     }
@@ -802,6 +806,8 @@ impl Renderer {
             before,
             #[cfg(feature = "effects")]
             tick,
+            #[cfg(feature = "effects")]
+            scale,
             #[cfg(feature = "effects")]
             effect,
         } = gathered;
@@ -940,8 +946,15 @@ impl Renderer {
                 .clear
                 .iter()
                 .any(|one| scene::bends(&scene.instances, one.instance));
+        // Below 1, a scene with fewer pixels than the window.
+        #[cfg(feature = "effects")]
+        let scale = match scale > 0.0 && scale < 1.0 {
+            true => scale.max(0.25),
+            false => 1.0,
+        };
         #[cfg(feature = "effects")]
         if real
+            || scale < 1.0
             || glass
             || sky.smooth
             || !effect.is_empty()
@@ -965,8 +978,8 @@ impl Renderer {
                 } else {
                     0.0
                 };
-            let times = times.min(most as f32 / width.max(height) as f32).max(1.0);
-            let large = [width, height].map(|v| (v as f32 * times) as u32);
+            let times = times.min(most as f32 / width.max(height) as f32).max(1.0) * scale;
+            let large = [width, height].map(|v| ((v as f32 * times) as u32).max(1));
             after |= large != [width, height];
             if after {
                 drawn = post.scene(&self.device, large.into(), size, real, &sky);
@@ -1698,6 +1711,23 @@ mod tests {
 
     fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
         a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= tolerance)
+    }
+
+    #[test]
+    #[cfg(feature = "effects")]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_scene_with_fewer_pixels_fills_the_same_window() {
+        let picture = |scale: f32| {
+            let world = world(|w| {
+                w.render_scale = scale;
+                w.spawn((Pos::default(), Shape::Box([2.0; 3]), Color([1.0; 3])));
+            });
+            look(&world, [[50, 50], [2, 2]])
+        };
+        let (whole, half) = (picture(0.0), picture(0.5));
+        for (a, b) in whole.into_iter().zip(half) {
+            assert!(near(a, b, 3), "{whole:?} {half:?}");
+        }
     }
 
     /// No sun and no ambient light.
