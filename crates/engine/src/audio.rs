@@ -119,6 +119,12 @@ impl Audio {
         self.sounds.len() - 1
     }
 
+    /// The decoded sounds, two numbers of four bytes a frame.
+    pub(crate) fn bytes(&self) -> usize {
+        let sounds = self.sounds.iter().flatten();
+        sounds.map(|s| std::mem::size_of_val(&s.frames[..])).sum()
+    }
+
     pub(crate) fn put(&mut self, asset: usize, data: StaticSoundData) {
         self.sounds[asset] = Some(data);
     }

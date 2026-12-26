@@ -1326,6 +1326,42 @@ fn whole_image(sky: &crate::Sky) -> bool {
     added.iter().any(|&v| v > 0.0) || changed.iter().any(|&v| v != 0.0 && v.is_finite())
 }
 
+/// At most how many times a frame reads a picture or a map for each thing that
+/// costs by the pixel: pixels of the step times its samples. A count to compare
+/// before and after, not a time.
+fn pixel_reads(
+    sky: &crate::Sky,
+    shadows: bool,
+    lamps: usize,
+    size: (u32, u32),
+) -> serde_json::Value {
+    let all = u64::from(size.0) * u64::from(size.1);
+    // What runs on one pixel of each four.
+    let quarter = u64::from(size.0 / 2) * u64::from(size.1 / 2);
+    let effects = |on: f32| cfg!(feature = "effects") && on > 0.0;
+    let soft = effects(sky.soft);
+    let sunny = shadows && sky.sun_color.iter().any(|&c| c > 0.0);
+    let steps = [
+        ("sun_shadow", sunny, all * if soft { 16 } else { 1 }),
+        // As if every lamp reached every pixel.
+        (
+            "lamp_shadows",
+            lamps > 0,
+            all * lamps as u64 * if soft { 16 } else { 8 },
+        ),
+        ("shafts", effects(sky.shafts), quarter * 32),
+        ("contact", effects(sky.contact), quarter * 16),
+        ("reflections", effects(sky.reflections), quarter * 96),
+        ("bounce", effects(sky.bounce), quarter * 32),
+        ("focus", effects(sky.focus), all * 24),
+        ("motion_blur", effects(sky.motion_blur), all * 16),
+    ];
+    let on = steps.into_iter().filter(|step| step.1);
+    on.map(|(name, _, reads)| (name.to_owned(), reads.into()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 /// The pipeline of `skin.wgsl`.
 fn skinning(device: &wgpu::Device) -> wgpu::ComputePipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1765,6 +1801,11 @@ impl Camera2Image {
             "culled": scene.culled,
             "shadow_objects": scene.shadows,
             "model_triangles": scene.model_triangles,
+            // Memory of the GPU that the engine holds; null where the driver
+            // does not say.
+            "gpu_bytes": self.0.device.generate_allocator_report()
+                .map(|report| report.total_allocated_bytes),
+            "pixel_reads": pixel_reads(&world.sky, world.shadows > 0.0, scene.lanterns.len(), size),
         })
     }
 
@@ -2215,6 +2256,10 @@ mod tests {
         camera.time(&w, FRAME.0, FRAME.1).unwrap();
         let work = camera.work(&w, FRAME, before);
         assert!(work["draws"].as_u64() > Some(0) && work["objects"].as_u64() > Some(0));
+        assert!(
+            work["pixel_reads"].is_object() && !work["gpu_bytes"].is_string(),
+            "{work}"
+        );
 
         let mut w = heavy();
         let mut camera = Camera2Image::new().unwrap();
