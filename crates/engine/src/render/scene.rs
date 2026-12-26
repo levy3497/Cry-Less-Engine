@@ -270,16 +270,18 @@ pub(crate) struct Clear {
 /// Its distance from the eye, what it is and its instance.
 type Far = (f32, usize, Option<Posed>, Vec<f32>);
 
-fn opacity(world: &World, id: crate::Id) -> f32 {
-    world.get(id).map_or(1.0, |Opacity(a)| a.clamp(0.0, 1.0))
+/// The `Opacity` of an object; glass without one is nearly all seen through.
+fn seen_through(opacity: Option<Opacity>, finish: Material) -> f32 {
+    match opacity {
+        None if glass(finish) => 0.15,
+        None => 1.0,
+        Some(Opacity(a)) => a.clamp(0.0, 1.0),
+    }
 }
 
-/// The `Opacity` of an object; glass without one is nearly all seen through.
-fn seen_through(world: &World, id: crate::Id, finish: Material) -> f32 {
-    match world.get::<Opacity>(id) {
-        None if glass(finish) => 0.15,
-        _ => opacity(world, id),
-    }
+/// A component of an object already found: finding it by its id costs more.
+fn own<T: crate::Component + Clone>(object: hecs::EntityRef) -> Option<T> {
+    object.get::<&T>().map(|found| (*found).clone())
 }
 
 /// The same model at the last pose of `World::pose_rate`.
@@ -516,23 +518,25 @@ impl Scene {
         let mut far: Vec<Far> = vec![];
         let eye = Vec3::from(world.camera.eye);
         for (id, shape) in world.each::<Shape>() {
-            if world.hides(id)
-                || moves(id)
-                || world.get::<Model>(id).is_some()
-                || world.get::<Terrain>(id).is_some()
-            {
+            if world.hides(id) || moves(id) {
                 continue;
             }
-            let Some(Pos(at)) = world.get(id) else {
+            let Ok(object) = world.ecs.entity(world.ids[&id]) else {
                 continue;
             };
-            let Color([r, g, b]) = world.get(id).unwrap_or(Color([0.8; 3]));
-            let finish = world.get(id).unwrap_or_default();
-            let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+            if object.has::<Model>() || object.has::<Terrain>() {
+                continue;
+            }
+            let Some(Pos(at)) = own(object) else {
+                continue;
+            };
+            let Color([r, g, b]) = own(object).unwrap_or(Color([0.8; 3]));
+            let finish = own(object).unwrap_or_default();
+            let turn = own::<Rotation>(object).unwrap_or_default().quat();
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
             count[hidden] += 1;
-            let alpha = seen_through(world, id, finish);
+            let alpha = seen_through(own(object), finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && hidden == 0 && (alpha > 0.0 || glass(finish)) {
                     for (mesh, piece) in pieces(shape) {
@@ -622,7 +626,7 @@ impl Scene {
                 lod::level(camera.pixels(center, ball), world.detail)
             };
             let finish: Material = world.get(id).unwrap_or_default();
-            let alpha = seen_through(world, id, finish);
+            let alpha = seen_through(world.get(id), finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && visible && (alpha > 0.0 || glass(finish)) {
                     let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));

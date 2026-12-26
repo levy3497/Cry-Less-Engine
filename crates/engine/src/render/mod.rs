@@ -1698,6 +1698,89 @@ mod tests {
         println!("scene {scene:.2} ms, whole frame {whole:.2} ms");
     }
 
+    /// What choosing objects and lamps costs, beside the scene and the frame that
+    /// it is a part of.
+    #[test]
+    #[ignore = "a measure, not a check: run with --release --nocapture"]
+    fn choosing_time() {
+        const FRAME: (u32, u32) = (640, 360);
+        let time = |mut what: Box<dyn FnMut() + '_>| {
+            what();
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                what();
+            }
+            start.elapsed().as_secs_f64() * 100.0
+        };
+        for (objects, lit) in [
+            (1000, 100),
+            (4000, 100),
+            (16_000, 100),
+            (1000, 400),
+            (1000, 1600),
+        ] {
+            let w = world(|w| {
+                w.camera.eye = [0.0, 15.0, 30.0];
+                let side = f64::from(objects).sqrt() as i32;
+                for i in 0..objects {
+                    let at = [
+                        (i % side - side / 2) as f32,
+                        -0.5,
+                        (i / side - side / 2) as f32,
+                    ];
+                    w.spawn((Pos(at), Shape::Box([0.4; 3])));
+                }
+                let side = f64::from(lit).sqrt() as i32;
+                for i in 0..lit {
+                    let at = [
+                        (i % side - side / 2) as f32,
+                        1.0,
+                        (i / side - side / 2) as f32,
+                    ];
+                    let lamp = Light {
+                        color: [1.0; 3],
+                        range: 3.0,
+                        shadow: false,
+                    };
+                    w.spawn((Pos(at), lamp));
+                }
+            });
+            let places: Vec<glam::Vec3> = w
+                .each::<Shape>()
+                .iter()
+                .map(|(id, _)| w.get::<Pos>(*id).unwrap().0.into())
+                .collect();
+            let seen = crate::describe::View::new(&w, FRAME);
+            let maps = shadow::cascades(&w, FRAME);
+            let culling = time(Box::new(|| {
+                for &at in &places {
+                    std::hint::black_box((
+                        seen.sees(at, 0.35),
+                        maps.each_ref().map(|map| map.catches(at, 0.35)),
+                    ));
+                }
+            }));
+            let seen = view(w.camera, 16.0 / 9.0);
+            let lamps = lamps(&w);
+            let reaching = time(Box::new(|| {
+                let lamps = lamps.iter().map(|&(_, at, l)| (at.into(), l.range));
+                std::hint::black_box(tiles::tiles(seen, lamps));
+            }));
+            let mut poses = Default::default();
+            let scene = time(Box::new(|| {
+                std::hint::black_box(Scene::new(&w, FRAME, &mut poses));
+            }));
+            let mut camera = Camera2Image::new().unwrap();
+            let frame = time(Box::new(|| {
+                camera.time(&w, FRAME.0, FRAME.1).unwrap();
+            }));
+            println!(
+                "{objects} objects, {lit} lamps: culling {culling:.3} ms, lamps {reaching:.3} ms, \
+                 scene {scene:.3} ms, frame {frame:.3} ms"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_new_world_draws_black() {

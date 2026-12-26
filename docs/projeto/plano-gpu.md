@@ -42,6 +42,15 @@ Antes das etapas 1 a 4, na CI:
 | Todos os modelos se movem | 50 | 63000 | 4377600 | 4050 | 158 |
 | Parado | 0 | 0 | 0 | 4050 | 158 |
 
+Depois delas:
+
+| Quadro | Poses | Vértices calculados na placa | Bytes de poses enviados | Instâncias enviadas | Chamadas de desenho |
+| --- | --- | --- | --- | --- | --- |
+| Primeiro | 50 | 63000 | 11200 | 2050 | 157 |
+| Todos os modelos se movem | 50 | 63000 | 11200 | 0 | 157 |
+| Parado | 0 | 0 | 0 | 0 | 157 |
+| Uma caixa se move | 0 | 0 | 0 | 1 | 157 |
+
 Os tempos num PC fraco não foram medidos.
 
 O pedido original:
@@ -91,9 +100,15 @@ A posição de cada partícula já é uma conta só de emissor, passo e número.
 
 - **Aceite:** o processador não cresce com a quantidade de partículas; duas execuções dão a mesma imagem. `Beam` fica no processador até alguma medida pedir.
 
-## Etapa 5: recorte e lâmpadas por cálculo (não começou)
+## Etapa 5: recorte e lâmpadas por cálculo (medida, não entra)
 
-Espera a medida que a condição abaixo pede. A lista de instâncias e as contagens de `describe` ainda passam por todos os objetos no processador, então recortar na placa não tiraria esse trabalho.
+`choosing_time`, em `render/mod.rs`, mede com até 16000 objetos e até 1600 lâmpadas. Escolher o que se vê e que lâmpadas alcançam cada parte da tela é uma fração mínima do quadro: levar isso para a placa não o deixaria mais rápido. O que pesava era montar a lista de instâncias, que procurava cada objeto pelo id várias vezes por quadro. Agora procura uma vez, e `World::each` nenhuma. Se a lista voltar a pesar, o próximo passo é não a refazer inteira (etapa 3).
+
+```text
+cargo test -p cryless-engine --release --locked --lib choosing_time -- --ignored --nocapture
+```
+
+A proposta era:
 
 Só com milhares de objetos ou centenas de lâmpadas na medida da etapa 0: um shader de cálculo escolhe o que a câmera vê (desenho indireto) e que lâmpadas alcançam cada parte da tela.
 
