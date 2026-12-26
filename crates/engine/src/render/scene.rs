@@ -492,6 +492,8 @@ impl Pose {
 pub(crate) struct Poses {
     /// The poses of the last frame: a model that keeps still is not posed again.
     kept: HashMap<Key, Arc<Pose>>,
+    /// GPU buffers of the poses that are gone, for those of this frame.
+    pub(super) freed: Vec<wgpu::Buffer>,
     /// Memory to write into. New memory for so much costs several times more than
     /// filling it.
     spare: Spare,
@@ -887,6 +889,11 @@ impl Scene {
                 .members
                 .push((id, place, finish, visible, caught, color));
         }
+        poses.freed.clear();
+        let gone = before.into_values().filter_map(Arc::into_inner);
+        poses
+            .freed
+            .extend(gone.filter_map(|pose| pose.buffer.into_inner()));
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
         let probed = all;

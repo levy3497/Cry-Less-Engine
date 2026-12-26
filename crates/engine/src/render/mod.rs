@@ -564,6 +564,7 @@ impl Renderer {
         let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
         let mut bones = vec![];
         let mut fresh = vec![];
+        let freed = &mut self.poses.freed;
         for part in scene.posed.iter().chain(see_through) {
             let Some((_, body)) = &self.bodies[part.asset] else {
                 continue;
@@ -574,12 +575,17 @@ impl Renderer {
                 if cfg!(test) {
                     usage |= wgpu::BufferUsages::COPY_SRC;
                 }
-                let posed = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: None,
-                    size: (vertices * VERTEX_FLOATS * 4) as u64,
-                    usage,
-                    mapped_at_creation: false,
-                });
+                // A character that moves is a new pose at each step.
+                let size = (vertices * VERTEX_FLOATS * 4) as u64;
+                let posed = match freed.iter().position(|one| one.size() == size) {
+                    Some(at) => freed.swap_remove(at),
+                    None => self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: None,
+                        size,
+                        usage,
+                        mapped_at_creation: false,
+                    }),
+                };
                 let from = bones.len();
                 bones.extend(&part.pose.skeleton.bones);
                 fresh.push((body, posed.clone(), vertices, from..bones.len()));
@@ -1982,10 +1988,31 @@ mod tests {
             w.detail = 0.0;
             w.spawn((Pos::default(), model.clone()));
             let r = &mut Camera2Image::new().unwrap().0;
-            let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
+            // With a clip, the pose read is written over the buffer of an earlier one.
+            if !clip.is_empty() {
+                let id = w.each::<crate::Model>()[0].0;
+                let mut early = model.clone();
+                early.time = 0.1;
+                w.set(id, early);
+                let scene = Scene::new(&w, (EDGE, EDGE), &mut r.poses);
+                r.textures(&w, &scene);
+                let mut encoder = r.device.create_command_encoder(&Default::default());
+                r.meshes(&scene, &mut encoder);
+                r.queue.submit([encoder.finish()]);
+                r.poses.reuse(scene);
+                w.set(id, model.clone());
+            }
+            let mut poses = std::mem::take(&mut r.poses);
+            let scene = Scene::new(&w, (EDGE, EDGE), &mut poses);
+            r.poses = poses;
+            let spare = r.poses.freed.len();
             r.textures(&w, &scene);
             let mut encoder = r.device.create_command_encoder(&Default::default());
             r.meshes(&scene, &mut encoder);
+            assert_eq!(
+                (spare, r.poses.freed.len()),
+                (usize::from(!clip.is_empty()), 0)
+            );
             let posed = scene.posed[0].pose.buffer.get().unwrap();
             let read = r.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
