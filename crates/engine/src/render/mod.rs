@@ -141,6 +141,12 @@ pub(crate) struct Renderer {
     /// The panorama of `Sky::atmosphere`, while it is asked for.
     #[cfg(feature = "effects")]
     air: Option<(air::Key, Arc<Image>)>,
+    /// The sky being made in another thread.
+    #[cfg(feature = "effects")]
+    making: Option<(air::Key, std::thread::JoinHandle<Image>)>,
+    /// Frames since what the probes see changed.
+    #[cfg(feature = "effects")]
+    stale: u32,
     around: wgpu::Sampler,
     poses: scene::Poses,
     /// The light of `Probes`, while a box of them is in the scene, and the poses of
@@ -156,6 +162,10 @@ pub(crate) struct Renderer {
     /// Draw calls of objects, in every pass, since the renderer was made.
     #[cfg(test)]
     draws: std::cell::Cell<usize>,
+    /// Whether this draws for a window: a frame may then keep the sky or the light
+    /// of the probes of a moment ago instead of stopping to make them again. A
+    /// drawing without a window always shows the world as it is.
+    pub live: bool,
     /// Instances sent for frames, since the renderer was made.
     #[cfg(test)]
     sent: usize,
@@ -288,6 +298,11 @@ impl Renderer {
             placed: None,
             #[cfg(test)]
             draws: Default::default(),
+            live: false,
+            #[cfg(feature = "effects")]
+            making: None,
+            #[cfg(feature = "effects")]
+            stale: 0,
             #[cfg(test)]
             sent: 0,
         })
@@ -327,8 +342,23 @@ impl Renderer {
         #[cfg(feature = "effects")]
         let panorama = {
             let key = air::wanted(&world.sky).filter(|_| world.panorama.is_none());
+            if self.making.as_ref().is_some_and(|(_, m)| m.is_finished()) {
+                let (key, made) = self.making.take().expect("just seen");
+                if let Ok(image) = made.join() {
+                    self.air = Some((key, Arc::new(image)));
+                }
+            }
             if self.air.as_ref().map(|a| a.0) != key {
-                self.air = key.map(|key| (key, Arc::new(air::image(key))));
+                match key {
+                    // A sun that moves: the sky before stays until the new one is made.
+                    Some(key) if self.live && self.air.is_some() => {
+                        if self.making.is_none() {
+                            let made = std::thread::spawn(move || air::image(key));
+                            self.making = Some((key, made));
+                        }
+                    }
+                    _ => self.air = key.map(|key| (key, Arc::new(air::image(key)))),
+                }
             }
             world.panorama.as_ref().or(self.air.as_ref().map(|a| &a.1))
         };
