@@ -91,7 +91,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 | P3 | Sombras são refeitas todo quadro, com tudo parado | idem |
 | P4 | Sem passe de profundidade nem oclusão: o escondido é desenhado e iluminado | `render/mod.rs` |
 | P5 | Um único shader para tudo; a lista de lâmpadas não considera profundidade | `render.wgsl`, `render/tiles.rs` |
-| P6 | Feixes: 32 amostras por pixel, cada uma com até 32 leituras de sombra | `render.wgsl`, `aired` |
+| P6 | Feixes: 32 amostras por pixel, cada uma com até 2 leituras de sombra (na emenda das cascatas) | `render.wgsl`, `aired` |
 | P7 | Até cerca de 16 passes de tela cheia nos efeitos | `render/post.rs` |
 | P8 | Sem escala abaixo de 100%. Sem LOD a não ser que o jogo ligue `detail` | `render/mod.rs` |
 
