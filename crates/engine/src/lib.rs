@@ -81,7 +81,7 @@ pub use modules::Stage;
 pub use navigation::Follow;
 #[cfg(feature = "physics")]
 pub use physics::{
-    Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
+    Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
 pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};

@@ -70,6 +70,49 @@ fn inside(w: &World, area: Id) -> bool {
 - `sweep` é um raio com espessura. `Sensor` não para raios.
 - Corpos e personagens param a 1000 m da origem, em cada eixo.
 
+## Juntas
+
+`Joint` prende um `Body` a outro objeto com física, num ponto. Ponha os dois no lugar e chame `join`:
+
+```rust
+use cryless::{Body, Collider, Hold, Id, Joint, Pos, Shape, World};
+
+fn door(w: &mut World, post: Id) -> Id {
+    let shape = Shape::Box([1.0, 2.0, 0.1]);
+    let door = w.spawn((Pos([0.5, 1.0, 0.0]), shape, Collider::from(shape), Body::new(20.0)));
+    let hold = Hold::Hinge { axis: [0.0, 1.0, 0.0], limits: Some([0.0, 100.0]) }; // graus
+    w.join(door, post, [0.0, 1.0, 0.0], hold); // o ponto é do mundo
+    door
+}
+
+fn chain(w: &mut World, from: Id, at: [f32; 3]) {
+    let mut last = from;
+    for i in 0..8 {
+        let y = at[1] - 0.2 * i as f32;
+        let link = Shape::Capsule { radius: 0.05, height: 0.2 };
+        let id = w.spawn((Pos([at[0], y - 0.1, at[2]]), link, Collider::from(link), Body::new(1.0)));
+        let hold = Hold::Ball { axis: [0.0, 1.0, 0.0], swing: 60.0, twist: 20.0 };
+        w.join(id, last, [at[0], y, at[2]], hold);
+        last = id;
+    }
+}
+
+/// Motor: `speed` é o alvo e `strength` a força máxima. `speed` 0 com força é freio.
+fn spin(w: &mut World, wheel: Id, speed: f32) {
+    if let Some(joint) = w.get::<Joint>(wheel) {
+        w.set(wheel, Joint { speed, strength: 200.0, ..joint });
+    }
+}
+
+fn let_go(w: &mut World, id: Id) {
+    w.remove::<Joint>(id);
+}
+```
+
+- `Hold`: `Fixed` (uma peça só), `Hinge` (porta, roda, cotovelo), `Ball` (corrente, ombro), `Slide` (gaveta, pistão; limites em metros) e `Rope(metros)` (só não deixa afastar). O eixo é nas direções do próprio objeto.
+- Os dois não colidem entre si; `collide: true` liga. Cada objeto tem um `Joint`: numa ponte, a outra ponta é um `Solid` com o `Joint` dele até a última tábua.
+- Massas muito diferentes esticam a junta: evite 1 kg segurando 100 kg.
+
 ## Caminhos
 
 ```rust
