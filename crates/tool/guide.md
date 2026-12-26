@@ -80,7 +80,7 @@ O mundo nasce com tudo desligado. Ligue só o que o jogo pede:
 
 Um módulo é uma função que recebe o `Game` e o devolve: `Game::new().with(combate)`. As da engine são features do `cryless` no `Cargo.toml`; `Game::new()` põe as ligadas e `Game::empty()`, nenhuma. **Jogo novo vem só com `drawing`**: ligue o que usar, porque o resto pesa na compilação.
 
-Features: `drawing` (`describe`, `shot`, `Model`, `Light`, `Material`, `Terrain`), `ui` (`Text` e menus), `models` (`.glb`), `physics` (`Solid`, `Body`, `Walker`, `Collider`, `Sensor`), `physics-multicore` (muitos `Body` em todos os núcleos), `paths` (`Follow`, liga `physics`), `sound`, `animation`, `attach`, `effects` (visual realista, brilho, foco, efeito de tela), `gamepad`.
+Features: `drawing` (`describe`, `shot`, `Model`, `Light`, `Spot`, `Material`, `Terrain`), `ui` (`Text` e menus), `models` (`.glb`), `physics` (`Solid`, `Body`, `Walker`, `Collider`, `Sensor`), `physics-multicore` (muitos `Body` em todos os núcleos), `paths` (`Follow`, liga `physics`), `sound`, `animation`, `attach`, `effects` (visual realista, brilho, foco, efeito de tela), `gamepad`.
 
 - `.system(cryless::Stage::After, f)` roda em uma etapa: `Input`, `Game` (a dos `tick`), `Paths`, `Physics`, `After`, `Animation`, `Sound`. Dentro da etapa vale a ordem em que entrou.
 - `.system_if(etapa, condição, f)` só roda quando `condição(&World)` diz que sim, perguntada na hora.

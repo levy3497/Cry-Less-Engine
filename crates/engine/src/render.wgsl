@@ -18,7 +18,8 @@ struct Frame {
     grid: vec4f, step: vec4f, count: vec4f,
 }
 // The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
-struct Lamp { place: vec4f, color: vec4f }
+// The aim is what `narrowed` takes.
+struct Lamp { place: vec4f, color: vec4f, aim: vec4f }
 @group(0) @binding(0) var<uniform> frame: Frame;
 // The shadow pass has only this in its place.
 @group(0) @binding(0) var<uniform> cascade: mat4x4f;
@@ -49,6 +50,8 @@ struct Mark { to: mat4x4f, color: vec4f, look: vec4f }
 @group(1) @binding(2) var relief: texture_2d<f32>;
 // Of a model's file: red is how open to the light around, then roughness and metal.
 @group(1) @binding(3) var finish: texture_2d<f32>;
+// What it shines by itself; one black pixel when the file has no picture of that.
+@group(1) @binding(4) var shining: texture_2d<f32>;
 struct In {
     @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) tint: vec4f,
     @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) d: vec4f,
@@ -62,7 +65,8 @@ struct In {
     @location(10) pattern: vec4f,
     // Size, then line width.
     @location(11) measure: vec4f,
-    // x: 0 when the back of each face is not drawn. y: alpha under this is not.
+    // x: 0 when the back of each face is not drawn. y: alpha under this is not; under
+    // 0, the alpha of the image mixes it with what is behind.
     // z: how much of what is behind it hides. w: how much of a metal it is.
     @location(12) sides: vec4f,
 }
@@ -122,7 +126,8 @@ struct Cast {
 }
 @vertex fn shadow(v: In) -> Cast {
     let position = cascade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
-    return Cast(position, v.uv, v.tint.a, v.sides.y);
+    // What mixes with what is behind shades where it hides half of it.
+    return Cast(position, v.uv, v.tint.a, select(v.sides.y, 0.5, v.sides.y < 0.0));
 }
 // What is cut out of a surface is cut out of its shadow.
 @fragment fn cut(v: Cast) {
@@ -350,6 +355,10 @@ fn near_lamps(world: vec3f) -> vec2u {
     let i = (part.y * 16u + part.x) * 2u;
     return vec2u(reaching[i], reaching[i + 1u]);
 }
+// How much of a lamp goes this way from it: all, but for a `Spot`.
+fn narrowed(i: u32, way: vec3f) -> f32 {
+    return clamp(dot(lamps[i].aim.xyz, way) - lamps[i].aim.w, 0.0, 1.0);
+}
 // The light that the air between the eye and a point sends to the eye.
 fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     let way = world - frame.eye.xyz;
@@ -370,6 +379,23 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     for (var k = 0u; k < list.y; k++) {
         let i = reaching[list.x + k];
         let toward = lamps[i].place.xyz - frame.eye.xyz;
+        if any(lamps[i].aim.xyz != vec3f(0.0)) {
+            // Along what the eye sees of the ball that it may light.
+            let range = lamps[i].place.w;
+            let middle = dot(toward, to);
+            let half = sqrt(max(range * range - dot(toward, toward) + middle * middle, 0.0));
+            let first = clamp(middle - half, 0.0, far);
+            let last = clamp(middle + half, 0.0, far);
+            var sent = 0.0;
+            for (var s = 0; s < 16; s++) {
+                let off = to * mix(first, last, (f32(s) + turn) / 16.0) - toward;
+                let away = max(length(off), 0.0001);
+                let fade = clamp(1.0 - away / range, 0.0, 1.0);
+                sent += fade * fade * narrowed(i, off / away);
+            }
+            light += lamps[i].color.rgb * sent / 16.0 * (last - first) * thick * 0.15;
+            continue;
+        }
         let near = distance(to * clamp(dot(toward, to), 0.0, far), toward);
         let fade = clamp(1.0 - near / (lamps[i].place.w * 0.5), 0.0, 1.0);
         light += lamps[i].color.rgb * fade * fade * thick * 0.15;
@@ -389,6 +415,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
     let texel = textureSample(image, image_sampler, uv) * v.color;
     let map = textureSample(relief, image_sampler, uv).xyz;
+    let shines = textureSample(shining, image_sampler, uv).rgb;
     var shine = textureSample(finish, image_sampler, uv).rgb;
     if v.pattern.w != 4.0 { shine = vec3f(1.0); }
     shine = select(shine, vec3f(1.0), vec3<bool>(false, v.pattern.x == 0.0, v.pattern.y == 0.0));
@@ -423,6 +450,8 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         let away = lamps[i].place.xyz - v.world;
         let distance = max(length(away), 0.0001);
         let fade = clamp(1.0 - distance / lamps[i].place.w, 0.0, 1.0);
+        let inside = narrowed(i, -away / distance);
+        if inside == 0.0 { continue; }
         var gives: vec3f;
         if real {
             gives = physical(base, roughness, metal, normal, to_eye, away / distance);
@@ -434,10 +463,10 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         if maps > 0u && fade > 0.0 {
             seen = lamp_open(maps - 1u, lamps[i].place.xyz, v.world, normalize(v.normal));
         }
-        light += gives * lamps[i].color.rgb * fade * fade * seen;
+        light += gives * lamps[i].color.rgb * fade * fade * inside * seen;
     }
     // The realistic look stays as light: the tone curve comes after, over the image.
-    var color = light + lit(v.glow.rgb);
+    var color = light + lit(v.glow.rgb) + lit(shines);
     if !real { color = shown(color); }
     if frame.fog_end.x > 0.0 {
         let away = distance(v.world, frame.eye.xyz) - frame.fog.w;
@@ -459,8 +488,9 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         color = mix(through * mix(vec3f(1.0), base, 0.5), color, alpha);
         alpha = 1.0;
     }
+    if v.sides.y < 0.0 { alpha *= texel.a; }
     // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.
-    if frame.fog_end.z > 0.0 && alpha >= 1.0 {
+    if frame.fog_end.z > 0.0 && alpha >= 1.0 && v.sides.y >= 0.0 {
         let polish = clamp(1.0 - roughness, 0.0, 1.0);
         let f0 = mix(0.04, dot(base, vec3f(0.299, 0.587, 0.114)), metal);
         let f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(normal, to_eye), 0.0, 1.0), 5.0);

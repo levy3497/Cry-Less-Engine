@@ -200,6 +200,43 @@ pub struct Light {
     pub shadow: bool,
 }
 
+/// Narrows the `Light` of the same object to a cone: a spotlight, a torch, the
+/// headlight of a car.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    /// Which way it points, of any length, in the object's own directions: its
+    /// `Rotation` turns it.
+    pub way: [f32; 3],
+    /// Degrees from one side of the cone to the other.
+    pub cone: f32,
+    /// How much of the cone fades toward its rim: 0 is a hard edge, 1 fades from the
+    /// middle.
+    pub edge: f32,
+}
+
+impl Default for Spot {
+    fn default() -> Self {
+        Self {
+            way: [0.0, -1.0, 0.0],
+            cone: 40.0,
+            edge: 0.3,
+        }
+    }
+}
+
+impl Spot {
+    /// For `narrowed` of `render.wgsl`: the way it points, as long as the light grows
+    /// fast from the rim in, and what of it the rim has.
+    pub(crate) fn aim(&self, turn: glam::Quat) -> [f32; 4] {
+        let half = (self.cone.to_radians() / 2.0).clamp(0.001, std::f32::consts::PI);
+        let rim = half.cos();
+        let full = (half * (1.0 - self.edge.clamp(0.0, 1.0))).cos();
+        let grows = 1.0 / (full - rim).max(0.0001);
+        let way = glam::Vec3::from(self.way).normalize_or(glam::Vec3::NEG_Y);
+        (turn * way * grows).extend(rim * grows).to_array()
+    }
+}
+
 /// A box of light probes around the object's `Pos`: points that see what stands
 /// still around them, its colors, lamps and the sky. Surfaces inside take that in
 /// place of `ambient` and `ground`, so a room is dark but for what gets in, and a

@@ -48,6 +48,7 @@ mod navigation;
 mod pause;
 #[cfg(feature = "physics")]
 mod physics;
+mod ragdoll;
 mod random;
 mod render;
 mod save;
@@ -74,7 +75,7 @@ pub use egui;
 pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
-pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky};
+pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky, Spot};
 pub use model::{Fade, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
@@ -83,6 +84,7 @@ pub use navigation::Follow;
 pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
+pub use ragdoll::Limb;
 pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};

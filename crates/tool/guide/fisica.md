@@ -113,6 +113,52 @@ fn let_go(w: &mut World, id: Id) {
 - Os dois não colidem entre si; `collide: true` liga. Cada objeto tem um `Joint`: numa ponte, a outra ponta é um `Solid` com o `Joint` dele até a última tábua.
 - Massas muito diferentes esticam a junta: evite 1 kg segurando 100 kg.
 
+## Ragdoll
+
+`w.ragdoll(id, massa)` solta o corpo de um modelo na pose em que está: um `Body` por osso grande, presos por `Joint`. Serve a modelo com esqueleto ou com peças separadas por osso.
+
+```rust
+use cryless::{Hold, Id, Joint, Model, Name, Pos, World};
+
+/// Cai com o empurrão. O impulso vale depois do primeiro passo: guarde `limbs` e chame `push` no seguinte.
+fn fall(w: &mut World, hero: Id) -> Vec<Id> {
+    let limbs = w.ragdoll(hero, 80.0); // a raiz primeiro; tira `Walker` e `Collider` do herói
+    for &id in &limbs {
+        // Cada parte tem o nome do osso. Cotovelo e joelho dobram num eixo só.
+        let elbow = w.get::<Name>(id).is_some_and(|n| n.0.contains("forearm"));
+        if let (true, Some(joint)) = (elbow, w.get::<Joint>(id)) {
+            let hold = Hold::Hinge { axis: [1.0, 0.0, 0.0], limits: Some([0.0, 130.0]) };
+            w.set(id, Joint { hold, ..joint });
+        }
+    }
+    limbs
+}
+
+fn push(w: &mut World, limbs: &[Id], speed: [f32; 3]) {
+    for &id in limbs {
+        let mass = w.get::<cryless::Body>(id).map_or(0.0, |b| b.mass);
+        w.impulse(id, speed.map(|v| v * mass));
+    }
+}
+
+/// Levanta: sem as partes, o clipe volta a mover o modelo.
+fn get_up(w: &mut World, hero: Id, limbs: &[Id]) {
+    if let Some(Pos([x, _, z])) = limbs.first().and_then(|id| w.get(*id)) {
+        w.set(hero, Pos([x, 0.9, z]));
+    }
+    for &id in limbs {
+        w.despawn(id);
+    }
+    if let Some(model) = w.get::<Model>(hero) {
+        w.set(hero, Model { speed: 1.0, ..model.play("idle") });
+    }
+}
+```
+
+- O `Pos` do herói fica onde estava: a câmera segue `limbs[0]`.
+- As partes usam o último grupo (`1 << 31`) e não colidem com ele, então pernas podem se cruzar e dois ragdolls se atravessam. Para um tiro acertar nelas, inclua esse bit no `mask`.
+- Tirar o herói do mundo tira as partes.
+
 ## Caminhos
 
 ```rust

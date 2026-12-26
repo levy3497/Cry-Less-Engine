@@ -7,6 +7,7 @@ use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
 use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, Skeleton};
+use crate::ragdoll::{self, Held};
 use crate::{
     Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
     Terrain, World, threads,
@@ -355,10 +356,12 @@ struct Key {
     clips: [Option<(Option<String>, u64, u8)>; 2],
     weight: [u32; 2],
     mirrored: bool,
+    /// The bones that a `Limb` holds, and where.
+    held: Vec<(usize, [u32; 16])>,
 }
 
 impl Key {
-    fn new(asset: &Arc<Asset>, model: &Model) -> Self {
+    fn new(asset: &Arc<Asset>, model: &Model, held: &[Held]) -> Self {
         let clip = |name: &Option<String>, time: f64, playback: Playback| {
             // Without a clip the time changes nothing.
             let time = if name.is_some() { time.to_bits() } else { 0 };
@@ -373,6 +376,10 @@ impl Key {
             ],
             weight: fade.map_or([0; 2], |f| [f.elapsed.to_bits(), f.seconds.to_bits()]),
             mirrored: model.mirrored(),
+            held: held
+                .iter()
+                .map(|(bone, at)| (*bone, at.to_cols_array().map(f32::to_bits)))
+                .collect(),
         }
     }
 }
@@ -385,10 +392,10 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
-    fn new(asset: &Arc<Asset>, model: &Model) -> Self {
+    fn new(asset: &Arc<Asset>, model: &Model, held: &[Held]) -> Self {
         Self {
             asset: asset.clone(),
-            skeleton: asset.skeleton(model),
+            skeleton: asset.skeleton(model, held),
             buffer: OnceLock::new(),
         }
     }
@@ -522,6 +529,29 @@ pub(crate) struct Posed {
     pub texture: Option<usize>,
     pub relief: Option<usize>,
     pub finish: Option<usize>,
+    pub shine: Option<usize>,
+}
+
+impl Posed {
+    /// One of a part, to be placed.
+    fn new(
+        pose: &Arc<Pose>,
+        asset: usize,
+        (part, indices, vertex): (&model::Part, Range<u32>, i32),
+    ) -> Self {
+        Self {
+            pose: pose.clone(),
+            indices,
+            vertex,
+            instance: 0,
+            count: [1, 1],
+            asset,
+            texture: part.texture,
+            relief: part.relief,
+            finish: part.finish,
+            shine: part.shine,
+        }
+    }
 }
 
 /// Place, finish, whether the camera sees it, which shadow maps take it and tint.
@@ -690,6 +720,7 @@ impl Scene {
         let mut before = std::mem::take(&mut poses.kept);
         #[cfg(test)]
         let mut new_poses = 0;
+        let limbs = ragdoll::held(world);
         // The new poses, made ahead on every core: the loop below then finds them kept.
         if world.multithread {
             let mut missing = HashMap::new();
@@ -698,9 +729,10 @@ impl Scene {
                     continue;
                 };
                 let model = stepped(world, asset, model);
-                let key = Key::new(asset, &model);
+                let held = ragdoll::inside(limbs.get(&id), world.place(id, &model));
+                let key = Key::new(asset, &model, &held);
                 if !before.contains_key(&key) {
-                    missing.entry(key).or_insert((asset, model));
+                    missing.entry(key).or_insert((asset, model, held));
                 }
             }
             let (keys, missing): (Vec<_>, Vec<_>) = missing.into_iter().unzip();
@@ -708,8 +740,8 @@ impl Scene {
             {
                 new_poses += missing.len();
             }
-            let made = threads::map(true, &missing, |(asset, model)| {
-                Arc::new(Pose::new(asset, model))
+            let made = threads::map(true, &missing, |(asset, model, held)| {
+                Arc::new(Pose::new(asset, model, held))
             });
             before.extend(keys.into_iter().zip(made));
         }
@@ -717,22 +749,24 @@ impl Scene {
         let mut found = HashMap::new();
         for (id, model) in world.each::<Model>() {
             let shown = !world.hides(id) && !moves(id);
-            let playing = all && (model.clip.is_some() || model.fade.is_some());
+            let limp = limbs.contains_key(&id);
+            let playing = all && (limp || model.clip.is_some() || model.fade.is_some());
             let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
                 continue;
             };
             let model = stepped(world, asset, model);
-            let key = Key::new(asset, &model);
+            let place = world.place(id, &model);
+            let held = ragdoll::inside(limbs.get(&id), place);
+            let key = Key::new(asset, &model, &held);
             let pose = poses.kept.entry(key).or_insert_with_key(|key| {
                 before.remove(key).unwrap_or_else(|| {
                     #[cfg(test)]
                     {
                         new_poses += 1;
                     }
-                    Arc::new(Pose::new(asset, &model))
+                    Arc::new(Pose::new(asset, &model, &held))
                 })
             });
-            let place = world.place(id, &model);
             let ball = pose.skeleton.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.skeleton.center);
             let visible = all || camera.sees(center, ball);
@@ -754,17 +788,7 @@ impl Scene {
                         let color = [r, g, b, 0.0];
                         of_part(&mut one, world, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
-                        let posed = Posed {
-                            pose: pose.clone(),
-                            indices,
-                            vertex,
-                            instance: 0,
-                            count: [1, 1],
-                            asset: model.asset,
-                            texture: part.texture,
-                            relief: part.relief,
-                            finish: part.finish,
-                        };
+                        let posed = Posed::new(pose, model.asset, (part, indices, vertex));
                         far.push((eye.distance(center), 0, Some(posed), one));
                     }
                 }
@@ -788,6 +812,7 @@ impl Scene {
         }
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
+        let probed = all;
         for mut group in groups {
             if !unsorted {
                 group.members.sort_by_key(|member| !member.3);
@@ -795,18 +820,31 @@ impl Scene {
             let all = group.members.len() as u32;
             let visible = group.members.iter().filter(|member| member.3).count() as u32;
             for (part, indices, vertex) in group.pose.parts(group.level) {
+                // What mixes with what is behind goes with the half seen things, and
+                // here only shades.
+                let mixed = part.cutoff < 0.0;
+                if mixed && probed {
+                    continue;
+                }
                 model_triangles[group.level] += indices.len() / 3 * visible as usize;
+                let one = || Posed::new(&group.pose, group.asset, (part, indices.clone(), vertex));
                 posed.push(Posed {
-                    pose: group.pose.clone(),
-                    indices,
-                    vertex,
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
-                    count: [if unsorted { all } else { visible }, all],
-                    asset: group.asset,
-                    texture: part.texture,
-                    relief: part.relief,
-                    finish: part.finish,
+                    count: match (mixed, unsorted) {
+                        (true, _) => [0, all],
+                        (false, true) => [all, all],
+                        (false, false) => [visible, all],
+                    },
+                    ..one()
                 });
+                for &(_, place, finish, _, _, color) in
+                    group.members.iter().filter(|m| mixed && m.3)
+                {
+                    let mut floats = vec![];
+                    of_part(&mut floats, world, part, place, color, finish);
+                    let center = place.transform_point3(group.pose.skeleton.center);
+                    far.push((eye.distance(center), 0, Some(one()), floats));
+                }
                 for &(_, place, finish, _, caught, color) in &group.members {
                     of_part(&mut instances, world, part, place, color, finish);
                     casts.push(caught);
@@ -1069,7 +1107,7 @@ mod tests {
             for (i, scale) in (0..20).flat_map(|i| [(i, 1.0), (i, -1.0)]) {
                 let mut model = Model::new(0).play(clip);
                 (model.time, model.scale) = (f64::from(i) * 0.1, scale);
-                let pose = Pose::new(&asset, &model);
+                let pose = Pose::new(&asset, &model, &[]);
                 let (center, radius) = (pose.skeleton.center, pose.skeleton.radius);
                 let whole = asset.pose(&model);
                 for v in whole.iter().flatten() {

@@ -27,7 +27,7 @@ pub(crate) use scene::{Scene, meshes, pieces};
 #[cfg(feature = "ui")]
 use crate::Text;
 use crate::World;
-use crate::describe::{FAR, NEAR, lamps};
+use crate::describe::{FAR, Lamp, NEAR, lamps};
 use crate::model::{Asset, Image};
 use glam::Mat4;
 use glam::camera::rh::proj::directx::{orthographic, perspective};
@@ -54,7 +54,7 @@ pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
 const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 176;
-const LAMP_FLOATS: usize = 8;
+const LAMP_FLOATS: usize = 12;
 
 fn bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -82,11 +82,11 @@ fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
 
 /// A texture as the camera pass and as the shadow pass bind it.
 type Skin = [wgpu::BindGroup; 2];
-type Skins = HashMap<[Option<usize>; 3], Skin>;
+type Skins = HashMap<[Option<usize>; 4], Skin>;
 
 /// What a loaded model keeps on the GPU: its vertices at rest, as `skin.wgsl` reads
-/// them, its indices and its textures, one skin for each set of color, normal map
-/// and map of finish that its parts use.
+/// them, its indices and its textures, one skin for each set of color, normal map,
+/// map of finish and glow that its parts use.
 struct Body {
     rest: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -113,6 +113,8 @@ pub(crate) struct Renderer {
     white: Skin,
     /// The normal map of what has none.
     flat: wgpu::TextureView,
+    /// A glow that changes nothing.
+    black: wgpu::TextureView,
     /// Of each loaded model, uploaded on first use, and of which file.
     bodies: Vec<Option<(Weak<Asset>, Body)>>,
     /// Moves the vertices of a model to a pose.
@@ -160,7 +162,7 @@ pub(crate) struct Renderer {
 /// the game, which may take its next step meanwhile.
 pub(crate) struct Gathered {
     scene: Scene,
-    lamps: Vec<(crate::Id, [f32; 3], crate::Light)>,
+    lamps: Vec<Lamp>,
     size: (u32, u32),
     camera: crate::Camera,
     sky: crate::Sky,
@@ -216,12 +218,16 @@ impl Renderer {
             rgba: vec![128, 128, 255, 255],
         };
         let flat = upload(&device, &queue, &flat);
+        let black = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        let black = upload(&device, &queue, &black);
         let white = skin(
             &device,
             [&pipeline, &shadows.pipeline],
-            &blank,
-            &flat,
-            &blank,
+            [&blank, &flat, &blank, &black],
             repeat,
         );
         #[cfg(feature = "ui")]
@@ -245,6 +251,7 @@ impl Renderer {
             wide: None,
             msaa: None,
             flat,
+            black,
             mesh,
             sizes,
             #[cfg(feature = "ui")]
@@ -355,23 +362,30 @@ impl Renderer {
                     .map(|i| upload(&self.device, &self.queue, i))
                     .collect();
                 for part in &asset.parts {
-                    let key = [part.texture, part.relief, part.finish];
-                    if key == [None; 3] {
+                    let key = [part.texture, part.relief, part.finish, part.shine];
+                    if key == [None; 4] {
                         continue;
                     }
-                    let [color, bumps, shine] = key.map(|t| t.map(|t| &asset.textures[t]));
+                    let [color, bumps, finish, shine] = key.map(|t| t.map(|t| &asset.textures[t]));
                     groups.entry(key).or_insert_with(|| {
                         let white = || upload(&self.device, &self.queue, &blank());
                         // shortcut: all are sampled as the color one asks, if there is one.
                         let wrap = color
                             .or(bumps)
+                            .or(finish)
                             .or(shine)
                             .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
                         let color = color.map_or_else(white, |t| images[t.image].clone());
                         let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
-                        let shine = shine.map_or_else(white, |t| images[t.image].clone());
+                        let finish = finish.map_or_else(white, |t| images[t.image].clone());
+                        let shine = shine.map_or(&self.black, |t| &images[t.image]);
                         let pipelines = [&self.pipeline, &self.shadows.pipeline];
-                        skin(&self.device, pipelines, &color, bumps, &shine, wrap)
+                        skin(
+                            &self.device,
+                            pipelines,
+                            [&color, bumps, &finish, shine],
+                            wrap,
+                        )
                     });
                 }
                 let indices: Vec<u8> = asset
@@ -424,21 +438,26 @@ impl Renderer {
                 let pipelines = [&self.pipeline, &self.shadows.pipeline];
                 let repeat = [wgpu::AddressMode::Repeat; 2];
                 let none = upload(&self.device, &self.queue, &blank());
-                skin(&self.device, pipelines, color, bumps, &none, repeat)
+                skin(
+                    &self.device,
+                    pipelines,
+                    [color, bumps, &none, &self.black],
+                    repeat,
+                )
             });
         }
     }
 
     /// The lamps as `render.wgsl` reads them.
-    fn lamp_data(&self, lamps: &[(crate::Id, [f32; 3], crate::Light)], scene: &Scene) -> Vec<f32> {
+    fn lamp_data(&self, lamps: &[Lamp], scene: &Scene) -> Vec<f32> {
         lamps
             .iter()
-            .flat_map(|(id, [x, y, z], l)| {
+            .flat_map(|(id, [x, y, z], l, [i, j, k, rim])| {
                 let [r, g, b] = l.color;
                 // In the w of the color, 1 + which maps are its; 0 without a shadow.
                 let maps = scene.lanterns.iter().position(|one| one.id == *id);
                 let maps = maps.map_or(0.0, |i| (i + 1) as f32);
-                [*x, *y, *z, l.range, r, g, b, maps]
+                [*x, *y, *z, l.range, r, g, b, maps, *i, *j, *k, *rim]
             })
             .collect()
     }
@@ -612,7 +631,11 @@ impl Renderer {
         let tile = |i: u32| self.tile(scene, i, skin).map_or(&self.white[skin], |t| t.1);
         pass.set_vertex_buffer(1, chosen.instances.slice(..));
         for (i, batch) in chosen.batches.iter().enumerate() {
-            if cascade.is_some() && !batch.shades {
+            let taken = match cascade {
+                Some(_) => batch.shades,
+                None => batch.seen,
+            };
+            if !taken {
                 continue;
             }
             #[cfg(test)]
@@ -652,7 +675,9 @@ impl Renderer {
         else {
             return false;
         };
-        let texture = body.skins.get(&[part.texture, part.relief, part.finish]);
+        let texture = body
+            .skins
+            .get(&[part.texture, part.relief, part.finish, part.shine]);
         pass.set_bind_group(1, &texture.unwrap_or(&self.white)[skin], &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_index_buffer(body.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -823,7 +848,10 @@ impl Renderer {
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
-        let reaching = tiles::tiles(seen, lamps.iter().map(|&(_, at, l)| (at.into(), l.range)));
+        let reaching = tiles::tiles(
+            seen,
+            lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range)),
+        );
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
         let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
         let mut faces = faces;
@@ -1342,6 +1370,7 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
+        (Stages::FRAGMENT, texture(float, Shape::D2)),
     ]);
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
@@ -1382,14 +1411,12 @@ fn group(
     })
 }
 
-/// The groups of one image and its normal map, for the camera and for shadows,
-/// which do not look at the normal map.
+/// The groups of one image, its normal map, map of finish and glow, for the camera
+/// and for shadows, which look at the image alone.
 fn skin(
     device: &wgpu::Device,
     [camera, shadow]: [&wgpu::RenderPipeline; 2],
-    color: &wgpu::TextureView,
-    bumps: &wgpu::TextureView,
-    shine: &wgpu::TextureView,
+    [color, bumps, finish, shine]: [&wgpu::TextureView; 4],
     [across, down]: [wgpu::AddressMode; 2],
 ) -> Skin {
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1404,6 +1431,7 @@ fn skin(
         wgpu::BindingResource::TextureView(color),
         wgpu::BindingResource::Sampler(&sampler),
         wgpu::BindingResource::TextureView(bumps),
+        wgpu::BindingResource::TextureView(finish),
         wgpu::BindingResource::TextureView(shine),
     ];
     [
@@ -1945,7 +1973,7 @@ mod tests {
             let seen = view(w.camera, 16.0 / 9.0);
             let lamps = lamps(&w);
             let reaching = time(Box::new(|| {
-                let lamps = lamps.iter().map(|&(_, at, l)| (at.into(), l.range));
+                let lamps = lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range));
                 std::hint::black_box(tiles::tiles(seen, lamps));
             }));
             let mut poses = scene::Poses::default();
@@ -2727,6 +2755,79 @@ mod tests {
         let plain = red(floor(0.0, 0.0));
         assert!(red(floor(1.0, 0.0)) > plain + 40, "{:?}", floor(1.0, 0.0));
         assert!((red(floor(1.0, 1.0)) - red(floor(0.0, 1.0))).abs() <= 2);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_spot_lights_only_inside_its_cone_and_turns_with_its_object() {
+        let wall = |turn: [f32; 3], edge: f32| {
+            let world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                w.spawn((Pos::default(), Shape::Box([9.0, 9.0, 0.2]), Color([1.0; 3])));
+                let color = [2.0; 3];
+                let (range, shadow) = (9.0, false);
+                w.spawn((
+                    Pos([0.0, 0.0, 2.1]),
+                    Light {
+                        color,
+                        range,
+                        shadow,
+                    },
+                    crate::Spot {
+                        way: [0.0, 0.0, -1.0],
+                        cone: 40.0,
+                        edge,
+                    },
+                    Rotation(turn),
+                ));
+            });
+            // The rim is 0.73 m from the middle, 16 pixels.
+            look(&world, [[50, 50], [60, 50], [74, 50], [26, 50]]).map(|c| c[0])
+        };
+        let [middle, inside, right, left] = wall([0.0; 3], 0.0);
+        assert!(middle > 100 && inside > 100, "{middle} {inside}");
+        assert_eq!([right, left], [0; 2]);
+        // It fades toward the rim, and the middle keeps all of it.
+        let soft = wall([0.0; 3], 0.9);
+        assert!(soft[0].abs_diff(middle) < 3 && soft[1] < inside, "{soft:?}");
+        // To the left by 30 degrees: 1.15 m, 25 pixels.
+        let [_, _, right, left] = wall([0.0, 30.0, 0.0], 0.0);
+        assert!(left > 50 && right == 0, "{left} {right}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_file_glows_where_its_picture_says_and_mixes_by_its_alpha() {
+        let sheet = |edit: fn(&mut serde_json::Value)| {
+            crate::model::sheet_with(WrappingMode::ClampToEdge, false, [1.0; 3], edit)
+        };
+        let seen = |glb: &[u8], light: [f32; 3]| {
+            let world = world(|w| {
+                dark(w);
+                w.sky.ambient = light;
+                w.sky.background = [0.0, 1.0, 0.0];
+                w.camera.eye = FRONT;
+                let model = w.load_model(glb);
+                w.spawn((Pos::default(), model));
+            });
+            // Its red part, then the blue one, whose alpha is a quarter.
+            look(&world, [[33, 50], [66, 50]])
+        };
+        // Only the red of the picture passes a red glow, with no light at all.
+        let glows = sheet(|t| {
+            t["materials"][0]["emissiveFactor"] = serde_json::json!([1, 0, 0]);
+            t["materials"][0]["emissiveTexture"] = serde_json::json!({"index": 0});
+        });
+        let [red, blue] = seen(&glows, [0.0; 3]);
+        assert!(
+            near(red, [255, 0, 0], 3) && near(blue, [0; 3], 3),
+            "{red:?} {blue:?}"
+        );
+        let mixes = sheet(|t| t["materials"][0]["alphaMode"] = "BLEND".into());
+        let [red, blue] = seen(&mixes, [1.0; 3]);
+        assert!(near(red, [255, 0, 0], 3), "{red:?}");
+        assert!(near(blue, [0, 191, 64], 4), "{blue:?}");
     }
 
     #[test]

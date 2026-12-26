@@ -1,6 +1,7 @@
 //! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
 
 use crate::lod;
+use crate::ragdoll::Held;
 use crate::textures::encode;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -179,10 +180,13 @@ pub(crate) struct Part {
     /// in green the roughness and in blue the metal.
     pub finish: Option<usize>,
     pub both_sides: bool,
-    /// Alpha under this is not drawn; 0 draws all of it.
+    /// Alpha under this is not drawn; 0 draws all of it. Under 0, its alpha mixes it
+    /// with what is behind.
     pub cutoff: f32,
-    /// What it shines in the dark, as the file says.
+    /// What it shines in the dark, as the file says, when no picture of it does.
     pub glow: [f32; 3],
+    /// That picture, already times the number of the file, into `Asset::textures`.
+    pub shine: Option<usize>,
 }
 
 /// The floats of each of `Skeleton::bones`.
@@ -254,7 +258,9 @@ fn from_zero(tracks: &mut [Track]) -> f32 {
 
 pub(crate) struct Asset {
     /// Parents come before children.
-    order: Vec<(usize, Option<usize>)>,
+    pub order: Vec<(usize, Option<usize>)>,
+    /// Of each node; empty when the file gives none.
+    pub names: Vec<String>,
     rest: Local,
     /// Joint nodes and their inverse bind matrices.
     skins: Vec<Vec<(usize, Mat4)>>,
@@ -331,15 +337,13 @@ fn ignored(file: &Value) -> Vec<String> {
     }
     let positive = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
     let materials = list(&file["materials"]);
-    let glows = |m: &Value| {
-        m["emissiveTexture"].is_object() && list(&m["emissiveFactor"]).iter().any(positive)
-    };
     let second_uv = |m: &Value| {
         let pbr = &m["pbrMetallicRoughness"];
         [
             &pbr["baseColorTexture"],
             &pbr["metallicRoughnessTexture"],
             &m["occlusionTexture"],
+            &m["emissiveTexture"],
         ]
         .iter()
         .any(|t| positive(&t["texCoord"]))
@@ -347,11 +351,6 @@ fn ignored(file: &Value) -> Vec<String> {
     let meshes = list(&file["meshes"]).iter();
     let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
     let found = [
-        ("emission", materials.iter().any(glows)),
-        (
-            "half_transparency",
-            materials.iter().any(|m| m["alphaMode"] == "BLEND"),
-        ),
         ("second_uv", materials.iter().any(second_uv)),
         (
             "nearest_filter",
@@ -378,6 +377,24 @@ fn ignored(file: &Value) -> Vec<String> {
         .chain(extensions.filter_map(Value::as_str))
         .map(str::to_owned)
         .collect()
+}
+
+/// The picture of a glow times the number that the file gives with it.
+#[cfg(feature = "models")]
+fn shine_of(image: &Image, factor: [f32; 3]) -> Image {
+    let light = |v: u8| crate::textures::decode(f32::from(v) / 255.0);
+    let tables = factor.map(|by| {
+        let shown = |v: u8| (encode((light(v) * by).min(1.0)) * 255.0).round() as u8;
+        std::array::from_fn::<u8, 256, _>(|v| shown(v as u8))
+    });
+    let texels = image.rgba.as_chunks::<4>().0.iter();
+    let of = |channel: usize, v: u8| tables[channel][usize::from(v)];
+    Image {
+        rgba: texels
+            .flat_map(|&[r, g, b, _]| [of(0, r), of(1, g), of(2, b), 255])
+            .collect(),
+        ..*image
+    }
 }
 
 /// One image out of the map of roughness and metal and that of occlusion, as large
@@ -510,8 +527,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         .collect();
 
     let mut parts = vec![];
-    // Of each part, the textures that its `finish` is made of.
-    let mut maps = vec![];
+    // Of each part, the textures that its `finish` and its `shine` are made of.
+    let (mut maps, mut shines) = (vec![], vec![]);
     for node in doc.nodes() {
         let Some(mesh) = node.mesh() else { continue };
         let skin = node.skin().map(|s| s.index());
@@ -593,11 +610,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 }
             }
             let emission = primitive.material();
-            // shortcut: a glow painted by a texture is left out, and `ignored` says so.
-            let glow = match emission.emissive_texture() {
+            let factor = emission.emissive_factor();
+            let painted = emission.emissive_texture();
+            let glow = match painted {
                 Some(_) => [0.0; 3],
-                None => emission.emissive_factor().map(encode),
+                None => factor.map(encode),
             };
+            let painted = painted.filter(|t| t.tex_coord() == 0 && factor != [0.0; 3]);
+            shines.push(painted.map(|t| (t.texture().index(), factor)));
             // A material that says nothing about metal is not one here, though
             // glTF would have it be; with a map and no number, the map says.
             let said =
@@ -624,6 +644,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 roughness: material.roughness_factor(),
                 metal,
                 finish: None,
+                shine: None,
                 node: node.index(),
                 skin,
                 coarser: lod::coarser(&vertices, &indices),
@@ -637,8 +658,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                     gltf::material::AlphaMode::Mask => {
                         primitive.material().alpha_cutoff().unwrap_or(0.5)
                     }
-                    // shortcut: no blending; half transparent is cut at the middle.
-                    gltf::material::AlphaMode::Blend => 0.5,
+                    gltf::material::AlphaMode::Blend => -1.0,
                 },
             });
         }
@@ -705,6 +725,33 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         }));
     }
 
+    let mut made = std::collections::HashMap::new();
+    for (part, shine) in parts.iter_mut().zip(shines) {
+        let Some((texture, factor)) = shine else {
+            continue;
+        };
+        let key = (texture, factor.map(f32::to_bits));
+        part.shine = Some(*made.entry(key).or_insert_with(|| {
+            let (source, wrap) = (textures[texture].image, textures[texture].wrap);
+            let image = shine_of(&images[source], factor);
+            images.push(image);
+            textures.push(Texture {
+                image: images.len() - 1,
+                wrap,
+            });
+            textures.len() - 1
+        }));
+    }
+    // Many files ask to be mixed and have nothing to see through. Drawn as solid they
+    // are in the right order, and hide what is behind them.
+    for part in parts.iter_mut().filter(|part| part.cutoff < 0.0) {
+        let image = part.texture.map(|t| &images[textures[t].image]);
+        let clear = image.is_some_and(|i| i.rgba.iter().skip(3).step_by(4).any(|&a| a < 255));
+        if !clear && part.vertices.iter().all(|v| v.color[3] >= 1.0) {
+            part.cutoff = 0.0;
+        }
+    }
+
     let mut clips = vec![];
     for (number, animation) in doc.animations().enumerate() {
         let mut tracks = vec![];
@@ -752,8 +799,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         });
     }
 
+    let names = doc.nodes().map(|n| n.name().unwrap_or_default().into());
     Ok(Arc::new(Asset {
         order,
+        names: names.collect(),
         rest,
         skins,
         parts,
@@ -812,7 +861,12 @@ impl Asset {
 
     /// The triangles of every part as `model` is now, in model space.
     pub fn pose(&self, model: &Model) -> Vec<Vec<Vertex>> {
-        let parts = self.parts.iter().zip(self.vertices(model));
+        self.pose_held(model, &[])
+    }
+
+    /// The same, with some of its bones held where objects are; see `Limb`.
+    pub fn pose_held(&self, model: &Model, held: &[Held]) -> Vec<Vec<Vertex>> {
+        let parts = self.parts.iter().zip(self.vertices(model, held));
         let triangles = parts.map(|(part, (vertices, turned))| {
             let corners = part.indices.iter().map(|&i| vertices[i as usize]);
             let mut out: Vec<Vertex> = corners.collect();
@@ -822,6 +876,25 @@ impl Asset {
             out
         });
         triangles.collect()
+    }
+
+    /// Where every node is in model space, and of each one the points that it moves
+    /// the most.
+    #[cfg(feature = "physics")]
+    pub fn flesh(&self, model: &Model) -> (Vec<Mat4>, Vec<Vec<Vec3>>) {
+        let global = self.global(model, &[]);
+        let mut flesh = vec![vec![]; global.len()];
+        for (part, (vertices, _)) in self.parts.iter().zip(self.vertices(model, &[])) {
+            for v in vertices {
+                let strongest = (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b]));
+                let joint = v.joints[strongest.unwrap_or(0)] as usize;
+                let node = part
+                    .skin
+                    .map_or(part.node, |skin| self.skins[skin][joint].0);
+                flesh[node].push(v.position);
+            }
+        }
+        (global, flesh)
     }
 
     pub fn rig(&self) -> &Rig {
@@ -907,10 +980,10 @@ impl Asset {
         out
     }
 
-    /// The bones of `model` as it is now, for the GPU to move the vertices.
-    pub fn skeleton(&self, model: &Model) -> Skeleton {
+    /// The bones of `model` as it is now, those of `held` where objects are, for the GPU to move the vertices.
+    pub fn skeleton(&self, model: &Model, held: &[Held]) -> Skeleton {
         let rig = self.rig();
-        let global = self.global(model);
+        let global = self.global(model, held);
         let places: Vec<Mat4> = rig.bones.iter().map(|b| global[b.node] * b.bind).collect();
         let mut bones = Vec::with_capacity(places.len() * BONE_FLOATS);
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
@@ -952,7 +1025,7 @@ impl Asset {
     }
 
     /// Where every node is in model space.
-    fn global(&self, model: &Model) -> Vec<Mat4> {
+    fn global(&self, model: &Model, held: &[Held]) -> Vec<Mat4> {
         let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
         if let Some(fade) = &model.fade {
             let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
@@ -968,14 +1041,17 @@ impl Asset {
             let (t, r, s) = local[node];
             let parent = parent.map_or(Mat4::IDENTITY, |p| global[p]);
             global[node] = parent * Mat4::from_scale_rotation_translation(s, r, t);
+            if let Some((_, at)) = held.iter().find(|(held, _)| *held == node) {
+                global[node] = *at;
+            }
         }
         global
     }
 
     /// The vertices of every part as `model` is now, for what reads triangles, and
     /// whether its triangles are turned around. `skin.wgsl` does the same.
-    fn vertices(&self, model: &Model) -> Vec<(Vec<Vertex>, bool)> {
-        let global = self.global(model);
+    fn vertices(&self, model: &Model, held: &[Held]) -> Vec<(Vec<Vertex>, bool)> {
+        let global = self.global(model, held);
         self.parts
             .iter()
             .map(|part| {
@@ -1082,7 +1158,8 @@ impl crate::World {
         let place = self.place(id, &model);
         let mut min = glam::Vec3::MAX;
         let mut max = glam::Vec3::MIN;
-        let posed = self.asset(&model)?.pose(&model);
+        let held = crate::ragdoll::of(self, id, &model);
+        let posed = self.asset(&model)?.pose_held(&model, &held);
         for v in posed.iter().flatten() {
             let p = place.transform_point3(v.position);
             (min, max) = (min.min(p), max.max(p));
@@ -1392,6 +1469,30 @@ mod tests {
                 println!("{count} models, every core {on}: {each:.2} ms a frame");
             }
         }
+    }
+
+    #[test]
+    fn a_file_paints_its_glow_and_is_mixed_only_when_seen_through() {
+        use serde_json::json;
+        let loaded = |edit: fn(&mut Value)| {
+            let wrap = gltf::texture::WrappingMode::Repeat;
+            load(&sheet_with(wrap, false, [1.0; 3], edit)).unwrap()
+        };
+        let asset = loaded(|t| {
+            t["materials"][0]["alphaMode"] = json!("BLEND");
+            t["materials"][0]["emissiveFactor"] = json!([0.5, 1, 0]);
+            t["materials"][0]["emissiveTexture"] = json!({"index": 0});
+        });
+        let part = &asset.parts[0];
+        assert_eq!((part.glow, part.cutoff), ([0.0; 3], -1.0));
+        let made = &asset.images[asset.textures[part.shine.unwrap()].image];
+        // Half the light of red looks like 188; the blue is not of this glow.
+        assert_eq!(made.rgba, [188, 0, 0, 255, 0, 0, 0, 255]);
+        // Without its picture nothing of it is seen through.
+        let asset = loaded(|t| {
+            t["materials"][0] = json!({"alphaMode": "BLEND"});
+        });
+        assert_eq!((asset.parts[0].cutoff, asset.parts[0].shine), (0.0, None));
     }
 
     #[test]

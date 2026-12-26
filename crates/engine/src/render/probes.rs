@@ -65,7 +65,7 @@ struct Seen {
     grid: Grid,
     sky: Sky,
     shadows: u32,
-    lamps: Vec<([f32; 3], Light)>,
+    lamps: Vec<([f32; 3], Light, [f32; 4])>,
     instances: Vec<u32>,
     meshes: Vec<usize>,
     lands: Vec<Terrain>,
@@ -107,7 +107,7 @@ impl Renderer {
             grid,
             sky: world.sky,
             shadows: world.shadows.to_bits(),
-            lamps: lamps.iter().map(|&(_, at, l)| (at, l)).collect(),
+            lamps: lamps.iter().map(|&(_, at, l, aim)| (at, l, aim)).collect(),
             instances: still.instances.iter().map(|v| v.to_bits()).collect(),
             meshes: still
                 .posed
