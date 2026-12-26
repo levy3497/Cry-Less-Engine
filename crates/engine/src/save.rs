@@ -449,7 +449,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     let mut fresh = World::default();
     for id in file.objects {
         let entity = fresh.ecs.spawn(());
-        fresh.ids.insert(id, entity);
+        fresh.name(id, entity);
     }
     for (kind, values) in file.components {
         let codec = game.types.iter().find(|(known, ..)| *known == kind);
@@ -497,7 +497,8 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let value = (codec.write)(&w.ecs, w.global?)?.ok()?;
         Some((codec, value))
     });
-    (w.ecs, w.ids, w.global) = (fresh.ecs, fresh.ids, fresh.global);
+    (w.ecs, w.ids, w.names) = (fresh.ecs, fresh.ids, fresh.names);
+    w.global = fresh.global;
     if let Some((codec, value)) = kept {
         let ecs = &mut w.ecs;
         let entity = *w.global.get_or_insert_with(|| ecs.spawn(()));

@@ -102,7 +102,7 @@ A posição de cada partícula já é uma conta só de emissor, passo e número.
 
 ## Etapa 5: recorte e lâmpadas por cálculo (medida, não entra)
 
-`choosing_time`, em `render/mod.rs`, mede com até 16000 objetos e até 1600 lâmpadas. Escolher o que se vê e que lâmpadas alcançam cada parte da tela é uma fração mínima do quadro: levar isso para a placa não o deixaria mais rápido. O que pesava era montar a lista de instâncias, que procurava cada objeto pelo id várias vezes por quadro. Agora procura uma vez, e `World::each` nenhuma. Se a lista voltar a pesar, o próximo passo é não a refazer inteira (etapa 3).
+`choosing_time`, em `render/mod.rs`, mede com até 16000 objetos e até 1600 lâmpadas. Escolher o que se vê e que lâmpadas alcançam cada parte da tela é uma fração mínima do quadro: levar isso para a placa não o deixaria mais rápido. O que pesava era montar a lista de instâncias, que procurava cada objeto pelo id várias vezes por quadro. Agora os componentes são lidos em blocos, sem procurar por id, também em `World::each`; a memória da lista passa de um quadro para o outro, pois pedir memória nova custava mais que preenchê-la; e com `World::multithread` as formas são divididas entre os núcleos quando são muitas. Se a lista voltar a pesar, o próximo passo é não a refazer inteira (etapa 3).
 
 ```text
 cargo test -p cryless-engine --release --locked --lib choosing_time -- --ignored --nocapture

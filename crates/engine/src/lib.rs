@@ -216,6 +216,9 @@ impl Camera {
 pub struct World {
     ecs: hecs::World,
     ids: BTreeMap<Id, hecs::Entity>,
+    /// The other way of `ids`, by the place of each entity: what reads whole blocks
+    /// of components finds in it whose they are. The global entity has none.
+    names: Vec<Option<Id>>,
     next: u64,
     tick: u64,
     input: input::Input,
@@ -252,8 +255,8 @@ pub struct World {
     pub detail: f32,
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
-    /// Poses of models, floors for paths and the paths of `Follow` are made on every
-    /// core. The game plays the same. Off by default and not part of a save.
+    /// What is drawn, poses of models, floors for paths and the paths of `Follow` are
+    /// made on every core. The game plays the same. Off by default and not part of a save.
     pub multithread: bool,
     /// Walkers push each other apart as upright circles instead of sweeping against one
     /// another: a crowd costs far less, and uses every core with `multithread`. None
@@ -284,7 +287,7 @@ impl World {
         self.next += 1;
         let id = Id(self.next);
         let entity = self.ecs.spawn(components);
-        self.ids.insert(id, entity);
+        self.name(id, entity);
         if !self.changes.watched.is_empty()
             && let Ok(object) = self.ecs.entity(entity)
         {
@@ -295,10 +298,26 @@ impl World {
         id
     }
 
+    /// Makes an entity the object of an id.
+    fn name(&mut self, id: Id, entity: hecs::Entity) {
+        self.ids.insert(id, entity);
+        let place = entity.id() as usize;
+        if self.names.len() <= place {
+            self.names.resize(place + 1, None);
+        }
+        self.names[place] = Some(id);
+    }
+
+    /// The object that an entity is.
+    fn named(&self, entity: hecs::Entity) -> Option<Id> {
+        self.names.get(entity.id() as usize).copied().flatten()
+    }
+
     pub fn despawn(&mut self, id: Id) -> bool {
         let Some(entity) = self.ids.remove(&id) else {
             return false;
         };
+        self.names[entity.id() as usize] = None;
         if let Ok(object) = self.ecs.entity(entity) {
             for kind in object.component_types() {
                 self.changes.removed(kind, id);
@@ -378,11 +397,11 @@ impl World {
 
     /// Every object with a `T`, in creation order.
     pub fn each<T: Component + Clone>(&self) -> Vec<(Id, T)> {
-        let one = |(id, entity): (&Id, &hecs::Entity)| {
-            let found = self.ecs.get::<&T>(*entity).ok()?;
-            Some((*id, (*found).clone()))
-        };
-        self.ids.iter().filter_map(one).collect()
+        let mut every = self.ecs.query::<(hecs::Entity, &T)>();
+        let one = |(entity, found): (_, &T)| Some((self.named(entity)?, found.clone()));
+        let mut found: Vec<(Id, T)> = every.iter().filter_map(one).collect();
+        found.sort_unstable_by_key(|(id, _)| *id);
+        found
     }
 
     pub fn tick(&self) -> u64 {

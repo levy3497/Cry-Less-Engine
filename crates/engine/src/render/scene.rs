@@ -119,18 +119,19 @@ pub(crate) fn meshes() -> [Vec<f32>; 4] {
 }
 
 /// Which mesh, where in the object and how large.
-pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
+pub(crate) fn pieces(shape: Shape) -> impl Iterator<Item = (usize, Mat4)> {
     let piece = |mesh, y, size: [f32; 3]| {
         let at = Mat4::from_translation(Vec3::new(0.0, y, 0.0));
-        (mesh, at * Mat4::from_scale(size.into()))
+        Some((mesh, at * Mat4::from_scale(size.into())))
     };
-    match shape {
-        Shape::Box(size) => vec![piece(0, 0.0, size)],
-        Shape::Sphere(radius) => vec![piece(1, 0.0, [radius * 2.0; 3])],
+    // Not a list: thousands of them each frame would each ask for memory.
+    let pieces = match shape {
+        Shape::Box(size) => [piece(0, 0.0, size), None, None],
+        Shape::Sphere(radius) => [piece(1, 0.0, [radius * 2.0; 3]), None, None],
         Shape::Capsule { radius, height } => {
             let straight = (height - radius * 2.0).max(0.0);
             let wide = radius * 2.0;
-            vec![
+            [
                 piece(1, straight / 2.0, [wide; 3]),
                 piece(1, -straight / 2.0, [wide; 3]),
                 piece(2, 0.0, [wide, straight.max(f32::EPSILON), wide]),
@@ -138,9 +139,10 @@ pub(crate) fn pieces(shape: Shape) -> Vec<(usize, Mat4)> {
         }
         Shape::Cylinder { radius, height } => {
             let size = [radius * 2.0, height, radius * 2.0];
-            vec![piece(2, 0.0, size), piece(3, 0.0, size)]
+            [piece(2, 0.0, size), piece(3, 0.0, size), None]
         }
-    }
+    };
+    pieces.into_iter().flatten()
 }
 
 /// The pieces of every `Beam`, as thin boxes that only shine.
@@ -279,11 +281,6 @@ fn seen_through(opacity: Option<Opacity>, finish: Material) -> f32 {
     }
 }
 
-/// A component of an object already found: finding it by its id costs more.
-fn own<T: crate::Component + Clone>(object: hecs::EntityRef) -> Option<T> {
-    object.get::<&T>().map(|found| (*found).clone())
-}
-
 /// The same model at the last pose of `World::pose_rate`.
 fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
     let rate = f64::from(world.pose_rate);
@@ -409,9 +406,104 @@ impl Pose {
     }
 }
 
-/// The poses of the last frame: a model that keeps still is not posed again.
+/// What one frame leaves for the next.
 #[derive(Default)]
-pub(crate) struct Poses(HashMap<Key, Arc<Pose>>);
+pub(crate) struct Poses {
+    /// The poses of the last frame: a model that keeps still is not posed again.
+    kept: HashMap<Key, Arc<Pose>>,
+    /// Memory to write into. New memory for so much costs several times more than
+    /// filling it.
+    spare: Spare,
+}
+
+impl Poses {
+    /// Takes back the memory of a scene that was drawn.
+    pub fn reuse(&mut self, scene: Scene) {
+        self.spare.instances = scene.instances;
+        self.spare.casts = scene.casts;
+    }
+}
+
+#[derive(Default)]
+struct Spare {
+    solids: Vec<Solid>,
+    shares: Vec<Share>,
+    instances: Vec<f32>,
+    casts: Vec<[bool; PASSES]>,
+}
+
+/// An object with a `Shape`, as it is drawn.
+type Solid = (
+    Id,
+    Shape,
+    Pos,
+    Option<Color>,
+    Option<Material>,
+    Option<Rotation>,
+    Option<Opacity>,
+);
+
+/// What one core makes of its run of the shapes.
+#[derive(Default)]
+struct Share {
+    /// Of each mesh, the instances in view and the others, and the maps that take each.
+    lists: [[Vec<f32>; 2]; 4],
+    masks: [[Vec<[bool; PASSES]>; 2]; 4],
+    far: Vec<Far>,
+    count: [usize; 2],
+    shadows: [usize; CASCADES],
+}
+
+impl Share {
+    fn clear(&mut self) {
+        self.lists
+            .as_flattened_mut()
+            .iter_mut()
+            .for_each(Vec::clear);
+        self.masks
+            .as_flattened_mut()
+            .iter_mut()
+            .for_each(Vec::clear);
+        self.far.clear();
+        (self.count, self.shadows) = Default::default();
+    }
+}
+
+/// The objects drawn as shapes, in creation order. Read in the blocks that the
+/// components are kept in: finding each by its id costs several times more.
+fn solids(world: &World, out: &mut Vec<Solid>, shown: impl Fn(Id) -> bool) {
+    type Parts<'a> = (
+        hecs::Entity,
+        &'a Shape,
+        &'a Pos,
+        Option<&'a Color>,
+        Option<&'a Material>,
+        Option<&'a Rotation>,
+        Option<&'a Opacity>,
+    );
+    let mut every = world
+        .ecs
+        .query::<hecs::Without<Parts, hecs::Or<&Model, &Terrain>>>();
+    out.clear();
+    out.extend(
+        every
+            .iter()
+            .filter_map(|(entity, shape, at, color, finish, turn, clear)| {
+                let id = world.named(entity).filter(|id| shown(*id))?;
+                let (color, finish) = (color.copied(), finish.copied());
+                Some((
+                    id,
+                    *shape,
+                    *at,
+                    color,
+                    finish,
+                    turn.copied(),
+                    clear.copied(),
+                ))
+            }),
+    );
+    out.sort_unstable_by_key(|one| one.0);
+}
 
 /// One part of a pose, drawn once for every model that is in it.
 pub(crate) struct Posed {
@@ -497,13 +589,9 @@ impl Scene {
             }
             false
         };
-        let mut count = [0; 2];
-        let mut lists: [[Vec<f32>; 2]; 4] = Default::default();
-        let mut masks: [[Vec<[bool; PASSES]>; 2]; 4] = Default::default();
         let cascades = still.unwrap_or_else(|| cascades(world, frame));
-        let mut shadows = [0; CASCADES];
         let lanterns = lanterns(world);
-        let mut catch = |id: Id, center: Vec3, radius: f32| {
+        let catch = |shadows: &mut [usize; CASCADES], id: Id, center: Vec3, radius: f32| {
             std::array::from_fn(|i| match cascades.get(i) {
                 Some(cascade) => {
                     let caught = cascade.catches(center, radius);
@@ -515,28 +603,15 @@ impl Scene {
                     .is_some_and(|l| l.catches(Some(id), center, radius)),
             })
         };
-        let mut far: Vec<Far> = vec![];
         let eye = Vec3::from(world.camera.eye);
-        for (id, shape) in world.each::<Shape>() {
-            if world.hides(id) || moves(id) {
-                continue;
-            }
-            let Ok(object) = world.ecs.entity(world.ids[&id]) else {
-                continue;
-            };
-            if object.has::<Model>() || object.has::<Terrain>() {
-                continue;
-            }
-            let Some(Pos(at)) = own(object) else {
-                continue;
-            };
-            let Color([r, g, b]) = own(object).unwrap_or(Color([0.8; 3]));
-            let finish = own(object).unwrap_or_default();
-            let turn = own::<Rotation>(object).unwrap_or_default().quat();
+        let shape = |out: &mut Share, &(id, shape, Pos(at), color, finish, turn, clear): &Solid| {
+            let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
+            let finish = finish.unwrap_or_default();
+            let turn = turn.unwrap_or_default().quat();
             let place = Mat4::from_rotation_translation(turn, at.into());
             let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
-            count[hidden] += 1;
-            let alpha = seen_through(own(object), finish);
+            out.count[hidden] += 1;
+            let alpha = seen_through(clear, finish);
             if alpha < 1.0 || glass(finish) {
                 if !all && hidden == 0 && (alpha > 0.0 || glass(finish)) {
                     for (mesh, piece) in pieces(shape) {
@@ -544,31 +619,59 @@ impl Scene {
                         let mut one = vec![];
                         instance(&mut one, place * piece, color, finish, false, 0.0);
                         one[INSTANCE_FLOATS - 2] = alpha;
-                        far.push((eye.distance(at.into()), mesh, None, one));
+                        out.far.push((eye.distance(at.into()), mesh, None, one));
                     }
                 }
-                continue;
+                return;
             }
-            let caught = catch(id, at.into(), reach(shape));
+            let caught = catch(&mut out.shadows, id, at.into(), reach(shape));
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
-                let out = &mut lists[mesh][hidden];
-                instance(out, place * piece, color, finish, true, 0.0);
-                masks[mesh][hidden].push(caught);
+                let list = &mut out.lists[mesh][hidden];
+                instance(list, place * piece, color, finish, true, 0.0);
+                out.masks[mesh][hidden].push(caught);
             }
-        }
+        };
+        let Spare {
+            mut solids,
+            mut shares,
+            mut instances,
+            mut casts,
+        } = std::mem::take(&mut poses.spare);
+        self::solids(world, &mut solids, |id| !world.hides(id) && !moves(id));
+        let cores = threads::cores(world.multithread, solids.len(), 4000);
+        shares.resize_with(shares.len().max(cores), Share::default);
+        shares.iter_mut().for_each(Share::clear);
+        threads::split(&solids, &mut shares[..cores], |run, out| {
+            run.iter().for_each(|one| shape(out, one));
+        });
         // Not in what stands still: a beam that moves would remake probes.
         if !all {
-            beams(world, &mut lists[0], &mut masks[0]);
+            let last = &mut shares[cores - 1];
+            beams(world, &mut last.lists[0], &mut last.masks[0]);
         }
         let sparks = if all { vec![] } else { particles(world) };
-        let shapes = [0, 1, 2, 3].map(|i| {
-            let [seen, hidden] = [0, 1].map(|j| (lists[i][j].len() / INSTANCE_FLOATS) as u32);
-            [seen, seen + hidden]
+        instances.clear();
+        casts.clear();
+        let shapes = [0, 1, 2, 3].map(|mesh| {
+            let first = casts.len();
+            let [seen, all] = [0, 1].map(|hidden| {
+                for share in &shares {
+                    instances.extend_from_slice(&share.lists[mesh][hidden]);
+                    casts.extend_from_slice(&share.masks[mesh][hidden]);
+                }
+                (casts.len() - first) as u32
+            });
+            [seen, all]
         });
-        let mut instances = lists.concat().concat();
-        let mut casts = masks.concat().concat();
-        let mut before = std::mem::take(&mut poses.0);
+        let (mut count, mut shadows, mut far) = ([0; 2], [0; CASCADES], vec![]);
+        for share in &mut shares {
+            (0..2).for_each(|i| count[i] += share.count[i]);
+            (0..CASCADES).for_each(|i| shadows[i] += share.shadows[i]);
+            far.append(&mut share.far);
+        }
+        (poses.spare.solids, poses.spare.shares) = (solids, shares);
+        let mut before = std::mem::take(&mut poses.kept);
         #[cfg(test)]
         let mut new_poses = 0;
         // The new poses, made ahead on every core: the loop below then finds them kept.
@@ -604,7 +707,7 @@ impl Scene {
             };
             let model = stepped(world, asset, model);
             let key = Key::new(asset, &model);
-            let pose = poses.0.entry(key).or_insert_with_key(|key| {
+            let pose = poses.kept.entry(key).or_insert_with_key(|key| {
                 before.remove(key).unwrap_or_else(|| {
                     #[cfg(test)]
                     {
@@ -617,7 +720,7 @@ impl Scene {
             let ball = pose.skeleton.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.skeleton.center);
             let visible = all || camera.sees(center, ball);
-            let caught = catch(id, center, ball);
+            let caught = catch(&mut shadows, id, center, ball);
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
             let level = if all {
@@ -958,6 +1061,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shapes_drawn_on_every_core_and_in_used_memory_are_the_same() {
+        let mut w = world(|w| {
+            w.camera.eye = FRONT;
+            for i in 0..20_000 {
+                let at = Pos([(i % 140 - 70) as f32, (i % 7) as f32, (i / 140 - 70) as f32]);
+                let (radius, height) = (0.2, 1.0);
+                let id = match i % 3 {
+                    0 => w.spawn((at, Shape::Box([0.4; 3]))),
+                    1 => w.spawn((Shape::Capsule { radius, height }, at, Color([0.5; 3]))),
+                    _ => w.spawn((at, Shape::Cylinder { radius, height }, Opacity(0.5))),
+                };
+                // Its entity goes to the next one, so creation order is not theirs.
+                if i % 11 == 0 {
+                    w.despawn(id);
+                }
+            }
+        });
+        let told = |scene: &Scene| {
+            let clear: Vec<_> = scene.clear.iter().map(|c| (c.shape, c.instance)).collect();
+            let count = (scene.drawn, scene.culled, scene.shadows);
+            (
+                scene.instances.clone(),
+                scene.shapes,
+                scene.casts.clone(),
+                clear,
+                count,
+            )
+        };
+        let mut poses = Poses::default();
+        let scene = Scene::new(&w, (EDGE, EDGE), &mut poses);
+        let one = told(&scene);
+        poses.reuse(scene);
+        assert!(told(&Scene::new(&w, (EDGE, EDGE), &mut poses)) == one);
+        w.multithread = true;
+        for _ in 0..2 {
+            let scene = Scene::new(&w, (EDGE, EDGE), &mut poses);
+            assert!(told(&scene) == one);
+            poses.reuse(scene);
+        }
+        let ids: Vec<Id> = w.each::<Shape>().iter().map(|one| one.0).collect();
+        assert!(ids.is_sorted() && ids.len() == w.ids.len());
     }
 
     /// Slides objects across every edge of the frame, and a model through its
