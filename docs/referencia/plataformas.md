@@ -14,6 +14,8 @@ A [CI](../../.github/workflows/ci.yml) verifica build e testes em Windows e Linu
 - Validar build e execução em ambos os alvos antes de declarar suporte.
 - Distinguir suporte ao ambiente de desenvolvimento do suporte ao runtime distribuído.
 
+A janela do jogo não liga a validação da placa, também na compilação de desenvolvimento; `WGPU_VALIDATION=1` liga. O desenho sem janela (`shot`, testes) continua validando.
+
 ## Pendências
 
 - Versões mínimas de Windows e toolchain.

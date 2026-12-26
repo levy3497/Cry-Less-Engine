@@ -203,6 +203,8 @@ jobs:
           sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
       - name: Open a real window
         if: steps.scope.outputs.docs_only != 'true'
+        env:
+          WGPU_VALIDATION: "1"
         run: sh ci/display.sh ${{ matrix.display }}
       # These draw without a window, so one display is enough. The Rust job saves the cache.
       - name: Render without a window
