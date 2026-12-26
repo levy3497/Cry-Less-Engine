@@ -1686,8 +1686,8 @@ fn model_images(
     if device
         .features()
         .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-        && let Some(file) = &asset.source
-        && let Ok((_, Some(images))) = crate::cooked::split(file)
+        && let Some(added) = asset.source.as_ref().and_then(|s| s.cooked.as_ref())
+        && let Ok((_, Some(images))) = crate::cooked::split(added)
     {
         let images = images.iter();
         return images.map(|i| upload_blocks(device, queue, i)).collect();
@@ -3244,8 +3244,8 @@ mod tests {
         assert!(kept.contains("another file"), "{kept}");
         crate::model::cook_file(&from, &to).unwrap();
         let cooked = crate::model::load(&std::fs::read(&to).unwrap()).unwrap();
-        let file = cooked.source.as_ref().unwrap();
-        assert!(crate::cooked::split(file).unwrap().1.is_some());
+        let added = cooked.source.as_ref().unwrap().cooked.as_ref().unwrap();
+        assert!(crate::cooked::split(added).unwrap().1.is_some());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

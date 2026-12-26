@@ -233,6 +233,37 @@ pub(crate) struct Image {
     pub rgba: Vec<u8>,
 }
 
+/// The images of a file as it brought them, a fraction of the size of their texels.
+pub(crate) struct Source {
+    /// A GLB with those images and nothing else.
+    pictures: Box<[u8]>,
+    /// The ones made from them, in the order they follow.
+    made: Vec<Made>,
+    /// What a cooked file added: its compressed textures.
+    pub cooked: Option<Box<[u8]>>,
+}
+
+/// An image the engine makes from those of the file.
+enum Made {
+    /// See `finish`: the metal map, and the shade map and its strength.
+    Finish(Option<usize>, Option<(usize, f32)>),
+    /// See `shine_of`.
+    Shine(usize, [f32; 3]),
+}
+
+#[cfg(feature = "models")]
+impl Made {
+    fn of(&self, images: &[Image]) -> Image {
+        match *self {
+            Self::Finish(mapped, shade) => finish(
+                mapped.map(|i| &images[i]),
+                shade.map(|(i, strength)| (&images[i], strength)),
+            ),
+            Self::Shine(image, factor) => shine_of(&images[image], factor),
+        }
+    }
+}
+
 /// An image and how it continues past its edges, across and down.
 pub(crate) struct Texture {
     pub image: usize,
@@ -371,11 +402,8 @@ pub(crate) struct Asset {
     pub parts: Vec<Part>,
     /// The texels of its images, until the first GPU takes them; empty of a cooked file.
     images: std::sync::Mutex<Vec<Image>>,
-    /// The file, if it has images: a fraction of their size, to decode them again
-    /// for another GPU, such as that of `shot`.
-    // shortcut: the triangles in it are kept twice; keep only the pictures of the
-    // file if one with few of them and many triangles weighs.
-    pub source: Option<Arc<[u8]>>,
+    /// What its images are made from again, if it has any.
+    pub source: Option<Source>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
     /// What the file has and the engine does not show, for `describe`.
@@ -792,28 +820,7 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         return Err("the file has no mesh".into());
     }
 
-    let mut images: Vec<Image> = images
-        .into_iter()
-        .map(|image| {
-            use gltf::image::Format;
-            let rgba = match image.format {
-                Format::R8G8B8A8 => image.pixels,
-                Format::R8G8B8 => image
-                    .pixels
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .flat_map(|p| [p[0], p[1], p[2], 255])
-                    .collect(),
-                other => return Err(format!("texture format {other:?}; use 8-bit PNG or JPEG")),
-            };
-            Ok(Image {
-                width: image.width,
-                height: image.height,
-                rgba,
-            })
-        })
-        .collect::<Result<_, String>>()?;
+    let mut images = texels(images)?;
     if cooked.is_some() {
         images = (0..doc.images().count()).filter_map(ready).collect();
     }
@@ -831,6 +838,7 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         })
         .collect();
     let mut textures: Vec<Texture> = textures;
+    let mut recipes = vec![];
     let mut made = std::collections::HashMap::new();
     for (part, (mapped, shade)) in parts.iter_mut().zip(maps) {
         if mapped.is_none() && shade.is_none() {
@@ -839,12 +847,12 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         let key = (mapped, shade.map(|(t, strength)| (t, strength.to_bits())));
         part.finish = Some(*made.entry(key).or_insert_with(|| {
             let source = |t: usize| textures[t].image;
-            let image = ready(images.len()).unwrap_or_else(|| {
-                finish(
-                    mapped.map(|t| &images[source(t)]),
-                    shade.map(|(t, strength)| (&images[source(t)], strength)),
-                )
-            });
+            let recipe = Made::Finish(
+                mapped.map(source),
+                shade.map(|(t, strength)| (source(t), strength)),
+            );
+            let image = ready(images.len()).unwrap_or_else(|| recipe.of(&images));
+            recipes.push(recipe);
             let wrap = textures[mapped.or(shade.map(|s| s.0)).unwrap_or(0)].wrap;
             images.push(image);
             textures.push(Texture {
@@ -863,8 +871,9 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         let key = (texture, factor.map(f32::to_bits));
         part.shine = Some(*made.entry(key).or_insert_with(|| {
             let (source, wrap) = (textures[texture].image, textures[texture].wrap);
-            let made = ready(images.len());
-            let image = made.unwrap_or_else(|| shine_of(&images[source], factor));
+            let recipe = Made::Shine(source, factor);
+            let image = ready(images.len()).unwrap_or_else(|| recipe.of(&images));
+            recipes.push(recipe);
             images.push(image);
             textures.push(Texture {
                 image: images.len() - 1,
@@ -943,7 +952,11 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
     {
         return Err("the cooked textures are of another file; cook it again".into());
     }
-    let source = (!images.is_empty()).then(|| whole.into());
+    let source = (!images.is_empty()).then(|| Source {
+        pictures: pictures(&doc, &buffers),
+        made: recipes,
+        cooked: cooked.is_some().then(|| whole[bytes.len()..].into()),
+    });
     if cooked.is_some() {
         images.clear();
     }
@@ -961,6 +974,86 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         solid: Default::default(),
         rig: Default::default(),
     }))
+}
+
+/// The texels of the images of a file, as the GPU takes them.
+#[cfg(feature = "models")]
+fn texels(images: Vec<gltf::image::Data>) -> Result<Vec<Image>, String> {
+    images
+        .into_iter()
+        .map(|image| {
+            use gltf::image::Format;
+            let rgba = match image.format {
+                Format::R8G8B8A8 => image.pixels,
+                Format::R8G8B8 => image
+                    .pixels
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|p| [p[0], p[1], p[2], 255])
+                    .collect(),
+                other => return Err(format!("texture format {other:?}; use 8-bit PNG or JPEG")),
+            };
+            Ok(Image {
+                width: image.width,
+                height: image.height,
+                rgba,
+            })
+        })
+        .collect()
+}
+
+/// A GLB with only the images of another, to keep and decode again.
+#[cfg(feature = "models")]
+fn pictures(doc: &gltf::Document, buffers: &[gltf::buffer::Data]) -> Box<[u8]> {
+    let mut bin = vec![];
+    let mut views = vec![];
+    let images: Vec<Value> = doc
+        .images()
+        .map(|image| match image.source() {
+            gltf::image::Source::Uri { uri, .. } => serde_json::json!({"uri": uri}),
+            gltf::image::Source::View { view, mime_type } => {
+                let data = &buffers[view.buffer().index()][view.offset()..][..view.length()];
+                views.push(serde_json::json!(
+                    {"buffer": 0, "byteOffset": bin.len(), "byteLength": data.len()}
+                ));
+                bin.extend_from_slice(data);
+                serde_json::json!({"bufferView": views.len() - 1, "mimeType": mime_type})
+            }
+        })
+        .collect();
+    let mut json = serde_json::json!({"asset": {"version": "2.0"}, "images": images});
+    if !bin.is_empty() {
+        json["buffers"] = serde_json::json!([{"byteLength": bin.len()}]);
+        json["bufferViews"] = views.into();
+    }
+    let glb = gltf::binary::Glb {
+        header: gltf::binary::Header {
+            magic: *b"glTF",
+            version: 2,
+            length: 0,
+        },
+        json: json.to_string().into_bytes().into(),
+        bin: (!bin.is_empty()).then(|| bin.into()),
+    };
+    glb.to_vec()
+        .expect("small enough, it came in a file")
+        .into()
+}
+
+#[cfg(feature = "models")]
+impl Source {
+    fn decode(&self) -> Result<Vec<Image>, String> {
+        let gltf::Gltf { document, blob } =
+            gltf::Gltf::from_slice(&self.pictures).map_err(|e| e.to_string())?;
+        let buffers = gltf::import_buffers(&document, None, blob).map_err(|e| e.to_string())?;
+        let mut images =
+            texels(gltf::import_images(&document, None, &buffers).map_err(|e| e.to_string())?)?;
+        for made in &self.made {
+            images.push(made.of(&images));
+        }
+        Ok(images)
+    }
 }
 
 /// A model file with its textures already compressed, to load in place of the
@@ -1000,7 +1093,9 @@ impl Asset {
             std::mem::size_of_val(&p.vertices[..]) + std::mem::size_of_val(&p.indices[..])
         });
         let texels = self.kept().iter().map(|i| i.rgba.len()).sum::<usize>();
-        let source = self.source.as_ref().map_or(0, |file| file.len());
+        let source = self.source.as_ref().map_or(0, |source| {
+            source.pictures.len() + source.cooked.as_ref().map_or(0, |added| added.len())
+        });
         parts.sum::<usize>() + texels + source
     }
 
@@ -1011,18 +1106,13 @@ impl Asset {
     }
 
     /// The texels of its images, which it no longer holds after this: decoded from
-    /// the file again when another has taken them.
+    /// its pictures again when another has taken them.
     pub fn take_images(&self) -> Vec<Image> {
         let kept = std::mem::take(&mut *self.kept());
         match &self.source {
             // Without the `models` feature no file is read, so none has images.
             #[cfg(feature = "models")]
-            Some(file) if kept.is_empty() => {
-                // Not the cooked textures: whoever asks for texels cannot use them.
-                let glb = crate::cooked::split(file).expect("it loaded before").0;
-                let again = load(glb).expect("it loaded before");
-                std::mem::take(&mut *again.kept())
-            }
+            Some(source) if kept.is_empty() => source.decode().expect("it loaded before"),
             _ => kept,
         }
     }
@@ -1766,6 +1856,11 @@ mod tests {
         let part = &asset.parts[0];
         assert_eq!((part.glow, part.cutoff), ([0.0; 3], -1.0));
         let made = &asset.take_images()[asset.textures[part.shine.unwrap()].image];
+        // Made again from the pictures that are kept, it is the same.
+        assert_eq!(
+            asset.take_images()[asset.textures[part.shine.unwrap()].image].rgba,
+            made.rgba
+        );
         // Half the light of red looks like 188; the blue is not of this glow.
         assert_eq!(made.rgba, [188, 0, 0, 255, 0, 0, 0, 255]);
         // Without its picture nothing of it is seen through.
@@ -1793,6 +1888,11 @@ mod tests {
         // With a map and no number, the map says.
         assert_eq!((asset.parts[0].metal, asset.parts[0].roughness), (1.0, 1.0));
         let made = &asset.take_images()[asset.textures[asset.parts[0].finish.unwrap()].image];
+        // Made again from the pictures that are kept, it is the same.
+        assert_eq!(
+            asset.take_images()[asset.textures[asset.parts[0].finish.unwrap()].image].rgba,
+            made.rgba
+        );
         // Its texels are red and blue: open and neither rough nor metal, then half
         // shaded and all metal.
         assert_eq!(made.rgba, [255, 0, 0, 255, 127, 0, 255, 255]);
