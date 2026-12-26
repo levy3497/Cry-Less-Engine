@@ -14,6 +14,8 @@ pub(crate) struct State {
     /// None while its file is loading, or after it was unloaded.
     pub(crate) models: Vec<Option<std::sync::Arc<model::Asset>>>,
     pub(crate) files: files::Files,
+    /// The models that only regions asked for.
+    pub(crate) regional: std::collections::BTreeSet<usize>,
     #[cfg(feature = "sound")]
     pub(crate) audio: audio::Audio,
     #[cfg(feature = "ui")]

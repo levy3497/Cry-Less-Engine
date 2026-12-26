@@ -121,3 +121,19 @@ fn game() -> Game {
 - `delta` são os segundos de jogo do passo: 1/60, menos em câmera lenta e zero em pausa. Use-o em tudo que anda sozinho.
 - `set_time_scale` deixa lentas a física, as rotas e a animação, de 0.01 a 1. Sons, menus e a contagem de passos não mudam.
 - `Timer::once` acaba uma vez (`finished`), `Timer::every` repete. Guarde-o em um componente ou global.
+
+## Mundo grande: regiões
+
+Para o que está em memória não crescer com o mapa, declare pedaços do mundo. A engine constrói o pedaço quando `camera.target` chega a `radius` metros do centro e o apaga quando passa de 1,25 vezes isso, soltando os modelos que só ele pediu.
+
+```rust
+// no `Game`: .region("vila", [200.0, 0.0, 0.0], 80.0, vila)
+fn vila(w: &mut World) {
+    let house = w.model_file("house.glb");
+    w.spawn((Pos([200.0, 0.0, 0.0]), house));
+}
+```
+
+- Apagado ou salvo, o pedaço volta como `vila` o constrói: guarde num global o que o jogador mudou e leia ali.
+- `w.remove::<Region>(id)` tira um objeto do pedaço, para ele ficar. Se ele usa modelo, peça o arquivo no `setup`.
+- Modelo cujo `Model` só está num global ou numa variável não conta como em uso: peça de novo por `model_file` ao usar.

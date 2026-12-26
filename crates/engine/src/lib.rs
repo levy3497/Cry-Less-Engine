@@ -52,6 +52,7 @@ mod pause;
 mod physics;
 mod ragdoll;
 mod random;
+mod region;
 mod render;
 mod save;
 mod task;
@@ -87,6 +88,7 @@ pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
 pub use ragdoll::Limb;
+pub use region::Region;
 pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
@@ -523,6 +525,8 @@ pub struct Game {
     ops: Vec<(&'static str, Op)>,
     queries: Vec<fn(&World, &mut Value)>,
     loaded: Vec<fn(&mut World)>,
+    /// The names of the regions.
+    regions: Vec<&'static str>,
     /// What `late_setup` asked for and has not run yet.
     late: Vec<Late>,
     title: Option<String>,

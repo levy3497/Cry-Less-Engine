@@ -44,6 +44,12 @@ struct File {
 #[derive(Default)]
 pub(crate) struct Files(Vec<File>);
 
+impl Files {
+    pub(crate) fn count(&self) -> usize {
+        self.0.len()
+    }
+}
+
 fn path(name: &str) -> PathBuf {
     let relative = Path::new(FOLDER).join(name);
     let exe = std::env::current_exe().ok();
@@ -149,6 +155,25 @@ impl World {
     pub fn unload_sound(&mut self, sound: &Sound) {
         self.parts.audio.unload(sound.asset);
         self.forget(Kind::Sound, sound.asset);
+    }
+
+    /// The files asked for since there were `from` of them are of a region.
+    pub(crate) fn regional_files(&mut self, from: usize) {
+        for file in &self.parts.files.0[from..] {
+            if file.kind == Kind::Model {
+                self.parts.regional.insert(file.asset);
+            }
+        }
+    }
+
+    pub(crate) fn unload_unused_regional(&mut self) {
+        let mut unused = self.parts.regional.clone();
+        for (_, model) in self.ecs.query_mut::<(hecs::Entity, &Model)>() {
+            unused.remove(&model.asset);
+        }
+        for asset in unused {
+            self.unload_model(&Model::new(asset));
+        }
     }
 
     fn forget(&mut self, kind: Kind, asset: usize) {
