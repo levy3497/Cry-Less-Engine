@@ -15,6 +15,7 @@ use crate::{
 use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// A vertex of a plain shape: white, so the instance color shows.
@@ -453,6 +454,8 @@ impl Key {
 
 /// A model in one pose, and its vertices on the GPU once it posed them.
 pub(crate) struct Pose {
+    /// Never that of another pose: an address may be used again.
+    pub serial: u64,
     pub asset: Arc<Asset>,
     pub skeleton: Skeleton,
     pub(super) buffer: OnceLock<wgpu::Buffer>,
@@ -460,7 +463,9 @@ pub(crate) struct Pose {
 
 impl Pose {
     fn new(asset: &Arc<Asset>, model: &Model, held: &[Held]) -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
         Self {
+            serial: MADE.fetch_add(1, Ordering::Relaxed),
             asset: asset.clone(),
             skeleton: asset.skeleton(model, held),
             buffer: OnceLock::new(),
