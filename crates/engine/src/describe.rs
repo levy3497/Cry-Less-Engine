@@ -5,7 +5,9 @@
 use crate::Text;
 #[cfg(feature = "physics")]
 use crate::physics::Physics;
-use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, World};
+use crate::{
+    Color, Id, Light, Material, Model, Name, Pattern, Pos, Probes, Rotation, Shape, Terrain, World,
+};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -388,8 +390,67 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     (shown, warnings)
 }
 
+/// What is on and changes nothing in the image, because of something else.
+pub(crate) fn idle(world: &World) -> Vec<Value> {
+    let sky = world.sky;
+    let mut told = vec![];
+    if effects_off(world) {
+        told.push(json!({"code": "effects_off"}));
+    }
+    let mut tell = |what: &str, needs: &str, ids: Vec<Id>| {
+        let mut one = json!({"code": "no_effect", "what": what, "needs": needs});
+        if !ids.is_empty() {
+            one["total"] = json!(ids.len());
+            one["ids"] = json!(&ids[..ids.len().min(5)]);
+        }
+        told.push(one);
+    };
+    let real = "`sky.exposure` above 0";
+    let finished = |has: fn(&Material) -> bool| -> Vec<Id> {
+        let all = world.each::<Material>().into_iter();
+        all.filter(|(_, m)| has(m)).map(|(id, _)| id).collect()
+    };
+    if sky.exposure <= 0.0 {
+        if sky.auto_exposure > 0.0 {
+            tell("sky.auto_exposure", real, vec![]);
+        }
+        // The two values that a sky begins with were not asked for.
+        if ![[0.0; 3], crate::Sky::day().ground].contains(&sky.ground) {
+            tell("sky.ground", real, vec![]);
+        }
+        let metals = finished(|m| m.metal.is_some_and(|v| v > 0.0));
+        if !metals.is_empty() {
+            tell("Material.metal", real, metals);
+        }
+        let probes: Vec<Id> = world.each::<Probes>().iter().map(|p| p.0).collect();
+        if !probes.is_empty() {
+            tell("Probes", real, probes);
+        }
+    }
+    if sky.soft > 0.0 && world.shadows <= 0.0 && !world.each::<Light>().iter().any(|l| l.1.shadow) {
+        tell(
+            "sky.soft",
+            "`shadows` above 0 or a `Light` with `shadow`",
+            vec![],
+        );
+    }
+    if !cfg!(feature = "effects") {
+        let glass = finished(|m| m.refraction > 0.0);
+        if !glass.is_empty() {
+            tell("Material.refraction", "the `effects` feature", glass);
+        }
+    }
+    let mut painted = finished(|m| matches!(m.pattern, Some(Pattern::Image { .. })));
+    painted.retain(|&id| world.has::<Model>(id));
+    if !painted.is_empty() {
+        let needs = "a `Shape` or `Terrain`; the picture of a `Model` is in its file";
+        tell("Pattern::Image", needs, painted);
+    }
+    told
+}
+
 /// Whether something is on that only the `effects` feature draws, without it.
-pub(crate) fn effects_off(world: &World) -> bool {
+fn effects_off(world: &World) -> bool {
     let sky = world.sky;
     let numbers = [
         sky.exposure,
@@ -411,7 +472,7 @@ pub(crate) fn effects_off(world: &World) -> bool {
     let asked = sky.smooth
         || sky.taa
         || sky.smaa
-        || numbers.iter().any(|&v| v > 0.0)
+        || numbers.iter().any(|&v| v != 0.0)
         || !world.effect.is_empty()
         || world.panorama.is_some();
     asked && !cfg!(feature = "effects")
@@ -552,10 +613,7 @@ pub(crate) fn describe(
         .filter_map(|(i, asset)| Some((i, asset.as_ref()?)))
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
-    let mut told = vec![];
-    if effects_off(world) {
-        told.push(json!({"code": "effects_off"}));
-    }
+    let mut told = idle(world);
     if let Err(error) = crate::effect::check(&world.effect) {
         told.push(json!({"code": "bad_effect", "error": error}));
     }
@@ -727,6 +785,42 @@ mod tests {
         let mut g = crate::Game::new().setup(|w| w.sky.bloom = 1.0);
         let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
         assert!(told.contains("effects_off"), "{told}");
+    }
+
+    #[test]
+    fn what_is_on_and_changes_nothing_is_told_with_what_it_needs() {
+        let mut g = Game::new().setup(|w| {
+            crate::lit(w);
+            w.sky.auto_exposure = 1.0;
+            (w.sky.soft, w.shadows) = (1.0, 0.0);
+            for metal in [Some(1.0), Some(0.0), None] {
+                w.spawn((
+                    Pos::default(),
+                    Shape::Sphere(1.0),
+                    Material {
+                        metal,
+                        ..Default::default()
+                    },
+                ));
+            }
+        });
+        let told = |g: &mut Game| -> Vec<Value> {
+            let reply = g.handle(&json!({"op": "describe"}));
+            let all = reply["warnings"].as_array().unwrap().iter();
+            all.filter(|w| w["code"] == "no_effect").cloned().collect()
+        };
+        let all = told(&mut g);
+        let what: Vec<&Value> = all.iter().map(|w| &w["what"]).collect();
+        assert_eq!(what, ["sky.auto_exposure", "Material.metal", "sky.soft"]);
+        assert_eq!(all[1]["total"], 1);
+        assert_eq!(all[1]["needs"], "`sky.exposure` above 0");
+        // `set` answers with them too, and none is left once they are given.
+        let set = |g: &mut Game, field: &str| {
+            g.handle(&json!({"op": "set", "field": field, "value": 1.0}))["warnings"].to_string()
+        };
+        assert!(!set(&mut g, "sky.exposure").contains("Material.metal"));
+        assert!(!set(&mut g, "shadows").contains("no_effect"));
+        assert!(told(&mut g).is_empty());
     }
 
     #[test]

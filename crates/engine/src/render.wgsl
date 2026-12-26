@@ -57,7 +57,8 @@ struct In {
     // w: roughness.
     @location(9) glow: vec4f,
     // w: 0 none, 1 checker, 2 grid, 3 a picture, whose x and y say which, 4 the
-    // finish of a model's file.
+    // finish of a model's file, whose x and y are 1 when its map says the roughness
+    // and the metal.
     @location(10) pattern: vec4f,
     // Size, then line width.
     @location(11) measure: vec4f,
@@ -390,6 +391,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     let map = textureSample(relief, image_sampler, uv).xyz;
     var shine = textureSample(finish, image_sampler, uv).rgb;
     if v.pattern.w != 4.0 { shine = vec3f(1.0); }
+    shine = select(shine, vec3f(1.0), vec3<bool>(false, v.pattern.x == 0.0, v.pattern.y == 0.0));
     let roughness = v.glow.w * shine.g;
     let metal = v.sides.w * shine.b;
     let real = frame.sun_color.w == 1.0;
@@ -397,7 +399,8 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     var normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let rough = bumped(normal, v.world, uv, map);
     if texel.a < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
-    if real { normal = rough; }
+    // Without a map there is one flat pixel, which rounds a little off level.
+    if real || textureDimensions(relief).x > 1u { normal = rough; }
     var base = lit(patterned(v, texel.rgb));
     base = painted(base, v.world, normalize(v.normal), dpdx(v.world), dpdy(v.world));
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
