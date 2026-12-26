@@ -193,10 +193,7 @@ mod limp {
                         .map(|&b| (b, (from * bones[b]).to_cols_array()))
                         .collect(),
                 };
-                let name = match asset.names[piece.bone].as_str() {
-                    "" => format!("bone {}", piece.bone),
-                    name => name.to_owned(),
-                };
+                let name = asset.names[piece.bone].clone();
                 let body = Body {
                     friction: 0.8,
                     ..Body::new(mass * share(piece) / shares)

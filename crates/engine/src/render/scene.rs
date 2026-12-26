@@ -300,6 +300,12 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
         fade.time = step(&fade.clip, fade.time, fade.playback);
         fade.elapsed = ((f64::from(fade.elapsed) * rate).floor() / rate) as _;
     }
+    for layer in &mut model.layers {
+        layer.time = step(&Some(layer.clip.clone()), layer.time, layer.playback);
+        // As many steps as poses while it comes in.
+        let steps = (rate as f32 * layer.seconds).max(1.0);
+        layer.shown = (layer.shown * steps).round() / steps;
+    }
     model
 }
 
@@ -355,6 +361,8 @@ struct Key {
     /// The clip playing and the one giving way, with their times.
     clips: [Option<(Option<String>, u64, u8)>; 2],
     weight: [u32; 2],
+    /// Of each `Layer`, its bone, its clip with the time, and how much it shows.
+    layers: Vec<(String, String, u64, u8, u32)>,
     mirrored: bool,
     /// The bones that a `Limb` holds, and where.
     held: Vec<(usize, [u32; 16])>,
@@ -375,6 +383,15 @@ impl Key {
                 fade.and_then(|f| clip(&f.clip, f.time, f.playback)),
             ],
             weight: fade.map_or([0; 2], |f| [f.elapsed.to_bits(), f.seconds.to_bits()]),
+            layers: model
+                .layers
+                .iter()
+                .map(|l| {
+                    let (bone, clip) = (l.bone.clone(), l.clip.clone());
+                    let (time, shown) = (l.time.to_bits(), l.shown.to_bits());
+                    (bone, clip, time, l.playback as u8, shown)
+                })
+                .collect(),
             mirrored: model.mirrored(),
             held: held
                 .iter()
@@ -750,7 +767,8 @@ impl Scene {
         for (id, model) in world.each::<Model>() {
             let shown = !world.hides(id) && !moves(id);
             let limp = limbs.contains_key(&id);
-            let playing = all && (limp || model.clip.is_some() || model.fade.is_some());
+            let clips = model.clip.is_some() || model.fade.is_some() || !model.layers.is_empty();
+            let playing = all && (limp || clips);
             let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
                 continue;
             };

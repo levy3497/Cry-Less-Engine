@@ -1,7 +1,7 @@
 ## Modelos
 
 ```rust
-use cryless::{Collider, Id, Model, Playback, Pos, Walker, World};
+use cryless::{Collider, Id, Layer, Model, Playback, Pos, Walker, World};
 
 /// Modelo próprio: Blender (`blender -b -P criar.py` exporta o `.glb` para `resources/`).
 fn hero(w: &mut World) -> Id {
@@ -23,7 +23,22 @@ fn animate(w: &mut World, hero: Id) {
 fn once(model: Model) -> Model {
     Model { playback: Playback::Once, speed: 1.5, ..model.play("jump") }
 }
+
+/// Atira da coluna para cima enquanto as pernas andam; sai sozinho no fim do clipe.
+fn shoot(model: Model) -> Model {
+    model.over(Layer::new("spine", "shoot"))
+}
+
+/// Mira enquanto segura o botão. Pode ser chamado em todo passo.
+fn aim(model: Model, held: bool) -> Model {
+    if !held {
+        return model.lift("spine");
+    }
+    model.over(Layer { playback: Playback::Loop, ..Layer::new("spine", "aim") })
+}
 ```
+
+Camadas (`Layer`): o clipe move o osso que você der e os que estão abaixo dele; o resto do corpo segue o clipe do modelo. O nome do osso é o do arquivo; um que não existe dá `no_bone`, com a lista dos que há. Outra camada no mesmo osso toma o lugar aos poucos, em `seconds`; em ossos diferentes elas somam (acenar com um braço e mirar com o outro).
 
 `stretch: [1.0, 2.0, 1.0]` estica o modelo por eixo, e o `Collider::mesh` ou `hull` feito dele.
 

@@ -242,6 +242,10 @@ fn every_mistake_is_told_and_none_stops_the_game() {
             let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
             w.spawn((UP, model.play("missing")));
         }),
+        ("no_bone", |w| {
+            let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+            w.spawn((UP, model.over(Layer::new("missing", "turn"))));
+        }),
         ("no_model", |w| {
             let mut model = w.load_model(include_bytes!("../fixtures/clips.glb"));
             model.asset = 9;

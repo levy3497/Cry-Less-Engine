@@ -52,6 +52,63 @@ pub struct Model {
     pub offset: [f32; 3],
     /// The clip that is giving way to the current one.
     pub fade: Option<Fade>,
+    /// Clips that play over it on a part of the body, the last one on top.
+    /// The engine advances them; `over` and `lift` add and take them away.
+    #[serde(default)]
+    pub layers: Vec<Layer>,
+}
+
+/// A clip that moves one bone and those under it, while the clip of the `Model` has
+/// the others: shooting from the spine up while the legs walk. What the clip has no
+/// keys for stays as it was.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    /// By its name in the file; one without a name is its number: "0".
+    pub bone: String,
+    pub clip: String,
+    /// `Once` goes away by itself at the end.
+    pub playback: Playback,
+    pub speed: f32,
+    /// How long it takes to come in, and to go away.
+    pub seconds: f32,
+    /// Seconds since it started, at `speed`.
+    pub time: f64,
+    /// How much of it shows now, from 0 to 1.
+    pub shown: f32,
+    /// It is going away.
+    pub leaving: bool,
+}
+
+impl Layer {
+    /// Plays a clip once. Change what differs:
+    /// `Layer { playback: Playback::Loop, ..Layer::new("spine", "aim") }`.
+    pub fn new(bone: &str, clip: &str) -> Self {
+        Self {
+            bone: bone.to_owned(),
+            clip: clip.to_owned(),
+            playback: Playback::Once,
+            speed: 1.0,
+            seconds: 0.15,
+            time: 0.0,
+            shown: 0.0,
+            leaving: false,
+        }
+    }
+
+    /// Goes on by `seconds` of game time, with a clip that is this long.
+    fn advance(&mut self, seconds: f64, duration: f32) {
+        self.time += f64::from(self.speed) * seconds;
+        // It is gone when the clip ends; one shorter than that has half to come in.
+        let duration = f64::from(duration);
+        let left = f64::from(self.seconds * self.speed).min(duration / 2.0);
+        self.leaving |= self.playback == Playback::Once && self.time >= duration - left;
+        let step = match self.seconds > 0.0 {
+            true => seconds as f32 / self.seconds,
+            false => 1.0,
+        };
+        let way = if self.leaving { -step } else { step };
+        self.shown = (self.shown + way).clamp(0.0, 1.0);
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -90,6 +147,7 @@ impl Model {
             stretch: whole(),
             offset: [0.0; 3],
             fade: None,
+            layers: vec![],
         }
     }
 
@@ -123,6 +181,26 @@ impl Model {
             fade: Some(fade),
             ..self.play(clip)
         }
+    }
+
+    /// Plays a clip on a part of the body, over the one of the whole. Does nothing
+    /// when that bone already has it, so a game may call it on every step; another
+    /// clip on the same bone takes its place gradually.
+    pub fn over(mut self, layer: Layer) -> Self {
+        let mut same = self.layers.iter().filter(|l| !l.leaving);
+        if !same.any(|l| (&l.bone, &l.clip) == (&layer.bone, &layer.clip)) {
+            self = self.lift(&layer.bone);
+            self.layers.push(layer);
+        }
+        self
+    }
+
+    /// Takes away gradually what plays on this bone.
+    pub fn lift(mut self, bone: &str) -> Self {
+        for layer in self.layers.iter_mut().filter(|l| l.bone == bone) {
+            layer.leaving = true;
+        }
+        self
     }
 
     /// Goes on by `seconds` of game time.
@@ -232,6 +310,32 @@ pub(crate) struct Clip {
 
 type Local = Vec<(Vec3, Quat, Vec3)>;
 
+impl Clip {
+    /// Moves what it has keys for to where it is at `time`.
+    fn pose(&self, time: f32, local: &mut Local) {
+        for track in &self.tracks {
+            let after = track.times.partition_point(|t| *t <= time);
+            let a = after.saturating_sub(1);
+            let b = after.min(track.times.len() - 1);
+            let span = track.times[b] - track.times[a];
+            let mix = if track.step || span <= 0.0 {
+                0.0
+            } else {
+                ((time - track.times[a]) / span).clamp(0.0, 1.0)
+            };
+            let (t, r, s) = &mut local[track.node];
+            match &track.values {
+                Values::Translation(v) if track.cubic => *t = spline(v, a, b, mix, span),
+                Values::Rotation(v) if track.cubic => *r = spline(v, a, b, mix, span).normalize(),
+                Values::Scale(v) if track.cubic => *s = spline(v, a, b, mix, span),
+                Values::Translation(v) => *t = v[a].lerp(v[b], mix),
+                Values::Rotation(v) => *r = v[a].slerp(v[b], mix),
+                Values::Scale(v) => *s = v[a].lerp(v[b], mix),
+            }
+        }
+    }
+}
+
 /// The cubic spline of glTF between keys `a` and `b`, `span` seconds apart, at `s` of the way.
 fn spline<T>(v: &[T], a: usize, b: usize, s: f32, span: f32) -> T
 where
@@ -259,7 +363,7 @@ fn from_zero(tracks: &mut [Track]) -> f32 {
 pub(crate) struct Asset {
     /// Parents come before children.
     pub order: Vec<(usize, Option<usize>)>,
-    /// Of each node; empty when the file gives none.
+    /// Of each node; its number when the file gives none.
     pub names: Vec<String>,
     rest: Local,
     /// Joint nodes and their inverse bind matrices.
@@ -799,7 +903,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         });
     }
 
-    let names = doc.nodes().map(|n| n.name().unwrap_or_default().into());
+    let named = |n: gltf::Node| {
+        n.name()
+            .map_or_else(|| n.index().to_string(), str::to_owned)
+    };
+    let names = doc.nodes().map(named);
     Ok(Arc::new(Asset {
         order,
         names: names.collect(),
@@ -832,31 +940,19 @@ impl Asset {
     /// Local translation, rotation and scale of every node.
     fn local(&self, clip: Option<&str>, elapsed: f64, playback: Playback) -> Local {
         let mut local = self.rest.clone();
-        let Some(clip) = clip.and_then(|c| self.clip(c)) else {
-            return local;
-        };
-        let time = playback.time(elapsed, clip.duration);
-        for track in &clip.tracks {
-            let after = track.times.partition_point(|t| *t <= time);
-            let a = after.saturating_sub(1);
-            let b = after.min(track.times.len() - 1);
-            let span = track.times[b] - track.times[a];
-            let mix = if track.step || span <= 0.0 {
-                0.0
-            } else {
-                ((time - track.times[a]) / span).clamp(0.0, 1.0)
-            };
-            let (t, r, s) = &mut local[track.node];
-            match &track.values {
-                Values::Translation(v) if track.cubic => *t = spline(v, a, b, mix, span),
-                Values::Rotation(v) if track.cubic => *r = spline(v, a, b, mix, span).normalize(),
-                Values::Scale(v) if track.cubic => *s = spline(v, a, b, mix, span),
-                Values::Translation(v) => *t = v[a].lerp(v[b], mix),
-                Values::Rotation(v) => *r = v[a].slerp(v[b], mix),
-                Values::Scale(v) => *s = v[a].lerp(v[b], mix),
-            }
+        if let Some(clip) = clip.and_then(|c| self.clip(c)) {
+            clip.pose(playback.time(elapsed, clip.duration), &mut local);
         }
         local
+    }
+
+    /// Of each node, whether it is this bone or under it; none without that bone.
+    fn under(&self, bone: &str) -> Vec<bool> {
+        let mut under = vec![false; self.names.len()];
+        for &(node, parent) in &self.order {
+            under[node] = self.names[node] == bone || parent.is_some_and(|p| under[p]);
+        }
+        under
     }
 
     /// The triangles of every part as `model` is now, in model space.
@@ -1036,6 +1132,20 @@ impl Asset {
                 *s = fs.lerp(*s, weight);
             }
         }
+        for layer in &model.layers {
+            let Some(clip) = self.clip(&layer.clip) else {
+                continue;
+            };
+            let mut over = local.clone();
+            clip.pose(layer.playback.time(layer.time, clip.duration), &mut over);
+            let under = self.under(&layer.bone);
+            let moved = local.iter_mut().zip(over).zip(under);
+            for (((t, r, s), (ot, or, os)), _) in moved.filter(|(_, under)| *under) {
+                *t = t.lerp(ot, layer.shown);
+                *r = r.slerp(or, layer.shown);
+                *s = s.lerp(os, layer.shown);
+            }
+        }
         let mut global = vec![Mat4::IDENTITY; local.len()];
         for &(node, parent) in &self.order {
             let (t, r, s) = local[node];
@@ -1129,13 +1239,23 @@ impl crate::World {
         for (id, mut model) in self.each::<Model>() {
             let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
             let was = elapsed(&model);
-            let Some(name) = &model.clip else { continue };
-            // It stays as it is, and `describe` says why.
-            if self.asset(&model).is_none_or(|a| a.clip(name).is_none()) {
+            let Some(asset) = self.asset(&model) else {
                 continue;
+            };
+            let seconds = f64::from(self.time_scale()) / 60.0;
+            // A clip that is not there stays as it is, and `describe` says why.
+            if model.clip.as_ref().is_some_and(|c| asset.clip(c).is_some()) {
+                model.advance(seconds);
             }
-            model.advance(f64::from(self.time_scale()) / 60.0);
-            if was != elapsed(&model) {
+            let layered = !model.layers.is_empty() && seconds != 0.0;
+            if layered {
+                for layer in &mut model.layers {
+                    let duration = asset.clip(&layer.clip).map(|c| c.duration);
+                    layer.advance(seconds, duration.unwrap_or(f32::INFINITY));
+                }
+                model.layers.retain(|l| !l.leaving || l.shown > 0.0);
+            }
+            if layered || was != elapsed(&model) {
                 self.set(id, model);
             }
         }
@@ -1436,6 +1556,54 @@ mod tests {
         }
         assert!(fading.fade.is_none() && same(&points(&fading), &points(&new)));
         assert!(fading.fade_to("reach", 0.5).fade.is_none());
+    }
+
+    #[test]
+    fn a_layer_moves_only_its_part_of_the_body_and_leaves_at_the_end() {
+        let asset = load(include_bytes!("../fixtures/clips.glb")).unwrap();
+        let bones = |m: &Model| asset.global(m, &[]);
+        let same = |a: Mat4, b: Mat4| a.abs_diff_eq(b, 1e-4);
+        // `turn` moves bone 2, under 1, and `reach` moves both.
+        let mut whole = Model::new(0).play("reach");
+        whole.time = 0.5;
+        let shown = |bone: &str, clip: &str| {
+            let mut model = whole.clone().over(Layer::new(bone, clip));
+            (model.layers[0].shown, model.layers[0].time) = (1.0, 0.3);
+            bones(&model)
+        };
+        let (plain, turned) = (bones(&whole), shown("2", "turn"));
+        assert!(same(plain[1], turned[1]) && !same(plain[2], turned[2]));
+        // Without keys for its place, the bone keeps the one of the clip under it.
+        assert!(plain[2].w_axis.abs_diff_eq(turned[2].w_axis, 1e-4));
+        // On another bone, or on none, it changes nothing.
+        for bone in ["3", "missing"] {
+            assert!(same(plain[2], shown(bone, "turn")[2]), "{bone}");
+        }
+
+        let mut w = crate::World::default();
+        let model = w.load_model(include_bytes!("../fixtures/clips.glb"));
+        let id = w.spawn((crate::Pos::default(), model));
+        let layers = |w: &crate::World| w.get::<Model>(id).unwrap().layers;
+        let over = |w: &mut crate::World, layer: Layer| {
+            let model = w.get::<Model>(id).unwrap().over(layer);
+            w.set(id, model);
+        };
+        let looped = Layer {
+            playback: Playback::Loop,
+            ..Layer::new("2", "turn")
+        };
+        for _ in 0..600 {
+            over(&mut w, looped.clone());
+            w.animate();
+        }
+        // Asked for again on every step, it is one, and it stays.
+        assert_eq!((layers(&w).len(), layers(&w)[0].shown), (1, 1.0));
+        over(&mut w, Layer::new("2", "reach"));
+        assert!(layers(&w).len() == 2 && layers(&w)[0].leaving);
+        for _ in 0..600 {
+            w.animate();
+        }
+        assert!(layers(&w).is_empty(), "both are gone");
     }
 
     #[test]

@@ -215,12 +215,24 @@ fn running(w: &World) -> bool {
 
 fn animation_check(w: &World, out: &mut Vec<Value>) {
     for (id, model) in w.each::<Model>() {
-        let (Some(asset), Some(name)) = (w.asset(&model), &model.clip) else {
+        let Some(asset) = w.asset(&model) else {
             continue;
         };
-        if asset.clip(name).is_none() {
-            let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
-            out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
+        for name in model
+            .clip
+            .iter()
+            .chain(model.layers.iter().map(|l| &l.clip))
+        {
+            if asset.clip(name).is_none() {
+                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
+                out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
+            }
+        }
+        for bone in model.layers.iter().map(|l| &l.bone) {
+            if !asset.names.contains(bone) {
+                let has = &asset.names[..asset.names.len().min(64)];
+                out.push(json!({"code": "no_bone", "id": id, "bone": bone, "has": has}));
+            }
         }
     }
 }

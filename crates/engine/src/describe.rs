@@ -585,6 +585,11 @@ pub(crate) fn describe(
             entry.insert("terrain".into(), json!([low[1], high[1]]));
         } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
+            if !model.layers.is_empty() {
+                let layers = model.layers.iter();
+                let layers = layers.map(|l| json!({"bone": l.bone, "clip": l.clip}));
+                entry.insert("layers".into(), layers.collect());
+            }
             if let Some(Color(rgb)) = world.get(id) {
                 let rgb = rgb.map(|v| (v * 255.0).round() as u8);
                 entry.insert("color".into(), json!(rgb));
