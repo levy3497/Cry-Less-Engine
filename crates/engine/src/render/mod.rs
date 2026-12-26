@@ -216,6 +216,7 @@ impl Renderer {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_features: adapter.features()
                     & (wgpu::Features::INDIRECT_FIRST_INSTANCE
+                        | wgpu::Features::TEXTURE_COMPRESSION_BC
                         | wgpu::Features::TIMESTAMP_QUERY
                         | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
                 // A GPU below the usual limits still opens, asking only for its own.
@@ -411,11 +412,7 @@ impl Renderer {
             }
             let entry = asset.as_ref().map(|asset| {
                 let mut groups = Skins::new();
-                let images: Vec<_> = asset
-                    .images
-                    .iter()
-                    .map(|i| upload(&self.device, &self.queue, i))
-                    .collect();
+                let images = model_images(&self.device, &self.queue, asset);
                 for part in &asset.parts {
                     let key = [part.texture, part.relief, part.finish, part.shine];
                     if key == [None; 4] {
@@ -1671,6 +1668,72 @@ fn skin(
         group(device, &camera.get_bind_group_layout(1), &resources),
         group(device, &shadow.get_bind_group_layout(1), &resources[..2]),
     ]
+}
+
+/// The images of a model on the GPU: its compressed ones where the GPU reads them.
+fn model_images(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    asset: &crate::model::Asset,
+) -> Vec<wgpu::TextureView> {
+    #[cfg(feature = "models")]
+    if !asset.cooked.is_empty() {
+        if device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            let images = asset.images.iter().zip(&asset.cooked);
+            return images
+                .map(|(image, blocks)| upload_blocks(device, queue, image, blocks))
+                .collect();
+        }
+        let glb = asset.source.as_ref().expect("kept with the blocks");
+        let decoded = crate::model::load(glb).expect("it loaded before, but for the images");
+        return model_images(device, queue, &decoded);
+    }
+    let images = asset.images.iter();
+    images.map(|i| upload(device, queue, i)).collect()
+}
+
+#[cfg(feature = "models")]
+fn upload_blocks(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &Image,
+    blocks: &[u8],
+) -> wgpu::TextureView {
+    // The levels too large for this GPU are left out, as in `upload`.
+    let most = device.limits().max_texture_dimension_2d;
+    let mut levels = crate::cooked::levels(image.width, image.height).peekable();
+    let mut start = 0;
+    while let Some(&(width, height, size)) = levels.peek()
+        && width.max(height) > most
+    {
+        start += size;
+        levels.next();
+    }
+    let levels: Vec<_> = levels.collect();
+    let (width, height, _) = levels[0];
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bc7RgbaUnorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        Default::default(),
+        &blocks[start..],
+    );
+    texture.create_view(&Default::default())
 }
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::TextureView {
@@ -3134,6 +3197,50 @@ mod tests {
         let plain = red(floor(0.0, 0.0));
         assert!(red(floor(1.0, 0.0)) > plain + 40, "{:?}", floor(1.0, 0.0));
         assert!((red(floor(1.0, 1.0)) - red(floor(0.0, 1.0))).abs() <= 2);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_cooked_model_looks_as_the_one_it_came_from() {
+        let edge = gltf::texture::WrappingMode::ClampToEdge;
+        let glb = crate::model::sheet(edge, true, [1.0; 3], None);
+        let cooked = crate::model::cook_model(&glb).unwrap();
+        assert!(
+            crate::model::cook_model(&cooked).unwrap() == cooked,
+            "cooked twice"
+        );
+        let seen = |file: &[u8]| {
+            let world = world(|w| {
+                w.camera.eye = FRONT;
+                w.sky.ambient = [1.0; 3];
+                let model = w.load_model(file);
+                w.spawn((Pos::default(), model));
+            });
+            look(&world, [[35, 50], [50, 50], [65, 50], [5, 5]])
+        };
+        let (plain, ready) = (seen(&glb), seen(&cooked));
+        // Its two texels are stretched to a whole block, so the first point, near
+        // where they meet, mixes them less.
+        for (i, (a, b)) in plain.iter().zip(&ready).enumerate() {
+            let by = if i == 0 { 40 } else { 8 };
+            assert!(near(*a, *b, by), "{plain:?} {ready:?}");
+        }
+        assert!(!near(ready[0], ready[2], 40), "{ready:?}");
+    }
+
+    #[test]
+    fn a_model_is_cooked_to_another_file_only() {
+        let folder = std::env::temp_dir().join(format!("cle-cook-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let [from, to] = ["a.glb", "b.glb"].map(|name| folder.join(name));
+        let edge = gltf::texture::WrappingMode::ClampToEdge;
+        std::fs::write(&from, crate::model::sheet(edge, true, [1.0; 3], None)).unwrap();
+        let kept = crate::model::cook_file(&from, &from).unwrap_err();
+        assert!(kept.contains("another file"), "{kept}");
+        crate::model::cook_file(&from, &to).unwrap();
+        let cooked = crate::model::load(&std::fs::read(&to).unwrap()).unwrap();
+        assert!(!cooked.cooked.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A PNG with a red pixel and a blue one beside it.

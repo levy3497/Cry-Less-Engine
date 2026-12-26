@@ -370,6 +370,10 @@ pub(crate) struct Asset {
     skins: Vec<Vec<(usize, Mat4)>>,
     pub parts: Vec<Part>,
     pub images: Vec<Image>,
+    /// For a cooked file: the blocks of each image, which then has no texels, and
+    /// the GLB, to decode on a GPU that cannot read them.
+    pub cooked: Vec<Arc<[u8]>>,
+    pub source: Option<Arc<[u8]>>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
     /// What the file has and the engine does not show, for `describe`.
@@ -538,6 +542,7 @@ pub(crate) fn load(_: &[u8]) -> Result<Arc<Asset>, String> {
 
 #[cfg(feature = "models")]
 pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
+    let (bytes, cooked) = crate::cooked::split(bytes)?;
     if !bytes.starts_with(b"glTF") {
         return Err("this is not a GLB file".into());
     }
@@ -587,7 +592,21 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             ));
         }
     }
-    let images = gltf::import_images(&doc, None, &buffers).map_err(|e| e.to_string())?;
+    // A cooked file is not decoded: that is most of what loading a model costs.
+    let images = match &cooked {
+        Some(_) => vec![],
+        None => gltf::import_images(&doc, None, &buffers).map_err(|e| e.to_string())?,
+    };
+    // In a cooked file, an image of the size of the one in this place, with no texels.
+    let ready = |at: usize| {
+        let size = cooked.as_ref()?.get(at).map(|c| (c.width, c.height));
+        let (width, height) = size.unwrap_or_default();
+        Some(Image {
+            width,
+            height,
+            rgba: vec![],
+        })
+    };
     let data = |b: gltf::Buffer| buffers.get(b.index()).map(|d| d.0.as_slice());
 
     let mut order = vec![];
@@ -793,6 +812,9 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             })
         })
         .collect::<Result<_, String>>()?;
+    if cooked.is_some() {
+        images = (0..doc.images().count()).filter_map(ready).collect();
+    }
 
     let wrap = |mode| match mode {
         gltf::texture::WrappingMode::Repeat => wgpu::AddressMode::Repeat,
@@ -815,10 +837,12 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         let key = (mapped, shade.map(|(t, strength)| (t, strength.to_bits())));
         part.finish = Some(*made.entry(key).or_insert_with(|| {
             let source = |t: usize| textures[t].image;
-            let image = finish(
-                mapped.map(|t| &images[source(t)]),
-                shade.map(|(t, strength)| (&images[source(t)], strength)),
-            );
+            let image = ready(images.len()).unwrap_or_else(|| {
+                finish(
+                    mapped.map(|t| &images[source(t)]),
+                    shade.map(|(t, strength)| (&images[source(t)], strength)),
+                )
+            });
             let wrap = textures[mapped.or(shade.map(|s| s.0)).unwrap_or(0)].wrap;
             images.push(image);
             textures.push(Texture {
@@ -837,7 +861,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         let key = (texture, factor.map(f32::to_bits));
         part.shine = Some(*made.entry(key).or_insert_with(|| {
             let (source, wrap) = (textures[texture].image, textures[texture].wrap);
-            let image = shine_of(&images[source], factor);
+            let made = ready(images.len());
+            let image = made.unwrap_or_else(|| shine_of(&images[source], factor));
             images.push(image);
             textures.push(Texture {
                 image: images.len() - 1,
@@ -849,8 +874,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
     // Many files ask to be mixed and have nothing to see through. Drawn as solid they
     // are in the right order, and hide what is behind them.
     for part in parts.iter_mut().filter(|part| part.cutoff < 0.0) {
-        let image = part.texture.map(|t| &images[textures[t].image]);
-        let clear = image.is_some_and(|i| i.rgba.iter().skip(3).step_by(4).any(|&a| a < 255));
+        let image = part.texture.map(|t| textures[t].image);
+        let clear = image.is_some_and(|i| match &cooked {
+            Some(cooked) => cooked.get(i).is_some_and(|c| c.clear),
+            None => images[i].rgba.iter().skip(3).step_by(4).any(|&a| a < 255),
+        });
         if !clear && part.vertices.iter().all(|v| v.color[3] >= 1.0) {
             part.cutoff = 0.0;
         }
@@ -908,7 +936,16 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             .map_or_else(|| n.index().to_string(), str::to_owned)
     };
     let names = doc.nodes().map(named);
+    if let Some(cooked) = &cooked
+        && (cooked.len() != images.len() || images.iter().any(|i| i.width == 0 || i.height == 0))
+    {
+        return Err("the cooked textures are of another file; cook it again".into());
+    }
+    let source = cooked.is_some().then(|| bytes.into());
+    let cooked = cooked.unwrap_or_default();
     Ok(Arc::new(Asset {
+        cooked: cooked.iter().map(|c| c.blocks.into()).collect(),
+        source,
         order,
         names: names.collect(),
         rest,
@@ -923,13 +960,46 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
     }))
 }
 
+/// A model file with its textures already compressed, to load in place of the
+/// original: they take a quarter of the memory of the GPU and are not decoded when
+/// it loads. They lose a little color; keep the original to cook again.
+#[cfg(feature = "models")]
+pub(crate) fn cook_model(glb: &[u8]) -> Result<Vec<u8>, String> {
+    let (glb, _) = crate::cooked::split(glb)?;
+    let asset = load(glb)?;
+    if asset.images.is_empty() {
+        return Err("the model has no textures to compress".into());
+    }
+    Ok(crate::cooked::join(glb, &asset.images))
+}
+
+/// `cook_model` from one file to another.
+#[cfg(feature = "models")]
+pub(crate) fn cook_file(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    let at = |path: &std::path::Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let original = std::fs::read(from).map_err(|e| at(from, e))?;
+    // The original is what to cook from again.
+    if to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(from).ok() {
+        return Err("write to another file: the original is kept".into());
+    }
+    let file = cook_model(&original)?;
+    std::fs::write(to, &file).map_err(|e| at(to, e))?;
+    Ok(serde_json::json!({"bytes": file.len(), "original": original.len()}))
+}
+
 impl Asset {
     /// Its corners, triangles and images, as the file left them.
     pub fn bytes(&self) -> usize {
         let parts = self.parts.iter().map(|p| {
             std::mem::size_of_val(&p.vertices[..]) + std::mem::size_of_val(&p.indices[..])
         });
-        parts.sum::<usize>() + self.images.iter().map(|i| i.rgba.len()).sum::<usize>()
+        let texels = self.images.iter().map(|i| i.rgba.len());
+        let blocks = self.cooked.iter().map(|blocks| blocks.len());
+        let source = self.source.as_ref().map_or(0, |glb| glb.len());
+        parts.sum::<usize>() + texels.chain(blocks).sum::<usize>() + source
     }
 
     pub fn geometry(&self) -> Geometry {
