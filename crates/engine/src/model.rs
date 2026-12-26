@@ -35,7 +35,7 @@ impl Playback {
 
 /// Draws a loaded model instead of the object's `Shape`. Get one from
 /// `World::load_model`; `play` picks a clip, and the engine advances `time`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub asset: usize,
     pub clip: Option<String>,
@@ -111,7 +111,7 @@ impl Layer {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fade {
     pub clip: Option<String>,
     pub time: f64,
@@ -1015,6 +1015,8 @@ impl Asset {
     pub fn take_images(&self) -> Vec<Image> {
         let kept = std::mem::take(&mut *self.kept());
         match &self.source {
+            // Without the `models` feature no file is read, so none has images.
+            #[cfg(feature = "models")]
             Some(file) if kept.is_empty() => {
                 // Not the cooked textures: whoever asks for texels cannot use them.
                 let glb = crate::cooked::split(file).expect("it loaded before").0;

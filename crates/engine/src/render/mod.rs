@@ -1856,11 +1856,14 @@ impl Camera2Image {
 
     /// The work of the frame drawn since `draws` was `since`. Counts, not times:
     /// the same scene gives the same ones however busy the computer is.
-    pub fn work(&self, world: &World, size: (u32, u32), since: usize) -> serde_json::Value {
-        let scene = Scene::new(world, size, &mut Default::default());
-        serde_json::json!({
+    pub fn work(&mut self, world: &World, size: (u32, u32), since: usize) -> serde_json::Value {
+        // With the poses of the images drawn, so that `remade` says what a frame after
+        // them does not take from the last.
+        let scene = Scene::new(world, size, &mut self.0.poses);
+        let reply = serde_json::json!({
             "draws": self.draws() - since,
             "objects": scene.drawn,
+            "remade": scene.remade,
             "culled": scene.culled,
             "shadow_objects": scene.shadows,
             "model_triangles": scene.model_triangles,
@@ -1869,7 +1872,9 @@ impl Camera2Image {
             "gpu_bytes": self.0.device.generate_allocator_report()
                 .map(|report| report.total_allocated_bytes),
             "pixel_reads": pixel_reads(&world.sky, world.shadows > 0.0, scene.lanterns.len(), size),
-        })
+        });
+        self.0.poses.reuse(scene);
+        reply
     }
 
     /// How long one frame takes, from the scene to the GPU done with it.
