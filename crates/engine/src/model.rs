@@ -1236,7 +1236,15 @@ impl crate::World {
 
     /// Advances clips by one step.
     pub(crate) fn animate(&mut self) {
-        for (id, mut model) in self.each::<Model>() {
+        // Only what plays is copied: a scene of still models costs nothing here.
+        let playing: Vec<(crate::Id, Model)> = self
+            .ecs
+            .query::<(hecs::Entity, &Model)>()
+            .iter()
+            .filter(|(_, model)| model.clip.is_some() || !model.layers.is_empty())
+            .filter_map(|(entity, model)| Some((self.named(entity)?, model.clone())))
+            .collect();
+        for (id, mut model) in playing {
             let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
             let was = elapsed(&model);
             let Some(asset) = self.asset(&model) else {

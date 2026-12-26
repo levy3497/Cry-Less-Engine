@@ -28,11 +28,22 @@ pub(crate) struct Changes {
     pub now: Log,
     /// What the step that runs now reads.
     last: Log,
+    /// Objects written since physics last matched them: all that may differ from
+    /// what it has, so that the rest is not read again.
+    #[cfg(feature = "physics")]
+    pub touched: BTreeSet<Id>,
 }
 
 impl Changes {
     pub fn turn(&mut self) {
         self.last = std::mem::take(&mut self.now);
+    }
+
+    fn touch(&mut self, id: Id) {
+        #[cfg(feature = "physics")]
+        self.touched.insert(id);
+        #[cfg(not(feature = "physics"))]
+        let _ = id;
     }
 
     fn marks(&mut self, kind: TypeId) -> Option<&mut Marks> {
@@ -42,6 +53,7 @@ impl Changes {
 
     /// A component was put on an object; `new` when it had none of this type.
     pub fn wrote(&mut self, kind: TypeId, id: Id, new: bool) {
+        self.touch(id);
         if let Some(marks) = self.marks(kind) {
             marks.written.insert(id);
             if new {
@@ -57,6 +69,7 @@ impl Changes {
     }
 
     pub fn removed(&mut self, kind: TypeId, id: Id) {
+        self.touch(id);
         if let Some(marks) = self.marks(kind) {
             marks.removed.insert(id);
         }
@@ -64,6 +77,13 @@ impl Changes {
 }
 
 impl World {
+    /// For what changes the meaning of components without writing one: a model
+    /// read or dropped, a loaded save.
+    pub(crate) fn touch_all(&mut self) {
+        #[cfg(feature = "physics")]
+        self.changes.touched.extend(self.ids.keys());
+    }
+
     /// The objects that got a `T` in the previous step. Needs `Game::watch`.
     #[track_caller]
     pub fn added<T: Component>(&self) -> Vec<Id> {

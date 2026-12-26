@@ -321,9 +321,7 @@ impl World {
         let id = Id(self.next);
         let entity = self.ecs.spawn(components);
         self.name(id, entity);
-        if !self.changes.watched.is_empty()
-            && let Ok(object) = self.ecs.entity(entity)
-        {
+        if let Ok(object) = self.ecs.entity(entity) {
             for kind in object.component_types() {
                 self.changes.wrote(kind, id, true);
             }
