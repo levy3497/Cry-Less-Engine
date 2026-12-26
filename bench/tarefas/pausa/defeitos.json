@@ -1,0 +1,9 @@
+{
+  "nada_anda_no_titulo": [".tick_in(Screen::Play, walk)", ".tick(walk)"],
+  "jogar_comeca": [".state(Screen::Title)", ".state(Screen::Play)"],
+  "a_bola_vai_e_volta": [">= 3.0 {", ">= 30.0 {"],
+  "a_pausa_para_tudo": [".tick_in(Screen::Play, roll)", ".tick(roll)"],
+  "continuar_segue": ["if go_on {", "if go_on && false {"],
+  "escape_tambem_fecha_a_pausa": [".tick_in(Screen::Paused, close_pause)", ""],
+  "sair_fecha_o_jogo": ["w.quit();", ""]
+}

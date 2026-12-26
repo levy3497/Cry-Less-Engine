@@ -1,0 +1,6 @@
+{
+  "comeca_com_tres_moedas": ["\"Moedas: {}/{COINS}\"", "\"Moedas: {} de {COINS}\""],
+  "chegar_perto_pega": ["< 1.0 {", "< 0.1 {"],
+  "de_longe_nao_pega": ["< 1.0 {", "< 2.5 {"],
+  "as_tres_acabam_o_jogo": ["if w.each::<Coin>().is_empty() {", "if false {"]
+}

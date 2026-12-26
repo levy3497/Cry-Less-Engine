@@ -1,0 +1,6 @@
+{
+  "as_regras_continuam": [".points + 10;", ".points + 5;"],
+  "carregar_devolve_pontos_e_cristais": [".register::<Score>()", ""],
+  "carregar_devolve_a_lampada": [".register::<Lamp>()", ""],
+  "as_teclas_salvam_e_carregam": ["w.load(\"vaga\");", ""]
+}

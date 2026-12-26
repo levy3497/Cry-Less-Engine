@@ -14,6 +14,7 @@ Um jogo é um programa Rust que usa a engine como biblioteca. Quem o escreve é 
 | Ferramenta | `crates/tool` | servidor MCP e linha de comando: criar, rodar, olhar, testar e empacotar |
 | Demo | `crates/demo` | jogo pequeno, usado também pelos testes da ferramenta |
 | Verificação | `ci/`, `.github/` | janela real no Linux e escolha do que a CI roda |
+| Prova de IA | `bench/` | pedidos de jogo com correção automática, para medir um agente |
 
 ## Fluxos
 
