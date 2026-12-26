@@ -127,7 +127,12 @@ fn game() -> Game {
 Para o que está em memória não crescer com o mapa, declare pedaços do mundo. A engine constrói o pedaço quando `camera.target` chega a `radius` metros do centro e o apaga quando passa de 1,25 vezes isso, soltando os modelos que só ele pediu.
 
 ```rust
-// no `Game`: .region("vila", [200.0, 0.0, 0.0], 80.0, vila)
+use cryless::{Game, Pos, World};
+
+fn game() -> Game {
+    Game::new().region("vila", [200.0, 0.0, 0.0], 80.0, vila)
+}
+
 fn vila(w: &mut World) {
     let house = w.model_file("house.glb");
     w.spawn((Pos([200.0, 0.0, 0.0]), house));
