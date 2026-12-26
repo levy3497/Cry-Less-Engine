@@ -314,6 +314,18 @@ pub struct World {
 }
 
 impl World {
+    /// What the loaded files take in memory, by kind.
+    fn bytes(&self) -> BTreeMap<&'static str, usize> {
+        let mut bytes = BTreeMap::new();
+        let models = self.parts.models.iter().flatten().map(|a| a.bytes()).sum();
+        bytes.insert("models", models);
+        let pictures = self.pictures.iter().map(|p| p.rgba.len()).sum();
+        bytes.insert("pictures", pictures);
+        #[cfg(feature = "sound")]
+        bytes.insert("sounds", self.parts.audio.bytes());
+        bytes
+    }
+
     fn count(&mut self, what: &'static str, n: usize) {
         *self.work.entry(what).or_default() += n as u64;
     }
@@ -790,6 +802,7 @@ impl Game {
         let objects = self.world.ids.len();
         self.world.count("objects", objects);
         reply["work"] = json!(self.world.work);
+        reply["bytes"] = json!(self.world.bytes());
         reply["build"] = json!(if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -986,6 +999,48 @@ mod tests {
         assert!(reply["step_ms"]["median"].is_number(), "{reply}");
         assert!(reply["spikes"].as_u64().is_some_and(|n| n <= 3), "{reply}");
         assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
+    }
+
+    /// The proof scene of the counters: much that stands still, some that walks,
+    /// uneven ground and lamps. What stands still must cost the steps nothing.
+    #[cfg(feature = "paths")]
+    #[test]
+    fn the_proof_scene_reads_only_what_moves() {
+        let mut g = Game::new().setup(|w| {
+            let ground = Terrain {
+                size: 60.0,
+                cells: 60,
+                height: 1.0,
+                ..Terrain::default()
+            };
+            w.spawn((Pos::default(), ground));
+            let block = Shape::Box([0.5; 3]);
+            for i in 0..300 {
+                let at = [(i % 20) as f32 - 10.0, 3.0, (i / 20) as f32 - 7.0];
+                w.spawn((Pos(at), block, Collider::from(block), Solid));
+            }
+            for i in 0..8 {
+                let lamp = Light {
+                    color: [1.0; 3],
+                    range: 6.0,
+                    shadow: true,
+                };
+                w.spawn((Pos([i as f32 * 4.0 - 14.0, 5.0, 0.0]), lamp));
+            }
+            let body = Shape::Box([0.6, 1.8, 0.6]);
+            for i in 0..20 {
+                let at = Pos([i as f32 - 10.0, 2.0, 12.0]);
+                let follow = Follow::new([10.0 - i as f32, 0.0, 20.0], 3.0);
+                w.spawn((at, body, Collider::from(body), Walker::new(70.0), follow));
+            }
+        });
+        g.handle(&json!({"op": "profile", "n": 5}));
+        let reply = g.handle(&json!({"op": "profile", "n": 30}));
+        println!("{} {}", reply["work"], reply["bytes"]);
+        // 20 walkers over 30 steps, not the 300 that stand.
+        let read = reply["work"]["physics_read"].as_u64().unwrap();
+        assert!(read <= 20 * 30, "{reply}");
+        assert_eq!(reply["bytes"]["models"], 0, "{reply}");
     }
 
     fn game() -> Game {

@@ -65,8 +65,9 @@ impl Sound {
 const LONG: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A loaded sound.
+#[derive(Debug)]
 pub(crate) enum Clip {
-    Whole(StaticSoundData),
+    Whole(Box<StaticSoundData>),
     Long {
         file: Arc<[u8]>,
         /// As the whole of it decoded to, so that it ends at the same step.
@@ -75,7 +76,7 @@ pub(crate) enum Clip {
 }
 
 impl Clip {
-    fn lasts(&self) -> std::time::Duration {
+    pub(crate) fn duration(&self) -> std::time::Duration {
         match self {
             Clip::Whole(data) => data.duration(),
             Clip::Long { lasts, .. } => *lasts,
@@ -203,7 +204,7 @@ impl Audio {
             let Some(data) = &self.sounds[s.sound.asset] else {
                 continue;
             };
-            let steps = (data.lasts().as_secs_f64() * 60.0).ceil() as u64;
+            let steps = (data.duration().as_secs_f64() * 60.0).ceil() as u64;
             if s.ended.is_none() && !s.sound.looped && tick - s.tick - s.waited >= steps {
                 s.ended = Some(tick);
             }
@@ -236,7 +237,7 @@ pub(crate) fn load(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Cl
     let streams = || StreamingSoundData::from_cursor(std::io::Cursor::new(file.clone())).is_ok();
     Ok(match lasts > LONG && streams() {
         true => Clip::Long { file, lasts },
-        false => Clip::Whole(data),
+        false => Clip::Whole(Box::new(data)),
     })
 }
 
@@ -423,7 +424,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 // Fails only with more than 128 at once; the newest is then not heard.
                 let handle = match clip {
                     Clip::Whole(data) => {
-                        let mut data = data.volume(level).panning(side);
+                        let mut data = data.as_ref().clone().volume(level).panning(side);
                         if s.sound.looped {
                             data = data.loop_region(..);
                         }

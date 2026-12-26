@@ -9,6 +9,7 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `overlap` | os dois objetos de `ids` estão um dentro do outro, `depth` metros. Um deles tem de ser `Body` ou `Walker`; `Sensor` não conta. Olhe antes do primeiro passo, quando mais de 1 cm já conta: depois a física separa os corpos, e só aparece o que passa de 20 cm |
 | `text_overlap`, `text_shrunk`, `text_not_drawable` | textos um sobre o outro, texto reduzido para caber, letra que a fonte não tem |
 | `model_ignored` | o arquivo do modelo tem recursos que a engine não mostra. Sai uma vez por modelo carregado; `model` é a posição dele em `models` de `query` |
+| `memory_high` | os arquivos carregados passam de 1 GB; `bytes` diz quanto de cada tipo. Carregue por `model_file` e `sound_file` e use `unload` no que não está em uso |
 | `no_color` | o objeto não tem `Color` |
 | `no_position`, `no_collider` | falta `Pos`, ou `Collider` em quem tem física |
 | `no_role` | `Collider` sem `Body`, `Walker`, `Solid` ou `Sensor` |

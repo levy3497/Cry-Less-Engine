@@ -5,7 +5,6 @@
 use crate::{Model, World, model};
 #[cfg(feature = "sound")]
 use crate::{Sound, audio};
-#[cfg(feature = "sound")]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;

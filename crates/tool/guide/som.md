@@ -18,3 +18,5 @@ fn quieter(w: &mut World, voice: Voice) {
     w.set_volume(voice, 0.1); // também `move_sound` e `stop`; false se já acabou
 }
 ```
+
+Som de mais de 10 s fica na memória como o arquivo e é aberto ao tocar; nada muda no código do jogo.
