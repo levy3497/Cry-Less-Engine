@@ -16,7 +16,7 @@ Proposta. Nada aqui é contrato atual. Detalha o item "Muita gente na tela" do [
 | Céu de `atmosphere`, quando o sol muda (`render/air.rs`) | processador | tamanho da imagem |
 | Sondas de luz, desenho, sombras, efeitos de imagem | placa | pixels e triângulos |
 
-`skin.wgsl` é o único shader de cálculo (`compute`). O cálculo faz parte do que o Vulkan e o DX12 têm em qualquer placa que a engine aceita, então não há caminho antigo de reserva.
+`skin.wgsl` e `cull.wgsl` são os shaders de cálculo (`compute`). O cálculo faz parte do que o Vulkan e o DX12 têm em qualquer placa que a engine aceita, então não há caminho antigo de reserva.
 
 ## Regras que valem em todas as etapas
 
@@ -100,7 +100,13 @@ A posição de cada partícula já é uma conta só de emissor, passo e número.
 
 - **Aceite:** o processador não cresce com a quantidade de partículas; duas execuções dão a mesma imagem. `Beam` fica no processador até alguma medida pedir.
 
-## Etapa 5: recorte e lâmpadas por cálculo (medida, não entra)
+## Etapa 5: recorte e lâmpadas por cálculo (recorte feito por decisão do mantenedor)
+
+A medida abaixo não mostrou ganho na conta de recorte, e o mantenedor decidiu trazer o recorte mesmo assim. **O tempo com ele ainda não foi medido, nem num PC fraco.** As lâmpadas continuam no processador.
+
+Com 1000 formas ou mais, `cull.wgsl` escolhe as instâncias que a câmera e as três cascatas veem, na mesma ordem de antes, e o desenho é indireto: uma chamada por malha e textura em cada passe. A lista não muda mais de ordem quando a câmera anda, então nada é reenviado por isso. Com menos formas, nas sombras de lâmpadas, nas sondas ou numa placa sem `INDIRECT_FIRST_INSTANCE`, quem escolhe é o processador. `describe` conta sempre pela conta do processador. Não há recorte do que está escondido atrás de outra coisa.
+
+O que a medida disse:
 
 `choosing_time`, em `render/mod.rs`, mede com até 16000 objetos e até 1600 lâmpadas. Escolher o que se vê e que lâmpadas alcançam cada parte da tela é uma fração mínima do quadro: levar isso para a placa não o deixaria mais rápido. O que pesava era montar a lista de instâncias, que procurava cada objeto pelo id várias vezes por quadro. Agora os componentes são lidos em blocos, sem procurar por id, também em `World::each`; a memória da lista passa de um quadro para o outro, pois pedir memória nova custava mais que preenchê-la; e com `World::multithread` as formas são divididas entre os núcleos quando são muitas. Se a lista voltar a pesar, o próximo passo é não a refazer inteira (etapa 3).
 

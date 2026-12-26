@@ -5,6 +5,7 @@
 mod air;
 #[cfg(feature = "effects")]
 mod backdrop;
+mod culling;
 mod decals;
 #[cfg(feature = "ui")]
 mod menus;
@@ -116,6 +117,8 @@ pub(crate) struct Renderer {
     bodies: Vec<Option<(Weak<Asset>, Body)>>,
     /// Moves the vertices of a model to a pose.
     skinning: wgpu::ComputePipeline,
+    /// None when the GPU cannot choose what is seen.
+    culler: Option<culling::Culler>,
     decals: decals::Decals,
     /// The pictures of `load_image` on the GPU, and the groups of each with its
     /// normal map, as `scene::picture` names them.
@@ -183,7 +186,11 @@ impl Renderer {
         adapter: &wgpu::Adapter,
         format: wgpu::TextureFormat,
     ) -> Result<Self, wgpu::RequestDeviceError> {
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE,
+                ..Default::default()
+            }))?;
         let module = shader(&device);
         let caster = object_pipeline(&device, &module, None, "shadow", 1);
         // Both draw with the same bind groups, so the layout is written once.
@@ -199,6 +206,7 @@ impl Renderer {
         });
         let shadows = Shadows::new(&device, caster);
         let skinning = skinning(&device);
+        let culler = culling::Culler::new(&device);
         let repeat = [wgpu::AddressMode::Repeat; 2];
         let blank = upload(&device, &queue, &blank());
         // A normal map that changes nothing.
@@ -249,6 +257,7 @@ impl Renderer {
             tiles: HashMap::new(),
             bodies: vec![],
             skinning,
+            culler,
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
@@ -445,7 +454,9 @@ impl Renderer {
             let new = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size: size.next_power_of_two(),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
             self.placed = Some((new, vec![]));
@@ -533,6 +544,11 @@ impl Renderer {
         let camera = cascade.is_none();
         let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
         let Some(placed) = placed else { return };
+        if let Some(chosen) = &scene.chosen
+            && cascade.is_none_or(|c| c < shadow::CASCADES)
+        {
+            return self.chosen(pass, scene, placed, chosen, cascade);
+        }
         pass.set_vertex_buffer(1, placed.slice(..));
         pass.set_vertex_buffer(0, self.mesh.slice(..));
         let skin = usize::from(!camera);
@@ -551,11 +567,7 @@ impl Renderer {
         // The same for plain shapes, each run with its picture.
         // shortcut: neighbors with different pictures are a draw each; sort the
         // instances by picture when a game has thousands of them.
-        let tile = |i: u32| {
-            let key = scene::picture(&scene.instances, i);
-            key.and_then(|key| self.tiles.get(&key))
-                .map(|skins| (key, &skins[skin]))
-        };
+        let tile = |i: u32| self.tile(scene, i, skin);
         let tiled = |pass: &mut wgpu::RenderPass, vertices: Range<u32>, first, count| {
             let instances: Vec<u32> = (first..first + count).collect();
             for run in instances.chunk_by(|a, b| tile(*a).map(|t| t.0) == tile(*b).map(|t| t.0)) {
@@ -585,6 +597,53 @@ impl Renderer {
         self.lands.draw(pass, &scene.lands, cascade, |i| {
             tile(i).map_or(&self.white[skin], |t| t.1)
         });
+    }
+
+    /// `objects`, where the GPU chose what this pass takes.
+    fn chosen(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        scene: &Scene,
+        placed: &wgpu::Buffer,
+        chosen: &culling::Chosen,
+        cascade: Option<usize>,
+    ) {
+        let skin = usize::from(cascade.is_some());
+        let tile = |i: u32| self.tile(scene, i, skin).map_or(&self.white[skin], |t| t.1);
+        pass.set_vertex_buffer(1, chosen.instances.slice(..));
+        for (i, batch) in chosen.batches.iter().enumerate() {
+            if cascade.is_some() && !batch.shades {
+                continue;
+            }
+            #[cfg(test)]
+            self.draws.set(self.draws.get() + 1);
+            let draw = chosen.draw(cascade.map_or(0, |c| c + 1), i);
+            match batch.what {
+                culling::What::Shape(first) => {
+                    pass.set_vertex_buffer(0, self.mesh.slice(..));
+                    pass.set_bind_group(1, tile(first), &[]);
+                    pass.draw_indirect(&chosen.draws, draw);
+                }
+                culling::What::Part(part) => {
+                    if self.model(pass, &scene.posed[part], skin) {
+                        pass.draw_indexed_indirect(&chosen.draws, draw);
+                    }
+                }
+            }
+        }
+        pass.set_vertex_buffer(1, placed.slice(..));
+        self.lands.draw(pass, &scene.lands, cascade, tile);
+    }
+
+    /// The picture of a shape or terrain, by its instance, and how a pass binds it.
+    fn tile(
+        &self,
+        scene: &Scene,
+        i: u32,
+        skin: usize,
+    ) -> Option<((usize, usize), &wgpu::BindGroup)> {
+        let key = scene::picture(&scene.instances, i)?;
+        Some((key, &self.tiles.get(&key)?[skin]))
     }
 
     /// Readies a pass to draw one part of a model, if it is on the GPU.
@@ -636,6 +695,7 @@ impl Renderer {
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
             seen = post.taa.aside(straight, size);
         }
+        self.poses.culled_by_gpu = self.culler.is_some();
         let scene = Scene::new(world, size, &mut self.poses);
         self.textures(world, &scene);
         self.lands.update(&self.device, world, &scene.lands);
@@ -690,7 +750,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let Gathered {
-            scene,
+            mut scene,
             lamps,
             size,
             camera,
@@ -805,6 +865,14 @@ impl Renderer {
         let frame = bound(self, &blank);
         let placed = self.place(&scene.instances);
         self.meshes(&scene, encoder);
+        if let (Some(culler), Some(placed), true) = (&mut self.culler, &placed, scene.unsorted) {
+            let known = |key: &(usize, usize)| self.tiles.contains_key(key);
+            let batches = culling::batches(&scene, self.sizes, known);
+            let mut views = vec![culling::planes(seen, false)];
+            let cascades = scene.cascades.iter();
+            views.extend(cascades.map(|one| culling::planes(one.matrix, one.off)));
+            scene.chosen = culler.choose(&self.device, encoder, placed, &views, batches);
+        }
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(encoder, i),

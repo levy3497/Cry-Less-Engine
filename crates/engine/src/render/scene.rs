@@ -1,5 +1,6 @@
 //! What of the world is drawn, where and with which finish, before the GPU.
 
+use super::culling::{self, Chosen};
 use super::shadow::{CASCADES, Cascade, Lantern, PASSES, cascades, lanterns};
 use super::terrain::{self, Land};
 use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
@@ -414,6 +415,8 @@ pub(crate) struct Poses {
     /// Memory to write into. New memory for so much costs several times more than
     /// filling it.
     spare: Spare,
+    /// The GPU chooses what is seen, when it is worth it.
+    pub culled_by_gpu: bool,
 }
 
 impl Poses {
@@ -537,6 +540,13 @@ pub(crate) struct Scene {
     pub(super) instances: Vec<f32>,
     /// Instances of each mesh: how many are visible, which come first, and in all.
     pub(super) shapes: [[u32; 2]; 4],
+    /// How many of the last boxes are parts of a `Beam`.
+    pub(super) beams: u32,
+    /// The instances are in the same order wherever the camera is, for the GPU to
+    /// choose from: all count as visible in `shapes` and `Posed::count`.
+    pub(super) unsorted: bool,
+    /// What the GPU chose.
+    pub(super) chosen: Option<Chosen>,
     pub(crate) posed: Vec<Posed>,
     /// Drawn last, from the farthest.
     pub(crate) clear: Vec<Clear>,
@@ -604,6 +614,14 @@ impl Scene {
             })
         };
         let eye = Vec3::from(world.camera.eye);
+        let Spare {
+            mut solids,
+            mut shares,
+            mut instances,
+            mut casts,
+        } = std::mem::take(&mut poses.spare);
+        self::solids(world, &mut solids, |id| !world.hides(id) && !moves(id));
+        let unsorted = !all && poses.culled_by_gpu && solids.len() >= culling::LEAST;
         let shape = |out: &mut Share, &(id, shape, Pos(at), color, finish, turn, clear): &Solid| {
             let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
             let finish = finish.unwrap_or_default();
@@ -625,6 +643,7 @@ impl Scene {
                 return;
             }
             let caught = catch(&mut out.shadows, id, at.into(), reach(shape));
+            let hidden = if unsorted { 0 } else { hidden };
             for (mesh, piece) in pieces(shape) {
                 let color = [r, g, b, piece.w_axis.y];
                 let list = &mut out.lists[mesh][hidden];
@@ -632,13 +651,6 @@ impl Scene {
                 out.masks[mesh][hidden].push(caught);
             }
         };
-        let Spare {
-            mut solids,
-            mut shares,
-            mut instances,
-            mut casts,
-        } = std::mem::take(&mut poses.spare);
-        self::solids(world, &mut solids, |id| !world.hides(id) && !moves(id));
         let cores = threads::cores(world.multithread, solids.len(), 4000);
         shares.resize_with(shares.len().max(cores), Share::default);
         shares.iter_mut().for_each(Share::clear);
@@ -646,9 +658,12 @@ impl Scene {
             run.iter().for_each(|one| shape(out, one));
         });
         // Not in what stands still: a beam that moves would remake probes.
+        let mut beams = 0;
         if !all {
             let last = &mut shares[cores - 1];
-            beams(world, &mut last.lists[0], &mut last.masks[0]);
+            let before = last.masks[0][0].len();
+            self::beams(world, &mut last.lists[0], &mut last.masks[0]);
+            beams = (last.masks[0][0].len() - before) as u32;
         }
         let sparks = if all { vec![] } else { particles(world) };
         instances.clear();
@@ -773,7 +788,9 @@ impl Scene {
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
         for mut group in groups {
-            group.members.sort_by_key(|member| !member.3);
+            if !unsorted {
+                group.members.sort_by_key(|member| !member.3);
+            }
             let all = group.members.len() as u32;
             let visible = group.members.iter().filter(|member| member.3).count() as u32;
             for (part, indices, vertex) in group.pose.parts(group.level) {
@@ -783,7 +800,7 @@ impl Scene {
                     indices,
                     vertex,
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
-                    count: [visible, all],
+                    count: [if unsorted { all } else { visible }, all],
                     asset: group.asset,
                     texture: part.texture,
                     relief: part.relief,
@@ -819,6 +836,9 @@ impl Scene {
         Self {
             instances,
             shapes,
+            beams,
+            unsorted,
+            chosen: None,
             posed,
             clear,
             #[cfg(test)]
