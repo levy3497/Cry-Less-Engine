@@ -369,13 +369,15 @@ fn lamp_open(slot: u32, lamp: vec3f, world: vec3f, normal: vec3f) -> f32 {
     // the rim that each map has beyond its face of the cube.
     let size_of_map = f32(textureDimensions(lamp_shadows).x);
     let reach = (1.5 + 6.0 * min(frame.ground.w, 1.0)) / size_of_map;
+    // The hard edge is narrow: half of the reads cover it.
+    let reads = select(16, 8, frame.ground.w == 0.0);
     var lit = 0.0;
-    for (var k = 0; k < 16; k++) {
+    for (var k = 0; k < reads; k++) {
         let angle = f32(k) * 2.39996;
-        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 16.0) * reach;
+        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / f32(reads)) * reach;
         lit += textureSampleCompareLevel(lamp_shadows, compare, uv + step, i32(layer), p.z / p.w);
     }
-    return lit / 16.0;
+    return lit / f32(reads);
 }
 // The color of a surface with the marks that lie on it.
 fn painted(base: vec3f, world: vec3f, normal: vec3f, across: vec3f, down: vec3f) -> vec3f {
