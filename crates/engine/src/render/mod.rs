@@ -153,6 +153,31 @@ pub(crate) struct Renderer {
     sent: usize,
 }
 
+/// All that a frame takes from the world. What is left to do with it does not see
+/// the game, which may take its next step meanwhile.
+pub(crate) struct Gathered {
+    scene: Scene,
+    lamps: Vec<(crate::Id, [f32; 3], crate::Light)>,
+    size: (u32, u32),
+    camera: crate::Camera,
+    sky: crate::Sky,
+    /// What the camera sees, moved aside for `Sky::taa`.
+    seen: Mat4,
+    /// The layers, the marks and the lists of the decals.
+    decals: (wgpu::TextureView, Vec<f32>, Vec<u32>),
+    /// None in the image of a single object.
+    #[cfg(feature = "ui")]
+    menus: Option<menus::Ready>,
+    #[cfg(feature = "effects")]
+    straight: Mat4,
+    #[cfg(feature = "effects")]
+    before: Option<crate::Camera>,
+    #[cfg(feature = "effects")]
+    tick: u64,
+    #[cfg(feature = "effects")]
+    effect: String,
+}
+
 impl Renderer {
     pub fn new(
         adapter: &wgpu::Adapter,
@@ -446,9 +471,8 @@ impl Renderer {
         Some(buffer.clone())
     }
 
-    /// Has the GPU make the vertices of the poses of the scene, and sends the meshes
-    /// of its terrains, once each.
-    fn meshes(&mut self, world: &World, scene: &Scene, encoder: &mut wgpu::CommandEncoder) {
+    /// Has the GPU make the vertices of the poses of the scene, once each.
+    fn meshes(&mut self, scene: &Scene, encoder: &mut wgpu::CommandEncoder) {
         let see_through = scene.clear.iter().filter_map(|one| one.part.as_ref());
         let mut bones = vec![];
         let mut fresh = vec![];
@@ -496,7 +520,6 @@ impl Renderer {
                 pass.dispatch_workgroups(vertices.div_ceil(64) as u32, 1, 1);
             }
         }
-        self.lands.update(&self.device, world, &scene.lands);
     }
 
     /// Draws the objects for the camera, or for one shadow map: a cascade, or a lamp's.
@@ -577,21 +600,30 @@ impl Renderer {
         true
     }
 
-    // Without text and menus, nothing draws in the pass after the effects.
-    #[cfg_attr(not(feature = "ui"), allow(unused_assignments))]
     pub fn draw(
         &mut self,
         world: &World,
         target: &wgpu::TextureView,
         depth: &wgpu::TextureView,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        let gathered = self.gather(world, size, encoder);
+        self.paint(gathered, target, depth, encoder);
+    }
+
+    /// The first half of `draw`: reads the world, and sends what is new in it.
+    pub fn gather(
+        &mut self,
+        world: &World,
+        size: (u32, u32),
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Gathered {
+        let (width, height) = size;
         // Before the frame: it uses the same shadow maps.
         self.surroundings(world);
         #[cfg(feature = "effects")]
         self.bake(world);
-        let lamps = lamps(world);
         let straight = view(world.camera, width as f32 / height as f32);
         // With TAA, moved by a fraction of a pixel that changes each frame.
         #[allow(unused_mut)]
@@ -602,10 +634,83 @@ impl Renderer {
             let post = self
                 .post
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
-            seen = post.taa.aside(straight, (width, height));
+            seen = post.taa.aside(straight, size);
         }
+        let scene = Scene::new(world, size, &mut self.poses);
+        self.textures(world, &scene);
+        self.lands.update(&self.device, world, &scene.lands);
+        let (layers, marks, marked) = self.decals.gather(&self.device, &self.queue, world, seen);
+        let decals = (layers.clone(), marks, marked);
+        #[cfg(feature = "ui")]
+        let menus = self
+            .menus
+            .update(&self.device, &self.queue, world, size, encoder);
+        // The image of a single object has no text.
+        #[cfg(feature = "ui")]
+        let lines: Vec<Text> = world
+            .each()
+            .into_iter()
+            .filter(|_| world.only.is_none())
+            .map(|(_, text)| text)
+            .collect();
+        #[cfg(feature = "ui")]
+        self.texts
+            .update(&self.device, &self.queue, lines, size, encoder);
+        #[cfg(not(feature = "ui"))]
+        let _ = encoder;
+        Gathered {
+            scene,
+            lamps: lamps(world),
+            size,
+            camera: world.camera,
+            sky: world.sky,
+            seen,
+            decals,
+            #[cfg(feature = "ui")]
+            menus: world.only.is_none().then_some(menus),
+            #[cfg(feature = "effects")]
+            straight,
+            #[cfg(feature = "effects")]
+            before: world.before,
+            #[cfg(feature = "effects")]
+            tick: world.tick,
+            #[cfg(feature = "effects")]
+            effect: world.effect.clone(),
+        }
+    }
+
+    /// The second half: draws what was gathered.
+    // Without text and menus, nothing draws in the pass after the effects.
+    #[cfg_attr(not(feature = "ui"), allow(unused_assignments))]
+    pub fn paint(
+        &mut self,
+        gathered: Gathered,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let Gathered {
+            scene,
+            lamps,
+            size,
+            camera,
+            sky,
+            seen,
+            decals: (layers, marks, marked),
+            #[cfg(feature = "ui")]
+            menus,
+            #[cfg(feature = "effects")]
+            straight,
+            #[cfg(feature = "effects")]
+            before,
+            #[cfg(feature = "effects")]
+            tick,
+            #[cfg(feature = "effects")]
+            effect,
+        } = gathered;
+        #[cfg(feature = "effects")]
+        let (width, height) = size;
         let mut frame = seen.to_cols_array().to_vec();
-        let scene = Scene::new(world, (width, height), &mut self.poses);
         for cascade in &scene.cascades {
             frame.extend(cascade.matrix.to_cols_array());
         }
@@ -615,13 +720,12 @@ impl Renderer {
         let faces =
             self.shadows
                 .update(&self.device, &self.queue, &scene.cascades, &scene.lanterns);
-        let sky = world.sky;
         // Above 0 is the realistic look, whose light always adds up linearly.
         let real = cfg!(feature = "effects") && sky.exposure > 0.0;
         let real_w = f32::from(u8::from(real));
         let add = f32::from(u8::from(sky.linear || real));
         for (rgb, w) in [
-            (world.camera.eye, lamps.len() as f32),
+            (camera.eye, lamps.len() as f32),
             (sky.toward_sun().to_array(), add),
             (sky.sun_color, real_w),
             (sky.ambient, 0.0),
@@ -630,9 +734,9 @@ impl Renderer {
             frame.push(w);
         }
         // Which way a straight view looks; 1 in w when the view is straight.
-        let [.., forward] = world.camera.basis();
+        let [.., forward] = camera.basis();
         frame.extend(forward.to_array());
-        frame.push(f32::from(u8::from(world.camera.span != 0.0)));
+        frame.push(f32::from(u8::from(camera.span != 0.0)));
         frame.extend(sky.fog.color);
         frame.push(sky.fog.start);
         let panorama = self.panorama.0.is_some();
@@ -655,7 +759,6 @@ impl Renderer {
         }
         frame.resize(FRAME_BYTES as usize / 4, 0.0);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
-        self.textures(world, &scene);
         let mut lights = self.lamp_data(&lamps, &scene);
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
@@ -666,8 +769,6 @@ impl Renderer {
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
-        let (layers, marks, marked) = self.decals.gather(&self.device, &self.queue, world, seen);
-        let layers = layers.clone();
         let marks = buffer(&self.device, &marks, wgpu::BufferUsages::STORAGE);
         let marked: Vec<f32> = marked.into_iter().map(f32::from_bits).collect();
         let marked = buffer(&self.device, &marked, wgpu::BufferUsages::STORAGE);
@@ -703,7 +804,7 @@ impl Renderer {
         };
         let frame = bound(self, &blank);
         let placed = self.place(&scene.instances);
-        self.meshes(world, &scene, encoder);
+        self.meshes(&scene, encoder);
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
@@ -717,22 +818,6 @@ impl Renderer {
             let mut pass = self.shadows.lamp_pass(encoder, face);
             self.objects(&mut pass, &scene, placed.as_ref(), Some(lamp));
         }
-        let size = (width, height);
-        #[cfg(feature = "ui")]
-        let menus = self
-            .menus
-            .update(&self.device, &self.queue, world, size, encoder);
-        // The image of a single object has no text.
-        #[cfg(feature = "ui")]
-        let lines: Vec<Text> = world
-            .each()
-            .into_iter()
-            .filter(|_| world.only.is_none())
-            .map(|(_, text)| text)
-            .collect();
-        #[cfg(feature = "ui")]
-        self.texts
-            .update(&self.device, &self.queue, lines, size, encoder);
         // With something to do to the whole image, the scene goes to one of its own.
         #[allow(unused_mut)]
         let (mut drawn, mut after) = (target.clone(), false);
@@ -751,7 +836,7 @@ impl Renderer {
         if real
             || glass
             || sky.smooth
-            || !world.effect.is_empty()
+            || !effect.is_empty()
             || sky.antialias > 0.0
             || sky.taa
             || sky.smaa
@@ -761,7 +846,7 @@ impl Renderer {
             let post = self
                 .post
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
-            let effect = post.effect(&self.device, &world.effect);
+            let effect = post.effect(&self.device, &effect);
             after = real || effect || sky.smooth;
             after |= whole_image(&sky) || sky.taa || sky.smaa || glass;
             // As large as the device takes.
@@ -943,11 +1028,11 @@ impl Renderer {
                     depth: &deep,
                     back: seen.inverse(),
                     now: straight,
-                    before: world.before.map_or(straight, |camera| {
+                    before: before.map_or(straight, |camera| {
                         view(camera, width as f32 / height as f32)
                     }),
-                    eye: world.camera.eye,
-                    seconds: world.tick as f32 / 60.0,
+                    eye: camera.eye,
+                    seconds: tick as f32 / 60.0,
                 };
                 post.run(&self.device, &self.queue, encoder, target, &sky, shown);
             }
@@ -970,8 +1055,8 @@ impl Renderer {
         #[cfg(feature = "ui")]
         self.texts.draw(&mut pass);
         #[cfg(feature = "ui")]
-        if world.only.is_none() {
-            self.menus.draw(&mut pass, &menus);
+        if let Some(menus) = &menus {
+            self.menus.draw(&mut pass, menus);
         }
         drop(pass);
         self.poses.reuse(scene);
@@ -1539,7 +1624,7 @@ mod tests {
             let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
             r.textures(&w, &scene);
             let mut encoder = r.device.create_command_encoder(&Default::default());
-            r.meshes(&w, &scene, &mut encoder);
+            r.meshes(&scene, &mut encoder);
             let posed = scene.posed[0].pose.buffer.get().unwrap();
             let read = r.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
