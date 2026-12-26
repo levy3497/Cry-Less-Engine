@@ -451,9 +451,8 @@ impl Tiles {
         let tiles = threads::map(self.multithread, &near, |(at, _)| {
             let faces = faces.get(at).map_or(&[][..], Vec::as_slice);
             // A young library: its panic must not end the game.
-            let tile = std::panic::catch_unwind(|| {
-                build_tile(*at, faces, &grid).map_err(|e| e.to_string())
-            });
+            let tile =
+                crate::crash::caught(|| build_tile(*at, faces, &grid).map_err(|e| e.to_string()));
             tile.unwrap_or_else(|_| Err("panic".into()))
         });
         for ((at, now), tile) in near.into_iter().zip(tiles) {

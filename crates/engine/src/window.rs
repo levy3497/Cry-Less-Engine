@@ -125,6 +125,8 @@ impl Screen {
             .map_err(|e| format!("cannot draw in the window: {e}"))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
+            // A laptop with two GPUs otherwise may draw on the weak one.
+            power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
