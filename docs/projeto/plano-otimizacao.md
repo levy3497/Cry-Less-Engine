@@ -54,7 +54,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 
 | # | Achado | Onde |
 | --- | --- | --- |
-| G1 | Gravar roda no passo e espera o disco confirmar: o jogo para enquanto isso | `save.rs`, `put` |
+| G1 | Na janela, o passo escreve o arquivo e segue; a confirmação do disco e a troca de nome correm ao fundo. Uma falha aí aparece em `save_error` alguns passos depois | `save.rs`, `put` |
 | G2 | Cada valor é escrito e lido de volta para conferir, o dobro do trabalho | `save.rs`, `Codec` |
 | G3 | As opções são serializadas a cada passo para comparar. Arrastar um controle de volume grava no disco a cada passo | `save.rs`, `keep_options` |
 
