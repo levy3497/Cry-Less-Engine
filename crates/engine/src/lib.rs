@@ -474,6 +474,8 @@ type Change = Box<dyn FnOnce(&mut World)>;
 type Condition = Box<dyn Fn(&World) -> bool>;
 type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
 
+type Late = Box<dyn FnOnce(&mut World)>;
+
 #[derive(Default)]
 pub struct Game {
     world: World,
@@ -484,6 +486,8 @@ pub struct Game {
     ops: Vec<(&'static str, Op)>,
     queries: Vec<fn(&World, &mut Value)>,
     loaded: Vec<fn(&mut World)>,
+    /// What `late_setup` asked for and has not run yet.
+    late: Vec<Late>,
     title: Option<String>,
     size: Option<(u32, u32)>,
     /// What the tool set in the world and the game has not written over, by field.
@@ -535,6 +539,13 @@ impl Game {
     /// How large the window opens; the player may resize it.
     pub fn window_size(mut self, width: u32, height: u32) -> Self {
         self.size = Some((width, height));
+        self
+    }
+
+    /// Like `setup`, for what takes long to load: it runs before the first step,
+    /// and in a window only once the window is on screen.
+    pub fn late_setup(mut self, f: impl FnOnce(&mut World) + 'static) -> Self {
+        self.late.push(Box::new(f));
         self
     }
 
@@ -834,6 +845,9 @@ impl Game {
 
     /// `timed` receives how long each system, or group of tasks, took, with its stage.
     fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
+        for late in std::mem::take(&mut self.late) {
+            late(&mut self.world);
+        }
         self.world.tick += 1;
         self.world.before = Some(self.world.camera);
         self.world.lines.clear();
@@ -943,6 +957,21 @@ mod tests {
                     }
                 }
             })
+    }
+
+    #[test]
+    fn late_setup_runs_once_before_the_first_step() {
+        let mut g = Game::new().late_setup(|w| {
+            w.spawn((Name("late".into()), Pos::default()));
+        });
+        let count = |g: &mut Game| {
+            g.handle(&json!({"op":"query"}))["objects"]
+                .as_array()
+                .map(Vec::len)
+        };
+        assert_eq!(count(&mut g), Some(0));
+        g.handle(&json!({"op":"step","n":2}));
+        assert_eq!(count(&mut g), Some(1));
     }
 
     #[test]
