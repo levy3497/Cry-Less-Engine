@@ -258,7 +258,8 @@ pub struct World {
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
     /// What is drawn, poses of models, floors for paths, the paths of `Follow` and each
-    /// `Game::task` that meets no other are made on every core. The game plays the same.
+    /// `Game::task` that meets no other are made on every core, and a window
+    /// shows one frame while the game takes its next step. The game plays the same.
     /// Off by default and not part of a save.
     pub multithread: bool,
     /// Walkers push each other apart as upright circles instead of sweeping against one

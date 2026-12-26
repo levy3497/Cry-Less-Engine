@@ -17,6 +17,8 @@ fn main() -> Result<(), String> {
             w.spawn((Pos([2.0, 3.0, -2.0]), light));
         })
         .tick(|w| {
+            // Half of the frames drawn beside the game, and half after each step.
+            w.multithread = w.tick() < 15;
             if w.tick() == 30 {
                 w.quit();
             }
