@@ -48,8 +48,9 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 /// Of an emitter of particles, in place of an instance.
-const EMITTER: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32];
+const EMITTER: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32,
+    9 => Float32x4, 10 => Float32];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
@@ -99,8 +100,10 @@ pub(crate) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
     sparks: wgpu::RenderPipeline,
+    /// Particles with a picture.
+    sprites: wgpu::RenderPipeline,
     /// The same three, drawing into the 16 bits of the realistic look.
-    wide: Option<[wgpu::RenderPipeline; 3]>,
+    wide: Option<[wgpu::RenderPipeline; 4]>,
     /// Made while `Sky::msaa` asks.
     msaa: Option<msaa::Msaa>,
     mesh: wgpu::Buffer,
@@ -196,7 +199,7 @@ impl Renderer {
         let module = shader(&device);
         let caster = object_pipeline(&device, &module, None, "shadow", 1);
         // Both draw with the same bind groups, so the layout is written once.
-        let [pipeline, clear, sparks] = object_pipelines(&device, &module, format, 1);
+        let [pipeline, clear, sparks, sprites] = object_pipelines(&device, &module, format, 1);
         let meshes = meshes();
         let sizes = [0, 1, 2, 3].map(|i| (meshes[i].len() / VERTEX_FLOATS) as u32);
         let mesh = buffer(&device, &meshes.concat(), wgpu::BufferUsages::VERTEX);
@@ -248,6 +251,7 @@ impl Renderer {
             pipeline,
             clear,
             sparks,
+            sprites,
             wide: None,
             msaa: None,
             flat,
@@ -425,10 +429,10 @@ impl Renderer {
             let view = upload(&self.device, &self.queue, image);
             self.pictures.push((Arc::downgrade(image), view));
         }
-        for i in 0..(scene.instances.len() / INSTANCE_FLOATS) as u32 {
-            let Some(key) = scene::picture(&scene.instances, i) else {
-                continue;
-            };
+        let count = (scene.instances.len() / INSTANCE_FLOATS) as u32;
+        let shapes = (0..count).filter_map(|i| scene::picture(&scene.instances, i));
+        let sprites = scene.sparks.iter().filter_map(|one| Some((one.2?, 0)));
+        for key in shapes.chain(sprites) {
             let Some((_, color)) = self.pictures.get(key.0) else {
                 continue;
             };
@@ -967,9 +971,9 @@ impl Renderer {
                 });
             }
         }
-        let [solid, mixed, sparks] = match &self.wide {
+        let [solid, mixed, sparks, sprites] = match &self.wide {
             Some(wide) if real => wide.each_ref(),
-            _ => [&self.pipeline, &self.clear, &self.sparks],
+            _ => [&self.pipeline, &self.clear, &self.sparks, &self.sprites],
         };
         // The background is a color as it should look; as light it is darker.
         let background = sky.background.map(|c| {
@@ -994,9 +998,9 @@ impl Renderer {
             let msaa = self.msaa.as_mut().expect("just made");
             msaa.images(&self.device, extent)
         });
-        let [solid, mixed, sparks] = match &self.msaa {
+        let [solid, mixed, sparks, sprites] = match &self.msaa {
             Some(msaa) if many.is_some() => msaa.pipelines.each_ref(),
-            _ => [solid, mixed, sparks],
+            _ => [solid, mixed, sparks, sprites],
         };
         let (color, resolve, hidden) = match &many {
             Some([color, hidden]) => (color, Some(&drawn), hidden),
@@ -1043,17 +1047,21 @@ impl Renderer {
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         self.objects(&mut pass, &scene, placed.as_ref(), None);
-        if !scene.sparks.is_empty() {
-            let emitters: Vec<f32> = scene.sparks.iter().flat_map(|one| one.1).collect();
-            let emitters = buffer(&self.device, &emitters, wgpu::BufferUsages::VERTEX);
+        let emitters: Vec<f32> = scene.sparks.iter().flat_map(|one| one.1).collect();
+        let emitters = (!emitters.is_empty())
+            .then(|| buffer(&self.device, &emitters, wgpu::BufferUsages::VERTEX));
+        let own = |i: usize| (i * scene::EMITTER_FLOATS * 4) as u64;
+        if let Some(emitters) = &emitters {
             pass.set_pipeline(sparks);
             pass.set_bind_group(1, &self.white[0], &[]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            for (i, (count, _)) in scene.sparks.iter().enumerate() {
+            for (i, (count, _, image)) in scene.sparks.iter().enumerate() {
+                if image.is_some() {
+                    continue;
+                }
                 #[cfg(test)]
                 self.draws.set(self.draws.get() + 1);
-                let own = (i * scene::EMITTER_FLOATS * 4) as u64;
-                pass.set_vertex_buffer(1, emitters.slice(own..));
+                pass.set_vertex_buffer(1, emitters.slice(own(i)..));
                 pass.draw(0..self.sizes[0], 0..*count);
             }
         }
@@ -1110,6 +1118,22 @@ impl Renderer {
                 let texture = key.and_then(|key| self.tiles.get(&key));
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
                 pass.draw(first..first + self.sizes[one.shape], instances);
+            }
+        }
+        // shortcut: over everything half seen through, even what is nearer than
+        // they are; sort them together when a game shows smoke behind a window.
+        if let Some(emitters) = &emitters {
+            pass.set_pipeline(sprites);
+            pass.set_vertex_buffer(0, self.mesh.slice(..));
+            for (i, (count, _, image)) in scene.sparks.iter().enumerate() {
+                let Some(picture) = image.and_then(|image| self.tiles.get(&(image, 0))) else {
+                    continue;
+                };
+                #[cfg(test)]
+                self.draws.set(self.draws.get() + 1);
+                pass.set_bind_group(1, &picture[0], &[]);
+                pass.set_vertex_buffer(1, emitters.slice(own(i)..));
+                pass.draw(0..6, 0..*count);
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
@@ -1205,9 +1229,15 @@ fn object_pipelines(
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     samples: u32,
-) -> [wgpu::RenderPipeline; 3] {
+) -> [wgpu::RenderPipeline; 4] {
     let layout = layout(device);
-    [(false, "vs"), (true, "vs"), (false, "spark")].map(|(clear, entry)| {
+    let kinds = [
+        (false, "vs"),
+        (true, "vs"),
+        (false, "spark"),
+        (true, "sprite"),
+    ];
+    kinds.map(|(clear, entry)| {
         let seen = Some((format, clear, &layout));
         object_pipeline(device, module, seen, entry, samples)
     })
@@ -1222,7 +1252,8 @@ fn object_pipeline(
     entry: &str,
     samples: u32,
 ) -> wgpu::RenderPipeline {
-    let sparks = entry == "spark";
+    let sprites = entry == "sprite";
+    let sparks = entry == "spark" || sprites;
     let buffers = [
         Some(wgpu::VertexBufferLayout {
             array_stride: VERTEX_FLOATS as u64 * 4,
@@ -1241,13 +1272,18 @@ fn object_pipeline(
         }),
     ];
     let (fragment, depth) = match seen {
+        Some(_) if sprites => ("sprite_color", DEPTH),
         Some(_) => ("fs", DEPTH),
         None => ("cut", shadow::FORMAT),
     };
     // What is half seen through mixes with what is behind and does not hide it.
     let clear = seen.is_some_and(|(_, clear, _)| clear);
     let targets = [seen.map(|(format, ..)| wgpu::ColorTargetState {
-        blend: clear.then_some(wgpu::BlendState::ALPHA_BLENDING),
+        blend: clear.then_some(match sprites {
+            // So that each one may cover what is behind or add to it.
+            true => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            false => wgpu::BlendState::ALPHA_BLENDING,
+        }),
         ..format.into()
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2755,6 +2791,47 @@ mod tests {
         let plain = red(floor(0.0, 0.0));
         assert!(red(floor(1.0, 0.0)) > plain + 40, "{:?}", floor(1.0, 0.0));
         assert!((red(floor(1.0, 1.0)) - red(floor(0.0, 1.0))).abs() <= 2);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_particle_shows_the_drawings_of_its_picture_and_covers_or_adds() {
+        // Two drawings: red, then blue.
+        let mut image = vec![];
+        let mut encoder = png::Encoder::new(&mut image, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+        writer.finish().unwrap();
+        let at = |tick: u64, add: bool| {
+            let mut world = world(|w| {
+                w.camera.eye = FRONT;
+                w.sky.background = [0.0, 1.0, 0.0];
+                let image = Some(w.load_image(&image));
+                let one = crate::Particles {
+                    rate: 1.0,
+                    life: 1.0,
+                    size: 2.0,
+                    end: 1.0,
+                    color: [1.0; 3],
+                    image,
+                    sheet: [2, 1],
+                    add,
+                    ..Default::default()
+                };
+                w.spawn((Pos::default(), one));
+            });
+            world.tick = tick;
+            look(&world, [[50, 50], [90, 50]])
+        };
+        // A quarter of its life, with a green background around it.
+        let [middle, beside] = at(75, false);
+        assert!(near(middle, [255, 0, 0], 3), "{middle:?}");
+        assert_eq!(beside, [0, 255, 0]);
+        assert!(near(at(75, true)[0], [255, 255, 0], 3));
+        // At three quarters it is the second one, and a quarter gone.
+        let [middle, _] = at(105, false);
+        assert!(near(middle, [0, 64, 191], 4), "{middle:?}");
     }
 
     #[test]

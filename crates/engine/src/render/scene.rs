@@ -310,10 +310,13 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
 }
 
 /// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
-pub(super) const EMITTER_FLOATS: usize = 16;
+pub(super) const EMITTER_FLOATS: usize = 21;
 
-/// Every emitter at this step, from the step alone, and how many cubes it has.
-fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
+/// How many particles an emitter has now, its floats and its picture.
+type Sparks = (u32, [f32; EMITTER_FLOATS], Option<usize>);
+
+/// Every emitter at this step, from the step alone, the farthest first.
+fn particles(world: &World) -> Vec<Sparks> {
     let now = world.tick as f64 / 60.0;
     let emitter = |(id, one): (Id, Particles)| {
         let Pos([x, y, z]) = world.get(id).filter(|_| !world.hides(id))?;
@@ -346,11 +349,21 @@ fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
             (1.0 / rate) as f32,
             one.life,
             f32::from_bits(seed),
+            one.sheet[0].max(1) as f32,
+            one.sheet[1].max(1) as f32,
+            one.end.max(0.0),
+            one.spin.to_radians(),
+            f32::from(u8::from(one.add)),
         ];
-        Some(((end - first + 1).max(0) as u32, floats))
+        let image = one.image.map(|image| image.0);
+        Some(((end - first + 1).max(0) as u32, floats, image))
     };
     let emitters = world.each::<Particles>().into_iter();
-    emitters.filter_map(emitter).collect()
+    let mut all: Vec<Sparks> = emitters.filter_map(emitter).collect();
+    let eye = Vec3::from(world.camera.eye);
+    let away = |one: &Sparks| eye.distance(Vec3::from_slice(&one.1));
+    all.sort_by(|a, b| away(b).total_cmp(&away(a)));
+    all
 }
 
 /// What makes two models the same triangles.
@@ -602,7 +615,7 @@ pub(crate) struct Scene {
     #[cfg(test)]
     pub new_poses: usize,
     /// The emitters of particles, which only the camera sees.
-    pub(super) sparks: Vec<(u32, [f32; EMITTER_FLOATS])>,
+    pub(super) sparks: Vec<Sparks>,
     pub(super) lands: Vec<Land>,
     pub(super) cascades: [Cascade; CASCADES],
     /// Which shadow maps take each instance of the shapes and models.

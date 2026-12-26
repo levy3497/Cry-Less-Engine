@@ -149,15 +149,16 @@ pub struct Color(pub [f32; 3]);
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
 pub struct Opacity(pub f32);
 
-/// Small glowing cubes that leave the object's `Pos` without stopping: sparks,
-/// smoke, snow. They are only drawn: nothing collides with them or is saved of each.
+/// Small glowing cubes that leave the object's `Pos` without stopping: sparks and
+/// dust. With an `image`, flat pictures that face the camera: fire, smoke, snow,
+/// leaves. They are only drawn: nothing collides with them or is saved of each.
 // shortcut: a steady stream, so it shows whole as soon as it is added; a single
 // burst needs the step it began on.
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Particles {
     /// How many leave each second.
     pub rate: f32,
-    /// Seconds that each one lasts, shrinking to nothing.
+    /// Seconds that each one lasts.
     pub life: f32,
     /// Metres per second.
     pub velocity: [f32; 3],
@@ -166,7 +167,27 @@ pub struct Particles {
     /// Metres that each one is pulled down, per second, every second. Below 0 it rises.
     pub fall: f32,
     pub size: f32,
+    /// How large each one ends, times `size`: 0 shrinks to nothing, 3 is smoke that
+    /// opens up.
+    #[serde(default)]
+    pub end: f32,
+    /// Times that of the `image`. No lamp or sun lights it.
     pub color: [f32; 3],
+    /// From `World::load_image`, as see-through as its alpha. Each one comes in and
+    /// goes out gradually. The fields below need it.
+    #[serde(default)]
+    pub image: Option<Picture>,
+    /// Columns and rows of an `image` with several drawings, shown one after the
+    /// other during `life`, from the top left. 0 is 1.
+    #[serde(default)]
+    pub sheet: [u32; 2],
+    /// Degrees per second, to one side or the other, each from an angle of its own.
+    #[serde(default)]
+    pub spin: f32,
+    /// Adds its light to what is behind, as fire and magic do, in place of covering
+    /// it, as smoke does.
+    #[serde(default)]
+    pub add: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]

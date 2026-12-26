@@ -100,6 +100,10 @@ struct Emitter {
     // The age of the oldest one, the time between two and how long each lasts.
     @location(7) time: vec3f,
     @location(8) seed: u32,
+    // Columns and rows of its picture, how large one ends and how fast it turns.
+    @location(9) look: vec4f,
+    // 1 when it adds to what is behind.
+    @location(10) add: f32,
 }
 // From -1 to 1, the same for the same particle on every computer.
 fn noise(seed: u32) -> f32 {
@@ -108,13 +112,64 @@ fn noise(seed: u32) -> f32 {
     x = (x >> 22u) ^ x;
     return f32(x >> 8u) / 8388608.0 - 1.0;
 }
-@vertex fn spark(v: Emitter, @builtin(instance_index) i: u32) -> Out {
-    let age = v.time.x - f32(i) * v.time.y;
+// Where one is, and in w its size.
+fn flown(v: Emitter, i: u32, age: f32) -> vec4f {
     let seed = (v.seed + i) * 3u;
     let aside = vec3f(noise(seed), noise(seed + 1u), noise(seed + 2u));
     let way = v.velocity.xyz + aside * v.velocity.w;
     let at = v.place.xyz + way * age - vec3f(0.0, v.glow.w * age * age / 2.0, 0.0);
-    let size = max(v.place.w * (1.0 - age / v.time.z), 0.001);
+    return vec4f(at, max(v.place.w * mix(1.0, v.look.z, age / v.time.z), 0.001));
+}
+struct Sprite {
+    @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) world: vec3f,
+    @location(2) @interpolate(flat) color: vec4f, @location(3) @interpolate(flat) add: f32,
+}
+// A particle with a picture: a square that faces the camera.
+@vertex fn sprite(v: Emitter, @builtin(vertex_index) k: u32,
+    @builtin(instance_index) i: u32) -> Sprite {
+    let age = v.time.x - f32(i) * v.time.y;
+    let part = clamp(age / v.time.z, 0.0, 1.0);
+    let one = flown(v, i, age);
+    var corners = array(vec2f(-0.5, -0.5), vec2f(0.5, -0.5), vec2f(0.5, 0.5),
+        vec2f(-0.5, -0.5), vec2f(0.5, 0.5), vec2f(-0.5, 0.5));
+    let corner = corners[k];
+    // Upright, unless it spins.
+    let own = noise((v.seed + i) * 3u + 0x40000000u);
+    let angle = select(0.0, own * 3.1415927 + sign(own) * v.look.w * age, v.look.w != 0.0);
+    let turned = vec2f(corner.x * cos(angle) - corner.y * sin(angle),
+        corner.x * sin(angle) + corner.y * cos(angle));
+    let right = normalize(vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x));
+    let up = normalize(vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y));
+    let world = one.xyz + (right * turned.x + up * turned.y) * one.w;
+    // Which drawing, a little inside it so that the next one does not show.
+    let count = v.look.x * v.look.y;
+    let drawing = min(floor(part * count), count - 1.0);
+    let row = floor(drawing / v.look.x);
+    let inside = mix(vec2f(0.01), vec2f(0.99), vec2f(corner.x + 0.5, 0.5 - corner.y));
+    let uv = (vec2f(drawing - row * v.look.x, row) + inside) / v.look.xy;
+    let seen = clamp(part * 10.0, 0.0, 1.0) * clamp((1.0 - part) * 3.0, 0.0, 1.0);
+    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.add);
+}
+@fragment fn sprite_color(v: Sprite) -> @location(0) vec4f {
+    let texel = textureSample(image, image_sampler, v.uv);
+    let alpha = texel.a * v.color.a;
+    let real = frame.sun_color.w == 1.0;
+    var color = texel.rgb * v.color.rgb;
+    if real { color = lit(color); }
+    if frame.fog_end.x > 0.0 {
+        let away = distance(v.world, frame.eye.xyz) - frame.fog.w;
+        let span = max(frame.fog_end.x - frame.fog.w, 0.001);
+        var fog = frame.fog.rgb;
+        if real { fog = lit(fog); }
+        // What adds light is lost in the fog; what covers takes its color.
+        color = mix(color, fog * (1.0 - v.add), clamp(away / span, 0.0, 1.0));
+    }
+    return vec4f(color * alpha, alpha * (1.0 - v.add));
+}
+@vertex fn spark(v: Emitter, @builtin(instance_index) i: u32) -> Out {
+    let one = flown(v, i, v.time.x - f32(i) * v.time.y);
+    let at = one.xyz;
+    let size = one.w;
     return placed(In(v.p, v.n, vec2f(0.0), vec4f(1.0),
         vec4f(size, 0.0, 0.0, 0.0), vec4f(0.0, size, 0.0, 0.0), vec4f(0.0, 0.0, size, 0.0),
         vec4f(at, 1.0), vec4f(0.0), vec4f(v.glow.rgb, 1.0), vec4f(0.0),
