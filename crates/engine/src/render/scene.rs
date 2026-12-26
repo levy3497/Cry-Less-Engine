@@ -147,9 +147,15 @@ pub(crate) fn pieces(shape: Shape) -> impl Iterator<Item = (usize, Mat4)> {
     pieces.into_iter().flatten()
 }
 
+/// How far into the game the pictures that move are. What the probes see keeps still,
+/// or they would be made again at each drawing.
+pub(super) fn moment(world: &World, still: bool) -> f64 {
+    if still { 0.0 } else { world.tick as f64 / 60.0 }
+}
+
 /// The pieces of every `Beam`, as thin boxes that only shine.
 fn beams(world: &World, lists: &mut [Vec<f32>; 2], masks: &mut [Vec<[bool; PASSES]>; 2]) {
-    let time = world.tick as f64 / 60.0;
+    let time = moment(world, false);
     for (id, beam) in world.each::<crate::Beam>() {
         let Some(Pos(from)) = world.get(id).filter(|_| !world.hides(id)) else {
             continue;
@@ -157,14 +163,38 @@ fn beams(world: &World, lists: &mut [Vec<f32>; 2], masks: &mut [Vec<[bool; PASSE
         let Color(color) = world.get(id).unwrap_or(Color([0.7, 0.8, 1.0]));
         let finish = Material {
             glow: color.map(|c| c * beam.glow),
+            pattern: beam.image.map(|image| Pattern::Image {
+                image,
+                size: beam.width,
+                relief: None,
+            }),
             ..Default::default()
         };
-        for (a, b, width) in beam.pieces(from.into(), time) {
+        let finish = world.finish_at(finish, time);
+        let from = Vec3::from(from);
+        let ahead = (Vec3::from(beam.to) - from).normalize_or(Vec3::NEG_Y);
+        // In whole pictures, or it would lose its place as the game goes on.
+        let moved = (time * f64::from(beam.speed)).rem_euclid(f64::from(beam.width.max(0.001)));
+        let cutoff = if beam.image.is_some() { 0.5 } else { 0.0 };
+        for (a, b, width) in beam.pieces(from, time) {
             let along = b - a;
             let turn = Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y));
             let size = Vec3::new(width, along.length() + width / 2.0, width);
             let place = Mat4::from_scale_rotation_translation(size, turn, (a + b) / 2.0);
-            instance(&mut lists[0], place, [0.0; 4], finish, true, 0.0);
+            // The picture goes on from one piece to the next, as wide as each is.
+            let far = ((a + b) / 2.0 - from).dot(ahead) - moved as f32;
+            instance(
+                &mut lists[0],
+                place,
+                [0.0, 0.0, 0.0, far],
+                finish,
+                true,
+                cutoff,
+            );
+            if beam.image.is_some() {
+                let across = lists[0].len() - INSTANCE_FLOATS + 28;
+                lists[0][across] = width.max(0.001);
+            }
             masks[0].push([false; PASSES]);
         }
     }
@@ -300,15 +330,25 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
         fade.time = step(&fade.clip, fade.time, fade.playback);
         fade.elapsed = ((f64::from(fade.elapsed) * rate).floor() / rate) as _;
     }
+    for layer in &mut model.layers {
+        layer.time = step(&Some(layer.clip.clone()), layer.time, layer.playback);
+        // As many steps as poses while it comes in.
+        let steps = (rate as f32 * layer.seconds).max(1.0);
+        layer.shown = (layer.shown * steps).round() / steps;
+    }
     model
 }
 
 /// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
-pub(super) const EMITTER_FLOATS: usize = 16;
+pub(super) const EMITTER_FLOATS: usize = 19;
 
-/// Every emitter at this step, from the step alone, and how many cubes it has.
-fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
-    let now = world.tick as f64 / 60.0;
+/// How many particles an emitter has now, its floats and, when they have a picture,
+/// which of them show each drawing of it.
+type Sparks = (u32, [f32; EMITTER_FLOATS], Vec<(Range<u32>, usize)>);
+
+/// Every emitter at this step, from the step alone, the farthest first.
+fn particles(world: &World) -> Vec<Sparks> {
+    let now = moment(world, false);
     let emitter = |(id, one): (Id, Particles)| {
         let Pos([x, y, z]) = world.get(id).filter(|_| !world.hides(id))?;
         let (rate, life) = (f64::from(one.rate), f64::from(one.life));
@@ -340,11 +380,27 @@ fn particles(world: &World) -> Vec<(u32, [f32; EMITTER_FLOATS])> {
             (1.0 / rate) as f32,
             one.life,
             f32::from_bits(seed),
+            one.end.max(0.0),
+            one.spin.to_radians(),
+            f32::from(u8::from(one.add)),
         ];
-        Some(((end - first + 1).max(0) as u32, floats))
+        let count = (end - first + 1).max(0) as u32;
+        // By age, so those at the same drawing are together.
+        let shows = |i: u32| {
+            let age = now - (first + i64::from(i)) as f64 / rate;
+            one.image.map(|image| world.drawing(image, age))
+        };
+        let all: Vec<u32> = (0..count).collect();
+        let runs = all.chunk_by(|a, b| shows(*a) == shows(*b));
+        let runs = runs.filter_map(|run| Some((run[0]..run[0] + run.len() as u32, shows(run[0])?)));
+        Some((count, floats, runs.collect()))
     };
     let emitters = world.each::<Particles>().into_iter();
-    emitters.filter_map(emitter).collect()
+    let mut all: Vec<Sparks> = emitters.filter_map(emitter).collect();
+    let eye = Vec3::from(world.camera.eye);
+    let away = |one: &Sparks| eye.distance(Vec3::from_slice(&one.1));
+    all.sort_by(|a, b| away(b).total_cmp(&away(a)));
+    all
 }
 
 /// What makes two models the same triangles.
@@ -355,6 +411,8 @@ struct Key {
     /// The clip playing and the one giving way, with their times.
     clips: [Option<(Option<String>, u64, u8)>; 2],
     weight: [u32; 2],
+    /// Of each `Layer`, its bone, its clip with the time, and how much it shows.
+    layers: Vec<(String, String, u64, u8, u32)>,
     mirrored: bool,
     /// The bones that a `Limb` holds, and where.
     held: Vec<(usize, [u32; 16])>,
@@ -375,6 +433,15 @@ impl Key {
                 fade.and_then(|f| clip(&f.clip, f.time, f.playback)),
             ],
             weight: fade.map_or([0; 2], |f| [f.elapsed.to_bits(), f.seconds.to_bits()]),
+            layers: model
+                .layers
+                .iter()
+                .map(|l| {
+                    let (bone, clip) = (l.bone.clone(), l.clip.clone());
+                    let (time, shown) = (l.time.to_bits(), l.shown.to_bits());
+                    (bone, clip, time, l.playback as u8, shown)
+                })
+                .collect(),
             mirrored: model.mirrored(),
             held: held
                 .iter()
@@ -482,7 +549,7 @@ impl Share {
 
 /// The objects drawn as shapes, in creation order. Read in the blocks that the
 /// components are kept in: finding each by its id costs several times more.
-fn solids(world: &World, out: &mut Vec<Solid>, shown: impl Fn(Id) -> bool) {
+fn solids(world: &World, out: &mut Vec<Solid>, seconds: f64, shown: impl Fn(Id) -> bool) {
     type Parts<'a> = (
         hecs::Entity,
         &'a Shape,
@@ -501,7 +568,8 @@ fn solids(world: &World, out: &mut Vec<Solid>, shown: impl Fn(Id) -> bool) {
             .iter()
             .filter_map(|(entity, shape, at, color, finish, turn, clear)| {
                 let id = world.named(entity).filter(|id| shown(*id))?;
-                let (color, finish) = (color.copied(), finish.copied());
+                let finish = finish.map(|finish| world.finish_at(*finish, seconds));
+                let color = color.copied();
                 Some((
                     id,
                     *shape,
@@ -585,7 +653,7 @@ pub(crate) struct Scene {
     #[cfg(test)]
     pub new_poses: usize,
     /// The emitters of particles, which only the camera sees.
-    pub(super) sparks: Vec<(u32, [f32; EMITTER_FLOATS])>,
+    pub(super) sparks: Vec<Sparks>,
     pub(super) lands: Vec<Land>,
     pub(super) cascades: [Cascade; CASCADES],
     /// Which shadow maps take each instance of the shapes and models.
@@ -651,7 +719,10 @@ impl Scene {
             mut instances,
             mut casts,
         } = std::mem::take(&mut poses.spare);
-        self::solids(world, &mut solids, |id| !world.hides(id) && !moves(id));
+        let seconds = moment(world, all);
+        self::solids(world, &mut solids, seconds, |id| {
+            !world.hides(id) && !moves(id)
+        });
         let unsorted = !all && poses.culled_by_gpu && solids.len() >= culling::LEAST;
         let shape = |out: &mut Share, &(id, shape, Pos(at), color, finish, turn, clear): &Solid| {
             let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
@@ -750,7 +821,8 @@ impl Scene {
         for (id, model) in world.each::<Model>() {
             let shown = !world.hides(id) && !moves(id);
             let limp = limbs.contains_key(&id);
-            let playing = all && (limp || model.clip.is_some() || model.fade.is_some());
+            let clips = model.clip.is_some() || model.fade.is_some() || !model.layers.is_empty();
+            let playing = all && (limp || clips);
             let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
                 continue;
             };

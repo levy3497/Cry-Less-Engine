@@ -480,7 +480,9 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let asset = w.parts.models.get(model.asset);
         // One that is not loaded now has no clips to check.
         let lacks = |a: &std::sync::Arc<crate::model::Asset>| {
-            model.clip.as_ref().is_some_and(|c| a.clip(c).is_none())
+            let layers = model.layers.iter().map(|l| &l.clip);
+            let mut clips = model.clip.iter().chain(layers);
+            clips.any(|c| a.clip(c).is_none())
         };
         if asset.is_none_or(|a| a.as_ref().is_some_and(lacks)) {
             return Err("it uses a model or clip that this version of the game has not".into());

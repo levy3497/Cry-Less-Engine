@@ -6,8 +6,8 @@ use crate::Text;
 #[cfg(feature = "physics")]
 use crate::physics::Physics;
 use crate::{
-    Color, Id, Light, Material, Model, Name, Pattern, Pos, Probes, Rotation, Shape, Spot, Terrain,
-    World,
+    Color, Id, Light, Material, Model, Name, Particles, Pattern, Pos, Probes, Rotation, Shape,
+    Spot, Terrain, World,
 };
 use glam::Vec3;
 use serde_json::{Map, Value, json};
@@ -440,6 +440,12 @@ pub(crate) fn idle(world: &World) -> Vec<Value> {
     if !spots.is_empty() {
         tell("Spot", "a `Light` in the same object", spots);
     }
+    let mut cubes = world.each::<Particles>();
+    cubes.retain(|(_, p)| p.image.is_none() && (p.add || p.spin != 0.0));
+    if !cubes.is_empty() {
+        let ids = cubes.into_iter().map(|(id, _)| id).collect();
+        tell("Particles: `spin`, `add`", "`Particles.image`", ids);
+    }
     if !cfg!(feature = "effects") {
         let glass = finished(|m| m.refraction > 0.0);
         if !glass.is_empty() {
@@ -585,6 +591,11 @@ pub(crate) fn describe(
             entry.insert("terrain".into(), json!([low[1], high[1]]));
         } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
+            if !model.layers.is_empty() {
+                let layers = model.layers.iter();
+                let layers = layers.map(|l| json!({"bone": l.bone, "clip": l.clip}));
+                entry.insert("layers".into(), layers.collect());
+            }
             if let Some(Color(rgb)) = world.get(id) {
                 let rgb = rgb.map(|v| (v * 255.0).round() as u8);
                 entry.insert("color".into(), json!(rgb));

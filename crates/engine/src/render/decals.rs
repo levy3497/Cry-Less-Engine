@@ -2,16 +2,17 @@
 
 use super::tiles::tiles;
 use crate::model::Image;
-use crate::{Color, Decal, Opacity, Pos, Rotation, World};
+use crate::{Color, Decal, Id, Opacity, Picture, Pos, Rotation, Spot, World};
 use glam::{Mat4, Vec3};
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
 
-/// The side of each picture on the GPU, and how many there may be beside the disk.
+/// The side of each picture on the GPU, and how many there may be beside the disk;
+/// each drawing of a `load_sheet` is one.
 // shortcut: all pictures become this size; keep one texture each when a game needs
 // sharper or more of them.
 const SIDE: u32 = 256;
-const PICTURES: usize = 15;
+const PICTURES: usize = 255;
 
 #[derive(Default)]
 pub(super) struct Decals {
@@ -64,15 +65,37 @@ fn sized(image: &Image) -> Image {
     }
 }
 
+/// For each frame: the layers, the marks, the list of the marks of each part of the
+/// screen and, of each `Spot` with an image, its top and its layer.
+pub(super) type Gathered = (wgpu::TextureView, Vec<f32>, Vec<u32>, Vec<(Id, [f32; 4])>);
+
+/// The layer of what a picture shows now, which is 0 when it does not fit. All that it
+/// may show takes a place, so that the layers are not made again at each drawing.
+fn layer(world: &World, used: &mut Vec<usize>, picture: Picture) -> usize {
+    let all = world.drawings(picture);
+    if all.is_empty() {
+        return 0;
+    }
+    let now = world.drawing(picture, super::scene::moment(world, false)) - all.start;
+    let place = used.iter().position(|&one| one == all.start);
+    let place = place.or_else(|| {
+        (used.len() + all.len() <= PICTURES).then(|| {
+            let place = used.len();
+            used.extend(all);
+            place
+        })
+    });
+    place.map_or(0, |place| place + now + 1)
+}
+
 impl Decals {
-    /// The layers, the marks and the list of the marks of each part of the screen.
     pub fn gather(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         world: &World,
         view: Mat4,
-    ) -> (&wgpu::TextureView, Vec<f32>, Vec<u32>) {
+    ) -> Gathered {
         let mut used: Vec<usize> = vec![];
         let (mut marks, mut balls) = (vec![], vec![]);
         for (id, mark) in world.each::<Decal>() {
@@ -83,25 +106,21 @@ impl Decals {
             let size = Vec3::from(mark.size).abs().max(Vec3::splat(0.001));
             let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
             let alpha = world.get(id).map_or(1.0, |Opacity(a)| a.clamp(0.0, 1.0));
-            let picture = mark.image.map(|p| p.0);
-            let layer = picture
-                .filter(|&i| i < world.pictures.len())
-                .and_then(|i| {
-                    let found = used.iter().position(|&one| one == i);
-                    found.or_else(|| {
-                        (used.len() < PICTURES).then(|| {
-                            used.push(i);
-                            used.len() - 1
-                        })
-                    })
-                })
-                .map_or(0, |i| i + 1);
+            let layer = mark.image.map_or(0, |image| layer(world, &mut used, image));
             let place = Mat4::from_scale_rotation_translation(size, turn, at.into());
             marks.extend(place.inverse().to_cols_array());
             marks.extend([r, g, b, alpha]);
             marks.push(layer as f32);
             marks.extend((turn * Vec3::Y).to_array());
             balls.push((Vec3::from(at), size.length() * 0.5));
+        }
+        let mut thrown = vec![];
+        for (id, spot) in world.each::<Spot>() {
+            let layer = spot.image.map_or(0, |image| layer(world, &mut used, image));
+            let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+            if layer > 0 {
+                thrown.push((id, spot.top(turn).extend(layer as f32).to_array()));
+            }
         }
         let same = self.made.as_ref().is_some_and(|(old, _)| {
             let now = used.iter().map(|&i| Arc::as_ptr(&world.pictures[i]));
@@ -116,7 +135,8 @@ impl Decals {
         // A binding cannot be empty.
         marks.resize(marks.len().max(24), 0.0);
         let reaching = tiles(view, balls.into_iter());
-        (&self.made.as_ref().expect("just made").1, marks, reaching)
+        let layers = self.made.as_ref().expect("just made").1.clone();
+        (layers, marks, reaching, thrown)
     }
 }
 

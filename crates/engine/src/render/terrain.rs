@@ -61,6 +61,7 @@ pub(super) fn gather(
     count: &mut [usize; 2],
     instances: &mut Vec<f32>,
 ) -> Vec<Land> {
+    let seconds = super::scene::moment(world, all);
     let mut lands = vec![];
     for (id, terrain) in world.each::<Terrain>() {
         #[cfg(feature = "physics")]
@@ -102,7 +103,7 @@ pub(super) fn gather(
             blocks,
         });
         let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
-        let finish = world.get(id).unwrap_or_default();
+        let finish = world.finish_at(world.get(id).unwrap_or_default(), seconds);
         let place = Mat4::from_translation(at.into());
         instance(instances, place, [r, g, b, 0.0], finish, true, 0.0);
     }

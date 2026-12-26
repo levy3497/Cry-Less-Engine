@@ -25,6 +25,7 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 | `bad_camera` | sem câmera (`fov_degrees` e `span` 0, como o mundo nasce), abertura fora de 0 a 180 ou `span` negativo |
 | `text_off_screen` | posição de texto fora de 0 a 1 |
 | `no_clip`, `no_model` | clipe que o modelo não tem (`has` lista os que há); `asset` inválido |
+| `no_bone` | uma `Layer` num osso que o modelo não tem; `has` lista até 64 dos que há |
 | `not_registered` | componente sem `register`: some de `query` e do jogo salvo |
 
 Em `describe`, um objeto com `hidden_by` tem o centro atrás de outro, mesmo com `view` `inside`. Só conta o que tem colisão.
