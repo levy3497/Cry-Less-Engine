@@ -1624,7 +1624,7 @@ mod tests {
             let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
             r.textures(&w, &scene);
             let mut encoder = r.device.create_command_encoder(&Default::default());
-            r.meshes(&w, &scene, &mut encoder);
+            r.meshes(&scene, &mut encoder);
             let posed = scene.posed[0].pose.buffer.get().unwrap();
             let read = r.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
