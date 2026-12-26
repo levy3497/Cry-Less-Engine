@@ -9,6 +9,8 @@ mod culling;
 mod decals;
 #[cfg(feature = "ui")]
 mod menus;
+#[cfg(feature = "effects")]
+mod mist;
 mod msaa;
 #[cfg(feature = "effects")]
 mod post;
@@ -133,6 +135,9 @@ pub(crate) struct Renderer {
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
     post: Option<post::Post>,
+    /// Made on the first frame with `Sky::shafts`.
+    #[cfg(feature = "effects")]
+    mist: Option<mist::Mist>,
     format: wgpu::TextureFormat,
     #[cfg(feature = "effects")]
     backdrop: Option<backdrop::Backdrop>,
@@ -293,6 +298,8 @@ impl Renderer {
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
+            #[cfg(feature = "effects")]
+            mist: None,
             format,
             #[cfg(feature = "effects")]
             backdrop: None,
@@ -1148,6 +1155,42 @@ impl Renderer {
         pass.set_pipeline(solid);
         pass.set_bind_group(0, &frame, &[]);
         self.objects(&mut pass, &scene, placed.as_ref(), None);
+        #[cfg(feature = "effects")]
+        if shafts > 0.0 {
+            drop(pass);
+            let samples = self.msaa.as_ref().filter(|_| many.is_some());
+            if let Some(msaa) = samples {
+                msaa.resolve_depth(&self.device, encoder, &deep);
+            }
+            let into = if real { post::WIDE } else { self.format };
+            let mist = self
+                .mist
+                .get_or_insert_with(|| mist::Mist::new(&self.device, shader(&self.device)));
+            let lit = mist::Lit {
+                frame: &self.uniform,
+                shadows: &self.shadows.map,
+                compare: &self.shadows.compare,
+                lamps: &lights,
+                reaching: &reaching,
+                layers: &layers,
+                sampler: &self.around,
+                depth: &deep,
+                samples: samples.and_then(msaa::Msaa::samples),
+                back: seen.inverse(),
+            };
+            mist.draw(
+                &self.device,
+                &self.queue,
+                encoder,
+                color,
+                resolve,
+                into,
+                extent,
+                lit,
+            );
+            pass = again(encoder, color, resolve, hidden);
+            pass.set_bind_group(0, &frame, &[]);
+        }
         let emitters: Vec<f32> = scene.sparks.iter().flat_map(|one| one.1).collect();
         let emitters = (!emitters.is_empty())
             .then(|| buffer(&self.device, &emitters, wgpu::BufferUsages::VERTEX));
@@ -1174,28 +1217,7 @@ impl Renderer {
                 .as_ref()
                 .and_then(|post| post.keep_behind(encoder));
             let second = bound(self, kept.as_ref().unwrap_or(&blank));
-            pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: color,
-                        depth_slice: None,
-                        resolve_target: resolve,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: hidden,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                })
-                .forget_lifetime();
+            pass = again(encoder, color, resolve, hidden);
             pass.set_bind_group(0, &second, &[]);
         }
         // From the farthest, so that the nearer ones mix over them.
@@ -1531,6 +1553,39 @@ fn depth_to(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachment<
         }),
         stencil_ops: None,
     }
+}
+
+/// The pass of the scene once more, over what it has drawn so far.
+#[cfg(feature = "effects")]
+fn again(
+    encoder: &mut wgpu::CommandEncoder,
+    color: &wgpu::TextureView,
+    resolve: Option<&wgpu::TextureView>,
+    depth: &wgpu::TextureView,
+) -> wgpu::RenderPass<'static> {
+    let keep = wgpu::StoreOp::Store;
+    encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color,
+                depth_slice: None,
+                resolve_target: resolve,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: keep,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: keep,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        })
+        .forget_lifetime()
 }
 
 /// Binds resources in the order of their numbers in the shader.
@@ -2915,6 +2970,13 @@ mod tests {
             w.sky.sun = [0.0, 1.0, -1.0];
         }));
         assert!(misty[1] > middle(&plain)[1] + 5, "{misty:?}");
+        // With MSAA the mist is added to each sample.
+        let many = middle(&shot(&|w| {
+            w.sky.shafts = 4.0;
+            w.sky.sun = [0.0, 1.0, -1.0];
+            w.sky.msaa = true;
+        }));
+        assert!(many[1].abs_diff(misty[1]) < 4, "{many:?} {misty:?}");
         // The camera came from the side: inside its edge the box mixes with what is
         // behind.
         let blurred = shot(&|w| {

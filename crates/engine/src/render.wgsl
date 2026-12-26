@@ -543,7 +543,10 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         if real { fog = lit(fog); }
         color = mix(color, fog, clamp(away / span, 0.0, 1.0));
     }
-    if frame.fog_end.w > 0.0 {
+    // What mixes with what is behind writes no depth, so it takes its own here; the
+    // rest gets it from `mist_add`, after all the solid things.
+    let mixes = v.sides.x < 0.0 || v.sides.y < 0.0 || v.sides.z < 1.0;
+    if mixes && frame.fog_end.w > 0.0 {
         var mist = aired(v.world, v.position.xy);
         if real { mist = lit(mist); }
         color += mist;
@@ -565,4 +568,74 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         alpha = 1.0 - f * polish * polish;
     }
     return vec4f(color, alpha);
+}
+
+// `Sky::shafts`, after the solid things: `aired` once for each block of four pixels,
+// with in the alpha how far that is, then added to each pixel from the blocks
+// around it that are as far as it.
+@group(2) @binding(0) var scene_depth: texture_depth_2d;
+@group(2) @binding(1) var<uniform> back: mat4x4f;
+// Instead of `scene_depth`, with `Sky::msaa`.
+@group(2) @binding(2) var scene_samples: texture_depth_multisampled_2d;
+@group(3) @binding(0) var half_mist: texture_2d<f32>;
+
+@vertex fn whole(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(i & 2u) * 2.0, 0.0, 1.0);
+}
+
+// The point of the world at `depth` under a pixel of an image `size` large.
+fn under(at: vec2i, size: vec2i, depth: f32) -> vec3f {
+    let uv = (vec2f(at) + 0.5) / vec2f(size);
+    let p = back * vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), depth, 1.0);
+    return p.xyz / p.w;
+}
+
+@fragment fn mist(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(scene_depth));
+    let at = min(vec2i(position.xy) * 2, size - 1);
+    let depth = textureLoad(scene_depth, at, 0);
+    // The background has no air before it.
+    if depth == 1.0 { return vec4f(0.0, 0.0, 0.0, 60000.0); }
+    let world = under(at, size, depth);
+    var light = aired(world, position.xy);
+    if frame.sun_color.w == 1.0 { light = lit(light); }
+    return vec4f(light, distance(world, frame.eye.xyz));
+}
+
+// The mist of a pixel that shows something `away` far.
+fn added(pixel: vec2i, away: f32) -> vec3f {
+    let last = vec2i(textureDimensions(half_mist)) - 1;
+    // Block `n` was read at the pixel `2n`.
+    let part = vec2f(pixel % 2) * 0.5;
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let step = vec2i(k % 2, k / 2);
+        let one = textureLoad(half_mist, min(pixel / 2 + step, last), 0);
+        let near = select(1.0 - part, part, step == vec2i(1));
+        let w = (near.x * near.y + 0.001) / (0.01 + abs(one.a - away) / away);
+        sum += one.rgb * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+
+@fragment fn mist_add(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let pixel = vec2i(position.xy);
+    let depth = textureLoad(scene_depth, pixel, 0);
+    if depth == 1.0 { discard; }
+    let world = under(pixel, vec2i(textureDimensions(scene_depth)), depth);
+    return vec4f(added(pixel, distance(world, frame.eye.xyz)), 0.0);
+}
+
+// With `Sky::msaa`, each sample by itself, or the edges against the background are
+// steps in the mist.
+@fragment fn mist_add_many(
+    @builtin(position) position: vec4f, @builtin(sample_index) sample: u32,
+) -> @location(0) vec4f {
+    let pixel = vec2i(position.xy);
+    let depth = textureLoad(scene_samples, pixel, sample);
+    if depth == 1.0 { discard; }
+    let world = under(pixel, vec2i(textureDimensions(scene_samples)), depth);
+    return vec4f(added(pixel, distance(world, frame.eye.xyz)), 0.0);
 }
