@@ -19,6 +19,7 @@ struct Shape {
 @group(0) @binding(3) var<uniform> shape: Shape;
 @group(0) @binding(4) var shade: texture_2d<f32>;
 @group(0) @binding(5) var bounced: texture_2d<f32>;
+@group(0) @binding(6) var mirrors: texture_2d<f32>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -49,11 +50,12 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
     return select(before, after, dot(after, after) < dot(before, before));
 }
 
-// How open each pixel is: 1 with nothing near it over its surface.
+// How open each pixel is: 1 with nothing near it over its surface. One pixel of
+// each four is looked at; `apply` spreads them.
 // shortcut: 16 samples within 0.7 m; make the reach a choice when a game
 // needs another scale.
 @fragment fn occlude(v: Out) -> @location(0) vec4f {
-    let px = vec2i(v.position.xy);
+    let px = vec2i(v.position.xy) * 2;
     let d = deep(px);
     if d >= 1.0 { return vec4f(1.0); }
     let p = placed(px, d);
@@ -138,7 +140,7 @@ fn behind(px: vec2i, q: vec3f) -> f32 {
     return far_at(px, q) - far_at(px, placed(px, d));
 }
 
-// What a smooth surface mirrors at this pixel, and in w how much of it shows: it
+// What a smooth surface mirrors at this pixel, and in w how sure it is: it
 // walks the mirrored ray until it goes behind something on the screen.
 // shortcut: 96 steps that grow, about 35 m; the normal is that of the geometry,
 // so a normal map does not bend it and a ball mirrors in facets.
@@ -188,12 +190,31 @@ fn mirrored(px: vec2i) -> vec4f {
                 let side = vec2f(f32(k & 1), f32(k >> 1)) - 0.5;
                 color += textureSampleLevel(image, linear, uv + side * texel * 2.0, 0.0).rgb;
             }
-            return vec4f(color * 0.25, min(mirror * shape.what.z, 1.0) * fade);
+            return vec4f(color * 0.25, fade);
         }
         t = next;
         step *= 1.045;
     }
     return vec4f(0.0);
+}
+
+// `mirrored` for one pixel of each four: the one that mirrors most, or the edge of
+// a smooth surface would lose it. Colors are kept times how sure they are, so that
+// `apply` may mix neighbors.
+@fragment fn reflect_half(v: Out) -> @location(0) vec4f {
+    let first = vec2i(v.position.xy) * 2;
+    var px = first;
+    var least = textureLoad(image, first, 0).a;
+    for (var k = 1; k < 4; k++) {
+        let at = min(first + vec2i(k & 1, k >> 1), vec2i(textureDimensions(image)) - 1);
+        let alpha = textureLoad(image, at, 0).a;
+        if alpha < least {
+            least = alpha;
+            px = at;
+        }
+    }
+    let found = mirrored(px);
+    return vec4f(found.rgb * found.a, found.a);
 }
 
 @fragment fn apply(v: Out) -> @location(0) vec4f {
@@ -225,20 +246,22 @@ fn mirrored(px: vec2i) -> vec4f {
         let returns = clamp(color * 2.0, vec3f(0.0), vec3f(1.0));
         color += light / 9.0 * returns * 8.0 * shape.what.w;
     }
-    if shape.what.z > 0.0 {
-        let back = mirrored(px);
-        color = mix(color, back.rgb, back.w);
+    let mirror = 1.0 - textureLoad(image, px, 0).a;
+    if shape.what.z > 0.0 && mirror >= 0.005 {
+        let back = textureSampleLevel(mirrors, linear, v.uv, 0.0);
+        let shows = min(mirror * shape.what.z, 1.0);
+        color = color * (1.0 - shows * back.a) + shows * back.rgb;
     }
     if shape.what.x > 0.0 {
+        // Four reads of four each even out the turns of `occlude`.
+        let texel = 1.0 / vec2f(textureDimensions(shade));
         var open = 0.0;
-        for (var y = -2; y < 2; y++) {
-            for (var x = -2; x < 2; x++) {
-                let at = clamp(px + vec2i(x, y), vec2i(0), vec2i(textureDimensions(shade)) - 1);
-                open += textureLoad(shade, at, 0).r;
-            }
+        for (var k = 0; k < 4; k++) {
+            let side = vec2f(f32(k & 1), f32(k >> 1)) - 0.5;
+            open += textureSampleLevel(shade, linear, v.uv + side * texel, 0.0).r;
         }
         // shortcut: the shade dims all the light, the sun's too.
-        color *= open / 16.0;
+        color *= open / 4.0;
     }
     return vec4f(color, 1.0);
 }

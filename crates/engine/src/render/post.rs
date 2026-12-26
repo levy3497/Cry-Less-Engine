@@ -23,15 +23,18 @@ struct Images {
     /// That of the screen, smaller than `size` with `Sky::antialias`.
     out: (u32, u32),
     wide: bool,
-    /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass and a last
-    /// step after `finish` have their images whole; those of the others are one
+    /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass, a last
+    /// step after `finish` and reflections have their images whole; those of the others are one
     /// pixel.
-    uses: [bool; 8],
+    uses: [bool; 9],
     /// The depth of the scene when it is larger than the screen.
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
-    /// How open each pixel is, and the scene with that and the focus applied.
+    /// How open each pixel is, at half the size, and the scene with that and the
+    /// focus applied.
     shade: wgpu::TextureView,
+    /// What smooth surfaces mirror, at half the size.
+    mirrors: wgpu::TextureView,
     /// The light each pixel gets from those around it, at half the size.
     bounced: wgpu::TextureView,
     shaped: wgpu::TextureView,
@@ -75,8 +78,8 @@ pub(super) struct Post {
     pub taa: super::taa::Taa,
     /// `edges`, `weigh` and `blend`, made when first asked.
     smaa: Option<[wgpu::RenderPipeline; 3]>,
-    /// `occlude`, `gather`, `apply` and `smear`.
-    shapes: [Option<[wgpu::RenderPipeline; 4]>; 2],
+    /// `occlude`, `gather`, `apply`, `smear` and `reflect_half`.
+    shapes: [Option<[wgpu::RenderPipeline; 5]>; 2],
     shape: wgpu::Buffer,
     /// The last effect asked for, and its pipeline if it compiled.
     effect: (String, Option<wgpu::RenderPipeline>),
@@ -194,6 +197,7 @@ impl Post {
             sky.bloom > 0.0,
             glass,
             after,
+            sky.reflections > 0.0,
         ];
         if self
             .images
@@ -225,7 +229,17 @@ impl Post {
             };
             // What an effect that is off would use takes no memory.
             let only = |used: bool| if used { size } else { (1, 1) };
-            let [taa, smaa, shaping, blur, bounce, bloom, glass, after] = uses;
+            let [
+                taa,
+                smaa,
+                shaping,
+                blur,
+                bounce,
+                bloom,
+                glass,
+                after,
+                mirrors,
+            ] = uses;
             self.images = Some(Images {
                 size,
                 out,
@@ -233,7 +247,8 @@ impl Post {
                 uses,
                 depth: image(only(size != out), 0, super::DEPTH),
                 scene: image(size, 0, format),
-                shade: image(only(shaping), 0, format),
+                shade: image(only(shaping), 1, format),
+                mirrors: image(only(mirrors), 1, format),
                 bounced: image(only(bounce), 1, format),
                 shaped: image(only(shaping), 0, format),
                 moved: image(only(blur), 0, format),
@@ -294,7 +309,7 @@ impl Post {
                 source: wgpu::ShaderSource::Wgsl(super::shaders::source("shape.wgsl").into()),
             });
             self.shapes[i] = Some(
-                ["occlude", "gather", "apply", "smear"]
+                ["occlude", "gather", "apply", "smear", "reflect_half"]
                     .map(|entry| pipeline(device, &module, entry, None, format)),
             );
         }
@@ -417,7 +432,7 @@ impl Post {
         } else {
             0.0
         };
-        if let Some([occlude, gather, apply, _]) = shapes.as_ref().filter(|_| {
+        if let Some([occlude, gather, apply, _, reflect]) = shapes.as_ref().filter(|_| {
             [contact, focus, reflections, bounce, blur]
                 .iter()
                 .any(|&v| v > 0.0)
@@ -446,9 +461,23 @@ impl Post {
                     let entries = [scene.clone(), depth.clone(), shape.clone()];
                     pass(gather, &entries, &images.bounced, clear);
                 }
+                if reflections > 0.0 {
+                    let entries = [scene.clone(), sampler.clone(), depth.clone(), shape.clone()];
+                    pass(reflect, &entries, &images.mirrors, clear);
+                }
+                let mirrors = (6, wgpu::BindingResource::TextureView(&images.mirrors));
                 let shade = (4, wgpu::BindingResource::TextureView(&images.shade));
                 let bounced = (5, wgpu::BindingResource::TextureView(&images.bounced));
-                let entries = [scene, sampler, depth.clone(), shape.clone(), shade, bounced];
+                let depth = depth.clone();
+                let entries = [
+                    scene,
+                    sampler,
+                    depth,
+                    shape.clone(),
+                    shade,
+                    bounced,
+                    mirrors,
+                ];
                 pass(apply, &entries, &images.shaped, clear);
                 source = &images.shaped;
             }
