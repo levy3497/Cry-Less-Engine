@@ -29,6 +29,7 @@ mod attach;
 #[cfg(feature = "sound")]
 mod audio;
 mod beam;
+mod between;
 mod changes;
 mod crash;
 mod describe;
