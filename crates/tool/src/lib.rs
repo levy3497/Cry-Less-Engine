@@ -433,6 +433,16 @@ pub fn look(project: &Path, what: Look, words: &[&str]) -> Result<String, String
     }
 }
 
+/// The command line `cook`: the game of `project` writes a model with its textures
+/// compressed, so that it is cooked by the engine that will load it.
+pub fn cook(project: &Path, from: &str, to: &str) -> Result<String, String> {
+    let mut session = Session::default();
+    session.start(project)?;
+    Ok(session
+        .call(json!({"op": "cook", "from": from, "to": to}))?
+        .to_string())
+}
+
 #[derive(Default)]
 pub struct Session {
     /// Builds the game for release: slower to build, and times that count.

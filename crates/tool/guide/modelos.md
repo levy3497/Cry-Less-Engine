@@ -74,3 +74,11 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 - O arquivo só entra no jogo em `finish_loading`: o passo é escolha do jogo, não do disco. Para uma tela de carregamento, peça os arquivos, deixe a tela uns passos e então chame.
 - Um arquivo que falta ou está quebrado derruba o `finish_loading` com o nome dele.
 - Para recarregar: a janela de desenvolvimento faz sozinha; no `cle`, chame `files`.
+
+## Cozinhar texturas
+
+`cle cook heroi_original.glb resources/heroi.glb` grava o mesmo modelo com as texturas já comprimidas: um quarto da memória da placa e sem decodificar ao carregar. O jogo carrega igual. A cor perde um pouco, então guarde o original fora de `resources/`; o arquivo pronto é maior em disco. Placa que não lê a compressão usa as imagens originais, que continuam dentro dele.
+
+## Cozinhar texturas
+
+`cle cook pasta_do_jogo originais/heroi.glb resources/heroi.glb` grava o mesmo modelo com as texturas já comprimidas: um quarto da memória da placa e sem decodificar ao carregar. Os caminhos partem da pasta do jogo, e o jogo carrega o arquivo pronto como qualquer modelo. A cor perde um pouco, então guarde o original fora de `resources/`; o arquivo pronto é maior em disco. Placa que não lê a compressão usa as imagens originais, que continuam dentro dele.

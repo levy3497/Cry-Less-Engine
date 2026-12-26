@@ -31,6 +31,8 @@ mod audio;
 mod beam;
 mod between;
 mod changes;
+#[cfg(feature = "models")]
+mod cooked;
 mod crash;
 mod describe;
 mod effect;
@@ -662,6 +664,12 @@ impl Game {
             Some("profile") => match request["n"].as_u64() {
                 Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n),
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
+            #[cfg(feature = "models")]
+            Some("cook") => match (request["from"].as_str(), request["to"].as_str()) {
+                (Some(from), Some(to)) => model::cook_file(from.as_ref(), to.as_ref())
+                    .unwrap_or_else(|error| json!({"error": error})),
+                _ => json!({"error": "`from` and `to` are required"}),
             },
             Some("click") => match request["label"].as_str() {
                 Some(label) => match testing::click(self, |g| g, Game::step, label) {

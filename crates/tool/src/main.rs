@@ -394,6 +394,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ["test", folder] => Some(cle::test(folder.as_ref())),
         ["pack"] => Some(cle::pack(".".as_ref())),
         ["pack", folder] => Some(cle::pack(folder.as_ref())),
+        ["cook", folder, from, to] => Some(cle::cook(folder.as_ref(), from, to)),
         ["describe", folder, ref words @ ..] => {
             Some(cle::look(folder.as_ref(), Look::Describe, words))
         }
@@ -406,7 +407,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             words,
         )),
         _ => Some(Err(
-            "usage: cle guide [PAGE] | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
+            "usage: cle guide [PAGE] | cle new FOLDER | cle test [FOLDER] | cle pack [FOLDER] | cle cook FOLDER MODEL.glb COOKED.glb | cle describe FOLDER [WORDS] | cle shot FOLDER FILE.png [WORDS] | cle profile FOLDER [WORDS]; without arguments, an MCP server".into(),
         )),
     };
     match result {
