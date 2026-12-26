@@ -1319,7 +1319,7 @@ mod tests {
     #[cfg(feature = "effects")]
     #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_models_own_finish_shows_only_in_the_realistic_look() {
-        let drawn = |exposure: f32, pbr: serde_json::Value, material: bool| {
+        let drawn = |exposure: f32, pbr: serde_json::Value, material: Option<Material>| {
             let wrap = WrappingMode::Repeat;
             let glb = crate::model::sheet_with(wrap, true, [2.0; 3], |t| {
                 for (key, value) in pbr.as_object().unwrap() {
@@ -1331,8 +1331,8 @@ mod tests {
                 w.sky.exposure = exposure;
                 let model = w.load_model(&glb);
                 let id = w.spawn((crate::Pos::default(), model));
-                if material {
-                    w.set(id, crate::Material::default());
+                if let Some(material) = material {
+                    w.set(id, material);
                 }
             });
             look(&world, [[40, 50]])[0]
@@ -1340,14 +1340,41 @@ mod tests {
         use serde_json::json;
         let silent = || json!({});
         let metal = || json!({"metallicFactor": 1.0, "roughnessFactor": 0.3});
-        assert_eq!(drawn(0.0, silent(), false), drawn(0.0, metal(), false));
-        let matte = drawn(1.0, silent(), false);
-        assert_ne!(matte, drawn(1.0, metal(), false));
-        // The `Material` of the object wins over the file.
-        assert_eq!(drawn(1.0, silent(), true), drawn(1.0, metal(), true));
+        assert_eq!(drawn(0.0, silent(), None), drawn(0.0, metal(), None));
+        let matte = drawn(1.0, silent(), None);
+        assert_ne!(matte, drawn(1.0, metal(), None));
+        // What the `Material` of the object says wins over the file.
+        let (roughness, metal_of) = (Some(1.0), Some(0.0));
+        let all = Some(Material {
+            roughness,
+            metal: metal_of,
+            ..Material::default()
+        });
+        assert_eq!(drawn(1.0, silent(), all), drawn(1.0, metal(), all));
+        // What it leaves out stays as the file says.
+        let nothing = Some(Material::default());
+        assert_eq!(drawn(1.0, metal(), nothing), drawn(1.0, metal(), None));
+        let half = |roughness| {
+            Some(Material {
+                roughness,
+                ..Material::default()
+            })
+        };
+        assert_eq!(
+            drawn(1.0, metal(), half(Some(0.3))),
+            drawn(1.0, metal(), None)
+        );
+        assert_ne!(
+            drawn(1.0, metal(), half(Some(0.3))),
+            drawn(1.0, silent(), half(Some(0.3)))
+        );
         // A map whose green and blue are 0 takes the metal and the roughness away.
         let mapped = json!({"metallicFactor": 1.0, "metallicRoughnessTexture": {"index": 0}});
-        assert_ne!(drawn(1.0, mapped, false), drawn(1.0, metal(), false));
+        assert_ne!(drawn(1.0, mapped.clone(), None), drawn(1.0, metal(), None));
+        assert_eq!(
+            drawn(1.0, mapped.clone(), nothing),
+            drawn(1.0, mapped, None)
+        );
     }
 
     #[test]
@@ -1409,8 +1436,8 @@ mod tests {
                 (w.sky.sun, w.sky.sun_color) = (FRONT, [sun; 3]);
                 (w.sky.ambient, w.sky.exposure) = ([0.3; 3], exposure);
                 let finish = Material {
-                    roughness: 0.6,
-                    metal,
+                    roughness: Some(0.6),
+                    metal: Some(metal),
                     ..Material::default()
                 };
                 w.spawn((
@@ -1548,8 +1575,8 @@ mod tests {
         assert!(near(below, [0, 0, 255], 30), "{below:?}");
         world.sky.exposure = 1.0;
         let finish = Material {
-            metal: 1.0,
-            roughness: 0.0,
+            metal: Some(1.0),
+            roughness: Some(0.0),
             ..Material::default()
         };
         world.spawn((Pos::default(), Shape::Sphere(1.0), Color([1.0; 3]), finish));
@@ -1582,6 +1609,53 @@ mod tests {
         world.sky.soft = 4.0;
         let soft = look(&world, row);
         assert!(steps(&soft) < steps(&hard), "{hard:?} {soft:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_normal_map_shows_without_the_realistic_look() {
+        let one_color = |rgb: [u8; 3]| {
+            let mut image = vec![];
+            let mut encoder = png::Encoder::new(&mut image, 4, 4);
+            encoder.set_color(png::ColorType::Rgb);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgb.repeat(16)).unwrap();
+            writer.finish().unwrap();
+            image
+        };
+        let mut world = world(|w| {
+            w.camera.eye = FRONT;
+            w.sky.ambient = [0.0; 3];
+            // From the right of the wall and from its front.
+            (w.sky.sun, w.sky.sun_color) = ([1.0, 0.0, 1.0], [0.8; 3]);
+        });
+        assert_eq!(world.sky.exposure, 0.0);
+        let image = world.load_image(&one_color([255; 3]));
+        let [level, right, left] = [[128, 128, 255], [218, 128, 218], [37, 128, 218]]
+            .map(|slope| world.load_image(&one_color(slope)));
+        let wall = Shape::Box([4.0, 4.0, 1.0]);
+        let id = world.spawn((Pos::default(), wall, Color([1.0; 3])));
+        let mut lit = |relief| {
+            let pattern = Some(Pattern::Image {
+                image,
+                size: 1.0,
+                relief,
+            });
+            world.set(
+                id,
+                Material {
+                    pattern,
+                    ..Material::default()
+                },
+            );
+            look(&world, [[50, 50]])[0][0]
+        };
+        let [none, level, right, left] = [None, Some(level), Some(right), Some(left)].map(&mut lit);
+        assert!(none.abs_diff(level) < 3, "{none} {level}");
+        assert!(
+            right > none + 20 && left + 20 < none,
+            "{left} {none} {right}"
+        );
     }
 
     #[test]
@@ -2046,8 +2120,8 @@ mod tests {
                 w.camera.eye = [0.0, 2.0, -6.0];
                 w.sky.reflections = reflections;
                 let finish = Material {
-                    roughness,
-                    metal: 1.0,
+                    roughness: Some(roughness),
+                    metal: Some(1.0),
                     ..Material::default()
                 };
                 let floor = Shape::Box([20.0, 1.0, 20.0]);
@@ -2163,7 +2237,10 @@ mod tests {
                     Pos::default(),
                     Shape::Sphere(1.0),
                     blue,
-                    Material { roughness, ..plain },
+                    Material {
+                        roughness: Some(roughness),
+                        ..plain
+                    },
                 ));
             });
             look(&world, [[50, 50], [62, 50]]).map(|c| c[0])

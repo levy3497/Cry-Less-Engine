@@ -204,12 +204,12 @@ pub(super) fn instance(
     out.extend(place.to_cols_array());
     out.extend(color);
     out.extend(finish.glow);
-    out.push(finish.roughness.clamp(0.0, 1.0));
+    out.push(finish.roughness.unwrap_or(1.0).clamp(0.0, 1.0));
     out.extend(tint);
     out.push(kind);
     let [a, b, c, d] = measure;
     out.extend([a.max(0.001), b.max(0.001), c, d]);
-    let metal = finish.metal.clamp(0.0, 1.0);
+    let metal = finish.metal.unwrap_or(0.0).clamp(0.0, 1.0);
     // Under 0 in place of which faces show: glass, one face, and how much it bends.
     let sides = match glass(finish) {
         true => -finish.refraction.min(1.0),
@@ -218,12 +218,11 @@ pub(super) fn instance(
     out.extend([sides, cutoff, 1.0, metal]);
 }
 
-/// The instance of one part of a model. The file says its finish when the image is
-/// real and the object has no `Material`.
+/// The instance of one part of a model. The file says what the object's `Material`
+/// does not, when the image is real and no `Pattern` covers it.
 fn of_part(
     out: &mut Vec<f32>,
     world: &World,
-    id: Id,
     part: &model::Part,
     place: Mat4,
     color: [f32; 4],
@@ -231,16 +230,18 @@ fn of_part(
 ) {
     finish.glow = std::array::from_fn(|i| finish.glow[i] + part.glow[i]);
     let real = cfg!(feature = "effects") && world.sky.exposure > 0.0;
-    let own = real && world.get::<Material>(id).is_none();
+    let own = real && finish.pattern.is_none();
+    // Each one that the file says also takes its part of the map.
+    let mapped = [finish.roughness, finish.metal].map(|said| f32::from(u8::from(said.is_none())));
     if own {
-        finish.roughness = part.roughness;
-        finish.metal = part.metal;
+        finish.roughness.get_or_insert(part.roughness);
+        finish.metal.get_or_insert(part.metal);
     }
     instance(out, place, color, finish, part.both_sides, part.cutoff);
     // Where the kind of `Pattern` goes: 4 reads the map of finish of the file.
-    if own && finish.pattern.is_none() {
-        let at = out.len() - INSTANCE_FLOATS + 27;
-        out[at] = 4.0;
+    if own {
+        let at = out.len() - INSTANCE_FLOATS + 24;
+        out[at..at + 4].copy_from_slice(&[mapped[0], mapped[1], 0.0, 4.0]);
     }
 }
 
@@ -676,7 +677,7 @@ impl Scene {
                         }
                         let mut one = vec![];
                         let color = [r, g, b, 0.0];
-                        of_part(&mut one, world, id, part, place, color, finish);
+                        of_part(&mut one, world, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
                         let posed = Posed {
                             mesh: mesh.clone(),
@@ -730,8 +731,8 @@ impl Scene {
                     relief: part.relief,
                     finish: part.finish,
                 });
-                for &(id, place, finish, _, caught, color) in &group.members {
-                    of_part(&mut instances, world, id, part, place, color, finish);
+                for &(_, place, finish, _, caught, color) in &group.members {
+                    of_part(&mut instances, world, part, place, color, finish);
                     casts.push(caught);
                 }
             }

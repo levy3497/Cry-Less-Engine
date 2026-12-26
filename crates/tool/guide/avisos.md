@@ -33,4 +33,6 @@ Em `describe`, um objeto com `hidden_by` tem o centro atrás de outro, mesmo com
 
 `effects_off`: o jogo ligou um efeito sem a feature `effects`, e nada dele é desenhado.
 
+`no_effect`: `what` está ligado e não muda a imagem; `needs` diz do que ele precisa. Quando é de objetos, `ids` traz até 5 deles e `total` quantos são. `set` também responde com ele. Ligue o que falta ou tire a opção.
+
 Em `model_ignored`, `ignored` traz `emission`, `half_transparency` (recortada no meio), `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cameras` ou o nome de uma extensão glTF. Para brilho e luz própria, use o componente `Material`.

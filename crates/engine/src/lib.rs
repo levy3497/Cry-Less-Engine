@@ -757,7 +757,12 @@ impl Game {
             now[kind] = read(&w.ecs, entity).unwrap_or_default();
             objects.push(now);
         }
-        Ok(json!({"tick": w.tick, "objects": objects}))
+        let mut reply = json!({"tick": w.tick, "objects": objects});
+        let idle = describe::idle(w);
+        if !idle.is_empty() {
+            reply["warnings"] = json!(idle);
+        }
+        Ok(reply)
     }
 
     fn step(&mut self) {

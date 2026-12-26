@@ -23,7 +23,7 @@ pub struct Sky {
     pub smooth: bool,
     /// Above 0 turns on the realistic look, and 1 is a normal exposure: light may
     /// go past white and a tone curve brings it back, surfaces answer as physical
-    /// materials, `metal` mirrors the sky and models show their normal maps.
+    /// materials and `metal` mirrors the sky.
     pub exposure: f32,
     /// With `exposure`, the image adapts to how much light is seen, as an eye does
     /// in about a second: dark places get lighter and bright ones darker, up to 8
@@ -245,32 +245,23 @@ impl Default for Decal {
     }
 }
 
-/// The finish of a `Shape` or `Model`. Without one a surface is matte.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// The finish of a `Shape` or `Model`. Without one a surface is matte. On a
+/// `Model`, what is left out stays as its file says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Material {
-    /// From 0, a sharp highlight, to 1, none.
-    pub roughness: f32,
+    /// From 0, a sharp highlight, to 1, none. `None` is what the file of a `Model`
+    /// says with `Sky::exposure`, and 1 otherwise.
+    pub roughness: Option<f32>,
     /// Seen even in the dark. It lights nothing else: add a `Light` for that.
     pub glow: [f32; 3],
     pub pattern: Option<Pattern>,
-    /// From 0, not a metal, to 1, a metal. Seen with `Sky::exposure`.
-    pub metal: f32,
+    /// From 0, not a metal, to 1, a metal. Seen with `Sky::exposure`. `None` is what
+    /// the file of a `Model` says, and 0 otherwise.
+    pub metal: Option<f32>,
     /// Glass that bends what is behind it: above 0 and up to 1. `Opacity` is then
     /// how much of the surface itself shows, 0.15 without one. Bent with the
     /// `effects` feature; only solid things are seen through it.
     pub refraction: f32,
-}
-
-impl Default for Material {
-    fn default() -> Self {
-        Self {
-            roughness: 1.0,
-            glow: [0.0; 3],
-            pattern: None,
-            metal: 0.0,
-            refraction: 0.0,
-        }
-    }
 }
 
 /// Drawn over the object's color, in metres from its center, and moves with it.
@@ -287,7 +278,7 @@ pub enum Pattern {
     },
     /// A picture of the game, one every `size` metres across each face, tinted by
     /// `Color` (white leaves it as it is). On a `Shape` or `Terrain`, not a
-    /// `Model`. `relief` is a normal map, seen with `Sky::exposure`.
+    /// `Model`. `relief` is a normal map: light answers its bumps.
     Image {
         image: Picture,
         size: f32,

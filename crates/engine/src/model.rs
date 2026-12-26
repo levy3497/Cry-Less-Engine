@@ -173,7 +173,7 @@ pub(crate) struct Part {
     /// Its normal map, also into `Asset::textures`.
     pub relief: Option<usize>,
     /// How rough and how much of a metal it is, as the file says. They times
-    /// `finish` show with `Sky::exposure`, on an object without a `Material`.
+    /// `finish` show with `Sky::exposure`, where the object's `Material` says nothing.
     pub roughness: f32,
     pub metal: f32,
     /// Also into `Asset::textures`: in red what the light from around reaches,
