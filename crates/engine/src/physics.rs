@@ -1499,6 +1499,9 @@ impl Physics {
         let ray = Ray::new(origin, delta / length);
         let groups = ignore.map(|id| w.get::<Groups>(id).unwrap_or_default().rapier());
         let ball = (radius > 0.0).then(|| SharedShape::ball(radius));
+        // All the way fits in this box: what is outside is not cast against.
+        let (end, margin) = (origin + delta, Vector::splat(radius.max(0.0) + 0.01));
+        let way = Aabb::new(origin.min(end) - margin, origin.max(end) + margin);
         self.made
             .iter()
             .filter(|(id, made)| ignore != Some(**id) && made.kind != Kind::Sensor)
@@ -1509,6 +1512,9 @@ impl Physics {
                 }
                 let shape = collider.shape();
                 let at = self.rapier.bodies[made.handle].position();
+                if !way.intersects(&shape.compute_aabb(at)) {
+                    return None;
+                }
                 let distance = match &ball {
                     None => shape.cast_ray(at, &ray, length, true)?,
                     Some(ball) => {

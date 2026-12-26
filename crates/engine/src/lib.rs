@@ -418,10 +418,18 @@ impl World {
     /// Every object that has all the components, in creation order:
     /// `for (id, (pos, walker)) in w.find::<(Pos, Walker)>()`.
     pub fn find<P: Parts>(&self) -> Vec<(Id, P)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, P::of(self, *id)?)))
+        P::holders(self)
+            .into_iter()
+            .filter_map(|id| Some((id, P::of(self, id)?)))
             .collect()
+    }
+
+    /// The objects with a `T`, in creation order, without copying it.
+    fn with<T: Component>(&self) -> Vec<Id> {
+        let mut every = self.ecs.query::<hecs::With<hecs::Entity, &T>>();
+        let mut found: Vec<Id> = every.iter().filter_map(|e| self.named(e)).collect();
+        found.sort_unstable();
+        found
     }
 
     /// Every object with a `T`, in creation order.
@@ -447,13 +455,20 @@ fn every<T: Component + Clone>(ecs: &hecs::World, names: &[Option<Id>]) -> Vec<(
 /// A group of components for `World::find`: a tuple of up to four.
 pub trait Parts: Sized {
     fn of(world: &World, id: Id) -> Option<Self>;
+    /// The objects worth asking: those with the first of the parts.
+    #[doc(hidden)]
+    fn holders(world: &World) -> Vec<Id>;
 }
 
 macro_rules! parts {
-    ($($part:ident),+) => {
-        impl<$($part: Component + Clone),+> Parts for ($($part,)+) {
+    ($first:ident, $($part:ident),+) => {
+        impl<$first: Component + Clone, $($part: Component + Clone),+> Parts for ($first, $($part,)+) {
             fn of(world: &World, id: Id) -> Option<Self> {
-                Some(($(world.get::<$part>(id)?,)+))
+                Some((world.get::<$first>(id)?, $(world.get::<$part>(id)?,)+))
+            }
+
+            fn holders(world: &World) -> Vec<Id> {
+                world.with::<$first>()
             }
         }
     };
