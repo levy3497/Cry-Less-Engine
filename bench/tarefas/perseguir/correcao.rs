@@ -57,7 +57,8 @@ fn r_recomeca() {
 fn a_parede_barra_o_jogador() {
     play(crate::game, |p| {
         p.hold(&["w"]);
-        p.step(120);
+        // Sem parede estaria em z = 4, e o inimigo ainda longe demais para barrá-lo.
+        p.step(80);
         let z = at(p, "player")[2];
         assert!(z > 2.5 && z < 3.75, "parou em z = {z}");
     });
