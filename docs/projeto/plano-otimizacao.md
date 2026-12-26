@@ -37,7 +37,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 | --- | --- | --- |
 | M1 | Texturas vão sem compressão, e a cópia decodificada de cada modelo e imagem fica também na memória principal | `model.rs`; `render/mod.rs`, `upload` |
 | M2 | Sons e música são decodificados inteiros; não há leitura aos poucos. Minutos de música são dezenas de MB cada | `audio.rs`, `load` |
-| M3 | Ligar um efeito cria as imagens de todos: cerca de 170 MB em 1080p realista, 650 MB com `antialias` no máximo (conta, não medida) | `render/post.rs` |
+| M3 | As imagens de efeito só têm tamanho cheio quando o efeito que as usa está ligado; com `antialias` no máximo ainda são grandes | `render/post.rs` |
 | M4 | Não há total de memória à vista nem descarte automático do que não se usa | |
 
 ## 4. Lógica do jogo: a própria interface custa

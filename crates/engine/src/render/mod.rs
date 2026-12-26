@@ -1056,7 +1056,7 @@ impl Renderer {
             let large = [width, height].map(|v| ((v as f32 * times) as u32).max(1));
             after |= large != [width, height];
             if after {
-                drawn = post.scene(&self.device, large.into(), size, real, &sky);
+                drawn = post.scene(&self.device, large.into(), size, real, &sky, glass);
                 deep = post.depth().unwrap_or(deep);
                 extent = large.into();
             }
