@@ -158,13 +158,27 @@ pub fn drawing(game: Game) -> Game {
         })
 }
 
-/// The time of one frame, drawn and waited for, after one that loads what it needs.
+/// The time of one frame, drawn and waited for, after one that loads what it needs:
+/// that first one, its parts on the GPU and the video memory in use.
 #[cfg(feature = "drawing")]
 fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Value, String> {
     let image = render::Camera2Image::of(image)?;
-    image.time(w, FRAME.0, FRAME.1)?;
+    let ms = |time: std::time::Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
+    let first = image.time(w, FRAME.0, FRAME.1)?;
     let time = image.time(w, FRAME.0, FRAME.1)?;
-    Ok(json!({"frame_ms": (time.as_secs_f64() * 1e6).round() / 1e3}))
+    let mut reply = json!({"frame_ms": ms(time), "first_frame_ms": ms(first)});
+    let parts = image.parts(w, FRAME.0, FRAME.1)?;
+    if !parts.is_empty() {
+        let parts = parts.into_iter();
+        reply["gpu_ms"] = parts
+            .map(|(name, time)| (name.to_string(), json!((time * 1e3).round() / 1e3)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    if let Some(bytes) = image.memory() {
+        reply["gpu_mb"] = json!(bytes >> 20);
+    }
+    Ok(reply)
 }
 
 /// The object that `shot` is asked to show alone, by `id` or `name`.
