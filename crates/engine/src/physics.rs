@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod joint;
+pub use joint::{Hold, Joint};
+
 const GROUND_PROBE: f32 = 0.003;
 /// A walker touches what is this close: Rapier says `grounded` at this distance.
 const WALKER_REACH: f32 = 0.051;
@@ -360,6 +363,8 @@ struct Mover {
 pub(crate) struct Physics {
     rapier: PhysicsWorld,
     made: BTreeMap<Id, Made>,
+    /// By the object that has the `Joint`.
+    joints: BTreeMap<Id, ImpulseJointHandle>,
     pub(crate) touching: BTreeMap<Id, Vec<Id>>,
     /// Pairs touching after the last step, both ways round.
     pairs: BTreeMap<(Id, Id), Touch>,
@@ -432,6 +437,7 @@ fn sane(w: &World, id: Id) -> bool {
 }
 
 pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
+    joint::check(w, out);
     if !w.gravity.iter().all(|v| v.is_finite()) {
         out.push(json!({"code": "bad_gravity"}));
     }
@@ -488,6 +494,7 @@ pub(crate) fn step(w: &mut World) {
         Vector::ZERO
     };
     let movers = p.sync(w);
+    joint::sync(&mut p, w);
     for made in p.made.values_mut() {
         let body = &mut p.rapier.bodies[made.handle];
         (made.before, made.speed) = (*body.position(), body.linvel());
@@ -568,6 +575,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Snapshot, String> {
 pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) {
     let mut wanted = wanted(w);
     let mut p = Physics {
+        joints: joint::known(&rapier),
         rapier,
         made: BTreeMap::new(),
         touching,
@@ -1392,13 +1400,16 @@ impl Physics {
                 (*id, made.kind, stepped, collider, collider.compute_aabb())
             })
             .collect();
+        let through = joint::through(w);
         let mut found = vec![];
         for (i, (a, kind, stepped, one, near)) in blocks.iter().enumerate() {
             for (b, other_kind, other_stepped, other, far) in &blocks[i + 1..] {
                 if (*kind, *other_kind) == (Kind::Solid, Kind::Solid) || !near.intersects(far) {
                     continue;
                 }
-                if !one.collision_groups().test(other.collision_groups()) {
+                if !one.collision_groups().test(other.collision_groups())
+                    || through.contains(&(*a, *b))
+                {
                     continue;
                 }
                 let limit = if *stepped && *other_stepped {
