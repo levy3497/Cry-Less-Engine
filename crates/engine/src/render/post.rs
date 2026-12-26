@@ -23,9 +23,10 @@ struct Images {
     /// That of the screen, smaller than `size` with `Sky::antialias`.
     out: (u32, u32),
     wide: bool,
-    /// Which of TAA, SMAA, shaping and motion blur have their images whole; the
-    /// images of the others are one pixel.
-    uses: [bool; 4],
+    /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass and a last
+    /// step after `finish` have their images whole; those of the others are one
+    /// pixel.
+    uses: [bool; 8],
     /// The depth of the scene when it is larger than the screen.
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
@@ -161,6 +162,7 @@ impl Post {
         out: (u32, u32),
         wide: bool,
         sky: &crate::Sky,
+        glass: bool,
     ) -> wgpu::TextureView {
         self.prepare(device, wide, sky);
         if sky.smaa && self.smaa.is_none() {
@@ -181,7 +183,18 @@ impl Post {
         }
         let shaping = [sky.contact, sky.focus, sky.reflections, sky.bounce];
         let shaping = shaping.iter().any(|&v| v > 0.0);
-        let uses = [sky.taa, sky.smaa, shaping, sky.motion_blur > 0.0];
+        // As `run` picks where `finish` draws.
+        let after = sky.smaa || self.effect.1.is_some() || size != out;
+        let uses = [
+            sky.taa,
+            sky.smaa,
+            shaping,
+            sky.motion_blur > 0.0,
+            sky.bounce > 0.0,
+            sky.bloom > 0.0,
+            glass,
+            after,
+        ];
         if self
             .images
             .as_ref()
@@ -212,26 +225,29 @@ impl Post {
             };
             // What an effect that is off would use takes no memory.
             let only = |used: bool| if used { size } else { (1, 1) };
-            let [taa, smaa, shaping, blur] = uses;
+            let [taa, smaa, shaping, blur, bounce, bloom, glass, after] = uses;
             self.images = Some(Images {
                 size,
                 out,
                 wide,
                 uses,
-                depth: image(size, 0, super::DEPTH),
+                depth: image(only(size != out), 0, super::DEPTH),
                 scene: image(size, 0, format),
                 shade: image(only(shaping), 0, format),
-                bounced: image(size, 1, format),
+                bounced: image(only(bounce), 1, format),
                 shaped: image(only(shaping), 0, format),
                 moved: image(only(blur), 0, format),
-                behind: image(size, 0, format),
+                behind: image(only(glass), 0, format),
                 history: std::array::from_fn(|_| image(only(taa), 0, format)),
-                done: image(size, 0, self.format),
+                done: image(only(after), 0, self.format),
                 edges: image(only(smaa), 0, MARKS),
                 weights: image(only(smaa), 0, MARKS),
                 smoothed: image(only(smaa), 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
-                glow: std::array::from_fn(|i| image(out, i + 1, format)),
+                glow: std::array::from_fn(|i| {
+                    let size = if bloom { out } else { (1, 1) };
+                    image(size, i + 1, format)
+                }),
             });
         }
         let images = self.images.as_ref().expect("just made");
