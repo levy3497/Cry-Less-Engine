@@ -97,8 +97,9 @@ impl Game {
         }
         let mut reply =
             json!({"tick": w.tick, "field": field, "was": was, "now": self.live[field]});
-        if crate::describe::effects_off(w) {
-            reply["warnings"] = json!([{"code": "effects_off"}]);
+        let idle = crate::describe::idle(w);
+        if !idle.is_empty() {
+            reply["warnings"] = json!(idle);
         }
         Ok(reply)
     }

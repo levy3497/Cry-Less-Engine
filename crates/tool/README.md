@@ -60,7 +60,7 @@ O que se faz ao vivo não vai para o código. Para guardar:
 - `field`: `sky`, `camera`, `shadows`, `effect` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
 - `describe` mostra os valores atuais com esses mesmos nomes: leia, mude e confira sem imagem.
 - A resposta traz `was` e `now`; para desfazer, mande o `was`.
-- Nome ou valor errado: vem o erro e nada muda. Efeito sem a feature `effects`: `warnings` traz `effects_off`.
+- Nome ou valor errado: vem o erro e nada muda. O que ficou ligado sem mudar nada vem em `warnings` (`effects_off`, `no_effect`), com o que falta.
 - `effect` recebe o WGSL (veja a página `visual`). Se não compilar, a resposta traz o erro com a linha, e o efeito de antes continua. `""` tira o efeito.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
 - Para escolher entre valores, `compare`: `variations` é uma lista de listas de `set`, `[[{"field":CAMPO,"value":A}], [{"field":CAMPO,"value":B}]]`, e uma variação pode mudar vários campos. Vai com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
