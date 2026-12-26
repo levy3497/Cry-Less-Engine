@@ -723,14 +723,17 @@ impl Game {
     /// one frame. The times are of this computer; nothing in the game sees them.
     fn profile(&mut self, n: u64) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
-        let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+        let mut times = Vec::with_capacity(n as usize);
         for _ in 0..n {
             let start = Instant::now();
             self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
-            let time = start.elapsed();
-            total += time;
-            worst = worst.max(time);
+            times.push(start.elapsed());
         }
+        let total: Duration = times.iter().sum();
+        times.sort_unstable();
+        let (median, worst) = (times[times.len() / 2], times[times.len() - 1]);
+        // Steps that cost over twice the usual one: what a player feels as a hitch.
+        let spikes = times.iter().filter(|&&time| time > median * 2).count();
         let ms = |time: Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
         let per_step = |time: Duration| ms(time.div_f64(n as f64));
         let stages: serde_json::Map<String, Value> = stages
@@ -741,7 +744,8 @@ impl Game {
         if let Some(reply) = reply.as_object_mut() {
             reply.retain(|key, _| key != "events" && key != "events_dropped");
         }
-        reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
+        reply["step_ms"] = json!({"mean": per_step(total), "median": ms(median), "max": ms(worst)});
+        reply["spikes"] = json!(spikes);
         reply["stages_ms"] = Value::Object(stages);
         reply["build"] = json!(if cfg!(debug_assertions) {
             "debug"
@@ -928,6 +932,8 @@ mod tests {
         let reply = g.handle(&json!({"op": "profile", "n": 3}));
         assert_eq!(reply["tick"], 3);
         assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
+        assert!(reply["step_ms"]["median"].is_number(), "{reply}");
+        assert!(reply["spikes"].as_u64().is_some_and(|n| n <= 3), "{reply}");
         assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
     }
 

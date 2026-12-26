@@ -259,7 +259,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Advance the game by fixed steps and tell the time of the steps, of each stage and of one frame. For times that count, `start` with `release`"
+        description = "Advance the game by fixed steps and tell the time of the steps and how many spiked, of each stage, of one frame and its GPU parts, and the video memory in use. For times that count, `start` with `release`"
     )]
     fn profile(&self, Parameters(p): Parameters<Profile>) -> CallToolResult {
         self.with(|s| s.call(json!({"op": "profile", "n": p.n})))

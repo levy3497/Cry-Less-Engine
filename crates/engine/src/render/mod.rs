@@ -156,6 +156,8 @@ pub(crate) struct Renderer {
     /// Draw calls of objects, in every pass, since the renderer was made.
     #[cfg(test)]
     draws: std::cell::Cell<usize>,
+    /// Where `paint` notes the GPU time between its parts, while one is timed.
+    marks: Option<wgpu::QuerySet>,
     /// Instances sent for frames, since the renderer was made.
     #[cfg(test)]
     sent: usize,
@@ -192,7 +194,10 @@ impl Renderer {
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE,
+                required_features: adapter.features()
+                    & (wgpu::Features::INDIRECT_FIRST_INSTANCE
+                        | wgpu::Features::TIMESTAMP_QUERY
+                        | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
                 ..Default::default()
             }))?;
         let module = shader(&device);
@@ -288,6 +293,7 @@ impl Renderer {
             placed: None,
             #[cfg(test)]
             draws: Default::default(),
+            marks: None,
             #[cfg(test)]
             sent: 0,
         })
@@ -697,6 +703,12 @@ impl Renderer {
         true
     }
 
+    fn mark(&self, encoder: &mut wgpu::CommandEncoder, at: u32) {
+        if let Some(marks) = &self.marks {
+            encoder.write_timestamp(marks, at);
+        }
+    }
+
     pub fn draw(
         &mut self,
         world: &World,
@@ -913,6 +925,7 @@ impl Renderer {
             views.extend(cascades.map(|one| culling::planes(one.matrix, one.off)));
             scene.chosen = culler.choose(&self.device, encoder, placed, &views, batches);
         }
+        self.mark(encoder, 0);
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
@@ -921,11 +934,13 @@ impl Renderer {
                 Some(i),
             );
         }
+        self.mark(encoder, 1);
         for face in 0..6 * scene.lanterns.len() {
             let lamp = shadow::CASCADES + face / 6;
             let mut pass = self.shadows.lamp_pass(encoder, face);
             self.objects(&mut pass, &scene, placed.as_ref(), Some(lamp));
         }
+        self.mark(encoder, 2);
         // With something to do to the whole image, the scene goes to one of its own.
         #[allow(unused_mut)]
         let (mut drawn, mut after) = (target.clone(), false);
@@ -1147,8 +1162,10 @@ impl Renderer {
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
-        if after || many.is_some() {
+        let aside = after || many.is_some();
+        if aside {
             drop(pass);
+            self.mark(encoder, 3);
             if let (Some(msaa), true) = (&self.msaa, many.is_some()) {
                 msaa.resolve_depth(&self.device, encoder, &deep);
             }
@@ -1189,6 +1206,10 @@ impl Renderer {
             self.menus.draw(&mut pass, menus);
         }
         drop(pass);
+        if !aside {
+            self.mark(encoder, 3);
+        }
+        self.mark(encoder, 4);
         self.poses.reuse(scene);
     }
 }
@@ -1530,6 +1551,70 @@ impl Camera2Image {
             *kept = Some(Self::new()?);
         }
         Ok(kept.as_mut().expect("just made"))
+    }
+
+    /// The video memory in use, where the driver tells it.
+    pub fn memory(&self) -> Option<u64> {
+        let report = self.0.device.generate_allocator_report()?;
+        Some(report.total_allocated_bytes)
+    }
+
+    /// The GPU time of each part of one frame, in milliseconds. Empty where the
+    /// GPU cannot say.
+    pub fn parts(
+        &mut self,
+        world: &World,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<(&'static str, f64)>, String> {
+        const PARTS: [&str; 4] = ["sun_shadows", "lamp_shadows", "scene", "effects"];
+        let needed =
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        if !self.0.device.features().contains(needed) {
+            return Ok(vec![]);
+        }
+        let count = PARTS.len() as u32 + 1;
+        self.0.marks = Some(self.0.device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count,
+        }));
+        let drawn = self.time(world, width, height);
+        let marks = self.0.marks.take().expect("just made");
+        drawn?;
+        let r = &self.0;
+        let buffer = |usage| {
+            r.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(count) * 8,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let resolved = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+        let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let mut encoder = r.device.create_command_encoder(&Default::default());
+        encoder.resolve_query_set(&marks, 0..count, &resolved, 0);
+        encoder.copy_buffer_to_buffer(&resolved, 0, &read, 0, u64::from(count) * 8);
+        r.queue.submit([encoder.finish()]);
+        read.map_async(wgpu::MapMode::Read, .., |_| ());
+        r.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("cannot read the times: {e}"))?;
+        let bytes = read
+            .get_mapped_range(..)
+            .map_err(|e| format!("cannot read the times: {e}"))?;
+        let at: Vec<u64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&b| u64::from_le_bytes(b))
+            .collect();
+        let ms = f64::from(r.queue.get_timestamp_period()) / 1e6;
+        let parts = PARTS.iter().zip(at.windows(2));
+        Ok(parts
+            .map(|(&name, pair)| (name, pair[1].saturating_sub(pair[0]) as f64 * ms))
+            .collect())
     }
 
     /// How long one frame takes, from the scene to the GPU done with it.
