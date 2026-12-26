@@ -85,6 +85,12 @@ impl Msaa {
         self.images.as_ref().expect("just made").1.clone()
     }
 
+    /// The depth of the scene with all its samples.
+    #[cfg(feature = "effects")]
+    pub fn samples(&self) -> Option<&wgpu::TextureView> {
+        self.images.as_ref().map(|(_, [_, depth])| depth)
+    }
+
     /// Writes into `to` the depth of the scene.
     pub fn resolve_depth(
         &self,

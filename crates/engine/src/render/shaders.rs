@@ -71,7 +71,8 @@ pub(crate) fn reload(folder: &Path, reloaded: &mut Vec<String>, failed: &mut Vec
 fn check(code: &str) -> Result<(), String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let module = naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code))?;
-    Validator::new(ValidationFlags::all(), Capabilities::empty())
+    // Every GPU that draws has it; `mist_add_many` runs once for each sample.
+    Validator::new(ValidationFlags::all(), Capabilities::MULTISAMPLED_SHADING)
         .validate(&module)
         .map_err(|e| e.emit_to_string(code))?;
     Ok(())
