@@ -753,7 +753,8 @@ impl Game {
 
     /// Steps like `step` and tells where the time went, in milliseconds: the
     /// mean and worst step, the mean of each stage and, where the game draws,
-    /// one frame. The times are of this computer; nothing in the game sees them.
+    /// one frame. The times are of this computer; `draw.work` counts what the frame
+    /// did, which is not. Nothing in the game sees either.
     fn profile(&mut self, n: u64) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
         let mut times = Vec::with_capacity(n as usize);

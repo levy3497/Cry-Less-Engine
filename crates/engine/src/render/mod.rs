@@ -160,7 +160,6 @@ pub(crate) struct Renderer {
     /// The instances of the last frame, on the GPU and as they were sent.
     placed: Option<(wgpu::Buffer, Vec<f32>)>,
     /// Draw calls of objects, in every pass, since the renderer was made.
-    #[cfg(test)]
     draws: std::cell::Cell<usize>,
     /// Where `paint` notes the GPU time between its parts, while one is timed.
     marks: Option<wgpu::QuerySet>,
@@ -306,7 +305,6 @@ impl Renderer {
             #[cfg(feature = "ui")]
             menus,
             placed: None,
-            #[cfg(test)]
             draws: Default::default(),
             marks: None,
             live: false,
@@ -634,7 +632,6 @@ impl Renderer {
             let taken = runs.filter(|run| casts(run[0]));
             let taken: Vec<Range<u32>> =
                 taken.map(|run| run[0]..run[0] + run.len() as u32).collect();
-            #[cfg(test)]
             self.draws.set(self.draws.get() + taken.len());
             taken
         };
@@ -693,7 +690,6 @@ impl Renderer {
             if !taken {
                 continue;
             }
-            #[cfg(test)]
             self.draws.set(self.draws.get() + 1);
             let draw = chosen.draw(cascade.map_or(0, |c| c + 1), i);
             match batch.what {
@@ -1153,7 +1149,6 @@ impl Renderer {
                 if !runs.is_empty() {
                     continue;
                 }
-                #[cfg(test)]
                 self.draws.set(self.draws.get() + 1);
                 pass.set_vertex_buffer(1, emitters.slice(own(i)..));
                 pass.draw(0..self.sizes[0], 0..*count);
@@ -1197,7 +1192,6 @@ impl Renderer {
             pass.set_pipeline(mixed);
             pass.set_vertex_buffer(1, placed.slice(..));
             for one in &scene.clear {
-                #[cfg(test)]
                 self.draws.set(self.draws.get() + 1);
                 let instances = one.instance..one.instance + 1;
                 if let Some(part) = &one.part {
@@ -1225,7 +1219,6 @@ impl Renderer {
                     let Some(picture) = self.tiles.get(&(*image, 0)) else {
                         continue;
                     };
-                    #[cfg(test)]
                     self.draws.set(self.draws.get() + 1);
                     pass.set_bind_group(1, &picture[0], &[]);
                     pass.draw(0..6, run.clone());
@@ -1691,6 +1684,24 @@ impl Camera2Image {
             .collect())
     }
 
+    /// Draw calls made so far, in every pass.
+    pub fn draws(&self) -> usize {
+        self.0.draws.get()
+    }
+
+    /// The work of the frame drawn since `draws` was `since`. Counts, not times:
+    /// the same scene gives the same ones however busy the computer is.
+    pub fn work(&self, world: &World, size: (u32, u32), since: usize) -> serde_json::Value {
+        let scene = Scene::new(world, size, &mut Default::default());
+        serde_json::json!({
+            "draws": self.draws() - since,
+            "objects": scene.drawn,
+            "culled": scene.culled,
+            "shadow_objects": scene.shadows,
+            "model_triangles": scene.model_triangles,
+        })
+    }
+
     /// How long one frame takes, from the scene to the GPU done with it.
     pub fn time(
         &mut self,
@@ -2110,6 +2121,13 @@ mod tests {
         // Poses, vertices, bytes and instances.
         assert_eq!(counts[2][..4], [0; 4]);
         assert_eq!(counts[3][..4], [0, 0, 0, 1]);
+
+        let w = heavy();
+        let mut camera = Camera2Image::new().unwrap();
+        let before = camera.draws();
+        camera.time(&w, FRAME.0, FRAME.1).unwrap();
+        let work = camera.work(&w, FRAME, before);
+        assert!(work["draws"].as_u64() > Some(0) && work["objects"].as_u64() > Some(0));
 
         let mut w = heavy();
         let mut camera = Camera2Image::new().unwrap();
