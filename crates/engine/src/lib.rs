@@ -289,6 +289,10 @@ pub struct World {
     /// stands on another, and they may overlap a little when pressed. Off by default and
     /// not part of a save.
     pub light_crowd: bool,
+    /// The side of the scene as a part of that of the window, from 0.25 to 1: at
+    /// 0.5 a quarter of the pixels are shaded, and text and menus stay sharp. Zero
+    /// is the whole window. Needs the `effects` feature, and is not part of a save.
+    pub render_scale: f32,
     /// Poses per second of an animated model. Models in the same pose share one
     /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
     /// default and not part of a save.
