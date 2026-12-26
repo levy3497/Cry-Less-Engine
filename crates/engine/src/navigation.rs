@@ -4,7 +4,7 @@
 //! tiles that do not read each other: the same solids and points give the same path.
 
 use crate::physics::{Collider, EDGE, Form, Kind, STEP, form, kind};
-use crate::{Pos, Rotation, Terrain, Walker, World, threads};
+use crate::{Id, Pos, Rotation, Solid, Terrain, Walker, World, threads};
 use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid, Cylinder};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
@@ -83,6 +83,8 @@ type Place = [i32; 2];
 #[derive(Default)]
 pub(crate) struct Navigation {
     solids: Vec<Wall>,
+    /// The objects `solids` came from; none when it must be read again.
+    walls: Option<BTreeSet<Id>>,
     floors: Vec<([f32; 2], Option<Floor>, Tiles)>,
     /// `World::multithread`.
     multithread: bool,
@@ -986,12 +988,30 @@ pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
 }
 
 pub(crate) fn step(w: &mut World) {
+    // Before anything else: what physics takes later in this step is not seen again.
+    let touches = |walls: &BTreeSet<Id>| {
+        let wall = |&id| walls.contains(&id) || w.has::<Solid>(id) || w.has::<Terrain>(id);
+        w.changes.touched.iter().any(wall)
+    };
+    if w.parts.navigation.walls.as_ref().is_some_and(touches) {
+        w.parts.navigation.walls = None;
+    }
     let followers = w.each::<Follow>();
     if followers.is_empty() {
         return;
     }
     w.parts.navigation.multithread = w.multithread;
-    w.parts.navigation.update(solids(w));
+    if w.parts.navigation.walls.is_none() {
+        let walls = w.with::<Solid>().into_iter().chain(w.with::<Terrain>());
+        w.parts.navigation.walls = Some(walls.collect());
+        w.parts.navigation.update(solids(w));
+    }
+    // The old way, every step: nothing that was not marked may differ.
+    #[cfg(test)]
+    assert!(
+        w.parts.navigation.solids == solids(w),
+        "a wall was not marked"
+    );
     // First who needs a new way, then the searches, which only read the floors, then
     // the steps. One follower never reads what another writes.
     let mut all = vec![];

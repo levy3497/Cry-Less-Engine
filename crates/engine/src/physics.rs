@@ -17,7 +17,7 @@ use rapier3d::pipeline::PhysicsWorld;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod joint;
 pub use joint::{Hold, Joint};
@@ -383,8 +383,6 @@ pub(crate) struct Physics {
     pub(crate) touching: BTreeMap<Id, Vec<Id>>,
     /// Pairs touching after the last step, both ways round.
     pairs: BTreeMap<(Id, Id), Touch>,
-    /// The memory of `wanted`, used again in every step.
-    wanted: Vec<Wanted>,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -524,7 +522,10 @@ pub(crate) fn step(w: &mut World) {
     } else {
         Vector::ZERO
     };
-    let movers = p.sync(w);
+    let touched = std::mem::take(&mut w.changes.touched);
+    let movers = p.sync(w, touched);
+    #[cfg(test)]
+    p.matches(w);
     joint::sync(&mut p, w);
     for made in p.made.values_mut() {
         // Only the solver moves these; `sync` tells where the others are. Rapier goes
@@ -610,15 +611,14 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Snapshot, String> {
 // shortcut: a collider changed during a pause and saved before any step keeps its
 // old shape; keep the shape in the save when a game needs that.
 pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) {
-    let mut now = vec![];
-    wanted(w, &mut now);
+    // What the file has may be behind the components: the first step looks at all.
+    w.touch_all();
     let mut p = Physics {
         joints: joint::known(&rapier),
         rapier,
         made: BTreeMap::new(),
         touching,
         pairs: pairs.into_iter().collect(),
-        wanted: vec![],
     };
     for (id, handle, collider, pos, turn, before, speed, mass) in made {
         let (Some(body), Some(shape)) = (
@@ -628,11 +628,10 @@ pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) 
             continue;
         };
         let (fall, groups) = (body.gravity_scale(), shape.collision_groups());
-        let Ok(at) = now.binary_search_by_key(&id, |one| one.id) else {
+        let Some(Wanted { kind, form, .. }) = wanted(w, id) else {
             p.rapier.remove_body(handle);
             continue;
         };
-        let (kind, form) = (now[at].kind, now[at].form.clone());
         let made = Made {
             handle,
             collider,
@@ -651,10 +650,9 @@ pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) 
     w.parts.physics = p;
 }
 
-/// The objects that take part, in creation order.
-fn wanted(w: &World, out: &mut Vec<Wanted>) {
+/// What an object takes part with, as its components say now.
+fn wanted(w: &World, id: Id) -> Option<Wanted> {
     type Parts<'a> = (
-        hecs::Entity,
         &'a Pos,
         hecs::Or<&'a Collider, &'a Terrain>,
         Option<&'a Walker>,
@@ -665,78 +663,76 @@ fn wanted(w: &World, out: &mut Vec<Wanted>) {
         Option<&'a Fall>,
         Option<&'a Groups>,
     );
-    out.clear();
-    let mut every = w.ecs.query::<Parts>();
-    out.extend(every.iter().filter_map(
-        |(entity, pos, shape, walker, body, sensor, solid, turn, fall, groups)| {
-            let id = w.named(entity)?;
-            let turn = turn.copied().unwrap_or_default().0;
-            if !sane(body, walker, fall, pos.0, turn) {
+    let mut one = w.ecs.query_one::<Parts>(*w.ids.get(&id)?);
+    let (pos, shape, walker, body, sensor, solid, turn, fall, groups) = one.get().ok()?;
+    let turn = turn.copied().unwrap_or_default().0;
+    if !sane(body, walker, fall, pos.0, turn) {
+        return None;
+    }
+    // A terrain replaces the collider of its object.
+    let (kind, form, turn) = match shape {
+        hecs::Or::Right(terrain) | hecs::Or::Both(_, terrain) => {
+            (Kind::Solid, Form::Terrain(terrain.clone()), [0.0; 3])
+        }
+        hecs::Or::Left(collider) => {
+            let kind = kind_of(
+                walker.is_some(),
+                body.is_some(),
+                sensor.is_some(),
+                solid.is_some(),
+            )?;
+            // A hollow mesh cannot move by itself.
+            if matches!(collider, Collider::Mesh(_)) && matches!(kind, Kind::Walker | Kind::Body) {
                 return None;
             }
-            // A terrain replaces the collider of its object.
-            let (kind, form, turn) = match shape {
-                hecs::Or::Right(terrain) | hecs::Or::Both(_, terrain) => {
-                    (Kind::Solid, Form::Terrain(terrain.clone()), [0.0; 3])
-                }
-                hecs::Or::Left(collider) => {
-                    let kind = kind_of(
-                        walker.is_some(),
-                        body.is_some(),
-                        sensor.is_some(),
-                        solid.is_some(),
-                    )?;
-                    // A hollow mesh cannot move by itself.
-                    if matches!(collider, Collider::Mesh(_))
-                        && matches!(kind, Kind::Walker | Kind::Body)
-                    {
-                        return None;
-                    }
-                    (kind, form(w, *collider)?, turn)
-                }
-            };
-            Some(Wanted {
-                id,
-                kind,
-                form,
-                pos: pos.0,
-                turn,
-                mass: walker.map_or(0.0, |k| k.mass),
-                fall: fall.map_or(1.0, |f| f.0),
-                groups: groups.copied().unwrap_or_default().rapier(),
-            })
-        },
-    ));
-    out.sort_unstable_by_key(|one| one.id);
+            (kind, form(w, *collider)?, turn)
+        }
+    };
+    Some(Wanted {
+        id,
+        kind,
+        form,
+        pos: pos.0,
+        turn,
+        mass: walker.map_or(0.0, |k| k.mass),
+        fall: fall.map_or(1.0, |f| f.0),
+        groups: groups.copied().unwrap_or_default().rapier(),
+    })
+}
+
+impl Made {
+    /// Nothing to change in the rapier world.
+    fn is(&self, one: &Wanted) -> bool {
+        self.kind == one.kind
+            && self.form == one.form
+            && self.pos == one.pos
+            && self.turn == one.turn
+            && self.mass == one.mass
+            && self.fall == one.fall
+            && self.groups == one.groups
+    }
 }
 
 impl Physics {
     /// Makes the rapier world match the objects, in creation order.
-    fn sync(&mut self, w: &World) -> Vec<Mover> {
-        let mut now = std::mem::take(&mut self.wanted);
-        wanted(w, &mut now);
-        let mut gone = vec![];
-        let mut had = self.made.iter().peekable();
-        // Both are in creation order. What did not change is left out here: in most
-        // steps, that is the whole level.
-        now.retain(|one| {
-            while let Some((id, _)) = had.next_if(|(id, _)| **id < one.id) {
-                gone.push(*id);
+    fn sync(&mut self, w: &World, touched: BTreeSet<Id>) -> Vec<Mover> {
+        // Only what was written can differ: in a level at rest, nothing. Both
+        // lists come out in creation order.
+        let (mut gone, mut now) = (vec![], vec![]);
+        for id in touched {
+            let one = wanted(w, id);
+            match (self.made.get(&id), one) {
+                (Some(made), Some(one)) if made.is(&one) => {}
+                (Some(made), Some(one)) => {
+                    if made.kind != one.kind || made.form != one.form {
+                        gone.push(id);
+                    }
+                    now.push(one);
+                }
+                (Some(_), None) => gone.push(id),
+                (None, one) => now.extend(one),
             }
-            let Some((_, made)) = had.next_if(|(id, _)| **id == one.id) else {
-                return true;
-            };
-            if made.kind != one.kind || made.form != one.form {
-                gone.push(one.id);
-                return true;
-            }
-            made.pos != one.pos
-                || made.turn != one.turn
-                || made.mass != one.mass
-                || made.fall != one.fall
-                || made.groups != one.groups
-        });
-        gone.extend(had.map(|(id, _)| *id));
+        }
         for id in gone {
             if let Some(made) = self.made.remove(&id) {
                 self.rapier.remove_body(made.handle);
@@ -744,7 +740,7 @@ impl Physics {
         }
         let mut movers = vec![];
         let mut fresh = vec![];
-        for one in now.drain(..) {
+        for one in now {
             let Wanted {
                 id,
                 kind,
@@ -828,7 +824,6 @@ impl Physics {
             };
             self.made.insert(id, made);
         }
-        self.wanted = now;
         // Walkers move before the solver step and must see these where they are now.
         let r = &mut self.rapier;
         r.bodies
@@ -839,6 +834,20 @@ impl Physics {
                 .set_aabb(&r.integration_parameters, collider, aabb);
         }
         movers
+    }
+
+    /// The old way, over every object: nothing that was not marked may differ.
+    #[cfg(test)]
+    fn matches(&self, w: &World) {
+        for &id in w.ids.keys() {
+            match (self.made.get(&id), wanted(w, id)) {
+                (Some(made), Some(one)) => assert!(made.is(&one), "{id:?} was not marked"),
+                (Some(_), None) => panic!("{id:?} should have left"),
+                (None, Some(one)) => assert!(one.form.rapier().is_none(), "{id:?} is missing"),
+                (None, None) => {}
+            }
+        }
+        assert!(self.made.keys().all(|id| w.ids.contains_key(id)));
     }
 
     /// Takes the bodies along with what carries them.
@@ -1540,7 +1549,7 @@ impl Physics {
     /// what `Groups` keep from colliding. It reads the components, so it also answers before the first step.
     pub(crate) fn overlaps(w: &World) -> Vec<(Id, Id, f32)> {
         let mut now = Self::default();
-        now.sync(w);
+        now.sync(w, w.ids.keys().copied().collect());
         let blocks: Vec<_> = now
             .made
             .iter()

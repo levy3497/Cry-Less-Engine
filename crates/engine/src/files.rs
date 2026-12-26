@@ -139,6 +139,7 @@ impl World {
     pub fn unload_model(&mut self, model: &Model) {
         if let Some(slot) = self.parts.models.get_mut(model.asset) {
             *slot = None;
+            self.touch_all();
             self.forget(Kind::Model, model.asset);
         }
     }
@@ -206,7 +207,10 @@ impl World {
 
     fn put(&mut self, asset: usize, data: Data) {
         match data {
-            Data::Model(data) => self.parts.models[asset] = Some(data),
+            Data::Model(data) => {
+                self.parts.models[asset] = Some(data);
+                self.touch_all();
+            }
             #[cfg(feature = "sound")]
             Data::Sound(data) => self.parts.audio.put(asset, *data),
         }
