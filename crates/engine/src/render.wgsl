@@ -320,13 +320,13 @@ fn bumped(n: vec3f, world: vec3f, uv: vec2f, map: vec3f) -> vec3f {
     return normalize(mat3x3f(u * scale * facing, -v * scale * facing, n) * (map * 2.0 - 1.0));
 }
 // How much of the sun one cascade lets through.
-fn open_in(i: i32, world: vec3f, normal: vec3f) -> f32 {
+fn open_in(i: i32, world: vec3f, normal: vec3f, soft: f32) -> f32 {
     let p = (frame.shade[i] * vec4f(world + normal * frame.reach[i].z, 1.0)).xyz;
     let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
     let at = p.z - frame.reach[i].y;
-    if frame.ground.w == 0.0 { return textureSampleCompareLevel(shadows, compare, uv, i, at); }
+    if soft == 0.0 { return textureSampleCompareLevel(shadows, compare, uv, i, at); }
     // shortcut: the softness is in texels, so it is wider in the far cascades.
-    let reach = frame.ground.w * 7.0 / f32(textureDimensions(shadows).x);
+    let reach = soft * 7.0 / f32(textureDimensions(shadows).x);
     var lit = 0.0;
     for (var k = 0; k < 16; k++) {
         let angle = f32(k) * 2.39996;
@@ -337,14 +337,14 @@ fn open_in(i: i32, world: vec3f, normal: vec3f) -> f32 {
 }
 // The nearest cascade that reaches this far. Its last tenth fades into the next
 // one, and that of the last one into no shadow.
-fn sunlit(world: vec3f, normal: vec3f) -> f32 {
+fn sunlit(world: vec3f, normal: vec3f, soft: f32) -> f32 {
     let away = distance(world, frame.eye.xyz);
     for (var i = 0; i < 3; i++) {
         let fade = clamp((away / frame.reach[i].x - 0.9) * 10.0, 0.0, 1.0);
         if fade == 1.0 { continue; }
         var next = 1.0;
-        if fade > 0.0 && i < 2 { next = open_in(i + 1, world, normal); }
-        return mix(open_in(i, world, normal), next, fade);
+        if fade > 0.0 && i < 2 { next = open_in(i + 1, world, normal, soft); }
+        return mix(open_in(i, world, normal, soft), next, fade);
     }
     return 1.0;
 }
@@ -430,7 +430,8 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     var open = 0.0;
     for (var i = 0; i < 32; i++) {
         let at = frame.eye.xyz + to * far * ((f32(i) + turn) / 32.0);
-        open += sunlit(at, vec3f(0.0));
+        // One read: the 32 samples along the way already soften the edge.
+        open += sunlit(at, vec3f(0.0), 0.0);
     }
     // More toward the sun, as in real mist.
     let ahead = pow(max(dot(to, frame.sun.xyz), 0.0), 4.0);
@@ -494,7 +495,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     base = painted(base, v.world, normalize(v.normal), dpdx(v.world), dpdy(v.world));
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
 
-    let open = sunlit(v.world, normalize(v.normal));
+    let open = sunlit(v.world, normalize(v.normal), frame.ground.w);
     var light: vec3f;
     if real {
         light = around(v.world, base, roughness, metal, normal, to_eye) * shine.r
