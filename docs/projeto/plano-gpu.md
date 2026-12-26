@@ -1,0 +1,100 @@
+# Plano: levar trabalho para a placa de vídeo
+
+Proposta. Nada aqui é contrato atual. Detalha o item "Muita gente na tela" do [roadmap](roadmap.md).
+
+## Hoje
+
+| Trabalho, a cada quadro | Onde | Cresce com |
+| --- | --- | --- |
+| Ossos e vértices dos modelos animados (`model.rs`, `render/scene.rs`), e um buffer novo na placa para cada pose nova | processador | poses × vértices |
+| Triângulos dos modelos expandidos sem índice | processador | poses × triângulos |
+| Lista de instâncias refeita inteira, com o que a câmera e as sombras veem | processador | objetos |
+| Partículas e `Beam` | processador | quantos há |
+| Lâmpadas que alcançam cada parte da tela (`render/tiles.rs`) | processador | lâmpadas |
+| Céu de `atmosphere`, quando o sol muda (`render/air.rs`) | processador | tamanho da imagem |
+| Sondas de luz, desenho, sombras, efeitos de imagem | placa | pixels e triângulos |
+
+A engine não usa nenhum shader de cálculo (`compute`). O custo maior por quadro é a pose dos modelos, seguido da lista de instâncias com muitos objetos.
+
+## Regras que valem em todas as etapas
+
+- A placa só desenha. Física, caminhos, regra de jogo, `describe`, consultas e arquivo salvo ficam no processador, e **nada volta da placa para o estado do jogo**.
+- A mesma cena dá a mesma imagem na mesma máquina. Entre placas diferentes, a comparação tem tolerância.
+- O trabalho novo substitui o antigo no desenho; não vira opção do jogo. A pose no processador continua para quem lê triângulos.
+- Cada etapa só começa se a medida mostrar que ela importa, e só entra se for mais rápida num PC fraco. Se não for, registra-se o resultado e ela não entra.
+- Medidas da máquina de alguém não são publicadas. No repositório ficam contagens (iguais em qualquer máquina) e o teste que mede.
+
+## Etapa 0: medir
+
+- Um teste ignorado que monta uma cena pesada (muitos modelos animados em poses diferentes, muitos objetos, partículas) e mede separadamente a montagem da cena e o quadro inteiro. `skin_time` já mede a pose.
+- Contagens em texto: poses calculadas, vértices calculados, instâncias enviadas e chamadas de desenho.
+- **Aceite:** a mesma cena dá as mesmas contagens em duas execuções, e há um número de antes para cada etapa abaixo.
+
+## Etapa 1: índices nos modelos
+
+Desenhar os modelos com buffer de índices em vez de triângulos expandidos. Partes espelhadas usam uma segunda lista, com os triângulos virados. Não usa shader novo, já reduz o trabalho do processador e é o que a etapa 2 precisa.
+
+- **Muda:** `render/scene.rs` (`Mesh`, `Posed`), o desenho em `render/mod.rs` e sombras.
+- **Aceite:** mesma imagem; menos bytes enviados por pose.
+
+## Etapa 2: pose dos vértices na placa
+
+Um shader de cálculo move os vértices **uma vez por pose e por quadro** e grava um buffer que todos os passes usam, no formato de hoje. O processador calcula só as matrizes dos ossos.
+
+Escolhido em vez de mover os vértices no shader de vértices porque a câmera, cada cascata e cada face de lâmpada repetiriam a conta, o que pesa numa placa fraca, e porque os shaders de desenho não mudam.
+
+- **Entra:** vértices em repouso, juntas e pesos, enviados uma vez por parte; matrizes dos ossos e matrizes das normais (escala desigual), por pose.
+- **Cuidados:**
+  - O raio e o centro de cada pose, usados no recorte e nas sombras, saem hoje dos vértices prontos. Passam a sair de um raio por osso, calculado ao carregar. O raio pode ficar maior que o real, nunca menor.
+  - Normal de ossos que se anulam usa o osso mais forte, como hoje.
+  - `pose_rate` e a divisão de uma pose entre modelos continuam.
+  - Um adaptador sem shader de cálculo precisa dar erro claro ou manter o caminho antigo; verificar quais são suportados antes.
+- **Aceite:** em cada modelo de `fixtures`, posições da placa iguais às do processador dentro de uma tolerância pequena (leitura de volta **só no teste**); imagem e sombras sem diferença visível; `describe` idêntico.
+
+## Etapa 3: parar de refazer o que não mudou
+
+Antes de levar para a placa, não repetir: as instâncias de objetos parados ficam num buffer mantido, e só o que mudou é reescrito (`changes.rs` já marca mudanças).
+
+- **Aceite:** numa cena parada, nenhuma instância é reenviada; mover um objeto reenvia só o dele; imagem idêntica.
+
+## Etapa 4: partículas na placa
+
+A posição de cada partícula já é uma conta só de emissor, passo e número. O shader de vértices pode fazê-la a partir do número da instância. O sorteio passa a ser um hash de inteiros de 32 bits: os desenhos das partículas mudam uma vez, sem compatibilidade a manter.
+
+- **Aceite:** o processador não cresce com a quantidade de partículas; duas execuções dão a mesma imagem. `Beam` fica no processador até alguma medida pedir.
+
+## Etapa 5: recorte e lâmpadas por cálculo
+
+Só com milhares de objetos ou centenas de lâmpadas na medida da etapa 0: um shader de cálculo escolhe o que a câmera vê (desenho indireto) e que lâmpadas alcançam cada parte da tela.
+
+- **Aceite:** mesma imagem; `describe` continua contando desenhados e recortados pela conta do processador.
+
+## Fora deste plano
+
+- Física, navegação e regra de jogo na placa: quebraria a repetição.
+- Céu na placa: só se um jogo animar o sol e a medida mostrar o custo.
+- Traçado de raios.
+
+## Prompt para executar
+
+Cole para um agente, na raiz do repositório:
+
+```text
+Leia AGENTS.md, CONTRIBUTING.md e docs/projeto/plano-gpu.md.
+
+Execute a PRIMEIRA etapa do plano que ainda não entrou em origin/next, e só ela.
+
+- Branch e worktree próprias, de origin/next. PR contra next.
+- Antes de mudar código, meça o que a etapa quer melhorar. Sem ganho num PC
+  fraco, não mude o desenho: relate e pare.
+- A placa só desenha. Nada volta dela para o estado do jogo. describe, física,
+  consultas e save continuam no processador.
+- Mesma cena, mesma imagem. Compare a imagem antes e depois.
+- Reaproveite o que existe. Sem opção nova para o jogo, sem caminho duplicado
+  além do que os testes e as consultas precisam.
+- Testes pesados ficam na CI; aqui, formate, compile com clippy -D warnings (com
+  e sem cryless-engine/effects) e rode só o que a etapa exige.
+- Não publique caminhos, dados pessoais, logs brutos nem medidas da máquina.
+- No PR: o que mudou, contagens antes e depois, o que não foi verificado.
+  Atualize docs/projeto/plano-gpu.md marcando a etapa.
+```
