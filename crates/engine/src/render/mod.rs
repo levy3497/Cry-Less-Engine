@@ -129,6 +129,9 @@ pub(crate) struct Renderer {
     still: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
+    /// Draw calls of objects, in every pass, since the renderer was made.
+    #[cfg(test)]
+    draws: std::cell::Cell<usize>,
 }
 
 impl Renderer {
@@ -216,6 +219,8 @@ impl Renderer {
             still: Default::default(),
             #[cfg(feature = "ui")]
             menus,
+            #[cfg(test)]
+            draws: Default::default(),
         })
     }
 
@@ -398,6 +403,8 @@ impl Renderer {
             let instances: Vec<u32> = (first..first + count).collect();
             for run in instances.chunk_by(|a, b| casts(*a) == casts(*b)) {
                 if casts(run[0]) {
+                    #[cfg(test)]
+                    self.draws.set(self.draws.get() + 1);
                     pass.draw(vertices.clone(), run[0]..run[0] + run.len() as u32);
                 }
             }
@@ -791,6 +798,8 @@ impl Renderer {
                     }
                 };
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white)[0], &[]);
+                #[cfg(test)]
+                self.draws.set(self.draws.get() + 1);
                 pass.draw(vertices, one.instance..one.instance + 1);
             }
         }
@@ -1348,6 +1357,120 @@ mod tests {
         // A map whose green and blue are 0 takes the metal and the roughness away.
         let mapped = json!({"metallicFactor": 1.0, "metallicRoughnessTexture": {"index": 0}});
         assert_ne!(drawn(1.0, mapped, false), drawn(1.0, metal(), false));
+    }
+
+    /// The measure of `docs/projeto/plano-gpu.md`: models in different poses,
+    /// objects, lamps and particles. Counts are checked; times are only shown.
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver; times with --release --nocapture"]
+    fn a_heavy_scene_is_counted_and_timed() {
+        use std::io::Write;
+        const MODELS: usize = 50;
+        const FRAME: (u32, u32) = (640, 360);
+        let heavy = || {
+            world(|w| {
+                (w.camera.eye, w.tick) = ([0.0, 15.0, 30.0], 600);
+                let bear = w.load_model(include_bytes!("../../../demo/assets/bear.glb"));
+                for i in 0..MODELS {
+                    let mut one = bear.clone().play("0");
+                    one.time = i as f64 * 0.05;
+                    let (x, z) = ((i % 10) as f32, (i / 10) as f32);
+                    w.spawn((Pos([x * 2.0 - 9.0, 0.0, z * -2.0]), one));
+                }
+                for i in 0..2000 {
+                    let (x, z) = ((i % 50) as f32, (i / 50) as f32);
+                    w.spawn((Pos([x - 25.0, -0.5, z - 30.0]), Shape::Box([0.4; 3])));
+                }
+                for i in 0..100 {
+                    let (x, z) = ((i % 10) as f32, (i / 10) as f32);
+                    let lamp = Light {
+                        color: [1.0; 3],
+                        range: 3.0,
+                        shadow: false,
+                    };
+                    w.spawn((Pos([x * 4.0 - 18.0, 1.0, z * -3.0]), lamp));
+                }
+                let sparks = crate::Particles {
+                    rate: 1000.0,
+                    life: 2.0,
+                    spread: 2.0,
+                    size: 0.05,
+                    ..Default::default()
+                };
+                w.spawn((Pos([0.0, 3.0, 0.0]), sparks));
+            })
+        };
+        let step = |w: &mut World| {
+            let models: Vec<_> = w.each::<crate::Model>().into_iter().collect();
+            for (id, mut model) in models {
+                model.time += 1.0 / 60.0;
+                w.set(id, model);
+            }
+        };
+        // Of a first frame, one where every model moved and one where nothing did.
+        let counted = || {
+            let mut w = heavy();
+            let mut camera = Camera2Image::new().unwrap();
+            let mut poses = Default::default();
+            let mut kept: Vec<Arc<scene::Mesh>> = vec![];
+            [false, true, false].map(|moved| {
+                if moved {
+                    step(&mut w);
+                }
+                let scene = Scene::new(&w, FRAME, &mut poses);
+                let before = camera.0.draws.get();
+                camera.time(&w, FRAME.0, FRAME.1).unwrap();
+                let asset = w.parts.models[0].as_ref().unwrap();
+                let vertices: usize = asset.parts.iter().map(|p| p.vertices.len()).sum();
+                let new = |mesh: &&Arc<scene::Mesh>| !kept.iter().any(|k| Arc::ptr_eq(k, mesh));
+                let meshes = scene.posed.iter().map(|p| &p.mesh);
+                let sent: usize = meshes
+                    .clone()
+                    .filter(new)
+                    .map(|m| m.vertices.len() * 4)
+                    .sum();
+                kept = meshes.cloned().collect();
+                [
+                    scene.new_poses,
+                    scene.new_poses * vertices,
+                    sent,
+                    scene.instances.len() / INSTANCE_FLOATS,
+                    camera.0.draws.get() - before,
+                ]
+            })
+        };
+        let counts = counted();
+        assert_eq!(counts, counted());
+        for (name, [poses, vertices, bytes, instances, draws]) in
+            ["first", "moving", "still"].into_iter().zip(counts)
+        {
+            // Not `println`, which a passing test hides: the CI log keeps the counts.
+            writeln!(
+                std::io::stdout(),
+                "{name}: {poses} poses, {vertices} vertices posed, {bytes} bytes of poses sent, \
+                 {instances} instances sent, {draws} draw calls"
+            )
+            .unwrap();
+        }
+        assert_eq!((counts[1][0], counts[2][0], counts[2][2]), (MODELS, 0, 0));
+
+        let mut w = heavy();
+        let mut camera = Camera2Image::new().unwrap();
+        let mut poses = Default::default();
+        let mut times = [std::time::Duration::ZERO; 2];
+        for frame in 0..=20 {
+            step(&mut w);
+            let start = std::time::Instant::now();
+            std::hint::black_box(Scene::new(&w, FRAME, &mut poses));
+            let scene = start.elapsed();
+            let whole = camera.time(&w, FRAME.0, FRAME.1).unwrap();
+            // The first one also loads.
+            if frame > 0 {
+                times = [times[0] + scene, times[1] + whole];
+            }
+        }
+        let [scene, whole] = times.map(|t| t.as_secs_f64() * 1000.0 / 20.0);
+        println!("scene {scene:.2} ms, whole frame {whole:.2} ms");
     }
 
     #[test]
