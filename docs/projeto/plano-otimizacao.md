@@ -76,7 +76,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 | # | Achado | Onde |
 | --- | --- | --- |
 | C1 | A lista de desenho é montada inteira a cada quadro e comparada depois | `render/scene.rs` |
-| C2 | **Cada personagem animado em um tempo próprio ganha, a cada passo, um esqueleto, um buffer de placa novo, um grupo de ligação e um despacho** | `render/mod.rs`, `meshes` |
+| C2 | Cada personagem animado em um tempo próprio ganha, a cada passo, um esqueleto, um grupo de ligação e um despacho; o buffer de placa agora vem de uma pose que saiu | `render/mod.rs`, `meshes` |
 | C3 | Buffers e grupos novos a cada quadro (luzes, sombras, marcas, partículas, ossos, recorte) | `render/mod.rs`, `paint` |
 | C4 | Cada passe percorre as instâncias e aloca listas | `render/mod.rs`, `objects` |
 | C5 | Modelos só se juntam em um desenho na mesma pose: multidão animada é um desenho por parte, por personagem, em cada passe | `render/scene.rs` |
