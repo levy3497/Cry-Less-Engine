@@ -163,6 +163,9 @@ pub fn pack(project: &Path) -> Result<String, String> {
         cargo
             .args(["--release", "--target", host])
             .args(["--config", "profile.release.incremental=false"])
+            // Only the players' build: it compiles slower and runs faster.
+            .args(["--config", r#"profile.release.lto="thin""#])
+            .args(["--config", "profile.release.codegen-units=1"])
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     })?;
     Game::spawn(&exe, project)?.call(&json!({"op": "step", "n": 1}))?;
