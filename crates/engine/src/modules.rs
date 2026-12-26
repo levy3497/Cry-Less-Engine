@@ -165,8 +165,10 @@ fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Valu
     let image = render::Camera2Image::of(image)?;
     let ms = |time: std::time::Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
     let first = image.time(w, FRAME.0, FRAME.1)?;
+    let before = image.draws();
     let time = image.time(w, FRAME.0, FRAME.1)?;
     let mut reply = json!({"frame_ms": ms(time), "first_frame_ms": ms(first)});
+    reply["work"] = image.work(w, FRAME, before);
     let parts = image.parts(w, FRAME.0, FRAME.1)?;
     if !parts.is_empty() {
         let parts = parts.into_iter();
