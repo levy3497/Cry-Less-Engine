@@ -17,7 +17,8 @@ pub(super) const LEAST: usize = 1000;
 /// A run of instances with the same mesh and textures.
 pub(super) struct Batch {
     pub what: What,
-    /// Whether the cascades take it.
+    /// Whether the camera takes it, and whether the cascades do.
+    pub seen: bool,
     pub shades: bool,
     first: u32,
     count: u32,
@@ -66,6 +67,7 @@ pub(super) fn batches(
             for run in run.chunk_by(|a, b| key(*a) == key(*b)) {
                 out.push(Batch {
                     what: What::Shape(run[0]),
+                    seen: true,
                     shades,
                     first: run[0],
                     count: run.len() as u32,
@@ -78,7 +80,7 @@ pub(super) fn batches(
         (vertex, start) = (vertex + size, end);
     }
     for (i, part) in scene.posed.iter().enumerate() {
-        let [_, count] = part.count;
+        let [seen, count] = part.count;
         if count == 0 {
             continue;
         }
@@ -87,6 +89,7 @@ pub(super) fn batches(
         let indices = part.indices.len() as u32;
         out.push(Batch {
             what: What::Part(i),
+            seen: seen > 0,
             shades: true,
             first: part.instance,
             count,

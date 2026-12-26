@@ -180,10 +180,13 @@ pub(crate) struct Part {
     /// in green the roughness and in blue the metal.
     pub finish: Option<usize>,
     pub both_sides: bool,
-    /// Alpha under this is not drawn; 0 draws all of it.
+    /// Alpha under this is not drawn; 0 draws all of it. Under 0, its alpha mixes it
+    /// with what is behind.
     pub cutoff: f32,
-    /// What it shines in the dark, as the file says.
+    /// What it shines in the dark, as the file says, when no picture of it does.
     pub glow: [f32; 3],
+    /// That picture, already times the number of the file, into `Asset::textures`.
+    pub shine: Option<usize>,
 }
 
 /// The floats of each of `Skeleton::bones`.
@@ -334,15 +337,13 @@ fn ignored(file: &Value) -> Vec<String> {
     }
     let positive = |v: &Value| v.as_f64().is_some_and(|v| v > 0.0);
     let materials = list(&file["materials"]);
-    let glows = |m: &Value| {
-        m["emissiveTexture"].is_object() && list(&m["emissiveFactor"]).iter().any(positive)
-    };
     let second_uv = |m: &Value| {
         let pbr = &m["pbrMetallicRoughness"];
         [
             &pbr["baseColorTexture"],
             &pbr["metallicRoughnessTexture"],
             &m["occlusionTexture"],
+            &m["emissiveTexture"],
         ]
         .iter()
         .any(|t| positive(&t["texCoord"]))
@@ -350,11 +351,6 @@ fn ignored(file: &Value) -> Vec<String> {
     let meshes = list(&file["meshes"]).iter();
     let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
     let found = [
-        ("emission", materials.iter().any(glows)),
-        (
-            "half_transparency",
-            materials.iter().any(|m| m["alphaMode"] == "BLEND"),
-        ),
         ("second_uv", materials.iter().any(second_uv)),
         (
             "nearest_filter",
@@ -381,6 +377,24 @@ fn ignored(file: &Value) -> Vec<String> {
         .chain(extensions.filter_map(Value::as_str))
         .map(str::to_owned)
         .collect()
+}
+
+/// The picture of a glow times the number that the file gives with it.
+#[cfg(feature = "models")]
+fn shine_of(image: &Image, factor: [f32; 3]) -> Image {
+    let light = |v: u8| crate::textures::decode(f32::from(v) / 255.0);
+    let tables = factor.map(|by| {
+        let shown = |v: u8| (encode((light(v) * by).min(1.0)) * 255.0).round() as u8;
+        std::array::from_fn::<u8, 256, _>(|v| shown(v as u8))
+    });
+    let texels = image.rgba.as_chunks::<4>().0.iter();
+    let of = |channel: usize, v: u8| tables[channel][usize::from(v)];
+    Image {
+        rgba: texels
+            .flat_map(|&[r, g, b, _]| [of(0, r), of(1, g), of(2, b), 255])
+            .collect(),
+        ..*image
+    }
 }
 
 /// One image out of the map of roughness and metal and that of occlusion, as large
@@ -513,8 +527,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         .collect();
 
     let mut parts = vec![];
-    // Of each part, the textures that its `finish` is made of.
-    let mut maps = vec![];
+    // Of each part, the textures that its `finish` and its `shine` are made of.
+    let (mut maps, mut shines) = (vec![], vec![]);
     for node in doc.nodes() {
         let Some(mesh) = node.mesh() else { continue };
         let skin = node.skin().map(|s| s.index());
@@ -596,11 +610,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 }
             }
             let emission = primitive.material();
-            // shortcut: a glow painted by a texture is left out, and `ignored` says so.
-            let glow = match emission.emissive_texture() {
+            let factor = emission.emissive_factor();
+            let painted = emission.emissive_texture();
+            let glow = match painted {
                 Some(_) => [0.0; 3],
-                None => emission.emissive_factor().map(encode),
+                None => factor.map(encode),
             };
+            let painted = painted.filter(|t| t.tex_coord() == 0 && factor != [0.0; 3]);
+            shines.push(painted.map(|t| (t.texture().index(), factor)));
             // A material that says nothing about metal is not one here, though
             // glTF would have it be; with a map and no number, the map says.
             let said =
@@ -627,6 +644,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                 roughness: material.roughness_factor(),
                 metal,
                 finish: None,
+                shine: None,
                 node: node.index(),
                 skin,
                 coarser: lod::coarser(&vertices, &indices),
@@ -640,8 +658,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
                     gltf::material::AlphaMode::Mask => {
                         primitive.material().alpha_cutoff().unwrap_or(0.5)
                     }
-                    // shortcut: no blending; half transparent is cut at the middle.
-                    gltf::material::AlphaMode::Blend => 0.5,
+                    gltf::material::AlphaMode::Blend => -1.0,
                 },
             });
         }
@@ -706,6 +723,33 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
             });
             textures.len() - 1
         }));
+    }
+
+    let mut made = std::collections::HashMap::new();
+    for (part, shine) in parts.iter_mut().zip(shines) {
+        let Some((texture, factor)) = shine else {
+            continue;
+        };
+        let key = (texture, factor.map(f32::to_bits));
+        part.shine = Some(*made.entry(key).or_insert_with(|| {
+            let (source, wrap) = (textures[texture].image, textures[texture].wrap);
+            let image = shine_of(&images[source], factor);
+            images.push(image);
+            textures.push(Texture {
+                image: images.len() - 1,
+                wrap,
+            });
+            textures.len() - 1
+        }));
+    }
+    // Many files ask to be mixed and have nothing to see through. Drawn as solid they
+    // are in the right order, and hide what is behind them.
+    for part in parts.iter_mut().filter(|part| part.cutoff < 0.0) {
+        let image = part.texture.map(|t| &images[textures[t].image]);
+        let clear = image.is_some_and(|i| i.rgba.iter().skip(3).step_by(4).any(|&a| a < 255));
+        if !clear && part.vertices.iter().all(|v| v.color[3] >= 1.0) {
+            part.cutoff = 0.0;
+        }
     }
 
     let mut clips = vec![];
@@ -1425,6 +1469,30 @@ mod tests {
                 println!("{count} models, every core {on}: {each:.2} ms a frame");
             }
         }
+    }
+
+    #[test]
+    fn a_file_paints_its_glow_and_is_mixed_only_when_seen_through() {
+        use serde_json::json;
+        let loaded = |edit: fn(&mut Value)| {
+            let wrap = gltf::texture::WrappingMode::Repeat;
+            load(&sheet_with(wrap, false, [1.0; 3], edit)).unwrap()
+        };
+        let asset = loaded(|t| {
+            t["materials"][0]["alphaMode"] = json!("BLEND");
+            t["materials"][0]["emissiveFactor"] = json!([0.5, 1, 0]);
+            t["materials"][0]["emissiveTexture"] = json!({"index": 0});
+        });
+        let part = &asset.parts[0];
+        assert_eq!((part.glow, part.cutoff), ([0.0; 3], -1.0));
+        let made = &asset.images[asset.textures[part.shine.unwrap()].image];
+        // Half the light of red looks like 188; the blue is not of this glow.
+        assert_eq!(made.rgba, [188, 0, 0, 255, 0, 0, 0, 255]);
+        // Without its picture nothing of it is seen through.
+        let asset = loaded(|t| {
+            t["materials"][0] = json!({"alphaMode": "BLEND"});
+        });
+        assert_eq!((asset.parts[0].cutoff, asset.parts[0].shine), (0.0, None));
     }
 
     #[test]

@@ -37,10 +37,12 @@ fn label(w: &mut World, text: &str, at: [f32; 2], size: u8, color: [f32; 3]) -> 
 As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na largura diminui.
 
 - Sombra de lâmpada: `shadow: true` no `Light` (ao vivo: `set` com `field` `Light.shadow`). Só as 16 primeiras; `describe` diz `"shadow": false` na que ficou de fora. Cada uma redesenha o que está no alcance dela: ligue só onde aparece.
+- Luz de foco (holofote, lanterna, farol): ponha `cryless::Spot { way, cone, edge }` no mesmo objeto do `Light`. `way` é para onde aponta, nas direções do próprio objeto: a `Rotation` dele vira a luz, e `Attach` a leva junto. `cone` são os graus de um lado ao outro; `edge`, quanto da beira se apaga aos poucos (0 é borda dura). Com `w.sky.shafts`, o cone aparece no ar.
 - Névoa: `w.sky.fog = cryless::Fog { color, start, end };`. Começa em `start` e cobre tudo em `end`, em metros do olho; dê ao fundo a mesma cor.
 - Meio transparente: componente `cryless::Opacity(x)`, de 0 a 1, em `Shape` ou `Model` (prévia de construção, fantasma). Não faz sombra.
 - Partículas: `cryless::Particles { rate, life, velocity, spread, fall, size, color }` num objeto com `Pos`. `rate` é quantas por segundo, `life` quanto dura cada uma, `spread` o quanto variam de `velocity` e `fall` o quanto caem (negativo sobe). São cubinhos que brilham e encolhem. Saem sem parar até o objeto ou o componente sair.
-- A emissão de um `.glb` brilha no escuro (sem textura de emissão).
+- A emissão de um `.glb` brilha no escuro, inteira ou só onde a textura de emissão diz (olhos, telas, janelas). O `glow` do `Material` soma por cima. Não ilumina em volta: ponha um `Light`.
+- Material meio transparente num `.glb` (`BLEND`: vidro, véu, cabelo) mistura com o que está atrás pelo alfa da imagem. Duas camadas dele no mesmo modelo podem sair na ordem errada: para folha e grade, use recorte (`MASK`).
 - Os itens abaixo (brilho, bordas, `exposure`, `auto_exposure`, `contact`, `focus`, `reflections`, `bounce`, `Probes`, `antialias`, `msaa`, `taa`, `smaa`, `saturation`, `contrast`, `warmth`,
   `shafts`, `motion_blur`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
 - Em `bloom`, `exposure`, `contact` e `soft`, 0 desliga e 1 é o normal: ligue só os que servem à cena, e ache a força com `compare`.

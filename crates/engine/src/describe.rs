@@ -6,7 +6,8 @@ use crate::Text;
 #[cfg(feature = "physics")]
 use crate::physics::Physics;
 use crate::{
-    Color, Id, Light, Material, Model, Name, Pattern, Pos, Probes, Rotation, Shape, Terrain, World,
+    Color, Id, Light, Material, Model, Name, Pattern, Pos, Probes, Rotation, Shape, Spot, Terrain,
+    World,
 };
 use glam::Vec3;
 use serde_json::{Map, Value, json};
@@ -434,6 +435,11 @@ pub(crate) fn idle(world: &World) -> Vec<Value> {
             vec![],
         );
     }
+    let mut spots: Vec<Id> = world.each::<Spot>().iter().map(|s| s.0).collect();
+    spots.retain(|&id| !world.has::<Light>(id));
+    if !spots.is_empty() {
+        tell("Spot", "a `Light` in the same object", spots);
+    }
     if !cfg!(feature = "effects") {
         let glass = finished(|m| m.refraction > 0.0);
         if !glass.is_empty() {
@@ -478,13 +484,22 @@ fn effects_off(world: &World) -> bool {
     asked && !cfg!(feature = "effects")
 }
 
-/// Lamps that shine, in creation order, with the place of each.
-pub(crate) fn lamps(world: &World) -> Vec<(Id, [f32; 3], Light)> {
+/// A lamp with its place and, for `narrowed` of `render.wgsl`, its cone.
+pub(crate) type Lamp = (Id, [f32; 3], Light, [f32; 4]);
+
+/// Lamps that shine, in creation order.
+pub(crate) fn lamps(world: &World) -> Vec<Lamp> {
+    let aim = |id| {
+        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+        let spot = world.get::<Spot>(id);
+        // Without a cone, all of it everywhere.
+        spot.map_or([0.0, 0.0, 0.0, -1.0], |spot| spot.aim(turn))
+    };
     world
         .each::<Light>()
         .into_iter()
         .filter(|(_, light)| light.range > 0.0)
-        .filter_map(|(id, light)| Some((id, world.get::<Pos>(id)?.0, light)))
+        .filter_map(|(id, light)| Some((id, world.get::<Pos>(id)?.0, light, aim(id))))
         .collect()
 }
 
@@ -677,11 +692,15 @@ pub(crate) fn describe(
     let lights: Vec<Value> = lamps
         .iter()
         .take(MAX_LIGHTS)
-        .map(|(id, at, light)| {
+        .map(|(id, at, light, [x, y, z, _])| {
             let mut one = json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range});
             // Asked for: false says that this one is past the limit.
             if light.shadow {
                 one["shadow"] = json!(scene.lanterns.iter().any(|l| l.id == *id));
+            }
+            if let Some(spot) = world.get::<Spot>(*id) {
+                one["cone"] = json!(spot.cone);
+                one["way"] = json!(short(Vec3::new(*x, *y, *z).normalize_or_zero().to_array()));
             }
             one
         })
@@ -897,25 +916,15 @@ mod tests {
         };
         // These say that there is nothing to miss.
         let plain = told(|t| {
-            t["materials"][0]["alphaMode"] = json!("MASK");
-            t["materials"][0]["emissiveFactor"] = json!([0, 0, 0]);
+            t["materials"][0]["alphaMode"] = json!("BLEND");
+            t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
+            t["materials"][0]["emissiveTexture"] = json!({"index": 0});
             t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(0);
             t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(1);
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 8] = [
-            (
-                |t| {
-                    t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
-                    t["materials"][0]["emissiveTexture"] = json!({"index": 0});
-                },
-                &["emission"],
-            ),
-            (
-                |t| t["materials"][0]["alphaMode"] = json!("BLEND"),
-                &["half_transparency"],
-            ),
+        let cases: [(Edit, &[&str]); 6] = [
             (
                 |t| {
                     t["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(1);
@@ -1214,6 +1223,12 @@ mod tests {
         let told =
             json!([{"id": lamp, "at": [0.0, 2.5, 0.0], "color": [1.0, 0.5, 0.0], "range": 4.0}]);
         assert_eq!(data["lights"], told);
+        // Turned a quarter around X, down is toward -Z.
+        w.set(lamp, Spot::default());
+        w.set(lamp, Rotation([90.0, 0.0, 0.0]));
+        let one = run(&w, &mut None, json!({}))["lights"][0].clone();
+        assert_eq!((&one["cone"], &one["way"][2]), (&json!(40.0), &json!(-1.0)));
+        w.remove::<Spot>(lamp);
         for _ in 0..MAX_LIGHTS {
             w.spawn((Pos::default(), light));
         }

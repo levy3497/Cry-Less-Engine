@@ -133,6 +133,7 @@ pub fn drawing(game: Game) -> Game {
     let timed = image.clone();
     game.register::<Model>()
         .register::<Light>()
+        .register::<crate::Spot>()
         .register::<Material>()
         .register::<Decal>()
         .register::<Probes>()

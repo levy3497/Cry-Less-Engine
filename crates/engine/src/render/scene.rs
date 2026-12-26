@@ -529,6 +529,29 @@ pub(crate) struct Posed {
     pub texture: Option<usize>,
     pub relief: Option<usize>,
     pub finish: Option<usize>,
+    pub shine: Option<usize>,
+}
+
+impl Posed {
+    /// One of a part, to be placed.
+    fn new(
+        pose: &Arc<Pose>,
+        asset: usize,
+        (part, indices, vertex): (&model::Part, Range<u32>, i32),
+    ) -> Self {
+        Self {
+            pose: pose.clone(),
+            indices,
+            vertex,
+            instance: 0,
+            count: [1, 1],
+            asset,
+            texture: part.texture,
+            relief: part.relief,
+            finish: part.finish,
+            shine: part.shine,
+        }
+    }
 }
 
 /// Place, finish, whether the camera sees it, which shadow maps take it and tint.
@@ -765,17 +788,7 @@ impl Scene {
                         let color = [r, g, b, 0.0];
                         of_part(&mut one, world, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
-                        let posed = Posed {
-                            pose: pose.clone(),
-                            indices,
-                            vertex,
-                            instance: 0,
-                            count: [1, 1],
-                            asset: model.asset,
-                            texture: part.texture,
-                            relief: part.relief,
-                            finish: part.finish,
-                        };
+                        let posed = Posed::new(pose, model.asset, (part, indices, vertex));
                         far.push((eye.distance(center), 0, Some(posed), one));
                     }
                 }
@@ -799,6 +812,7 @@ impl Scene {
         }
         let mut posed = vec![];
         let mut model_triangles = [0; lod::LEVELS];
+        let probed = all;
         for mut group in groups {
             if !unsorted {
                 group.members.sort_by_key(|member| !member.3);
@@ -806,18 +820,31 @@ impl Scene {
             let all = group.members.len() as u32;
             let visible = group.members.iter().filter(|member| member.3).count() as u32;
             for (part, indices, vertex) in group.pose.parts(group.level) {
+                // What mixes with what is behind goes with the half seen things, and
+                // here only shades.
+                let mixed = part.cutoff < 0.0;
+                if mixed && probed {
+                    continue;
+                }
                 model_triangles[group.level] += indices.len() / 3 * visible as usize;
+                let one = || Posed::new(&group.pose, group.asset, (part, indices.clone(), vertex));
                 posed.push(Posed {
-                    pose: group.pose.clone(),
-                    indices,
-                    vertex,
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
-                    count: [if unsorted { all } else { visible }, all],
-                    asset: group.asset,
-                    texture: part.texture,
-                    relief: part.relief,
-                    finish: part.finish,
+                    count: match (mixed, unsorted) {
+                        (true, _) => [0, all],
+                        (false, true) => [all, all],
+                        (false, false) => [visible, all],
+                    },
+                    ..one()
                 });
+                for &(_, place, finish, _, _, color) in
+                    group.members.iter().filter(|m| mixed && m.3)
+                {
+                    let mut floats = vec![];
+                    of_part(&mut floats, world, part, place, color, finish);
+                    let center = place.transform_point3(group.pose.skeleton.center);
+                    far.push((eye.distance(center), 0, Some(one()), floats));
+                }
                 for &(_, place, finish, _, caught, color) in &group.members {
                     of_part(&mut instances, world, part, place, color, finish);
                     casts.push(caught);

@@ -2,8 +2,8 @@
 //! wider part of the view, and six around each lamp that casts one.
 
 use super::{bytes, depth_to, group};
-use crate::describe::{FAR, lamps};
-use crate::{Id, Light, World};
+use crate::describe::{FAR, Lamp, lamps};
+use crate::{Id, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
 use glam::{Mat4, Vec3};
@@ -169,8 +169,8 @@ impl Lantern {
 pub(crate) fn lanterns(world: &World) -> Vec<Lantern> {
     let shading = lamps(world)
         .into_iter()
-        .filter(|(.., l): &(_, _, Light)| l.shadow);
-    let lantern = |(id, at, l): (Id, [f32; 3], Light)| Lantern {
+        .filter(|(_, _, l, _): &Lamp| l.shadow);
+    let lantern = |(id, at, l, _): Lamp| Lantern {
         id,
         at: at.into(),
         range: l.range,
