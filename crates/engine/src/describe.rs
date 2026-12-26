@@ -429,7 +429,11 @@ pub(crate) fn idle(world: &World) -> Vec<Value> {
         }
     }
     if sky.soft > 0.0 && world.shadows <= 0.0 && !world.each::<Light>().iter().any(|l| l.1.shadow) {
-        tell("sky.soft", "`shadows` above 0 or a `Light` with `shadow`", vec![]);
+        tell(
+            "sky.soft",
+            "`shadows` above 0 or a `Light` with `shadow`",
+            vec![],
+        );
     }
     if !cfg!(feature = "effects") {
         let glass = finished(|m| m.refraction > 0.0);
