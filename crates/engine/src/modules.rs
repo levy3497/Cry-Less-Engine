@@ -95,6 +95,8 @@ pub fn physics(game: Game) -> Game {
         .register::<Carry>()
         .register::<Fall>()
         .register::<Joint>()
+        .register::<Limb>()
+        .system_if(Stage::Physics, running, ragdoll::step)
         .system_if(Stage::Physics, running, physics::step)
         .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
         .on_warn(physics::check)

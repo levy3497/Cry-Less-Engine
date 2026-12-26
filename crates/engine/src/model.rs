@@ -1,6 +1,7 @@
 //! Binary glTF models: loaded from bytes compiled into the game, posed on the CPU.
 
 use crate::lod;
+use crate::ragdoll::Held;
 use crate::textures::encode;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,9 @@ fn from_zero(tracks: &mut [Track]) -> f32 {
 
 pub(crate) struct Asset {
     /// Parents come before children.
-    order: Vec<(usize, Option<usize>)>,
+    pub order: Vec<(usize, Option<usize>)>,
+    /// Of each node; empty when the file gives none.
+    pub names: Vec<String>,
     rest: Local,
     /// Joint nodes and their inverse bind matrices.
     skins: Vec<Vec<(usize, Mat4)>>,
@@ -687,8 +690,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Arc<Asset>, String> {
         });
     }
 
+    let names = doc.nodes().map(|n| n.name().unwrap_or_default().into());
     Ok(Arc::new(Asset {
         order,
+        names: names.collect(),
         rest,
         skins,
         parts,
@@ -746,19 +751,35 @@ impl Asset {
 
     /// The triangles of every part as `model` is now, in model space.
     pub fn pose(&self, model: &Model) -> Vec<Vec<Vertex>> {
-        self.posed(model).triangles(0)
+        self.pose_held(model, &[])
     }
 
-    /// The vertices of every part as `model` is now, for any level.
-    pub fn posed(&self, model: &Model) -> Posed<'_> {
-        Posed {
-            parts: &self.parts,
-            vertices: self.vertices(model),
+    /// The same, with some of its bones held where objects are; see `Limb`.
+    pub fn pose_held(&self, model: &Model, held: &[Held]) -> Vec<Vec<Vertex>> {
+        triangles(&self.parts, &self.vertices(model, held), 0)
+    }
+
+    /// Where every node is in model space, and of each one the points that it moves
+    /// the most.
+    #[cfg(feature = "physics")]
+    pub fn flesh(&self, model: &Model) -> (Vec<Mat4>, Vec<Vec<Vec3>>) {
+        let global = self.global(model, &[]);
+        let mut flesh = vec![vec![]; global.len()];
+        for (part, (vertices, _)) in self.parts.iter().zip(self.vertices(model, &[])) {
+            for v in vertices {
+                let strongest = (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b]));
+                let joint = v.joints[strongest.unwrap_or(0)] as usize;
+                let node = part
+                    .skin
+                    .map_or(part.node, |skin| self.skins[skin][joint].0);
+                flesh[node].push(v.position);
+            }
         }
+        (global, flesh)
     }
 
-    /// Those of `posed`, without the borrow.
-    pub fn vertices(&self, model: &Model) -> PosedVertices {
+    /// Where every node is in model space.
+    fn global(&self, model: &Model, held: &[Held]) -> Vec<Mat4> {
         let mut local = self.local(model.clip.as_deref(), model.time, model.playback);
         if let Some(fade) = &model.fade {
             let from = self.local(fade.clip.as_deref(), fade.time, fade.playback);
@@ -774,7 +795,16 @@ impl Asset {
             let (t, r, s) = local[node];
             let parent = parent.map_or(Mat4::IDENTITY, |p| global[p]);
             global[node] = parent * Mat4::from_scale_rotation_translation(s, r, t);
+            if let Some((_, at)) = held.iter().find(|(held, _)| *held == node) {
+                global[node] = *at;
+            }
         }
+        global
+    }
+
+    /// The vertices of every part as `model` is now, for any level.
+    pub fn vertices(&self, model: &Model, held: &[Held]) -> PosedVertices {
+        let global = self.global(model, held);
         self.parts
             .iter()
             .map(|part| {
@@ -834,19 +864,7 @@ impl Asset {
 /// Of each part, and whether its triangles are turned around.
 pub(crate) type PosedVertices = Vec<(Vec<Vertex>, bool)>;
 
-/// A model in its pose, before its triangles are put together.
-pub(crate) struct Posed<'a> {
-    parts: &'a [Part],
-    vertices: PosedVertices,
-}
-
-impl Posed<'_> {
-    /// Of every part at a level of `lod`; 0 is the whole model.
-    pub fn triangles(&self, level: usize) -> Vec<Vec<Vertex>> {
-        triangles(self.parts, &self.vertices, level)
-    }
-}
-
+/// Of every part at a level of `lod`; 0 is the whole model.
 pub(crate) fn triangles(parts: &[Part], posed: &PosedVertices, level: usize) -> Vec<Vec<Vertex>> {
     let parts = parts.iter().zip(posed);
     let triangles = parts.map(|(part, (vertices, turned))| {
@@ -917,7 +935,8 @@ impl crate::World {
         let place = self.place(id, &model);
         let mut min = glam::Vec3::MAX;
         let mut max = glam::Vec3::MIN;
-        let posed = self.asset(&model)?.pose(&model);
+        let held = crate::ragdoll::of(self, id, &model);
+        let posed = self.asset(&model)?.pose_held(&model, &held);
         for v in posed.iter().flatten() {
             let p = place.transform_point3(v.position);
             (min, max) = (min.min(p), max.max(p));

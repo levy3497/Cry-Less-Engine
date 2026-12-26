@@ -6,6 +6,7 @@ use super::{INSTANCE_FLOATS, VERTEX_FLOATS};
 use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, PosedVertices, Vertex};
+use crate::ragdoll::{self, Held};
 use crate::{
     Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
     Terrain, World, threads,
@@ -360,10 +361,12 @@ struct Key {
     clips: [Option<(Option<String>, u64, u8)>; 2],
     weight: [u32; 2],
     mirrored: bool,
+    /// The bones that a `Limb` holds, and where.
+    held: Vec<(usize, [u32; 16])>,
 }
 
 impl Key {
-    fn new(asset: &Arc<Asset>, model: &Model) -> Self {
+    fn new(asset: &Arc<Asset>, model: &Model, held: &[Held]) -> Self {
         let clip = |name: &Option<String>, time: f64, playback: Playback| {
             // Without a clip the time changes nothing.
             let time = if name.is_some() { time.to_bits() } else { 0 };
@@ -378,6 +381,10 @@ impl Key {
             ],
             weight: fade.map_or([0; 2], |f| [f.elapsed.to_bits(), f.seconds.to_bits()]),
             mirrored: model.mirrored(),
+            held: held
+                .iter()
+                .map(|(bone, at)| (*bone, at.to_cols_array().map(f32::to_bits)))
+                .collect(),
         }
     }
 }
@@ -393,8 +400,8 @@ struct Pose {
 }
 
 impl Pose {
-    fn new(asset: &Arc<Asset>, model: &Model) -> Self {
-        let vertices = asset.vertices(model);
+    fn new(asset: &Arc<Asset>, model: &Model, held: &[Held]) -> Self {
+        let vertices = asset.vertices(model, held);
         let whole = model::triangles(&asset.parts, &vertices, 0);
         let points = || whole.iter().flatten().map(|v| v.position);
         let min = points().fold(Vec3::MAX, Vec3::min);
@@ -600,6 +607,7 @@ impl Scene {
         let mut before = std::mem::take(&mut poses.0);
         #[cfg(test)]
         let mut new_poses = 0;
+        let limbs = ragdoll::held(world);
         // The new poses, made ahead on every core: the loop below then finds them kept.
         if world.multithread {
             let mut missing = HashMap::new();
@@ -608,9 +616,10 @@ impl Scene {
                     continue;
                 };
                 let model = stepped(world, asset, model);
-                let key = Key::new(asset, &model);
+                let held = ragdoll::inside(limbs.get(&id), world.place(id, &model));
+                let key = Key::new(asset, &model, &held);
                 if !before.contains_key(&key) {
-                    missing.entry(key).or_insert((asset, model));
+                    missing.entry(key).or_insert((asset, model, held));
                 }
             }
             let (keys, missing): (Vec<_>, Vec<_>) = missing.into_iter().unzip();
@@ -618,8 +627,8 @@ impl Scene {
             {
                 new_poses += missing.len();
             }
-            let made = threads::map(true, &missing, |(asset, model)| {
-                Arc::new(Pose::new(asset, model))
+            let made = threads::map(true, &missing, |(asset, model, held)| {
+                Arc::new(Pose::new(asset, model, held))
             });
             before.extend(keys.into_iter().zip(made));
         }
@@ -627,22 +636,24 @@ impl Scene {
         let mut found = HashMap::new();
         for (id, model) in world.each::<Model>() {
             let shown = !world.hides(id) && !moves(id);
-            let playing = all && (model.clip.is_some() || model.fade.is_some());
+            let limp = limbs.contains_key(&id);
+            let playing = all && (limp || model.clip.is_some() || model.fade.is_some());
             let Some(asset) = world.asset(&model).filter(|_| shown && !playing) else {
                 continue;
             };
             let model = stepped(world, asset, model);
-            let key = Key::new(asset, &model);
+            let place = world.place(id, &model);
+            let held = ragdoll::inside(limbs.get(&id), place);
+            let key = Key::new(asset, &model, &held);
             let pose = poses.0.entry(key).or_insert_with_key(|key| {
                 before.remove(key).unwrap_or_else(|| {
                     #[cfg(test)]
                     {
                         new_poses += 1;
                     }
-                    Arc::new(Pose::new(asset, &model))
+                    Arc::new(Pose::new(asset, &model, &held))
                 })
             });
-            let place = world.place(id, &model);
             let ball = pose.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.center);
             let visible = all || camera.sees(center, ball);

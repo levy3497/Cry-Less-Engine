@@ -48,6 +48,7 @@ mod navigation;
 mod pause;
 #[cfg(feature = "physics")]
 mod physics;
+mod ragdoll;
 mod random;
 mod render;
 mod save;
@@ -82,6 +83,7 @@ pub use navigation::Follow;
 pub use physics::{
     Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
+pub use ragdoll::Limb;
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
 #[cfg(feature = "ui")]

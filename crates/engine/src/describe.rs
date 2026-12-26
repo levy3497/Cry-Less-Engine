@@ -333,7 +333,7 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
         let place = world.place(id, &model);
         world
             .asset(&model)?
-            .pose(&model)
+            .pose_held(&model, &crate::ragdoll::of(world, id, &model))
             .iter()
             .flatten()
             .map(|v| place.transform_point3(v.position))
