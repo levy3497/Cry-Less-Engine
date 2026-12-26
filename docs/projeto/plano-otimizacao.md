@@ -69,7 +69,7 @@ O problema é da engine inteira, do duplo clique ao último quadro. Quatro causa
 | R3 | Passo, preparo e desenho em fila por padrão (`multithread` desligado) | `window.rs` |
 | D1 | **Em desenvolvimento, `wgpu`, `naga`, `egui`, `winit` e `kira` ficam sem otimização**, e `cle start` usa essa compilação se não se pede `release` | `crates/tool/src/project.rs` |
 | D2 | Nessa compilação o `wgpu` liga a validação por padrão | `window.rs` |
-| D3 | A versão do jogador não usa LTO nem `codegen-units = 1` | `crates/tool/src/pack.rs` |
+| D3 | A versão do jogador sai com LTO leve e `codegen-units = 1`; a compilação do `pack` demora mais | `crates/tool/src/pack.rs` |
 
 ### Processador
 
