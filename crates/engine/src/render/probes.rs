@@ -150,6 +150,8 @@ impl Renderer {
         let faces =
             self.shadows
                 .update(&self.device, &self.queue, &still.cascades, &still.lanterns);
+        // The probes draw the maps of the lamps for what stands still.
+        self.shadows.forget();
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);

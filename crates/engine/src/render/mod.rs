@@ -921,7 +921,8 @@ impl Renderer {
                 Some(i),
             );
         }
-        for face in 0..6 * scene.lanterns.len() {
+        let stale = self.shadows.stale(&scene);
+        for face in (0..6 * scene.lanterns.len()).filter(|face| stale[face / 6]) {
             let lamp = shadow::CASCADES + face / 6;
             let mut pass = self.shadows.lamp_pass(encoder, face);
             self.objects(&mut pass, &scene, placed.as_ref(), Some(lamp));

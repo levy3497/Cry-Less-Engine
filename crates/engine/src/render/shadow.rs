@@ -1,12 +1,14 @@
 //! Shadows: depth maps drawn from the side of the sun, each for a farther and
 //! wider part of the view, and six around each lamp that casts one.
 
-use super::{bytes, depth_to, group};
+use super::scene::Scene;
+use super::{INSTANCE_FLOATS, bytes, depth_to, group};
 use crate::describe::{FAR, Lamp, lamps};
 use crate::{Id, World};
 use glam::camera::rh::proj::directx::{orthographic, perspective};
 use glam::camera::rh::view::look_to_mat4;
 use glam::{Mat4, Vec3};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
@@ -165,17 +167,28 @@ impl Lantern {
     }
 }
 
-/// The lamps that cast a shadow, in the order of their maps.
+/// The lamps that cast a shadow, in the order of their maps. With more than there
+/// are maps, those whose light reaches nearest to the camera.
 pub(crate) fn lanterns(world: &World) -> Vec<Lantern> {
-    let shading = lamps(world)
-        .into_iter()
-        .filter(|(_, _, l, _): &Lamp| l.shadow);
+    let mut shading = lamps(world);
+    shading.retain(|(_, _, l, _): &Lamp| l.shadow);
+    if shading.len() > LAMPS {
+        let eye = Vec3::from(world.camera.eye);
+        let far = |(_, at, l, _): &Lamp| eye.distance((*at).into()) - l.range;
+        shading.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    }
     let lantern = |(id, at, l, _): Lamp| Lantern {
         id,
         at: at.into(),
         range: l.range,
     };
-    shading.take(LAMPS).map(lantern).collect()
+    shading.into_iter().take(LAMPS).map(lantern).collect()
+}
+
+fn hash(write: impl FnOnce(&mut DefaultHasher)) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    write(&mut hasher);
+    hasher.finish()
 }
 
 /// The matrix of one map, its binding and the map.
@@ -234,6 +247,8 @@ pub(super) struct Shadows {
     /// The maps of the cascades, then six for each lamp.
     cascades: Vec<Layer>,
     lamps: Vec<Layer>,
+    /// What the six maps of each lamp were last drawn from.
+    drawn: Vec<Option<u64>>,
     pub map: wgpu::TextureView,
     pub lamp_map: wgpu::TextureView,
     pub compare: wgpu::Sampler,
@@ -254,6 +269,7 @@ impl Shadows {
             pipeline,
             cascades,
             lamps: vec![],
+            drawn: vec![],
             map,
             lamp_map,
             compare,
@@ -274,6 +290,7 @@ impl Shadows {
         if self.lamps.len() < 6 * lanterns.len() {
             let count = 6 * lanterns.len();
             (self.lamps, self.lamp_map) = layers(device, &self.pipeline, LAMP_SIZE, count);
+            self.drawn.clear();
         }
         let mut all = vec![];
         for (face, (matrix, ..)) in lanterns.iter().flat_map(Lantern::faces).zip(&self.lamps) {
@@ -282,6 +299,58 @@ impl Shadows {
             all.extend(face);
         }
         all
+    }
+
+    /// Which lamps have to draw their maps again: those whose own place or casters
+    /// changed since the last time. The others keep what is in them.
+    pub fn stale(&mut self, scene: &Scene) -> Vec<bool> {
+        self.drawn.resize(scene.lanterns.len(), None);
+        if scene.lanterns.is_empty() {
+            return vec![];
+        }
+        let instances: Vec<u64> = scene
+            .instances
+            .chunks(INSTANCE_FLOATS)
+            .map(|one| hash(|h| one.iter().for_each(|v| v.to_bits().hash(h))))
+            .collect();
+        let lanterns = scene.lanterns.iter().enumerate();
+        let keys = lanterns.map(|(l, lantern)| {
+            // The ground is drawn by blocks that come and go: always again.
+            if !scene.lands.is_empty() {
+                return None;
+            }
+            let takes = |i: usize| scene.casts.get(i).is_some_and(|c| c[CASCADES + l]);
+            Some(hash(|h| {
+                lantern.id.0.hash(h);
+                lantern.at.to_array().map(f32::to_bits).hash(h);
+                lantern.range.to_bits().hash(h);
+                for (i, one) in instances.iter().enumerate() {
+                    if takes(i) {
+                        one.hash(h);
+                    }
+                }
+                for part in &scene.posed {
+                    let [_, all] = part.count;
+                    let taken = part.instance..part.instance + all;
+                    if taken.into_iter().any(|i| takes(i as usize)) {
+                        (part.pose.serial, part.indices.start, part.indices.end).hash(h);
+                        (part.vertex, part.texture, part.instance).hash(h);
+                    }
+                }
+            }))
+        });
+        let stale = keys.zip(&mut self.drawn).map(|(key, drawn)| {
+            let changed = key.is_none() || key != *drawn;
+            *drawn = key;
+            changed
+        });
+        stale.collect()
+    }
+
+    /// Something else drew in the maps of the lamps.
+    #[cfg(feature = "effects")]
+    pub fn forget(&mut self) {
+        self.drawn.clear();
     }
 
     /// The pass that fills one map of the sun; the caller draws the casters in it.
@@ -320,7 +389,7 @@ impl Shadows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::scene::Scene;
+    use crate::render::Camera2Image;
     use crate::render::tests::{EDGE, look, world};
     use crate::{Light, Pos, Rotation, Shape};
     use gltf::texture::WrappingMode;
@@ -492,6 +561,33 @@ mod tests {
         );
         assert!(floor(true, true) + 20 < open, "open {open}");
         assert!(floor(true, false).abs_diff(open) <= 2);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_lamp_map_is_drawn_again_only_when_its_casters_change() {
+        let mut boxed = None;
+        let mut w = world(|w| {
+            w.camera.eye = [0.0, 12.0, -0.1];
+            w.sky.sun_color = [0.0; 3];
+            w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+            let light = Light {
+                color: [1.0; 3],
+                range: 12.0,
+                shadow: true,
+            };
+            w.spawn((Pos([3.0, 4.0, 0.0]), light));
+            boxed = Some(w.spawn((Pos([30.0, 2.0, 0.0]), Shape::Box([1.0, 0.2, 1.0]))));
+        });
+        let mut camera = Camera2Image::new().unwrap();
+        let mut seen = |w: &World| camera.png(w, EDGE, EDGE, &[]).unwrap();
+        let open = seen(&w);
+        assert_eq!(seen(&w), open, "kept maps draw the same");
+        w.set(boxed.unwrap(), Pos([1.5, 2.0, 0.0]));
+        let shaded = seen(&w);
+        assert!(shaded != open, "a caster that moved in shades");
+        w.set(boxed.unwrap(), Pos([30.0, 2.0, 0.0]));
+        assert_eq!(seen(&w), open, "and its shadow leaves with it");
     }
 
     #[test]
