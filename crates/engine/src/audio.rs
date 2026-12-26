@@ -4,11 +4,14 @@
 use crate::World;
 use glam::Vec3;
 use kira::backend::{Backend, DefaultBackend};
+use kira::sound::FromFileError;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, Tween};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// A sound this far from the camera, in metres, has half its volume.
 const HALF_VOLUME_AT: f32 = 10.0;
@@ -58,11 +61,57 @@ impl Sound {
     }
 }
 
+/// Longer than this is music or ambience: kept as the file and decoded as it plays.
+const LONG: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A loaded sound.
+#[derive(Debug)]
+pub(crate) enum Clip {
+    Whole(Box<StaticSoundData>),
+    Long {
+        file: Arc<[u8]>,
+        /// As the whole of it decoded to, so that it ends at the same step.
+        lasts: std::time::Duration,
+    },
+}
+
+impl Clip {
+    pub(crate) fn duration(&self) -> std::time::Duration {
+        match self {
+            Clip::Whole(data) => data.duration(),
+            Clip::Long { lasts, .. } => *lasts,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            // Two numbers of four bytes a frame.
+            Clip::Whole(data) => std::mem::size_of_val(&data.frames[..]),
+            Clip::Long { file, .. } => file.len(),
+        }
+    }
+}
+
+/// One sound being heard.
+enum Handle {
+    Whole(StaticSoundHandle),
+    Long(StreamingSoundHandle<FromFileError>),
+}
+
+/// The same call on either kind of handle.
+macro_rules! both {
+    ($handle:expr, $h:ident => $call:expr) => {
+        match $handle {
+            Handle::Whole($h) => $call,
+            Handle::Long($h) => $call,
+        }
+    };
+}
+
 #[derive(Default)]
 pub(crate) struct Audio {
-    // shortcut: sounds are decoded whole at load; stream when long music costs too much memory.
     /// None while its file is loading, or after it was unloaded.
-    sounds: Vec<Option<StaticSoundData>>,
+    sounds: Vec<Option<Clip>>,
     /// The names tests know them by.
     names: BTreeMap<String, usize>,
     /// Everything playing, and the last few that ended.
@@ -119,14 +168,13 @@ impl Audio {
         self.sounds.len() - 1
     }
 
-    /// The decoded sounds, two numbers of four bytes a frame.
-    pub(crate) fn bytes(&self) -> usize {
-        let sounds = self.sounds.iter().flatten();
-        sounds.map(|s| std::mem::size_of_val(&s.frames[..])).sum()
+    pub(crate) fn put(&mut self, asset: usize, data: Clip) {
+        self.sounds[asset] = Some(data);
     }
 
-    pub(crate) fn put(&mut self, asset: usize, data: StaticSoundData) {
-        self.sounds[asset] = Some(data);
+    /// What the loaded sounds take in memory.
+    pub(crate) fn bytes(&self) -> usize {
+        self.sounds.iter().flatten().map(Clip::bytes).sum()
     }
 
     pub(crate) fn unload(&mut self, asset: usize) {
@@ -177,15 +225,20 @@ impl Audio {
     }
 }
 
-pub(crate) fn load(
-    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
-) -> Result<StaticSoundData, String> {
+pub(crate) fn load(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Clip, String> {
+    let file: Arc<[u8]> = bytes.as_ref().into();
     let data = StaticSoundData::from_cursor(std::io::Cursor::new(bytes))
         .map_err(|e| format!("{e}; use WAV (PCM) or OGG Vorbis"))?;
     if data.frames.is_empty() || data.sample_rate == 0 {
         return Err("it has no samples".into());
     }
-    Ok(data)
+    let lasts = data.duration();
+    // What cannot be read in pieces stays whole.
+    let streams = || StreamingSoundData::from_cursor(std::io::Cursor::new(file.clone())).is_ok();
+    Ok(match lasts > LONG && streams() {
+        true => Clip::Long { file, lasts },
+        false => Clip::Whole(Box::new(data)),
+    })
 }
 
 impl World {
@@ -304,7 +357,7 @@ impl World {
 /// Plays what the world asks for. Only the window has one.
 pub(crate) struct Speakers<B: Backend = DefaultBackend> {
     manager: Option<AudioManager<B>>,
-    voices: BTreeMap<Voice, StaticSoundHandle>,
+    voices: BTreeMap<Voice, Handle>,
     last: Voice,
     loads: u64,
     paused: bool,
@@ -334,7 +387,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
         if self.loads != world.parts.audio.loads {
             // The numbers may now belong to other sounds.
             for handle in self.voices.values_mut() {
-                handle.stop(Tween::default());
+                both!(handle, h => h.stop(Tween::default()));
             }
             self.voices.clear();
             (self.last, self.loads) = (Voice(0), world.parts.audio.loads);
@@ -344,16 +397,16 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             self.paused = world.paused;
             for handle in self.voices.values_mut() {
                 if self.paused {
-                    handle.pause(Tween::default());
+                    both!(handle, h => h.pause(Tween::default()));
                 } else {
-                    handle.resume(Tween::default());
+                    both!(handle, h => h.resume(Tween::default()));
                 }
             }
         }
         self.voices.retain(|voice, handle| {
             let now = started.iter().find(|s| s.voice == *voice);
             if now.is_none_or(|s| s.stopped) {
-                handle.stop(Tween::default());
+                both!(handle, h => h.stop(Tween::default()));
             }
             // One that ended by itself keeps its last samples.
             now.is_some_and(|s| s.ended.is_none())
@@ -362,18 +415,33 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             let (gain, side) = world.heard(&s.sound);
             let level = Decibels((20.0 * gain.log10()).max(Decibels::SILENCE.0));
             if let Some(handle) = self.voices.get_mut(&s.voice) {
-                handle.set_volume(level, Tween::default());
-                handle.set_panning(side, Tween::default());
+                both!(handle, h => h.set_volume(level, Tween::default()));
+                both!(handle, h => h.set_panning(side, Tween::default()));
             } else if s.voice > self.last && !s.stopped && !self.paused {
-                let Some(data) = &world.parts.audio.sounds[s.sound.asset] else {
+                let Some(clip) = &world.parts.audio.sounds[s.sound.asset] else {
                     continue;
                 };
-                let mut data = data.volume(level).panning(side);
-                if s.sound.looped {
-                    data = data.loop_region(..);
-                }
                 // Fails only with more than 128 at once; the newest is then not heard.
-                if let Ok(handle) = manager.play(data) {
+                let handle = match clip {
+                    Clip::Whole(data) => {
+                        let mut data = data.as_ref().clone().volume(level).panning(side);
+                        if s.sound.looped {
+                            data = data.loop_region(..);
+                        }
+                        manager.play(data).ok().map(Handle::Whole)
+                    }
+                    Clip::Long { file, .. } => {
+                        let file = std::io::Cursor::new(file.clone());
+                        StreamingSoundData::from_cursor(file).ok().and_then(|data| {
+                            let mut data = data.volume(level).panning(side);
+                            if s.sound.looped {
+                                data = data.loop_region(..);
+                            }
+                            manager.play(data).ok().map(Handle::Long)
+                        })
+                    }
+                };
+                if let Some(handle) = handle {
                     self.voices.insert(s.voice, handle);
                 }
             }
@@ -540,6 +608,36 @@ mod tests {
         assert!(w.heard(&sound).1 < -0.9);
         w.camera.target = [0.0, 1.0, 0.0];
         assert!(w.heard(&sound).1 > 0.9);
+    }
+
+    #[test]
+    fn a_long_sound_is_kept_as_its_file_and_still_heard() {
+        // Twelve seconds of a square wave: 8000 samples a second, one of 16 bits.
+        let samples: Vec<u8> = (0..96_000i32)
+            .flat_map(|i| (if i / 20 % 2 == 0 { 8000i16 } else { -8000 }).to_le_bytes())
+            .collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + samples.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([8000u32, 16000].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([2u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend(b"data");
+        wav.extend((samples.len() as u32).to_le_bytes());
+        wav.extend(samples);
+        let size = wav.len();
+        let mut w = world();
+        let music = w.load_sound(wav);
+        assert_eq!(w.parts.audio.bytes(), size);
+        let mut speakers = Speakers::<Memory>::open();
+        w.play(music);
+        // It is read in another thread.
+        let heard = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            listen(&mut speakers, &w)[0] > 0.01
+        });
+        assert!(heard);
     }
 
     #[test]

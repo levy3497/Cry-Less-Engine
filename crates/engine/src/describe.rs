@@ -391,6 +391,19 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     (shown, warnings)
 }
 
+/// What loaded files may take before `describe` says so: a game of 8 GB computers
+/// has little more than this for them.
+// shortcut: one limit for every game; a field of the world when one needs another.
+const MOST_BYTES: usize = 1 << 30;
+
+fn crowded(bytes: &std::collections::BTreeMap<&str, usize>) -> Option<Value> {
+    let total: usize = bytes.values().sum();
+    (total > MOST_BYTES).then(|| {
+        json!({"code": "memory_high", "bytes": bytes, "limit": MOST_BYTES,
+            "fix": "load files with `model_file` and `sound_file` and `unload` what is not in use; smaller textures"})
+    })
+}
+
 /// What is on and changes nothing in the image, because of something else.
 pub(crate) fn idle(world: &World) -> Vec<Value> {
     let sky = world.sky;
@@ -646,6 +659,7 @@ pub(crate) fn describe(
     for check in &world.parts.checks {
         check(world, &mut told);
     }
+    told.extend(crowded(&world.bytes()));
     let overlaps = overlaps(world);
     // These go ahead of the objects that only lack a color.
     let at = warnings
@@ -782,6 +796,14 @@ mod tests {
             .iter()
             .map(|w| w["code"].as_str().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn loaded_files_over_the_limit_are_said() {
+        let bytes = |n| std::collections::BTreeMap::from([("models", n)]);
+        assert_eq!(super::crowded(&bytes(1000)), None);
+        let told = super::crowded(&bytes(super::MOST_BYTES + 1)).unwrap();
+        assert_eq!(told["code"], "memory_high");
     }
 
     #[test]

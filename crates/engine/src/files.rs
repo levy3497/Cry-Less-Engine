@@ -5,8 +5,6 @@
 use crate::{Model, World, model};
 #[cfg(feature = "sound")]
 use crate::{Sound, audio};
-#[cfg(feature = "sound")]
-use kira::sound::static_sound::StaticSoundData;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -25,7 +23,7 @@ enum Kind {
 enum Data {
     Model(Arc<model::Asset>),
     #[cfg(feature = "sound")]
-    Sound(Box<StaticSoundData>),
+    Sound(Box<audio::Clip>),
 }
 
 /// When the file was written and its size: enough to see that it changed.
