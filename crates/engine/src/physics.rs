@@ -523,6 +523,7 @@ pub(crate) fn step(w: &mut World) {
         Vector::ZERO
     };
     let touched = std::mem::take(&mut w.changes.touched);
+    w.count("physics_read", touched.len());
     let movers = p.sync(w, touched);
     #[cfg(test)]
     p.matches(w);
@@ -1708,6 +1709,21 @@ mod tests {
             Collider::from(shape),
             walker,
         ))
+    }
+
+    /// A still world costs the step nothing: what `profile` counts says so.
+    #[test]
+    fn a_still_world_is_not_read_again() {
+        let mut g = Game::new().setup(|w| {
+            let floor = Shape::Box([4.0, 1.0, 4.0]);
+            w.spawn((Pos::default(), Collider::from(floor), Solid));
+        });
+        let read = |g: &mut Game| {
+            let reply = g.handle(&serde_json::json!({"op": "profile", "n": 5}));
+            reply["work"]["physics_read"].clone()
+        };
+        assert_eq!(read(&mut g), 1);
+        assert_eq!(read(&mut g), 0);
     }
 
     #[test]

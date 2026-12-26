@@ -1244,6 +1244,7 @@ impl crate::World {
             .filter(|(_, model)| model.clip.is_some() || !model.layers.is_empty())
             .filter_map(|(entity, model)| Some((self.named(entity)?, model.clone())))
             .collect();
+        self.count("animated", playing.len());
         for (id, mut model) in playing {
             let elapsed = |m: &Model| (m.time, m.fade.as_ref().map(|f| f.elapsed));
             let was = elapsed(&model);
