@@ -24,7 +24,22 @@ A engine não usa nenhum shader de cálculo (`compute`). O custo maior por quadr
 - Cada etapa só começa se a medida mostrar que ela importa, e só entra se for mais rápida num PC fraco. Se não for, registra-se o resultado e ela não entra.
 - Medidas da máquina de alguém não são publicadas. No repositório ficam contagens (iguais em qualquer máquina) e o teste que mede.
 
-## Etapa 0: medir
+## Etapa 0: medir (feita)
+
+`a_heavy_scene_is_counted_and_timed`, em `render/mod.rs`: 50 modelos em poses diferentes, 2000 caixas, 100 lâmpadas e um emissor de partículas. Conta três quadros (o primeiro, um em que todos os modelos se movem e um parado) e mostra os tempos da montagem da cena e do quadro inteiro. As contagens aparecem no log da CI; para ver também os tempos:
+
+```text
+cargo test -p cryless-engine --release --locked a_heavy_scene -- --ignored --nocapture
+```
+
+| Etapa | Contagem de antes |
+| --- | --- |
+| 1 | bytes de poses enviados |
+| 2 | poses e vértices calculados |
+| 3 | instâncias enviadas no quadro parado |
+| 4 e 5 | instâncias enviadas e chamadas de desenho |
+
+O pedido original:
 
 - Um teste ignorado que monta uma cena pesada (muitos modelos animados em poses diferentes, muitos objetos, partículas) e mede separadamente a montagem da cena e o quadro inteiro. `skin_time` já mede a pose.
 - Contagens em texto: poses calculadas, vértices calculados, instâncias enviadas e chamadas de desenho.
