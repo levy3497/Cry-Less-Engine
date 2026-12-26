@@ -168,6 +168,7 @@ pub(crate) struct Renderer {
     /// of the probes of a moment ago instead of stopping to make them again. A
     /// drawing without a window always shows the world as it is.
     pub live: bool,
+    frame_buffers: [Option<wgpu::Buffer>; 5],
     /// Instances sent for frames, since the renderer was made.
     #[cfg(test)]
     sent: usize,
@@ -311,6 +312,7 @@ impl Renderer {
             making: None,
             #[cfg(feature = "effects")]
             stale: 0,
+            frame_buffers: Default::default(),
             #[cfg(test)]
             sent: 0,
         })
@@ -741,6 +743,29 @@ impl Renderer {
         }
     }
 
+    /// A storage buffer of `paint` with `data`: the one of the frame before when it
+    /// is just as large, so that a scene that keeps its size makes none.
+    fn kept(&mut self, slot: usize, data: &[f32]) -> wgpu::Buffer {
+        let data = bytes(data);
+        match &self.frame_buffers[slot] {
+            Some(old) if old.size() == data.len() as u64 => {
+                self.queue.write_buffer(old, 0, &data);
+                old.clone()
+            }
+            _ => {
+                let new = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: None,
+                        contents: &data,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    });
+                self.frame_buffers[slot] = Some(new.clone());
+                new
+            }
+        }
+    }
+
     pub fn draw(
         &mut self,
         world: &World,
@@ -903,19 +928,19 @@ impl Renderer {
         let mut lights = self.lamp_data(&lamps, &scene, &thrown);
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
-        let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
+        let lights = self.kept(0, &lights);
         let reaching = tiles::tiles(
             seen,
             lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range)),
         );
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
-        let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
+        let reaching = self.kept(1, &reaching);
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
-        let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
-        let marks = buffer(&self.device, &marks, wgpu::BufferUsages::STORAGE);
+        let faces = self.kept(2, &faces);
+        let marks = self.kept(3, &marks);
         let marked: Vec<f32> = marked.into_iter().map(f32::from_bits).collect();
-        let marked = buffer(&self.device, &marked, wgpu::BufferUsages::STORAGE);
+        let marked = self.kept(4, &marked);
         let blank = self.blank();
         #[cfg(feature = "effects")]
         let probed = self.probes.as_ref().map(|baked| baked.light.clone());
