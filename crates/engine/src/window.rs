@@ -3,6 +3,7 @@
 use crate::Game;
 #[cfg(feature = "sound")]
 use crate::audio::Speakers;
+use crate::between::Between;
 use crate::input::{Cursor, CursorImage, Input};
 use crate::render::{Gathered, Renderer};
 use std::collections::HashMap;
@@ -117,14 +118,21 @@ impl Screen {
             .create_window(attributes)
             .map(Arc::new)
             .map_err(|e| format!("cannot open a window: {e}"))?;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(window.clone()),
-        ));
+        let mut descriptor =
+            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        // Checking every GPU call costs frame time: only when WGPU_VALIDATION=1 asks.
+        descriptor
+            .flags
+            .remove(wgpu::InstanceFlags::VALIDATION | wgpu::InstanceFlags::DEBUG);
+        descriptor.flags = descriptor.flags.with_env();
+        let instance = wgpu::Instance::new(descriptor);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| format!("cannot draw in the window: {e}"))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
+            // A laptop with two GPUs otherwise may draw on the weak one.
+            power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
@@ -135,8 +143,9 @@ impl Screen {
         // Colors are written as authored, without sRGB conversion.
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
-        let renderer =
+        let mut renderer =
             Renderer::new(&adapter, config.format).map_err(|e| format!("no GPU device: {e}"))?;
+        renderer.live = true;
         let lost = Arc::new(OnceLock::new());
         let report = lost.clone();
         renderer
@@ -389,6 +398,9 @@ struct App {
     speakers: Speakers,
     last: Instant,
     owed: f64,
+    /// Whether a frame was asked for already.
+    opened: bool,
+    between: Between,
     /// Presented so far.
     frames: u64,
     #[cfg(feature = "gamepad")]
@@ -498,7 +510,15 @@ impl ApplicationHandler for App {
                 #[cfg(feature = "gamepad")]
                 self.pads
                     .read(&mut self.game.world.input, screen.window.has_focus());
+                // One empty frame first, so that the player sees the game opened.
+                if !std::mem::replace(&mut self.opened, true) && !self.game.late.is_empty() {
+                    self.owed = 0.0;
+                }
                 while self.owed >= STEP && !self.game.world.quit {
+                    // Only the last step of the frame is drawn between.
+                    if self.owed < 2.0 * STEP {
+                        self.between.remember(&mut self.game.world);
+                    }
                     self.game.step();
                     self.owed -= STEP;
                 }
@@ -519,7 +539,11 @@ impl ApplicationHandler for App {
                 #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
                 screen.follow(events, &self.game.world.input);
-                match screen.draw(&self.game) {
+                let far = (self.owed / STEP).clamp(0.0, 1.0) as f32;
+                self.between.apply(&mut self.game.world, far);
+                let drawn = screen.draw(&self.game);
+                self.between.undo(&mut self.game.world);
+                match drawn {
                     Ok(true) => self.frames += 1,
                     // No display to pace the loop: wait, instead of spinning.
                     Ok(false) => std::thread::sleep(Duration::from_secs_f64(STEP)),
@@ -558,12 +582,15 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
+        opened: false,
+        between: Between::default(),
         frames: 0,
         #[cfg(feature = "gamepad")]
         pads: crate::gamepad::Pads::open(),
         error: None,
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
+    crate::save::keep_options(&mut app.game, true);
     app.error.map_or(Ok(app.frames), Err)
 }
 

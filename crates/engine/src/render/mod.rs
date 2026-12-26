@@ -141,6 +141,12 @@ pub(crate) struct Renderer {
     /// The panorama of `Sky::atmosphere`, while it is asked for.
     #[cfg(feature = "effects")]
     air: Option<(air::Key, Arc<Image>)>,
+    /// The sky being made in another thread.
+    #[cfg(feature = "effects")]
+    making: Option<(air::Key, std::thread::JoinHandle<Image>)>,
+    /// Frames since what the probes see changed.
+    #[cfg(feature = "effects")]
+    stale: u32,
     around: wgpu::Sampler,
     poses: scene::Poses,
     /// The light of `Probes`, while a box of them is in the scene, and the poses of
@@ -156,6 +162,13 @@ pub(crate) struct Renderer {
     /// Draw calls of objects, in every pass, since the renderer was made.
     #[cfg(test)]
     draws: std::cell::Cell<usize>,
+    /// Where `paint` notes the GPU time between its parts, while one is timed.
+    marks: Option<wgpu::QuerySet>,
+    /// Whether this draws for a window: a frame may then keep the sky or the light
+    /// of the probes of a moment ago instead of stopping to make them again. A
+    /// drawing without a window always shows the world as it is.
+    pub live: bool,
+    frame_buffers: [Option<wgpu::Buffer>; 5],
     /// Instances sent for frames, since the renderer was made.
     #[cfg(test)]
     sent: usize,
@@ -182,6 +195,8 @@ pub(crate) struct Gathered {
     #[cfg(feature = "effects")]
     tick: u64,
     #[cfg(feature = "effects")]
+    scale: f32,
+    #[cfg(feature = "effects")]
     effect: String,
 }
 
@@ -192,7 +207,12 @@ impl Renderer {
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE,
+                required_features: adapter.features()
+                    & (wgpu::Features::INDIRECT_FIRST_INSTANCE
+                        | wgpu::Features::TIMESTAMP_QUERY
+                        | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+                // A GPU below the usual limits still opens, asking only for its own.
+                required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
                 ..Default::default()
             }))?;
         let module = shader(&device);
@@ -288,6 +308,13 @@ impl Renderer {
             placed: None,
             #[cfg(test)]
             draws: Default::default(),
+            marks: None,
+            live: false,
+            #[cfg(feature = "effects")]
+            making: None,
+            #[cfg(feature = "effects")]
+            stale: 0,
+            frame_buffers: Default::default(),
             #[cfg(test)]
             sent: 0,
         })
@@ -327,8 +354,23 @@ impl Renderer {
         #[cfg(feature = "effects")]
         let panorama = {
             let key = air::wanted(&world.sky).filter(|_| world.panorama.is_none());
+            if self.making.as_ref().is_some_and(|(_, m)| m.is_finished()) {
+                let (key, made) = self.making.take().expect("just seen");
+                if let Ok(image) = made.join() {
+                    self.air = Some((key, Arc::new(image)));
+                }
+            }
             if self.air.as_ref().map(|a| a.0) != key {
-                self.air = key.map(|key| (key, Arc::new(air::image(key))));
+                match key {
+                    // A sun that moves: the sky before stays until the new one is made.
+                    Some(key) if self.live && self.air.is_some() => {
+                        if self.making.is_none() {
+                            let made = std::thread::spawn(move || air::image(key));
+                            self.making = Some((key, made));
+                        }
+                    }
+                    _ => self.air = key.map(|key| (key, Arc::new(air::image(key)))),
+                }
             }
             world.panorama.as_ref().or(self.air.as_ref().map(|a| &a.1))
         };
@@ -697,6 +739,35 @@ impl Renderer {
         true
     }
 
+    fn mark(&self, encoder: &mut wgpu::CommandEncoder, at: u32) {
+        if let Some(marks) = &self.marks {
+            encoder.write_timestamp(marks, at);
+        }
+    }
+
+    /// A storage buffer of `paint` with `data`: the one of the frame before when it
+    /// is just as large, so that a scene that keeps its size makes none.
+    fn kept(&mut self, slot: usize, data: &[f32]) -> wgpu::Buffer {
+        let data = bytes(data);
+        match &self.frame_buffers[slot] {
+            Some(old) if old.size() == data.len() as u64 => {
+                self.queue.write_buffer(old, 0, &data);
+                old.clone()
+            }
+            _ => {
+                let new = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: None,
+                        contents: &data,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    });
+                self.frame_buffers[slot] = Some(new.clone());
+                new
+            }
+        }
+    }
+
     pub fn draw(
         &mut self,
         world: &World,
@@ -772,6 +843,8 @@ impl Renderer {
             #[cfg(feature = "effects")]
             tick: world.tick,
             #[cfg(feature = "effects")]
+            scale: world.render_scale,
+            #[cfg(feature = "effects")]
             effect: world.effect.clone(),
         }
     }
@@ -802,6 +875,8 @@ impl Renderer {
             before,
             #[cfg(feature = "effects")]
             tick,
+            #[cfg(feature = "effects")]
+            scale,
             #[cfg(feature = "effects")]
             effect,
         } = gathered;
@@ -859,19 +934,19 @@ impl Renderer {
         let mut lights = self.lamp_data(&lamps, &scene, &thrown);
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
-        let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
+        let lights = self.kept(0, &lights);
         let reaching = tiles::tiles(
             seen,
             lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range)),
         );
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
-        let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
+        let reaching = self.kept(1, &reaching);
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
-        let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
-        let marks = buffer(&self.device, &marks, wgpu::BufferUsages::STORAGE);
+        let faces = self.kept(2, &faces);
+        let marks = self.kept(3, &marks);
         let marked: Vec<f32> = marked.into_iter().map(f32::from_bits).collect();
-        let marked = buffer(&self.device, &marked, wgpu::BufferUsages::STORAGE);
+        let marked = self.kept(4, &marked);
         let blank = self.blank();
         #[cfg(feature = "effects")]
         let probed = self.probes.as_ref().map(|baked| baked.light.clone());
@@ -913,6 +988,7 @@ impl Renderer {
             views.extend(cascades.map(|one| culling::planes(one.matrix, one.off)));
             scene.chosen = culler.choose(&self.device, encoder, placed, &views, batches);
         }
+        self.mark(encoder, 0);
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
@@ -921,11 +997,14 @@ impl Renderer {
                 Some(i),
             );
         }
-        for face in 0..6 * scene.lanterns.len() {
+        self.mark(encoder, 1);
+        let stale = self.shadows.stale(&scene);
+        for face in (0..6 * scene.lanterns.len()).filter(|face| stale[face / 6]) {
             let lamp = shadow::CASCADES + face / 6;
             let mut pass = self.shadows.lamp_pass(encoder, face);
             self.objects(&mut pass, &scene, placed.as_ref(), Some(lamp));
         }
+        self.mark(encoder, 2);
         // With something to do to the whole image, the scene goes to one of its own.
         #[allow(unused_mut)]
         let (mut drawn, mut after) = (target.clone(), false);
@@ -940,8 +1019,15 @@ impl Renderer {
                 .clear
                 .iter()
                 .any(|one| scene::bends(&scene.instances, one.instance));
+        // Below 1, a scene with fewer pixels than the window.
+        #[cfg(feature = "effects")]
+        let scale = match scale > 0.0 && scale < 1.0 {
+            true => scale.max(0.25),
+            false => 1.0,
+        };
         #[cfg(feature = "effects")]
         if real
+            || scale < 1.0
             || glass
             || sky.smooth
             || !effect.is_empty()
@@ -965,8 +1051,8 @@ impl Renderer {
                 } else {
                     0.0
                 };
-            let times = times.min(most as f32 / width.max(height) as f32).max(1.0);
-            let large = [width, height].map(|v| (v as f32 * times) as u32);
+            let times = times.min(most as f32 / width.max(height) as f32).max(1.0) * scale;
+            let large = [width, height].map(|v| ((v as f32 * times) as u32).max(1));
             after |= large != [width, height];
             if after {
                 drawn = post.scene(&self.device, large.into(), size, real, &sky);
@@ -1147,8 +1233,10 @@ impl Renderer {
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
-        if after || many.is_some() {
+        let aside = after || many.is_some();
+        if aside {
             drop(pass);
+            self.mark(encoder, 3);
             if let (Some(msaa), true) = (&self.msaa, many.is_some()) {
                 msaa.resolve_depth(&self.device, encoder, &deep);
             }
@@ -1189,6 +1277,10 @@ impl Renderer {
             self.menus.draw(&mut pass, menus);
         }
         drop(pass);
+        if !aside {
+            self.mark(encoder, 3);
+        }
+        self.mark(encoder, 4);
         self.poses.reuse(scene);
     }
 }
@@ -1488,13 +1580,16 @@ fn skin(
 
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::TextureView {
     let (levels, texels) = crate::textures::mips(image);
+    let most = device.limits().max_texture_dimension_2d;
+    let (width, height, skipped, start) = crate::textures::fitting(image.width, image.height, most);
+    let (levels, texels) = (levels - skipped, &texels[start..]);
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
-                width: image.width,
-                height: image.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: levels,
@@ -1505,7 +1600,7 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> wgpu::Te
             view_formats: &[],
         },
         Default::default(),
-        &texels,
+        texels,
     );
     texture.create_view(&Default::default())
 }
@@ -1530,6 +1625,70 @@ impl Camera2Image {
             *kept = Some(Self::new()?);
         }
         Ok(kept.as_mut().expect("just made"))
+    }
+
+    /// The video memory in use, where the driver tells it.
+    pub fn memory(&self) -> Option<u64> {
+        let report = self.0.device.generate_allocator_report()?;
+        Some(report.total_allocated_bytes)
+    }
+
+    /// The GPU time of each part of one frame, in milliseconds. Empty where the
+    /// GPU cannot say.
+    pub fn parts(
+        &mut self,
+        world: &World,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<(&'static str, f64)>, String> {
+        const PARTS: [&str; 4] = ["sun_shadows", "lamp_shadows", "scene", "effects"];
+        let needed =
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        if !self.0.device.features().contains(needed) {
+            return Ok(vec![]);
+        }
+        let count = PARTS.len() as u32 + 1;
+        self.0.marks = Some(self.0.device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count,
+        }));
+        let drawn = self.time(world, width, height);
+        let marks = self.0.marks.take().expect("just made");
+        drawn?;
+        let r = &self.0;
+        let buffer = |usage| {
+            r.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(count) * 8,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let resolved = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+        let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let mut encoder = r.device.create_command_encoder(&Default::default());
+        encoder.resolve_query_set(&marks, 0..count, &resolved, 0);
+        encoder.copy_buffer_to_buffer(&resolved, 0, &read, 0, u64::from(count) * 8);
+        r.queue.submit([encoder.finish()]);
+        read.map_async(wgpu::MapMode::Read, .., |_| ());
+        r.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("cannot read the times: {e}"))?;
+        let bytes = read
+            .get_mapped_range(..)
+            .map_err(|e| format!("cannot read the times: {e}"))?;
+        let at: Vec<u64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&b| u64::from_le_bytes(b))
+            .collect();
+        let ms = f64::from(r.queue.get_timestamp_period()) / 1e6;
+        let parts = PARTS.iter().zip(at.windows(2));
+        Ok(parts
+            .map(|(&name, pair)| (name, pair[1].saturating_sub(pair[0]) as f64 * ms))
+            .collect())
     }
 
     /// How long one frame takes, from the scene to the GPU done with it.
@@ -1698,6 +1857,23 @@ mod tests {
 
     fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
         a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= tolerance)
+    }
+
+    #[test]
+    #[cfg(feature = "effects")]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_scene_with_fewer_pixels_fills_the_same_window() {
+        let picture = |scale: f32| {
+            let world = world(|w| {
+                w.render_scale = scale;
+                w.spawn((Pos::default(), Shape::Box([2.0; 3]), Color([1.0; 3])));
+            });
+            look(&world, [[50, 50], [2, 2]])
+        };
+        let (whole, half) = (picture(0.0), picture(0.5));
+        for (a, b) in whole.into_iter().zip(half) {
+            assert!(near(a, b, 3), "{whole:?} {half:?}");
+        }
     }
 
     /// No sun and no ambient light.

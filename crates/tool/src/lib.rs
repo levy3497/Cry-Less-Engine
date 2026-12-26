@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -289,9 +289,7 @@ fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, St
         .current_dir(project)
         .stdin(Stdio::null());
     setup(&mut cargo);
-    let output = cargo
-        .output()
-        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    let output = watched(&mut cargo, BUILD_EVERY, BUILD_LIMIT)?;
     let mut errors = vec![];
     let mut exe = None;
     for line in String::from_utf8_lossy(&output.stdout).lines() {
@@ -312,6 +310,51 @@ fn build(project: &Path, setup: impl FnOnce(&mut Command)) -> Result<PathBuf, St
         return Err(errors.join("\n"));
     }
     exe.ok_or_else(|| "the project builds no executable; add src/main.rs".to_owned())
+}
+
+/// How often a long build says it goes on, and when it is given up. A first build
+/// compiles every dependency, so the limit is generous.
+const BUILD_EVERY: Duration = Duration::from_secs(30);
+const BUILD_LIMIT: Duration = Duration::from_secs(45 * 60);
+
+/// Like `Command::output`, telling on stderr that it still runs, and no longer
+/// than `limit`.
+fn watched(command: &mut Command, every: Duration, limit: Duration) -> Result<Output, String> {
+    let failed = |e| format!("cannot run cargo: {e}");
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = command.spawn().map_err(failed)?;
+    let id = child.id();
+    let (sent, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sent.send(child.wait_with_output()));
+    let start = std::time::Instant::now();
+    loop {
+        match done.recv_timeout(every) {
+            Ok(output) => return output.map_err(failed),
+            Err(RecvTimeoutError::Disconnected) => return Err("cannot wait for cargo".into()),
+            Err(RecvTimeoutError::Timeout) if start.elapsed() < limit => {
+                eprintln!("still building, {} s", start.elapsed().as_secs());
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                stop(id);
+                return Err(format!(
+                    "the build did not end in {} min and was stopped",
+                    limit.as_secs() / 60
+                ));
+            }
+        }
+    }
+}
+
+/// Ends a process and, on Windows, what it started.
+fn stop(id: u32) {
+    let mut kill = if cfg!(windows) {
+        let mut kill = Command::new("taskkill");
+        kill.args(["/T", "/F", "/PID"]);
+        kill
+    } else {
+        Command::new("kill")
+    };
+    let _ = kill.arg(id.to_string()).stdout(Stdio::null()).status();
 }
 
 /// What `look` asks of the game at the end.
@@ -639,5 +682,26 @@ mod busy {
         release.join().unwrap();
         std::fs::remove_file(&exe).unwrap();
         assert!(status.success());
+    }
+}
+
+#[cfg(test)]
+mod build_limit {
+    use super::*;
+
+    #[test]
+    fn a_command_that_goes_on_is_stopped() {
+        let mut slow = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let tenth = Duration::from_millis(100);
+        let told = watched(&mut slow, tenth, tenth * 3).unwrap_err();
+        assert!(told.contains("was stopped"), "{told}");
     }
 }

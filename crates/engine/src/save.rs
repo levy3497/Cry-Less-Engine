@@ -183,6 +183,8 @@ pub(crate) struct Store {
     options: Option<TypeId>,
     /// As last read or written.
     last_options: Vec<u8>,
+    /// The tick of the last write of the options.
+    options_at: Option<u64>,
     place: Place,
 }
 
@@ -208,7 +210,7 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
-fn data_root() -> Option<PathBuf> {
+pub(crate) fn data_root() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     if let Some(root) = var("CRYLESS_DATA_DIR") {
         return Some(root.into());
@@ -563,14 +565,22 @@ fn current_options(game: &Game) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Writes the options when the game or the player changed one.
-fn keep_options(game: &mut Game) {
+/// Writes the options when the game or the player changed one, at most once a
+/// second: a slider being dragged would write the disk at every step. `now` writes
+/// what waits, as the game closes.
+pub(crate) fn keep_options(game: &mut Game, now: bool) {
     let Some(bytes) = current_options(game) else {
         return;
     };
     if bytes == game.store.last_options {
         return;
     }
+    let tick = game.world.tick;
+    let recent = |at: u64| tick >= at && tick - at < 60;
+    if !now && game.store.options_at.is_some_and(recent) {
+        return;
+    }
+    game.store.options_at = Some(tick);
     game.store.last_options.clone_from(&bytes);
     if let Err(error) = game.store.put(OPTIONS, bytes) {
         report(game, format!("cannot keep the options: {error}"));
@@ -625,7 +635,7 @@ pub(crate) fn serve(game: &mut Game) {
             report(game, format!("cannot {verb} `{name}`: {error}"));
         }
     }
-    keep_options(game);
+    keep_options(game, false);
 }
 
 #[cfg(test)]

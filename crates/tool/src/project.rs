@@ -79,23 +79,10 @@ debug = 0
 [profile.release]
 incremental = true
 
-# The engine and what it walks the world with: steps, tests and `back` run
-# several times faster. A change in the game compiles as fast as before.
-[profile.dev.package.cryless-engine]
-opt-level = 2
-[profile.dev.package.hecs]
-opt-level = 2
-[profile.dev.package.glam]
-opt-level = 2
-
-# Finding ways stalls the game without it.
-[profile.dev.package.rerecast]
-opt-level = 3
-
-# Physics is several times faster; it costs one slower first build.
-[profile.dev.package.rapier3d]
-opt-level = 3
-[profile.dev.package.parry3d]
+# Everything the game depends on is optimized: it draws, steps and finds ways
+# several times faster. It costs one slower first build; a change in the game
+# compiles as fast as before.
+[profile.dev.package."*"]
 opt-level = 3
 
 {workspace}"#

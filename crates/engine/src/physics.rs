@@ -967,14 +967,17 @@ impl Physics {
         let side = velocity - up * along;
         let fall = &mut along;
         let resting = walker.grounded && *fall <= 0.0 && pull > 0.0;
-        let rise = if resting {
-            // At rest a probe keeps contact with the ground.
+        // At rest it is lifted off the ground, goes sideways and comes down: while
+        // it touches the floor, Rapier loses part of the way.
+        let (mut lift, mut rise) = if resting {
             *fall = 0.0;
-            -GROUND_PROBE
+            (GROUND_PROBE, 0.0)
         } else {
             *fall = (*fall - pull * dt).max(-MAX_FALL);
-            *fall * dt
+            (0.0, *fall * dt)
         };
+        let mut lifted = start;
+        lifted.translation += up * lift;
         let filter = self.sweep_filter(made, light);
         let shape = self.rapier.colliders[made.collider].shared_shape().clone();
         let mut hits = vec![];
@@ -983,47 +986,61 @@ impl Physics {
             dt,
             &queries,
             &*shape,
-            &start,
+            &lifted,
             side * dt + up * rise + push,
             |hit| hits.push(hit),
         );
         // Looking for a step costs many sweeps, and in a crowd every
         // neighbor looks like one: only for a wall that is not a walker.
         let steep = walker.slope.min(90.0).to_radians().cos() + 0.01;
-        let blocked = walker.step > 0.0
-            && hits.iter().any(|hit| {
-                let other = Id(self.rapier.colliders[hit.handle].user_data as u64);
-                self.made[&other].kind != Kind::Walker && hit.hit.normal1.dot(up).abs() < steep
-            });
-        if blocked {
-            controller.autostep = Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(walker.step),
-                min_width: CharacterLength::Absolute(0.1),
-                // Those are pushed instead.
-                include_dynamic_bodies: false,
-            });
+        let blocked = hits.iter().any(|hit| {
+            let other = Id(self.rapier.colliders[hit.handle].user_data as u64);
+            self.made[&other].kind != Kind::Walker && hit.hit.normal1.dot(up).abs() < steep
+        });
+        if blocked && (walker.step > 0.0 || resting) {
+            // Steps and slopes are judged from the ground, going down onto it.
+            if resting {
+                (lift, rise) = (0.0, -GROUND_PROBE);
+                lifted = start;
+            }
+            if walker.step > 0.0 {
+                controller.autostep = Some(CharacterAutostep {
+                    max_height: CharacterLength::Absolute(walker.step),
+                    min_width: CharacterLength::Absolute(0.1),
+                    // Those are pushed instead.
+                    include_dynamic_bodies: false,
+                });
+            }
             hits.clear();
             moved = controller.move_shape(
                 dt,
                 &queries,
                 &*shape,
-                &start,
+                &lifted,
                 side * dt + up * rise + push,
                 |hit| hits.push(hit),
             );
         }
         // Sweeps can miss an almost tangent contact. Rapier resolves residual
         // penetration when called at the candidate pose with zero movement.
+        // Coming down from the lift, a short probe keeps contact with the ground.
+        let probe = if lift > 0.0 { lift + GROUND_PROBE } else { 0.0 };
+        let mut candidate = lifted;
+        candidate.translation += moved.translation;
+        let probed = controller.move_shape(dt, &queries, &*shape, &candidate, up * -probe, |_| {});
+        moved.translation += up * lift + probed.translation;
+        if lift > 0.0 {
+            moved.grounded = probed.grounded;
+        }
         // A step that met no ground goes downhill: follow it, on any slope that
         // can be climbed, instead of hopping.
-        let downhill = resting && moved.translation.dot(up) < -0.9 * GROUND_PROBE;
-        let follow = if downhill { side.length() * dt } else { 0.0 };
-        let down = up * -follow;
-        let mut candidate = start;
-        candidate.translation += moved.translation;
-        moved.translation += controller
-            .move_shape(dt, &queries, &*shape, &candidate, down, |_| {})
-            .translation;
+        if resting && moved.translation.dot(up) < -0.9 * GROUND_PROBE {
+            candidate.translation += probed.translation;
+            let down = up * -(side.length() * dt);
+            let followed = controller.move_shape(dt, &queries, &*shape, &candidate, down, |_| {});
+            moved.translation += followed.translation;
+            moved.grounded |= followed.grounded;
+        }
         // The solver leaves out walkers against solids and each other, and the
         // sweeps above miss some landings.
         let velocity = side + up * *fall;
@@ -1482,6 +1499,9 @@ impl Physics {
         let ray = Ray::new(origin, delta / length);
         let groups = ignore.map(|id| w.get::<Groups>(id).unwrap_or_default().rapier());
         let ball = (radius > 0.0).then(|| SharedShape::ball(radius));
+        // All the way fits in this box: what is outside is not cast against.
+        let (end, margin) = (origin + delta, Vector::splat(radius.max(0.0) + 0.01));
+        let way = Aabb::new(origin.min(end) - margin, origin.max(end) + margin);
         self.made
             .iter()
             .filter(|(id, made)| ignore != Some(**id) && made.kind != Kind::Sensor)
@@ -1492,6 +1512,9 @@ impl Physics {
                 }
                 let shape = collider.shape();
                 let at = self.rapier.bodies[made.handle].position();
+                if !way.intersects(&shape.compute_aabb(at)) {
+                    return None;
+                }
                 let distance = match &ball {
                     None => shape.cast_ray(at, &ray, length, true)?,
                     Some(ball) => {
@@ -1715,6 +1738,50 @@ mod tests {
         assert!(open.0 > 2.0 && open.1 > 50, "{open:?}");
         // The rise ends at the ceiling instead of holding the walker against it.
         assert!(under.0 < 1.11 && under.1 < 20, "{under:?}");
+    }
+
+    #[test]
+    fn a_walker_that_climbs_nothing_keeps_its_speed_on_flat_ground_and_off_ramps() {
+        // How far up and along it went in 1 s, over a floor or into a ramp.
+        let walk = |slope: f32, ramp: bool| {
+            let mut g = Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .setup(move |w| {
+                    floor(w);
+                    if ramp {
+                        let shape = Shape::Box([4.0, 1.0, 6.0]);
+                        w.spawn((
+                            Pos([0.0, 0.0, 2.5]),
+                            Rotation([-25.0, 0.0, 0.0]),
+                            shape,
+                            Collider::from(shape),
+                            Solid,
+                        ));
+                    }
+                    let id = person(w, [0.0, 0.9, 0.0], [0.0, 0.0, 3.0]);
+                    let walker = w.get::<Walker>(id).unwrap();
+                    w.set(
+                        id,
+                        Walker {
+                            slope,
+                            step: 0.0,
+                            ..walker
+                        },
+                    );
+                });
+            run(&mut g, 60);
+            let id = Id(if ramp { 3 } else { 2 });
+            let [_, y, z] = g.world.get::<Pos>(id).unwrap().0;
+            (y - 0.9, z)
+        };
+        for slope in [0.0, 45.0] {
+            let (up, along) = walk(slope, false);
+            assert!(up.abs() < 0.01 && along > 2.95, "{slope}: {up} {along}");
+        }
+        let (up, _) = walk(0.0, true);
+        assert!(up < 0.05, "climbed {up}");
+        let (up, _) = walk(45.0, true);
+        assert!(up > 0.3, "did not climb: {up}");
     }
 
     #[test]

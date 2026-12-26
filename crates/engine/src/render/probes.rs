@@ -14,6 +14,9 @@ use std::sync::Arc;
 const FACE: u32 = 16;
 /// The most probes of a box; a tighter `spacing` is widened to fit.
 const MOST: u32 = 256;
+/// In a window, how many frames a change waits before the probes are made again:
+/// what keeps changing then stops the game twice a second, not at every frame.
+const WAIT: u32 = 30;
 /// Each pass carries the light one surface farther.
 const PASSES: usize = 3;
 
@@ -120,8 +123,21 @@ impl Renderer {
                 .collect(),
         };
         if self.probes.as_ref().is_some_and(|baked| baked.seen == seen) {
+            self.stale = 0;
             return;
         }
+        if self.live
+            && self
+                .probes
+                .as_ref()
+                .is_some_and(|b| b.seen.grid == seen.grid)
+        {
+            self.stale += 1;
+            if self.stale < WAIT {
+                return;
+            }
+        }
+        self.stale = 0;
         let light = self.render_probes(world, &still, grid);
         self.probes = Some(Baked { seen, grid, light });
     }
@@ -150,6 +166,8 @@ impl Renderer {
         let faces =
             self.shadows
                 .update(&self.device, &self.queue, &still.cascades, &still.lanterns);
+        // The probes draw the maps of the lamps for what stands still.
+        self.shadows.forget();
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);

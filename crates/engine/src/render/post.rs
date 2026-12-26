@@ -23,6 +23,9 @@ struct Images {
     /// That of the screen, smaller than `size` with `Sky::antialias`.
     out: (u32, u32),
     wide: bool,
+    /// Which of TAA, SMAA, shaping and motion blur have their images whole; the
+    /// images of the others are one pixel.
+    uses: [bool; 4],
     /// The depth of the scene when it is larger than the screen.
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
@@ -176,10 +179,13 @@ impl Post {
         } else {
             self.taa.forget();
         }
+        let shaping = [sky.contact, sky.focus, sky.reflections, sky.bounce];
+        let shaping = shaping.iter().any(|&v| v > 0.0);
+        let uses = [sky.taa, sky.smaa, shaping, sky.motion_blur > 0.0];
         if self
             .images
             .as_ref()
-            .is_none_or(|i| (i.size, i.out, i.wide) != (size, out, wide))
+            .is_none_or(|i| (i.size, i.out, i.wide, i.uses) != (size, out, wide, uses))
         {
             // The history is of the old size.
             self.taa.forget();
@@ -204,22 +210,26 @@ impl Post {
                 });
                 texture.create_view(&Default::default())
             };
+            // What an effect that is off would use takes no memory.
+            let only = |used: bool| if used { size } else { (1, 1) };
+            let [taa, smaa, shaping, blur] = uses;
             self.images = Some(Images {
                 size,
                 out,
                 wide,
+                uses,
                 depth: image(size, 0, super::DEPTH),
                 scene: image(size, 0, format),
-                shade: image(size, 0, format),
+                shade: image(only(shaping), 0, format),
                 bounced: image(size, 1, format),
-                shaped: image(size, 0, format),
-                moved: image(size, 0, format),
+                shaped: image(only(shaping), 0, format),
+                moved: image(only(blur), 0, format),
                 behind: image(size, 0, format),
-                history: std::array::from_fn(|_| image(size, 0, format)),
+                history: std::array::from_fn(|_| image(only(taa), 0, format)),
                 done: image(size, 0, self.format),
-                edges: image(size, 0, MARKS),
-                weights: image(size, 0, MARKS),
-                smoothed: image(size, 0, self.format),
+                edges: image(only(smaa), 0, MARKS),
+                weights: image(only(smaa), 0, MARKS),
+                smoothed: image(only(smaa), 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
                 glow: std::array::from_fn(|i| image(out, i + 1, format)),
             });

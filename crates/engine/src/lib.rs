@@ -29,7 +29,9 @@ mod attach;
 #[cfg(feature = "sound")]
 mod audio;
 mod beam;
+mod between;
 mod changes;
+mod crash;
 mod describe;
 mod effect;
 mod events;
@@ -287,6 +289,10 @@ pub struct World {
     /// stands on another, and they may overlap a little when pressed. Off by default and
     /// not part of a save.
     pub light_crowd: bool,
+    /// The side of the scene as a part of that of the window, from 0.25 to 1: at
+    /// 0.5 a quarter of the pixels are shaded, and text and menus stay sharp. Zero
+    /// is the whole window. Needs the `effects` feature, and is not part of a save.
+    pub render_scale: f32,
     /// Poses per second of an animated model. Models in the same pose share one
     /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
     /// default and not part of a save.
@@ -416,10 +422,18 @@ impl World {
     /// Every object that has all the components, in creation order:
     /// `for (id, (pos, walker)) in w.find::<(Pos, Walker)>()`.
     pub fn find<P: Parts>(&self) -> Vec<(Id, P)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, P::of(self, *id)?)))
+        P::holders(self)
+            .into_iter()
+            .filter_map(|id| Some((id, P::of(self, id)?)))
             .collect()
+    }
+
+    /// The objects with a `T`, in creation order, without copying it.
+    fn with<T: Component>(&self) -> Vec<Id> {
+        let mut every = self.ecs.query::<hecs::With<hecs::Entity, &T>>();
+        let mut found: Vec<Id> = every.iter().filter_map(|e| self.named(e)).collect();
+        found.sort_unstable();
+        found
     }
 
     /// Every object with a `T`, in creation order.
@@ -445,13 +459,20 @@ fn every<T: Component + Clone>(ecs: &hecs::World, names: &[Option<Id>]) -> Vec<(
 /// A group of components for `World::find`: a tuple of up to four.
 pub trait Parts: Sized {
     fn of(world: &World, id: Id) -> Option<Self>;
+    /// The objects worth asking: those with the first of the parts.
+    #[doc(hidden)]
+    fn holders(world: &World) -> Vec<Id>;
 }
 
 macro_rules! parts {
-    ($($part:ident),+) => {
-        impl<$($part: Component + Clone),+> Parts for ($($part,)+) {
+    ($first:ident, $($part:ident),+) => {
+        impl<$first: Component + Clone, $($part: Component + Clone),+> Parts for ($first, $($part,)+) {
             fn of(world: &World, id: Id) -> Option<Self> {
-                Some(($(world.get::<$part>(id)?,)+))
+                Some((world.get::<$first>(id)?, $(world.get::<$part>(id)?,)+))
+            }
+
+            fn holders(world: &World) -> Vec<Id> {
+                world.with::<$first>()
             }
         }
     };
@@ -474,6 +495,8 @@ type Change = Box<dyn FnOnce(&mut World)>;
 type Condition = Box<dyn Fn(&World) -> bool>;
 type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
 
+type Late = Box<dyn FnOnce(&mut World)>;
+
 #[derive(Default)]
 pub struct Game {
     world: World,
@@ -484,6 +507,8 @@ pub struct Game {
     ops: Vec<(&'static str, Op)>,
     queries: Vec<fn(&World, &mut Value)>,
     loaded: Vec<fn(&mut World)>,
+    /// What `late_setup` asked for and has not run yet.
+    late: Vec<Late>,
     title: Option<String>,
     size: Option<(u32, u32)>,
     /// What the tool set in the world and the game has not written over, by field.
@@ -495,6 +520,7 @@ pub struct Game {
 impl Game {
     /// Only the world: nothing moves, falls, sounds or draws. See `modules`.
     pub fn empty() -> Self {
+        crash::watch();
         Self::default()
     }
 
@@ -535,6 +561,13 @@ impl Game {
     /// How large the window opens; the player may resize it.
     pub fn window_size(mut self, width: u32, height: u32) -> Self {
         self.size = Some((width, height));
+        self
+    }
+
+    /// Like `setup`, for what takes long to load: it runs before the first step,
+    /// and in a window only once the window is on screen.
+    pub fn late_setup(mut self, f: impl FnOnce(&mut World) + 'static) -> Self {
+        self.late.push(Box::new(f));
         self
     }
 
@@ -723,14 +756,17 @@ impl Game {
     /// one frame. The times are of this computer; nothing in the game sees them.
     fn profile(&mut self, n: u64) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
-        let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+        let mut times = Vec::with_capacity(n as usize);
         for _ in 0..n {
             let start = Instant::now();
             self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
-            let time = start.elapsed();
-            total += time;
-            worst = worst.max(time);
+            times.push(start.elapsed());
         }
+        let total: Duration = times.iter().sum();
+        times.sort_unstable();
+        let (median, worst) = (times[times.len() / 2], times[times.len() - 1]);
+        // Steps that cost over twice the usual one: what a player feels as a hitch.
+        let spikes = times.iter().filter(|&&time| time > median * 2).count();
         let ms = |time: Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
         let per_step = |time: Duration| ms(time.div_f64(n as f64));
         let stages: serde_json::Map<String, Value> = stages
@@ -741,7 +777,8 @@ impl Game {
         if let Some(reply) = reply.as_object_mut() {
             reply.retain(|key, _| key != "events" && key != "events_dropped");
         }
-        reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
+        reply["step_ms"] = json!({"mean": per_step(total), "median": ms(median), "max": ms(worst)});
+        reply["spikes"] = json!(spikes);
         reply["stages_ms"] = Value::Object(stages);
         reply["build"] = json!(if cfg!(debug_assertions) {
             "debug"
@@ -834,6 +871,9 @@ impl Game {
 
     /// `timed` receives how long each system, or group of tasks, took, with its stage.
     fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
+        for late in std::mem::take(&mut self.late) {
+            late(&mut self.world);
+        }
         self.world.tick += 1;
         self.world.before = Some(self.world.camera);
         self.world.lines.clear();
@@ -882,6 +922,10 @@ impl Game {
         save::load_options(&mut self);
         if let Err(error) = window::play(self) {
             eprintln!("{error}");
+            // A panic already told why; this keeps the errors that are returned.
+            if !cfg!(debug_assertions) {
+                crash::report(&error);
+            }
             std::process::exit(1);
         }
     }
@@ -928,6 +972,8 @@ mod tests {
         let reply = g.handle(&json!({"op": "profile", "n": 3}));
         assert_eq!(reply["tick"], 3);
         assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
+        assert!(reply["step_ms"]["median"].is_number(), "{reply}");
+        assert!(reply["spikes"].as_u64().is_some_and(|n| n <= 3), "{reply}");
         assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
     }
 
@@ -943,6 +989,21 @@ mod tests {
                     }
                 }
             })
+    }
+
+    #[test]
+    fn late_setup_runs_once_before_the_first_step() {
+        let mut g = Game::new().late_setup(|w| {
+            w.spawn((Name("late".into()), Pos::default()));
+        });
+        let count = |g: &mut Game| {
+            g.handle(&json!({"op":"query"}))["objects"]
+                .as_array()
+                .map(Vec::len)
+        };
+        assert_eq!(count(&mut g), Some(0));
+        g.handle(&json!({"op":"step","n":2}));
+        assert_eq!(count(&mut g), Some(1));
     }
 
     #[test]
