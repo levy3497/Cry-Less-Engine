@@ -8,7 +8,7 @@ use crate::{Sound, audio};
 #[cfg(feature = "sound")]
 use kira::sound::static_sound::StaticSoundData;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
@@ -54,6 +54,33 @@ fn path(name: &str) -> PathBuf {
 fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Files read at the same time: one per core but the one the game runs on, so
+/// that a game with many files does not fight itself for the disk and the cores.
+struct Turn;
+
+static READING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+impl Turn {
+    fn take() -> Self {
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        let (count, freed) = &READING;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut count = freed
+            .wait_while(count, |count| *count >= most)
+            .unwrap_or_else(PoisonError::into_inner);
+        *count += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let (count, freed) = &READING;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        freed.notify_one();
+    }
 }
 
 fn read(name: &str, kind: Kind) -> Read {
@@ -161,7 +188,10 @@ impl World {
         let file = &mut self.parts.files.0[at];
         if !here && file.loading.is_none() {
             let name = file.name.clone();
-            file.loading = Some(std::thread::spawn(move || read(&name, kind)));
+            file.loading = Some(std::thread::spawn(move || {
+                let _turn = Turn::take();
+                read(&name, kind)
+            }));
         }
         asset
     }

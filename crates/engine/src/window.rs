@@ -396,6 +396,8 @@ struct App {
     speakers: Speakers,
     last: Instant,
     owed: f64,
+    /// Whether a frame was asked for already.
+    opened: bool,
     /// Presented so far.
     frames: u64,
     #[cfg(feature = "gamepad")]
@@ -505,6 +507,10 @@ impl ApplicationHandler for App {
                 #[cfg(feature = "gamepad")]
                 self.pads
                     .read(&mut self.game.world.input, screen.window.has_focus());
+                // One empty frame first, so that the player sees the game opened.
+                if !std::mem::replace(&mut self.opened, true) && !self.game.late.is_empty() {
+                    self.owed = 0.0;
+                }
                 while self.owed >= STEP && !self.game.world.quit {
                     self.game.step();
                     self.owed -= STEP;
@@ -565,6 +571,7 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
+        opened: false,
         frames: 0,
         #[cfg(feature = "gamepad")]
         pads: crate::gamepad::Pads::open(),
