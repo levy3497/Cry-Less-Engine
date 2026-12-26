@@ -139,9 +139,14 @@ pub(crate) struct Renderer {
     still: scene::Poses,
     #[cfg(feature = "ui")]
     menus: menus::Menus,
+    /// The instances of the last frame, on the GPU and as they were sent.
+    placed: Option<(wgpu::Buffer, Vec<f32>)>,
     /// Draw calls of objects, in every pass, since the renderer was made.
     #[cfg(test)]
     draws: std::cell::Cell<usize>,
+    /// Instances sent for frames, since the renderer was made.
+    #[cfg(test)]
+    sent: usize,
 }
 
 impl Renderer {
@@ -231,8 +236,11 @@ impl Renderer {
             still: Default::default(),
             #[cfg(feature = "ui")]
             menus,
+            placed: None,
             #[cfg(test)]
             draws: Default::default(),
+            #[cfg(test)]
+            sent: 0,
         })
     }
 
@@ -394,6 +402,43 @@ impl Renderer {
                 [*x, *y, *z, l.range, r, g, b, maps]
             })
             .collect()
+    }
+
+    /// Sends the instances that differ from those of the frame before.
+    fn place(&mut self, instances: &[f32]) -> Option<wgpu::Buffer> {
+        if instances.is_empty() {
+            return None;
+        }
+        let size = instances.len() as u64 * 4;
+        let fits = |(old, _): &(wgpu::Buffer, _)| old.size() >= size;
+        if !self.placed.as_ref().is_some_and(fits) {
+            let new = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: size.next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.placed = Some((new, vec![]));
+        }
+        let (buffer, kept) = self.placed.as_mut().expect("just made");
+        let place = |i: usize| i * INSTANCE_FLOATS..(i + 1) * INSTANCE_FLOATS;
+        let changed: Vec<usize> = (0..instances.len() / INSTANCE_FLOATS)
+            .filter(|&i| kept.get(place(i)) != Some(&instances[place(i)]))
+            .collect();
+        kept.resize(instances.len(), 0.0);
+        // Those near each other go together, with the few between them.
+        for run in changed.chunk_by(|a, b| b - a <= 8) {
+            let range = place(run[0]).start..place(run[run.len() - 1]).end;
+            #[cfg(test)]
+            {
+                self.sent += range.len() / INSTANCE_FLOATS;
+            }
+            let start = range.start as u64 * 4;
+            self.queue
+                .write_buffer(buffer, start, &bytes(&instances[range.clone()]));
+            kept[range.clone()].copy_from_slice(&instances[range]);
+        }
+        Some(buffer.clone())
     }
 
     /// Has the GPU make the vertices of the poses of the scene, and sends the meshes
@@ -652,8 +697,7 @@ impl Renderer {
             )
         };
         let frame = bound(self, &blank);
-        let placed = (!scene.instances.is_empty())
-            .then(|| buffer(&self.device, &scene.instances, wgpu::BufferUsages::VERTEX));
+        let placed = self.place(&scene.instances);
         self.meshes(world, &scene, encoder);
         for i in 0..shadow::CASCADES {
             self.objects(
@@ -1550,18 +1594,24 @@ mod tests {
                 w.set(id, model);
             }
         };
-        // Of a first frame, one where every model moved and one where nothing did.
+        // Of a first frame, one where every model moved, one where nothing did and
+        // one where a box did.
         let counted = || {
             let mut w = heavy();
             let mut camera = Camera2Image::new().unwrap();
             let mut poses = Default::default();
             let mut kept: Vec<Arc<scene::Pose>> = vec![];
-            [false, true, false].map(|moved| {
-                if moved {
+            [0, 1, 2, 3].map(|frame| {
+                if frame == 1 {
                     step(&mut w);
                 }
+                if frame == 3 {
+                    let id = w.each::<Shape>()[1000].0;
+                    let Pos([x, y, z]) = w.get(id).unwrap();
+                    w.set(id, Pos([x, y + 0.01, z]));
+                }
                 let scene = Scene::new(&w, FRAME, &mut poses);
-                let before = camera.0.draws.get();
+                let before = (camera.0.draws.get(), camera.0.sent);
                 camera.time(&w, FRAME.0, FRAME.1).unwrap();
                 let asset = w.parts.models[0].as_ref().unwrap();
                 let vertices: usize = asset.parts.iter().map(|p| p.vertices.len()).sum();
@@ -1576,15 +1626,17 @@ mod tests {
                     scene.new_poses,
                     scene.new_poses * vertices,
                     sent,
-                    scene.instances.len() / INSTANCE_FLOATS,
-                    camera.0.draws.get() - before,
+                    camera.0.sent - before.1,
+                    camera.0.draws.get() - before.0,
                 ]
             })
         };
         let counts = counted();
         assert_eq!(counts, counted());
         for (name, [poses, vertices, bytes, instances, draws]) in
-            ["first", "moving", "still"].into_iter().zip(counts)
+            ["first", "moving", "still", "one moved"]
+                .into_iter()
+                .zip(counts)
         {
             // Not `println`, which a passing test hides: the CI log keeps the counts.
             writeln!(
@@ -1594,7 +1646,10 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!((counts[1][0], counts[2][0], counts[2][2]), (MODELS, 0, 0));
+        assert_eq!((counts[0][0], counts[1][0]), (MODELS, MODELS));
+        // Poses, vertices, bytes and instances.
+        assert_eq!(counts[2][..4], [0; 4]);
+        assert_eq!(counts[3][..4], [0, 0, 0, 1]);
 
         let mut w = heavy();
         let mut camera = Camera2Image::new().unwrap();
