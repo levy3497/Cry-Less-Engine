@@ -343,7 +343,6 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
         let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
         let meshes = crate::render::meshes();
         crate::render::pieces(world.get::<Shape>(id)?)
-            .into_iter()
             .flat_map(|(mesh, piece)| {
                 meshes[mesh]
                     .chunks(crate::render::VERTEX_FLOATS)

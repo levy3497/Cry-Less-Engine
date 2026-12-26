@@ -973,6 +973,8 @@ impl Renderer {
         if world.only.is_none() {
             self.menus.draw(&mut pass, &menus);
         }
+        drop(pass);
+        self.poses.reuse(scene);
     }
 }
 
@@ -1719,7 +1721,7 @@ mod tests {
             (1000, 400),
             (1000, 1600),
         ] {
-            let w = world(|w| {
+            let mut w = world(|w| {
                 w.camera.eye = [0.0, 15.0, 30.0];
                 let side = f64::from(objects).sqrt() as i32;
                 for i in 0..objects {
@@ -1766,17 +1768,22 @@ mod tests {
                 let lamps = lamps.iter().map(|&(_, at, l)| (at.into(), l.range));
                 std::hint::black_box(tiles::tiles(seen, lamps));
             }));
-            let mut poses = Default::default();
-            let scene = time(Box::new(|| {
-                std::hint::black_box(Scene::new(&w, FRAME, &mut poses));
-            }));
+            let mut poses = scene::Poses::default();
+            let [scene, cores] = [false, true].map(|on| {
+                w.multithread = on;
+                time(Box::new(|| {
+                    let scene = Scene::new(&w, FRAME, &mut poses);
+                    poses.reuse(scene);
+                }))
+            });
+            w.multithread = false;
             let mut camera = Camera2Image::new().unwrap();
             let frame = time(Box::new(|| {
                 camera.time(&w, FRAME.0, FRAME.1).unwrap();
             }));
             println!(
                 "{objects} objects, {lit} lamps: culling {culling:.3} ms, lamps {reaching:.3} ms, \
-                 scene {scene:.3} ms, frame {frame:.3} ms"
+                 scene {scene:.3} ms, on every core {cores:.3} ms, frame {frame:.3} ms"
             );
         }
     }
