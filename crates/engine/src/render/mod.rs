@@ -48,14 +48,14 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 /// Of an emitter of particles, in place of an instance.
-const EMITTER: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+const EMITTER: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32,
-    9 => Float32x4, 10 => Float32];
+    9 => Float32x3];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
 const FRAME_BYTES: u64 = 64 + 80 * shadow::CASCADES as u64 + 176;
-const LAMP_FLOATS: usize = 12;
+const LAMP_FLOATS: usize = 16;
 
 fn bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -171,8 +171,7 @@ pub(crate) struct Gathered {
     sky: crate::Sky,
     /// What the camera sees, moved aside for `Sky::taa`.
     seen: Mat4,
-    /// The layers, the marks and the lists of the decals.
-    decals: (wgpu::TextureView, Vec<f32>, Vec<u32>),
+    decals: decals::Gathered,
     /// None in the image of a single object.
     #[cfg(feature = "ui")]
     menus: Option<menus::Ready>,
@@ -431,7 +430,8 @@ impl Renderer {
         }
         let count = (scene.instances.len() / INSTANCE_FLOATS) as u32;
         let shapes = (0..count).filter_map(|i| scene::picture(&scene.instances, i));
-        let sprites = scene.sparks.iter().filter_map(|one| Some((one.2?, 0)));
+        let sprites = scene.sparks.iter().flat_map(|one| &one.2);
+        let sprites = sprites.map(|(_, image)| (*image, 0));
         for key in shapes.chain(sprites) {
             let Some((_, color)) = self.pictures.get(key.0) else {
                 continue;
@@ -453,7 +453,12 @@ impl Renderer {
     }
 
     /// The lamps as `render.wgsl` reads them.
-    fn lamp_data(&self, lamps: &[Lamp], scene: &Scene) -> Vec<f32> {
+    fn lamp_data(
+        &self,
+        lamps: &[Lamp],
+        scene: &Scene,
+        thrown: &[(crate::Id, [f32; 4])],
+    ) -> Vec<f32> {
         lamps
             .iter()
             .flat_map(|(id, [x, y, z], l, [i, j, k, rim])| {
@@ -461,7 +466,11 @@ impl Renderer {
                 // In the w of the color, 1 + which maps are its; 0 without a shadow.
                 let maps = scene.lanterns.iter().position(|one| one.id == *id);
                 let maps = maps.map_or(0.0, |i| (i + 1) as f32);
-                [*x, *y, *z, l.range, r, g, b, maps, *i, *j, *k, *rim]
+                let image = thrown.iter().find(|one| one.0 == *id);
+                let [up_x, up_y, up_z, layer] = image.map_or([0.0; 4], |one| one.1);
+                [
+                    *x, *y, *z, l.range, r, g, b, maps, *i, *j, *k, *rim, up_x, up_y, up_z, layer,
+                ]
             })
             .collect()
     }
@@ -728,8 +737,7 @@ impl Renderer {
         let scene = Scene::new(world, size, &mut self.poses);
         self.textures(world, &scene);
         self.lands.update(&self.device, world, &scene.lands);
-        let (layers, marks, marked) = self.decals.gather(&self.device, &self.queue, world, seen);
-        let decals = (layers.clone(), marks, marked);
+        let decals = self.decals.gather(&self.device, &self.queue, world, seen);
         #[cfg(feature = "ui")]
         let menus = self
             .menus
@@ -785,7 +793,7 @@ impl Renderer {
             camera,
             sky,
             seen,
-            decals: (layers, marks, marked),
+            decals: (layers, marks, marked, thrown),
             #[cfg(feature = "ui")]
             menus,
             #[cfg(feature = "effects")]
@@ -848,7 +856,7 @@ impl Renderer {
         }
         frame.resize(FRAME_BYTES as usize / 4, 0.0);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
-        let mut lights = self.lamp_data(&lamps, &scene);
+        let mut lights = self.lamp_data(&lamps, &scene, &thrown);
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
@@ -1055,8 +1063,8 @@ impl Renderer {
             pass.set_pipeline(sparks);
             pass.set_bind_group(1, &self.white[0], &[]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            for (i, (count, _, image)) in scene.sparks.iter().enumerate() {
-                if image.is_some() {
+            for (i, (count, _, runs)) in scene.sparks.iter().enumerate() {
+                if !runs.is_empty() {
                     continue;
                 }
                 #[cfg(test)]
@@ -1125,15 +1133,17 @@ impl Renderer {
         if let Some(emitters) = &emitters {
             pass.set_pipeline(sprites);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            for (i, (count, _, image)) in scene.sparks.iter().enumerate() {
-                let Some(picture) = image.and_then(|image| self.tiles.get(&(image, 0))) else {
-                    continue;
-                };
-                #[cfg(test)]
-                self.draws.set(self.draws.get() + 1);
-                pass.set_bind_group(1, &picture[0], &[]);
+            for (i, (.., runs)) in scene.sparks.iter().enumerate() {
                 pass.set_vertex_buffer(1, emitters.slice(own(i)..));
-                pass.draw(0..6, 0..*count);
+                for (run, image) in runs {
+                    let Some(picture) = self.tiles.get(&(*image, 0)) else {
+                        continue;
+                    };
+                    #[cfg(test)]
+                    self.draws.set(self.draws.get() + 1);
+                    pass.set_bind_group(1, &picture[0], &[]);
+                    pass.draw(0..6, run.clone());
+                }
             }
         }
         // Text and menus go over the finished image, as sharp as they are.
@@ -2793,21 +2803,122 @@ mod tests {
         assert!((red(floor(1.0, 1.0)) - red(floor(0.0, 1.0))).abs() <= 2);
     }
 
-    #[test]
-    #[ignore = "needs a GPU or a software Vulkan driver"]
-    fn a_particle_shows_the_drawings_of_its_picture_and_covers_or_adds() {
-        // Two drawings: red, then blue.
+    /// A PNG with a red pixel and a blue one beside it.
+    fn red_then_blue() -> Vec<u8> {
         let mut image = vec![];
         let mut encoder = png::Encoder::new(&mut image, 2, 1);
         encoder.set_color(png::ColorType::Rgb);
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
         writer.finish().unwrap();
+        image
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_moving_picture_moves_on_a_surface_a_mark_a_beam_and_a_light() {
+        type Put = fn(&mut World, crate::Picture);
+        let screen: Put = |w, image| {
+            // It shines through the picture, with no light at all.
+            let finish = Material {
+                glow: [1.0; 3],
+                pattern: Some(Pattern::Image {
+                    image,
+                    size: 1.0,
+                    relief: None,
+                }),
+                ..Material::default()
+            };
+            w.spawn((Pos::default(), Shape::Box([2.0; 3]), finish));
+        };
+        let mark: Put = |w, image| {
+            w.sky.ambient = [1.0; 3];
+            w.spawn((Pos::default(), Shape::Box([9.0, 9.0, 0.2]), Color([1.0; 3])));
+            let mark = crate::Decal {
+                image: Some(image),
+                size: [2.0; 3],
+            };
+            w.spawn((Pos::default(), Rotation([90.0, 0.0, 0.0]), mark));
+        };
+        let beam: Put = |w, image| {
+            let beam = crate::Beam {
+                to: [2.0, 0.0, 0.0],
+                width: 1.0,
+                glow: 1.0,
+                image: Some(image),
+                ..Default::default()
+            };
+            w.spawn((Pos([-2.0, 0.0, 0.0]), Color([1.0; 3]), beam));
+        };
+        let light: Put = |w, image| {
+            w.spawn((Pos::default(), Shape::Box([9.0, 9.0, 0.2]), Color([1.0; 3])));
+            let lamp = Light {
+                color: [3.0; 3],
+                range: 9.0,
+                shadow: false,
+            };
+            let spot = crate::Spot {
+                way: [0.0, 0.0, -1.0],
+                image: Some(image),
+                ..Default::default()
+            };
+            w.spawn((Pos([0.0, 0.0, 2.1]), lamp, spot));
+        };
+        for (what, put) in [
+            ("surface", screen),
+            ("mark", mark),
+            ("beam", beam),
+            ("light", light),
+        ] {
+            let mut world = world(|w| {
+                dark(w);
+                w.camera.eye = FRONT;
+                let image = w.load_sheet(&red_then_blue(), [2, 1], 1.0);
+                put(w, image);
+            });
+            for (tick, [r, b]) in [(30, [255, 0]), (90, [0, 255]), (150, [255, 0])] {
+                world.tick = tick;
+                let [seen] = look(&world, [[50, 50]]);
+                assert!(near(seen, [r, 0, b], 4), "{what} at {tick}: {seen:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_spot_throws_its_picture_upright() {
+        // Red at the left, blue at the right, in one picture.
+        let world = world(|w| {
+            dark(w);
+            w.camera.eye = FRONT;
+            w.spawn((Pos::default(), Shape::Box([9.0, 9.0, 0.2]), Color([1.0; 3])));
+            let lamp = Light {
+                color: [3.0; 3],
+                range: 9.0,
+                shadow: false,
+            };
+            let image = Some(w.load_image(&red_then_blue()));
+            let spot = crate::Spot {
+                way: [0.0, 0.0, -1.0],
+                image,
+                ..Default::default()
+            };
+            w.spawn((Pos([0.0, 0.0, 2.1]), lamp, spot));
+        });
+        let [left, right] = look(&world, [[42, 50], [58, 50]]);
+        assert!(left[0] > 150 && left[2] < 60, "{left:?}");
+        assert!(right[2] > 150 && right[0] < 60, "{right:?}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_particle_shows_the_drawings_of_its_picture_and_covers_or_adds() {
+        let image = red_then_blue();
         let at = |tick: u64, add: bool| {
             let mut world = world(|w| {
                 w.camera.eye = FRONT;
                 w.sky.background = [0.0, 1.0, 0.0];
-                let image = Some(w.load_image(&image));
+                let image = Some(w.load_sheet(&image, [2, 1], 2.0));
                 let one = crate::Particles {
                     rate: 1.0,
                     life: 1.0,
@@ -2815,7 +2926,6 @@ mod tests {
                     end: 1.0,
                     color: [1.0; 3],
                     image,
-                    sheet: [2, 1],
                     add,
                     ..Default::default()
                 };
@@ -2855,6 +2965,7 @@ mod tests {
                         way: [0.0, 0.0, -1.0],
                         cone: 40.0,
                         edge,
+                        image: None,
                     },
                     Rotation(turn),
                 ));

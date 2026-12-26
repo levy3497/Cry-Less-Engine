@@ -173,14 +173,11 @@ pub struct Particles {
     pub end: f32,
     /// Times that of the `image`. No lamp or sun lights it.
     pub color: [f32; 3],
-    /// From `World::load_image`, as see-through as its alpha. Each one comes in and
-    /// goes out gradually. The fields below need it.
+    /// From `World::load_image`, as see-through as its alpha, or `load_sheet`, which
+    /// each one begins when it leaves. Each one comes in and goes out gradually. The
+    /// fields below need it.
     #[serde(default)]
     pub image: Option<Picture>,
-    /// Columns and rows of an `image` with several drawings, shown one after the
-    /// other during `life`, from the top left. 0 is 1.
-    #[serde(default)]
-    pub sheet: [u32; 2],
     /// Degrees per second, to one side or the other, each from an angle of its own.
     #[serde(default)]
     pub spin: f32,
@@ -303,6 +300,9 @@ pub struct World {
     panorama: Option<std::sync::Arc<model::Image>>,
     /// See `load_image`.
     pictures: Vec<std::sync::Arc<model::Image>>,
+    /// Of the first picture of each `load_sheet`, how many there are and how many
+    /// show per second.
+    sheets: std::collections::BTreeMap<usize, (usize, f32)>,
 }
 
 impl World {

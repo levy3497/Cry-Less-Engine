@@ -18,8 +18,9 @@ struct Frame {
     grid: vec4f, step: vec4f, count: vec4f,
 }
 // The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
-// The aim is what `narrowed` takes.
-struct Lamp { place: vec4f, color: vec4f, aim: vec4f }
+// The aim is what `narrowed` takes. The top is of the image that a `Spot` throws, longer
+// the narrower it is, and in w the layer of the image; 0 without one.
+struct Lamp { place: vec4f, color: vec4f, aim: vec4f, top: vec4f }
 @group(0) @binding(0) var<uniform> frame: Frame;
 // The shadow pass has only this in its place.
 @group(0) @binding(0) var<uniform> cascade: mat4x4f;
@@ -100,10 +101,8 @@ struct Emitter {
     // The age of the oldest one, the time between two and how long each lasts.
     @location(7) time: vec3f,
     @location(8) seed: u32,
-    // Columns and rows of its picture, how large one ends and how fast it turns.
-    @location(9) look: vec4f,
-    // 1 when it adds to what is behind.
-    @location(10) add: f32,
+    // How large one ends, how fast it turns, and 1 when it adds to what is behind.
+    @location(9) look: vec3f,
 }
 // From -1 to 1, the same for the same particle on every computer.
 fn noise(seed: u32) -> f32 {
@@ -118,7 +117,7 @@ fn flown(v: Emitter, i: u32, age: f32) -> vec4f {
     let aside = vec3f(noise(seed), noise(seed + 1u), noise(seed + 2u));
     let way = v.velocity.xyz + aside * v.velocity.w;
     let at = v.place.xyz + way * age - vec3f(0.0, v.glow.w * age * age / 2.0, 0.0);
-    return vec4f(at, max(v.place.w * mix(1.0, v.look.z, age / v.time.z), 0.001));
+    return vec4f(at, max(v.place.w * mix(1.0, v.look.x, age / v.time.z), 0.001));
 }
 struct Sprite {
     @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) world: vec3f,
@@ -135,20 +134,16 @@ struct Sprite {
     let corner = corners[k];
     // Upright, unless it spins.
     let own = noise((v.seed + i) * 3u + 0x40000000u);
-    let angle = select(0.0, own * 3.1415927 + sign(own) * v.look.w * age, v.look.w != 0.0);
+    let angle = select(0.0, own * 3.1415927 + sign(own) * v.look.y * age, v.look.y != 0.0);
     let turned = vec2f(corner.x * cos(angle) - corner.y * sin(angle),
         corner.x * sin(angle) + corner.y * cos(angle));
     let right = normalize(vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x));
     let up = normalize(vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y));
     let world = one.xyz + (right * turned.x + up * turned.y) * one.w;
-    // Which drawing, a little inside it so that the next one does not show.
-    let count = v.look.x * v.look.y;
-    let drawing = min(floor(part * count), count - 1.0);
-    let row = floor(drawing / v.look.x);
-    let inside = mix(vec2f(0.01), vec2f(0.99), vec2f(corner.x + 0.5, 0.5 - corner.y));
-    let uv = (vec2f(drawing - row * v.look.x, row) + inside) / v.look.xy;
+    // A little inside, for the picture repeats past its edges.
+    let uv = mix(vec2f(0.01), vec2f(0.99), vec2f(corner.x + 0.5, 0.5 - corner.y));
     let seen = clamp(part * 10.0, 0.0, 1.0) * clamp((1.0 - part) * 3.0, 0.0, 1.0);
-    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.add);
+    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.look.z);
 }
 @fragment fn sprite_color(v: Sprite) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv);
@@ -414,6 +409,17 @@ fn near_lamps(world: vec3f) -> vec2u {
 fn narrowed(i: u32, way: vec3f) -> f32 {
     return clamp(dot(lamps[i].aim.xyz, way) - lamps[i].aim.w, 0.0, 1.0);
 }
+// What the image of a `Spot` lets through this way from the lamp; all without one.
+fn thrown(i: u32, way: vec3f) -> vec3f {
+    let top = lamps[i].top;
+    if top.w == 0.0 { return vec3f(1.0); }
+    let ahead = normalize(lamps[i].aim.xyz);
+    let at = vec2f(dot(way, cross(ahead, top.xyz)), -dot(way, top.xyz)) / max(dot(way, ahead), 0.001);
+    let edge = 0.5 / f32(textureDimensions(layers).x);
+    let uv = clamp(at * 0.5 + 0.5, vec2f(edge), vec2f(1.0 - edge));
+    let ink = textureSampleLevel(layers, image_sampler, uv, i32(top.w), 0.0);
+    return lit(ink.rgb) * ink.a;
+}
 // The light that the air between the eye and a point sends to the eye.
 fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     let way = world - frame.eye.xyz;
@@ -441,12 +447,12 @@ fn aired(world: vec3f, pixel: vec2f) -> vec3f {
             let half = sqrt(max(range * range - dot(toward, toward) + middle * middle, 0.0));
             let first = clamp(middle - half, 0.0, far);
             let last = clamp(middle + half, 0.0, far);
-            var sent = 0.0;
+            var sent = vec3f(0.0);
             for (var s = 0; s < 16; s++) {
                 let off = to * mix(first, last, (f32(s) + turn) / 16.0) - toward;
                 let away = max(length(off), 0.0001);
                 let fade = clamp(1.0 - away / range, 0.0, 1.0);
-                sent += fade * fade * narrowed(i, off / away);
+                sent += fade * fade * narrowed(i, off / away) * thrown(i, off / away);
             }
             light += lamps[i].color.rgb * sent / 16.0 * (last - first) * thick * 0.15;
             continue;
@@ -468,7 +474,8 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
 }
 @fragment fn fs(v: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = select(v.uv, tiled(v), v.pattern.w == 3.0);
-    let texel = textureSample(image, image_sampler, uv) * v.color;
+    let drawn = textureSample(image, image_sampler, uv);
+    let texel = drawn * v.color;
     let map = textureSample(relief, image_sampler, uv).xyz;
     let shines = textureSample(shining, image_sampler, uv).rgb;
     var shine = textureSample(finish, image_sampler, uv).rgb;
@@ -518,10 +525,13 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         if maps > 0u && fade > 0.0 {
             seen = lamp_open(maps - 1u, lamps[i].place.xyz, v.world, normalize(v.normal));
         }
-        light += gives * lamps[i].color.rgb * fade * fade * inside * seen;
+        light += gives * lamps[i].color.rgb * fade * fade * inside * seen
+            * thrown(i, -away / distance);
     }
     // The realistic look stays as light: the tone curve comes after, over the image.
-    var color = light + lit(v.glow.rgb) + lit(shines);
+    // A picture of the game shines through itself, not as one flat color.
+    let glow = lit(v.glow.rgb) * select(vec3f(1.0), lit(drawn.rgb), v.pattern.w == 3.0);
+    var color = light + glow + lit(shines);
     if !real { color = shown(color); }
     if frame.fog_end.x > 0.0 {
         let away = distance(v.world, frame.eye.xyz) - frame.fog.w;

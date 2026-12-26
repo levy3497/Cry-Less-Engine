@@ -153,7 +153,8 @@ impl Renderer {
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
-        let mut lights = self.lamp_data(&lamps, still);
+        // shortcut: a `Spot` with an image lights them without it.
+        let mut lights = self.lamp_data(&lamps, still, &[]);
         lights.resize(lights.len().max(super::LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
         // Every lamp for every part: the parts of the screen mean nothing here.
@@ -162,10 +163,9 @@ impl Renderer {
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
         let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
         // No marks: they are too small for what a probe sees.
-        let (layers, _, _) = self
+        let (layers, ..) = self
             .decals
             .gather(&self.device, &self.queue, world, Mat4::IDENTITY);
-        let layers = layers.clone();
         let marks = buffer(&self.device, &[0.0; 24], wgpu::BufferUsages::STORAGE);
         let marked = buffer(&self.device, &[0.0; 288], wgpu::BufferUsages::STORAGE);
         let blank = self.blank();

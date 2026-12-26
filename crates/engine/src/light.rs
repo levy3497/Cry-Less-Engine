@@ -138,7 +138,7 @@ impl Sky {
 }
 
 impl crate::World {
-    /// A picture for `Pattern::Image`, from the bytes of a PNG, normally
+    /// A picture for whatever takes one, from the bytes of a PNG, normally
     /// `include_bytes!`. Saves keep the handle, not the picture: load the same
     /// ones in the same order in `setup`.
     pub fn load_image(&mut self, png: &[u8]) -> Picture {
@@ -147,6 +147,70 @@ impl crate::World {
             Err(error) => panic!("cannot load the image: {error}"),
         }
         Picture(self.pictures.len() - 1)
+    }
+
+    /// A picture that moves, for whatever takes one: water, a screen, a portal, fire.
+    /// The PNG has its drawings in equal columns and rows, from the top left; they
+    /// show one after the other, `per_second` of them, again and again. All that show
+    /// it are at the same drawing, but for `Particles`, where each begins its own.
+    pub fn load_sheet(
+        &mut self,
+        png: &[u8],
+        [columns, rows]: [u32; 2],
+        per_second: f32,
+    ) -> Picture {
+        let image = match decode(png) {
+            Ok(image) => image,
+            Err(error) => panic!("cannot load the image: {error}"),
+        };
+        let (width, height) = (image.width, image.height);
+        let even = |all: u32, parts: u32| parts > 0 && all.is_multiple_of(parts);
+        assert!(
+            even(width, columns) && even(height, rows),
+            "an image of {width} by {height} has no {columns} equal columns and {rows} rows"
+        );
+        let first = self.pictures.len();
+        let (width, height) = (width / columns, height / rows);
+        for row in 0..rows {
+            for column in 0..columns {
+                let line = |y: u32| {
+                    let start = ((row * height + y) * image.width + column * width) as usize * 4;
+                    &image.rgba[start..start + width as usize * 4]
+                };
+                let drawing = crate::model::Image {
+                    width,
+                    height,
+                    rgba: (0..height).flat_map(line).copied().collect(),
+                };
+                self.pictures.push(std::sync::Arc::new(drawing));
+            }
+        }
+        let count = self.pictures.len() - first;
+        self.sheets.insert(first, (count, per_second));
+        Picture(first)
+    }
+
+    /// The place in `pictures` of what a picture shows this long after it began.
+    pub(crate) fn drawing(&self, picture: Picture, seconds: f64) -> usize {
+        let Some(&(count, per_second)) = self.sheets.get(&picture.0) else {
+            return picture.0;
+        };
+        picture.0 + (seconds * f64::from(per_second)).max(0.0) as usize % count
+    }
+
+    /// All that a picture may show, in `pictures`; empty when there is no such one.
+    pub(crate) fn drawings(&self, picture: Picture) -> std::ops::Range<usize> {
+        let count = self.sheets.get(&picture.0).map_or(1, |one| one.0);
+        picture.0..(picture.0 + count).min(self.pictures.len()).max(picture.0)
+    }
+
+    /// A finish with what its pictures show at this moment of the game.
+    pub(crate) fn finish_at(&self, mut finish: Material, seconds: f64) -> Material {
+        if let Some(Pattern::Image { image, relief, .. }) = &mut finish.pattern {
+            *image = Picture(self.drawing(*image, seconds));
+            *relief = relief.map(|relief| Picture(self.drawing(relief, seconds)));
+        }
+        finish
     }
 
     /// Puts a picture all around the scene, behind everything, from the bytes of a
@@ -212,6 +276,11 @@ pub struct Spot {
     /// How much of the cone fades toward its rim: 0 is a hard edge, 1 fades from the
     /// middle.
     pub edge: f32,
+    /// Thrown by the light as a projector does, and as see-through as its alpha: a
+    /// window, a logo, leaves, a film. It fills the cone; its top is toward the
+    /// object's +Y, or +Z when it points straight up or down.
+    #[serde(default)]
+    pub image: Option<Picture>,
 }
 
 impl Default for Spot {
@@ -220,6 +289,7 @@ impl Default for Spot {
             way: [0.0, -1.0, 0.0],
             cone: 40.0,
             edge: 0.3,
+            image: None,
         }
     }
 }
@@ -234,6 +304,19 @@ impl Spot {
         let grows = 1.0 / (full - rim).max(0.0001);
         let way = glam::Vec3::from(self.way).normalize_or(glam::Vec3::NEG_Y);
         (turn * way * grows).extend(rim * grows).to_array()
+    }
+
+    /// For `thrown` of `render.wgsl`: which way the top of its image is, as long as
+    /// the image is narrow.
+    pub(crate) fn top(&self, turn: glam::Quat) -> glam::Vec3 {
+        // A wider cone has no flat image across it: the rest repeats the border.
+        let half = (self.cone.to_radians() / 2.0).clamp(0.001, 1.5);
+        let way = glam::Vec3::from(self.way).normalize_or(glam::Vec3::NEG_Y);
+        let up = match way.y.abs() > 0.99 {
+            true => glam::Vec3::Z,
+            false => glam::Vec3::Y,
+        };
+        turn * (up - way * up.dot(way)).normalize() / half.tan()
     }
 }
 
@@ -289,7 +372,8 @@ pub struct Material {
     /// From 0, a sharp highlight, to 1, none. `None` is what the file of a `Model`
     /// says with `Sky::exposure`, and 1 otherwise.
     pub roughness: Option<f32>,
-    /// Seen even in the dark. It lights nothing else: add a `Light` for that.
+    /// Seen even in the dark. It lights nothing else: add a `Light` for that. With
+    /// `Pattern::Image` it shines through the picture: a screen, a sign, lava.
     pub glow: [f32; 3],
     pub pattern: Option<Pattern>,
     /// From 0, not a metal, to 1, a metal. Seen with `Sky::exposure`. `None` is what
@@ -326,3 +410,68 @@ pub enum Pattern {
 /// A picture of `World::load_image`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture(pub usize);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PNG of this many pixels a side, from their colors.
+    fn png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
+        let mut image = vec![];
+        let mut encoder = png::Encoder::new(&mut image, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(rgb).unwrap();
+        writer.finish().unwrap();
+        image
+    }
+
+    #[test]
+    fn a_sheet_is_cut_into_drawings_that_follow_each_other() {
+        let mut w = crate::World::default();
+        let still = w.load_image(&png(1, 1, &[9; 3]));
+        // Two columns and two rows of drawings two pixels wide.
+        let texels: Vec<u8> = (0..8).flat_map(|v| [v; 3]).collect();
+        let sheet = w.load_sheet(&png(4, 2, &texels), [2, 2], 10.0);
+        let after = w.load_image(&png(1, 1, &[9; 3]));
+        let reds = |i: usize| [w.pictures[i].rgba[0], w.pictures[i].rgba[4]];
+        assert_eq!(
+            w.drawings(sheet).map(reds).collect::<Vec<_>>(),
+            [[0, 1], [2, 3], [4, 5], [6, 7]]
+        );
+        let shown = |seconds: f64| w.drawing(sheet, seconds) - sheet.0;
+        assert_eq!([0.0, 0.11, 0.39, 0.41, 1.01].map(shown), [0, 1, 3, 0, 2]);
+        // The others keep still, and one that was not loaded shows nothing.
+        assert_eq!(
+            (w.drawing(still, 9.0), w.drawings(after)),
+            (still.0, after.0..after.0 + 1)
+        );
+        assert!(w.drawings(Picture(99)).is_empty());
+        let relief = Some(sheet);
+        let pattern = Some(Pattern::Image {
+            image: sheet,
+            size: 1.0,
+            relief,
+        });
+        let finish = w.finish_at(
+            Material {
+                pattern,
+                ..Default::default()
+            },
+            0.11,
+        );
+        let next = Picture(sheet.0 + 1);
+        let shows = Pattern::Image {
+            image: next,
+            size: 1.0,
+            relief: Some(next),
+        };
+        assert_eq!(finish.pattern, Some(shows));
+    }
+
+    #[test]
+    #[should_panic(expected = "has no 3 equal columns")]
+    fn a_sheet_that_does_not_divide_is_told() {
+        crate::World::default().load_sheet(&png(4, 1, &[0; 12]), [3, 1], 10.0);
+    }
+}

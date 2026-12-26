@@ -40,6 +40,11 @@ pub struct Beam {
     pub glow: f32,
     /// Which jagged shape; the same number, the same shape.
     pub seed: u32,
+    /// Shines through this picture, from `World::load_image` or `load_sheet`: a
+    /// chain, arrows, energy. It repeats every `width` metres, with its top toward
+    /// `to`, and moves with `speed`; what is see-through in it is left out.
+    #[serde(default)]
+    pub image: Option<crate::Picture>,
 }
 
 impl Default for Beam {
@@ -60,6 +65,7 @@ impl Default for Beam {
             flicker: 0.0,
             glow: 3.0,
             seed: 0,
+            image: None,
         }
     }
 }

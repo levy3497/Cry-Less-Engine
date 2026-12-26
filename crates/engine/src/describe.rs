@@ -441,14 +441,10 @@ pub(crate) fn idle(world: &World) -> Vec<Value> {
         tell("Spot", "a `Light` in the same object", spots);
     }
     let mut cubes = world.each::<Particles>();
-    cubes.retain(|(_, p)| p.image.is_none() && (p.add || p.spin != 0.0 || p.sheet != [0; 2]));
+    cubes.retain(|(_, p)| p.image.is_none() && (p.add || p.spin != 0.0));
     if !cubes.is_empty() {
         let ids = cubes.into_iter().map(|(id, _)| id).collect();
-        tell(
-            "Particles: `sheet`, `spin`, `add`",
-            "`Particles.image`",
-            ids,
-        );
+        tell("Particles: `spin`, `add`", "`Particles.image`", ids);
     }
     if !cfg!(feature = "effects") {
         let glass = finished(|m| m.refraction > 0.0);
