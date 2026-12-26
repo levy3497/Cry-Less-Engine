@@ -22,6 +22,7 @@ use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
@@ -186,6 +187,21 @@ pub(crate) struct Store {
     /// The tick of the last write of the options.
     options_at: Option<u64>,
     place: Place,
+    /// In a window the game does not wait for the disk to confirm a file.
+    behind: bool,
+    /// The file being confirmed, one at a time.
+    writing: Option<(String, JoinHandle<std::io::Result<()>>)>,
+    /// Why the last of those did not reach the disk.
+    failed: Option<String>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.settle();
+        if let Some(error) = &self.failed {
+            eprintln!("{error}");
+        }
+    }
 }
 
 enum Place {
@@ -235,6 +251,20 @@ fn path(root: &Option<PathBuf>, game: &str, file: &str) -> Result<PathBuf, Strin
 impl Store {
     pub fn use_data_folder(&mut self) {
         self.place = Place::Folder(data_root());
+        self.behind = true;
+    }
+
+    /// Waits for the file being written.
+    fn settle(&mut self) {
+        let Some((file, writing)) = self.writing.take() else {
+            return;
+        };
+        let done = writing
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the writer stopped")));
+        if let Err(e) = done {
+            self.failed = Some(format!("`{file}` cannot be written: {e}"));
+        }
     }
 
     /// The names of the saves in the data folder.
@@ -295,14 +325,17 @@ impl Store {
     }
 
     fn write(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.settle();
         // A file that is not a good save of this game is never overwritten.
         self.read(name)
             .map_err(|e| format!("{e}; that file was kept, use another name"))?;
         self.put(&format!("save-{name}.bin"), bytes)
     }
 
-    /// Writes a whole file or nothing.
+    /// Writes a whole file or nothing. With `behind`, what only the disk can say
+    /// comes later, in `failed`.
     fn put(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.settle();
         let game = self.game.clone().ok_or("call `Game::saves` first")?;
         match &mut self.place {
             Place::Memory(files) => {
@@ -312,15 +345,20 @@ impl Store {
             Place::Folder(root) => {
                 let path = path(root, &game, file_name)?;
                 let partial = path.with_extension("part");
-                (|| {
-                    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
-                    let mut file = std::fs::File::create(&partial)?;
-                    file.write_all(&bytes)?;
+                let failed = |e| format!("the file cannot be written: {e}");
+                std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(failed)?;
+                let mut file = std::fs::File::create(&partial).map_err(failed)?;
+                file.write_all(&bytes).map_err(failed)?;
+                let finish = move || {
                     file.sync_all()?;
                     drop(file);
                     std::fs::rename(&partial, &path)
-                })()
-                .map_err(|e| format!("the file cannot be written: {e}"))
+                };
+                if !self.behind {
+                    return finish().map_err(failed);
+                }
+                self.writing = Some((file_name.into(), std::thread::spawn(finish)));
+                Ok(())
             }
         }
     }
@@ -445,6 +483,7 @@ fn changed(kind: &str, why: &str) -> String {
 
 /// Changes the world only after everything was read.
 fn load(game: &mut Game, name: &str) -> Result<(), String> {
+    game.store.settle();
     let file = game.store.read(name)?.ok_or("there is no such save")?;
     #[cfg(feature = "physics")]
     let physics = crate::physics::read(file.physics.as_bytes().ok_or("the file is damaged")?)?;
@@ -636,6 +675,13 @@ pub(crate) fn serve(game: &mut Game) {
         }
     }
     keep_options(game, false);
+    let written = game.store.writing.as_ref();
+    if written.is_some_and(|(_, writing)| writing.is_finished()) {
+        game.store.settle();
+    }
+    if let Some(error) = game.store.failed.take() {
+        report(game, error);
+    }
 }
 
 #[cfg(test)]
@@ -920,6 +966,22 @@ mod tests {
         let error = fewer.world.save_error().unwrap();
         assert!(error.contains("sound"), "{error}");
         assert!(fewer.world.stop(playing), "nothing changed");
+    }
+
+    #[test]
+    fn a_save_confirmed_behind_is_whole_for_the_next_load_and_on_close() {
+        let root = folder("behind");
+        let mut g = game_in(&root);
+        g.store.behind = true;
+        run(&mut g, 5);
+        press(&mut g, "s");
+        assert_eq!(press(&mut g, "l").get("save_error"), None);
+        assert_eq!(g.world.tick(), 6, "it went back to the save");
+        press(&mut g, "s");
+        drop(g);
+        assert!(root.join("test/save-slot.bin").exists());
+        assert!(!root.join("test/save-slot.part").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
