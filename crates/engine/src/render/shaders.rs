@@ -8,7 +8,8 @@ use std::path::Path;
 #[cfg(any(test, debug_assertions))]
 use wgpu::naga;
 
-const BUILT: [(&str, &str); 11] = [
+const BUILT: [(&str, &str); 12] = [
+    ("weather.wgsl", include_str!("../weather.wgsl")),
     ("motion.wgsl", include_str!("../motion.wgsl")),
     ("render.wgsl", include_str!("../render.wgsl")),
     ("shape.wgsl", include_str!("../shape.wgsl")),
