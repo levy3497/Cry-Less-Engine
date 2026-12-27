@@ -283,10 +283,21 @@ fn a_good_scene_has_no_warnings_and_says_what_hides() {
                 WHITE,
                 Solid,
             ));
+            // A post before the middle of the box hides only part of it.
+            let post = Shape::Box([0.2, 6.0, 0.2]);
+            w.spawn((
+                Pos([0.0, 0.0, -4.0]),
+                post,
+                Collider::from(post),
+                WHITE,
+                Solid,
+            ));
         });
     g.handle(&json!({"op": "step", "n": 1}));
     let seen = g.handle(&json!({"op": "describe"}));
     assert_eq!(seen["warnings"], json!([]));
-    assert_eq!(seen["objects"][1]["hidden_by"], 1);
+    // The post and the box, between them, are in the way of all of the ball.
+    assert_ne!(seen["objects"][1]["hidden_by"], Value::Null);
     assert_eq!(seen["objects"][0]["hidden_by"], Value::Null);
+    assert_eq!(seen["objects"][0]["partly_hidden_by"], 3);
 }

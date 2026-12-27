@@ -29,7 +29,7 @@ The `warnings` list tells what looks wrong now. Each item has a `code`:
 | `no_bone` | a `Layer` on a bone the model does not have; `has` lists up to 64 of the ones it has |
 | `not_registered` | a component without `register`: it is missing from `query` and from the saved game |
 
-In `describe`, an object with `hidden_by` has its center behind another one, even with `view` `inside`. Only what has collision counts.
+In `describe`, `hidden_by` says that another object is in the way of the whole of this one, even with `view` `inside`; `partly_hidden_by`, of only a part. Both come from a few points of it, and only what has collision hides.
 
 `bad_effect`: the pass `pass` of `World::passes` does not compile and is not drawn; `error` brings the shader error.
 

@@ -147,6 +147,25 @@ impl View {
         from.to_array()
     }
 
+    /// Points of a shape where sight is tried: its middle, and near its leftmost,
+    /// rightmost, lowest and highest corners.
+    // shortcut: five points; something thinner than the gaps between them may pass.
+    #[cfg(feature = "physics")]
+    fn samples(&self, shape: &[[Vec3; 3]]) -> Vec<Vec3> {
+        let corners = || shape.iter().flatten().copied();
+        let low = corners().fold(Vec3::INFINITY, Vec3::min);
+        let high = corners().fold(Vec3::NEG_INFINITY, Vec3::max);
+        let middle = (low + high) / 2.0;
+        let [right, up, _] = self.basis;
+        let edges = [right, -right, up, -up]
+            .into_iter()
+            .filter_map(|side| corners().max_by(|a, b| a.dot(side).total_cmp(&b.dot(side))));
+        // A little inwards, so that what only touches it does not count.
+        std::iter::once(middle)
+            .chain(edges.map(|at| at.lerp(middle, 0.05)))
+            .collect()
+    }
+
     /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
     fn bounds(&self, triangles: impl Iterator<Item = [Vec3; 3]>) -> Option<[f32; 4]> {
         let mut bounds: Option<[f32; 4]> = None;
@@ -577,7 +596,7 @@ pub(crate) fn describe(
                     let faces = terrain.faces().map(|t| t.map(|v| v + Vec3::from(at)));
                     grid.draw(&camera, id, faces)
                 }
-                _ => grid.draw(&camera, id, shape.into_iter()),
+                _ => grid.draw(&camera, id, shape.iter().copied()),
             };
             own.push((id, cells));
         }
@@ -587,14 +606,20 @@ pub(crate) fn describe(
             entry.insert("name".into(), json!(name));
         }
         entry.insert("view".into(), json!(placed));
-        // Only the centre is tried, and only what has a collider hides.
+        // Only what has a collider hides.
         #[cfg(feature = "physics")]
-        if matches!(placed, "inside" | "partial")
-            && world.get::<Terrain>(id).is_none()
-            && let Some(Pos(at)) = world.get(id)
-            && let Some(hit) = world.ray(camera.seen_from(at.into()), at, Some(id))
-        {
-            entry.insert("hidden_by".into(), json!(hit.id));
+        if matches!(placed, "inside" | "partial") && world.get::<Terrain>(id).is_none() {
+            let points = camera.samples(&shape);
+            let blocked: Vec<Id> = points
+                .iter()
+                .filter_map(|&at| world.ray(camera.seen_from(at), at.into(), Some(id)))
+                .map(|hit| hit.id)
+                .collect();
+            if let Some(&by) = blocked.first() {
+                let all = blocked.len() == points.len();
+                let key = if all { "hidden_by" } else { "partly_hidden_by" };
+                entry.insert(key.into(), json!(by));
+            }
         }
         if let Some(rect) = rect {
             entry.insert("rect".into(), json!(rect));
