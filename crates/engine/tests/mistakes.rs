@@ -289,4 +289,16 @@ fn a_good_scene_has_no_warnings_and_says_what_hides() {
     assert_eq!(seen["warnings"], json!([]));
     assert_eq!(seen["objects"][1]["hidden_by"], 1);
     assert_eq!(seen["objects"][0]["hidden_by"], Value::Null);
+    // A post before the middle of the box hides only part of it.
+    g.world.spawn((
+        Pos([0.0, 0.0, -4.0]),
+        Shape::Box([0.2, 6.0, 0.2]),
+        Collider::from(Shape::Box([0.2, 6.0, 0.2])),
+        WHITE,
+        Solid,
+    ));
+    g.handle(&json!({"op": "step", "n": 1}));
+    let seen = g.handle(&json!({"op": "describe"}));
+    assert_eq!(seen["objects"][0]["hidden_by"], Value::Null);
+    assert_eq!(seen["objects"][0]["partly_hidden_by"], 3);
 }
