@@ -119,8 +119,13 @@ struct Emitter {
     // The age of the oldest one, the time between two and how long each lasts.
     @location(7) time: vec3f,
     @location(8) seed: u32,
-    // How large one ends, how fast it turns, and 1 when it adds to what is behind.
-    @location(9) look: vec3f,
+    // How large one ends, how fast it turns, 1 when it adds to what is behind and
+    // 1 when the light falls on it.
+    @location(9) look: vec4f,
+    // The heights of what they may land on, and in w how much they bounce: under 0
+    // they go through. Then the x and z where each begins and ends.
+    @location(10) tops: vec4f,
+    @location(11) first: vec4f, @location(12) second: vec4f, @location(13) third: vec4f,
 }
 // From -1 to 1, the same for the same particle on every computer.
 fn scatter(seed: u32) -> f32 {
@@ -134,12 +139,46 @@ fn flown(v: Emitter, i: u32, age: f32) -> vec4f {
     let seed = (v.seed + i) * 3u;
     let aside = vec3f(scatter(seed), scatter(seed + 1u), scatter(seed + 2u));
     let way = v.velocity.xyz + aside * v.velocity.w;
-    let at = v.place.xyz + way * age - vec3f(0.0, v.glow.w * age * age / 2.0, 0.0);
-    return vec4f(at, max(v.place.w * mix(1.0, v.look.x, age / v.time.z), 0.001));
+    let size = max(v.place.w * mix(1.0, v.look.x, age / v.time.z), 0.001);
+    let pull = v.glow.w;
+    var at = v.place.xyz + way * age - vec3f(0.0, pull * age * age / 2.0, 0.0);
+    if v.tops.w >= 0.0 {
+        // The first of them that its path comes down on.
+        var rects = array(v.first, v.second, v.third);
+        var hit = age;
+        var floor = 0.0;
+        for (var k = 0; k < 3; k++) {
+            let top = v.tops[k] + size / 2.0;
+            let fell = v.place.y - top;
+            var t = -1.0;
+            if pull > 0.0 && fell >= 0.0 {
+                t = (way.y + sqrt(way.y * way.y + 2.0 * pull * fell)) / pull;
+            } else if pull == 0.0 && way.y < 0.0 && fell >= 0.0 {
+                t = fell / -way.y;
+            }
+            if t < 0.0 || t >= hit { continue; }
+            let on = v.place.xz + way.xz * t;
+            if all(on >= rects[k].xy) && all(on <= rects[k].zw) {
+                hit = t;
+                floor = top;
+            }
+        }
+        if hit < age {
+            // It goes up again more slowly and, when it comes down, stays.
+            let up = v.tops.w * max(pull * hit - way.y, 0.0);
+            var flight = 0.0;
+            if pull > 0.0 { flight = 2.0 * up / pull; }
+            let after = min(age - hit, flight);
+            let along = v.place.xz + way.xz * (hit + after * 0.5);
+            at = vec3f(along.x, floor + max(up * after - pull * after * after / 2.0, 0.0), along.y);
+        }
+    }
+    return vec4f(at, size);
 }
 struct Sprite {
     @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) world: vec3f,
     @location(2) @interpolate(flat) color: vec4f, @location(3) @interpolate(flat) add: f32,
+    @location(4) @interpolate(flat) lit: f32,
 }
 // A particle with a picture: a square that faces the camera.
 @vertex fn sprite(v: Emitter, @builtin(vertex_index) k: u32,
@@ -161,7 +200,8 @@ struct Sprite {
     // A little inside, for the picture repeats past its edges.
     let uv = mix(vec2f(0.01), vec2f(0.99), vec2f(corner.x + 0.5, 0.5 - corner.y));
     let seen = clamp(part * 10.0, 0.0, 1.0) * clamp((1.0 - part) * 3.0, 0.0, 1.0);
-    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.look.z);
+    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.look.z,
+        v.look.w);
 }
 @fragment fn sprite_color(v: Sprite) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv);
@@ -169,6 +209,29 @@ struct Sprite {
     let real = frame.sun_color.w == 1.0;
     var color = texel.rgb * v.color.rgb;
     if real { color = lit(color); }
+    if v.lit > 0.0 {
+        // As what faces up, but the lamps reach it from any side: it is thin.
+        let up = vec3f(0.0, 1.0, 0.0);
+        var falls = frame.ambient.rgb
+            + frame.sun_color.rgb * sunlit(v.world, up, frame.ground.w) * 0.8;
+        let list = lamps_at(v.world);
+        for (var k = 0u; k < list.y; k++) {
+            let i = reaching[list.x + k];
+            let away = lamps[i].place.xyz - v.world;
+            let distance = max(length(away), 0.0001);
+            let fade = clamp(1.0 - distance / lamps[i].place.w, 0.0, 1.0);
+            let inside = narrowed(i, -away / distance);
+            if inside == 0.0 { continue; }
+            var open = 1.0;
+            let maps = u32(lamps[i].color.w);
+            if maps > 0u && fade > 0.0 {
+                open = lamp_open(maps - 1u, lamps[i].place.xyz, v.world, up);
+            }
+            falls += lamps[i].color.rgb * fade * fade * inside * open;
+        }
+        color *= falls;
+        if !real { color = shown(lit(color)); }
+    }
     if frame.fog_end.x > 0.0 {
         let away = distance(v.world, frame.eye.xyz) - frame.fog.w;
         let span = max(frame.fog_end.x - frame.fog.w, 0.001);
@@ -185,7 +248,8 @@ struct Sprite {
     let size = one.w;
     return placed(In(v.p, v.n, vec2f(0.0), vec4f(1.0),
         vec4f(size, 0.0, 0.0, 0.0), vec4f(0.0, size, 0.0, 0.0), vec4f(0.0, 0.0, size, 0.0),
-        vec4f(at, 1.0), vec4f(0.0), vec4f(v.glow.rgb, 1.0), vec4f(0.0),
+        vec4f(at, 1.0), vec4f(v.glow.rgb * v.look.w, 0.0),
+        vec4f(v.glow.rgb * (1.0 - v.look.w), 1.0), vec4f(0.0),
         vec4f(1.0, 1.0, 0.0, 0.0), vec4f(1.0, 0.0, 1.0, 0.0)));
 }
 struct Cast {

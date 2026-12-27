@@ -48,7 +48,8 @@ impl Game {
             .register::<Shape>()
             .register::<Color>()
             .register::<Rotation>()
-            .register::<crate::Surfaced>();
+            .register::<crate::Surfaced>()
+            .register::<crate::ParticleBody>();
         #[cfg(feature = "ui")]
         let game = game.with(ui);
         #[cfg(feature = "paths")]

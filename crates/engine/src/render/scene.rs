@@ -10,8 +10,8 @@ use crate::model::{self, Asset, Skeleton};
 use crate::ragdoll::{self, Held};
 use crate::surface::Loaded;
 use crate::{
-    Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
-    Surfaced, Terrain, World, threads,
+    Color, Id, Material, Model, Opacity, ParticleBody, Particles, Pattern, Playback, Pos, Rotation,
+    Shape, Surfaced, Terrain, World, threads,
 };
 use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
@@ -380,7 +380,7 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
 }
 
 /// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
-pub(super) const EMITTER_FLOATS: usize = 19;
+pub(super) const EMITTER_FLOATS: usize = 36;
 
 /// How many particles an emitter has now, its floats and, when they have a picture,
 /// which of them show each drawing of it.
@@ -403,7 +403,9 @@ fn particles(world: &World) -> Vec<Sparks> {
         let ([vx, vy, vz], [r, g, b]) = (one.velocity, one.color);
         let oldest = (now - first as f64 / rate) as f32;
         let seed = id.0.wrapping_mul(1_000_003).wrapping_add(first as u64) as u32;
-        let floats = [
+        let made = world.get::<ParticleBody>(id).unwrap_or_default();
+        let mut floats = [0.0; EMITTER_FLOATS];
+        floats[..20].copy_from_slice(&[
             x,
             y,
             z,
@@ -423,7 +425,24 @@ fn particles(world: &World) -> Vec<Sparks> {
             one.end.max(0.0),
             one.spin.to_radians(),
             f32::from(u8::from(one.add)),
-        ];
+            f32::from(u8::from(made.lit)),
+        ]);
+        floats[23] = -1.0;
+        if let Some(bounce) = made.bounce {
+            floats[23] = bounce.clamp(0.0, 1.0);
+            // As far to the sides as one may go.
+            let reach = (vx.abs().max(vz.abs()) + one.spread.abs()) * one.life + 0.5;
+            let below = under(world, [x, y, z], reach);
+            for k in 0..3 {
+                // One that nothing is over begins after it ends.
+                let (top, rect) = below
+                    .get(k)
+                    .copied()
+                    .unwrap_or((0.0, [1.0, 1.0, -1.0, -1.0]));
+                floats[20 + k] = top;
+                floats[24 + 4 * k..28 + 4 * k].copy_from_slice(&rect);
+            }
+        }
         let count = (end - first + 1).max(0) as u32;
         // By age, so those at the same drawing are together.
         let shows = |i: u32| {
@@ -441,6 +460,35 @@ fn particles(world: &World) -> Vec<Sparks> {
     let away = |one: &Sparks| eye.distance(Vec3::from_slice(&one.1));
     all.sort_by(|a, b| away(b).total_cmp(&away(a)));
     all
+}
+
+/// The highest three of what particles that leave `at` may land on: the height, and
+/// the x and z where it begins and ends.
+fn under(world: &World, at: [f32; 3], reach: f32) -> Vec<(f32, [f32; 4])> {
+    let [x, y, z] = at;
+    let mut found = vec![];
+    #[cfg(feature = "physics")]
+    for (id, _) in world.each::<crate::Solid>() {
+        let Some(crate::Collider::Box([w, h, d])) = world.get(id) else {
+            continue;
+        };
+        let Some(Pos([cx, cy, cz])) = world.get(id) else {
+            continue;
+        };
+        // shortcut: as if it were not turned.
+        let rect = [cx - w / 2.0, cz - d / 2.0, cx + w / 2.0, cz + d / 2.0];
+        let near = rect[0] <= x + reach && rect[2] >= x - reach;
+        if near && rect[1] <= z + reach && rect[3] >= z - reach && cy + h / 2.0 <= y {
+            found.push((cy + h / 2.0, rect));
+        }
+    }
+    // shortcut: the terrain is taken as flat, at its height under the emitter.
+    if let Some(ground) = world.ground(x, z).filter(|&ground| ground <= y) {
+        found.push((ground, [x - reach, z - reach, x + reach, z + reach]));
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(3);
+    found
 }
 
 /// What makes two models the same triangles.
