@@ -321,7 +321,7 @@ mod tests {
             }
             w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([90.0, 1.0, 90.0])));
             let surface =
-                w.load_surface("fn surface(at: Point, base: Surface) -> Surface { base }");
+                w.load_surface("fn surface(at: Point, base: Surface) -> Surface { return base; }");
             for i in 0..8 {
                 let at = Pos([i as f32 * 4.0 - 16.0, 3.0, -4.0]);
                 w.spawn((at, Shape::Sphere(0.7), surface));
