@@ -126,6 +126,7 @@ fn pool(w: &mut World) -> Id {
 - Alpha below 0.5 cuts out, in the shadow too; with `Opacity`, it fades. The shadow does not know `base.color` or `base.normal`: cut by `local`, `uv`, `time` or `values`.
 - `displace` does not redo the normal (give yours in `surface`) nor changes collision, `describe` or clicks. A vertex that does not exist does not move: a box only has its corners; for waves use a `Model` with a dense mesh or a sphere.
 - It takes the place of `Pattern::Checker` and `Grid`; `Pattern::Image` and the model's texture arrive in `base.color`. It does not work on `Terrain`, particles or `Beam`; light probes see the object without it.
+- Your code sees only `Point`, `Surface`, the `as_*` looks and what it declares; the rest of the engine's shader is out of reach, so engine changes do not break it. Your functions may have any name.
 - WGSL with an error does not crash the game: the object comes out without the surface and `describe` warns `bad_surface` with the line. No `@binding` or `override`.
 - Cost: each surface is a separate draw, the scene stops choosing what is visible on the card and, if the code uses `time`, shadows are redone every step.
 

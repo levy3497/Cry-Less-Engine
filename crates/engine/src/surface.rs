@@ -32,9 +32,53 @@ pub(crate) struct Loaded {
 
 /// Whether the game's code has a function of this name.
 fn defines(code: &str, name: &str) -> bool {
-    let name = format!("fn {name}(");
     let mut lines = code.lines().map(|l| l.split("//").next().unwrap_or(l));
-    lines.any(|line| line.contains(&name))
+    lines.any(|line| {
+        let mut after = line.split("fn ").skip(1);
+        after.any(|rest| {
+            let rest = rest.trim_start().strip_prefix(name);
+            rest.is_some_and(|rest| rest.trim_start().starts_with('('))
+        })
+    })
+}
+
+/// What of the engine's shader a surface of the game may use: `Point`, `Surface`
+/// and the ready looks. The rest may change at any time.
+fn public(engine: &str) -> &str {
+    let from = engine.find("// What a surface of the game reads");
+    let to = engine.find("// The game's `fn` takes the place");
+    &engine[from.expect("start of the public part")..to.expect("its end")]
+}
+
+/// The game's code with its functions that have the name of one of the engine's
+/// renamed, so that a new one of ours does not break a game.
+// shortcut: functions only; a game `struct` or `const` named as one of ours still
+// fails to compile. Rename those too if one ever does.
+fn apart(own: &str, engine: &str) -> String {
+    let ours = engine.lines().filter(|line| !line.ends_with("// hook"));
+    let mut own = own.to_owned();
+    for name in ours.filter_map(|line| line.split_once("fn ")?.1.split_once('(')) {
+        if defines(&own, name.0) {
+            own = renamed(&own, name.0);
+        }
+    }
+    own
+}
+
+/// `code` with each use of the function `name` as `game_name`.
+fn renamed(code: &str, name: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+    let mut out = String::with_capacity(code.len());
+    let mut copied = 0;
+    for (at, _) in code.match_indices(name) {
+        let after = code[at + name.len()..].trim_start();
+        if after.starts_with('(') && !code[..at].ends_with(word) {
+            out += &code[copied..at];
+            out += "game_";
+            copied = at;
+        }
+    }
+    out + &code[copied..]
 }
 
 /// The object shader with the game's functions in place of the engine's. The game's
@@ -48,7 +92,7 @@ pub(crate) fn whole(own: &str, engine: &str) -> String {
                 .any(|name| line.starts_with(&format!("fn {name}(")) && defines(own, name))
     });
     let kept: Vec<&str> = kept.collect();
-    format!("{own}\n{}", kept.join("\n"))
+    format!("{}\n{}", apart(own, engine), kept.join("\n"))
 }
 
 fn check(own: &str) -> Result<(), String> {
@@ -56,21 +100,24 @@ fn check(own: &str) -> Result<(), String> {
     if !defines(own, "surface") && !defines(own, "displace") {
         return Err("a surface defines `fn surface` or `fn displace`".into());
     }
-    let parse = |code: &str| naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code));
-    let engine = include_str!("render.wgsl");
-    let code = whole(own, engine);
-    let module = parse(&code)?;
-    Validator::new(ValidationFlags::all(), Capabilities::MULTISAMPLED_SHADING)
-        .validate(&module)
-        .map_err(|e| e.emit_to_string(&code))?;
-    let added = |m: &naga::Module| {
-        let bound = m.global_variables.iter();
-        let bound = bound.filter(|(_, v)| v.binding.is_some()).count();
-        (bound, m.overrides.len(), m.entry_points.len())
+    let compiled = |code: &str| {
+        let module = naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code))?;
+        Validator::new(ValidationFlags::all(), Capabilities::MULTISAMPLED_SHADING)
+            .validate(&module)
+            .map_err(|e| e.emit_to_string(code))?;
+        Ok::<_, String>(module)
     };
-    if added(&module) != added(&parse(engine)?) {
+    let engine = include_str!("render.wgsl");
+    // Alone with the public part first, so that nothing else of ours is in reach.
+    let alone = compiled(&format!("{own}\n{}", public(engine)))?;
+    let bound = alone
+        .global_variables
+        .iter()
+        .any(|(_, v)| v.binding.is_some());
+    if bound || !alone.overrides.is_empty() || !alone.entry_points.is_empty() {
         return Err("a surface cannot have `@binding`, `override` or entry points".into());
     }
+    compiled(&whole(own, engine))?;
     Ok(())
 }
 
@@ -253,6 +300,33 @@ mod tests {
             floor(6.0),
             floor(0.0)
         );
+    }
+
+    #[test]
+    fn a_surface_sees_only_the_public_part_of_the_engine() {
+        for inside in [
+            "f32(arrayLength(&lamps))",
+            "lit(base.color).x",
+            "scatter(1u)",
+        ] {
+            let code = format!(
+                "fn surface(at: Point, base: Surface) -> Surface {{
+                    var s = base;
+                    s.alpha = {inside};
+                    return s;
+                }}"
+            );
+            assert!(check(&code).is_err(), "{inside}");
+        }
+        // Names that the engine also has, one of them of an entry point.
+        let own = "fn lit(x: f32) -> f32 { return x; }
+            fn shadow (x: f32) -> f32 { return lit(x); }
+            fn surface(at: Point, base: Surface) -> Surface {
+                var s = as_leaf(at, base);
+                s.alpha = shadow(1.0);
+                return s;
+            }";
+        assert_eq!(check(own), Ok(()));
     }
 
     #[test]
