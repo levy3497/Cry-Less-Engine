@@ -900,9 +900,9 @@ impl Scene {
         self::solids(world, &mut solids, seconds, |id| {
             !world.hides(id) && !moves(id)
         });
-        // shortcut: with a surface in the scene the processor chooses what is seen.
         let owns = !all && world.ecs.query::<&Surfaced>().iter().next().is_some();
-        let unsorted = !all && !owns && poses.culled_by_gpu && solids.len() >= culling::LEAST;
+        // The GPU chooses among the plain ones; those with a surface, the processor.
+        let unsorted = !all && poses.culled_by_gpu && solids.len() >= culling::LEAST;
         // The surface of an object, if it compiles; the light probes see none.
         // Outside the closure: the world itself cannot go to other cores.
         let loaded = &world.surfaces;
@@ -946,7 +946,6 @@ impl Scene {
             if moves {
                 caught = [true; PASSES];
             }
-            let hidden = if unsorted { 0 } else { hidden };
             if let Some((surface, values, _)) = own {
                 let at = place();
                 for (mesh, piece) in pieces(shape) {
@@ -964,6 +963,7 @@ impl Scene {
                 }
                 return;
             }
+            let hidden = if unsorted { 0 } else { hidden };
             if out.made[k].as_ref().is_none_or(|made| made.of != *one) {
                 let mut made = Placed {
                     of: *one,
@@ -1260,7 +1260,8 @@ impl Scene {
         let mut model_triangles = [0; lod::LEVELS];
         let probed = all;
         for mut group in groups {
-            if !unsorted {
+            let by_gpu = unsorted && group.surface.is_none();
+            if !by_gpu {
                 group.members.sort_by_key(|member| !member.3);
             }
             let all = group.members.len() as u32;
@@ -1277,7 +1278,7 @@ impl Scene {
                 posed.push(Posed {
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
                     surface: group.surface,
-                    count: match (mixed, unsorted) {
+                    count: match (mixed, by_gpu) {
                         (true, _) => [0, all],
                         (false, true) => [all, all],
                         (false, false) => [visible, all],
@@ -1541,6 +1542,30 @@ mod tests {
         w.spawn((Pos::default(), Shape::Cylinder { radius, height }));
         let scene = Scene::new(&w, (EDGE, EDGE), &mut Default::default());
         assert_eq!(scene.shapes, [[1, 3], [2, 2], [2, 2], [1, 1]]);
+    }
+
+    #[test]
+    fn a_surface_leaves_the_gpu_choosing_the_rest() {
+        let mut w = world(|_| ());
+        let surface =
+            w.load_surface("fn surface(at: Point, base: Surface) -> Surface { return base; }");
+        for i in 0..culling::LEAST {
+            w.spawn((Pos([i as f32, 0.0, 0.0]), Shape::Sphere(0.4)));
+        }
+        // One seen, one behind the camera.
+        for eye_side in [0.0, 2.0] {
+            let at = Vec3::from(w.camera.target).lerp(w.camera.eye.into(), eye_side);
+            let values = [0.0; 4];
+            let own = Surfaced { surface, values };
+            w.spawn((Pos(at.into()), Shape::Box([0.5; 3]), own));
+        }
+        let mut poses = Poses {
+            culled_by_gpu: true,
+            ..Default::default()
+        };
+        let scene = Scene::new(&w, (EDGE, EDGE), &mut poses);
+        assert!(scene.unsorted);
+        assert_eq!(scene.own[0].count, [1, 2]);
     }
 
     #[test]

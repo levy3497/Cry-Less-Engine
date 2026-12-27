@@ -81,7 +81,8 @@ pub(super) fn batches(
     }
     for (i, part) in scene.posed.iter().enumerate() {
         let [seen, count] = part.count;
-        if count == 0 {
+        // Those with a surface the processor chooses and draws.
+        if count == 0 || part.surface.is_some() {
             continue;
         }
         let skeleton = &part.pose.skeleton;
@@ -319,6 +320,12 @@ mod tests {
                 ));
             }
             w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([90.0, 1.0, 90.0])));
+            let surface =
+                w.load_surface("fn surface(at: Point, base: Surface) -> Surface { return base; }");
+            for i in 0..8 {
+                let at = Pos([i as f32 * 4.0 - 16.0, 3.0, -4.0]);
+                w.spawn((at, Shape::Sphere(0.7), surface));
+            }
             let model = w.load_model(include_bytes!("../../fixtures/clips.glb"));
             for i in 0..30 {
                 w.spawn((Pos([i as f32 * 2.5 - 36.0, 2.0, 1.0]), model.clone()));

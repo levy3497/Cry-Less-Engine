@@ -699,10 +699,10 @@ impl Renderer {
         let camera = cascade.is_none();
         let casts = |i: u32| cascade.is_none_or(|c| scene.casts[i as usize][c]);
         let Some(placed) = placed else { return };
-        if let Some(chosen) = &scene.chosen
-            && cascade.is_none_or(|c| c < shadow::CASCADES)
-        {
-            return self.chosen(pass, scene, placed, chosen, cascade);
+        let chosen = scene.chosen.as_ref();
+        let chosen = chosen.filter(|_| cascade.is_none_or(|c| c < shadow::CASCADES));
+        if let Some(chosen) = chosen {
+            self.chosen(pass, scene, placed, chosen, cascade);
         }
         pass.set_vertex_buffer(1, placed.slice(..));
         pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -734,23 +734,25 @@ impl Renderer {
             pass.set_bind_group(1, &self.white[skin], &[]);
         };
         let (mut vertex, mut instance) = (0, 0);
-        for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
-            let count = if camera { visible } else { all };
-            tiled(pass, vertex..vertex + size, instance, count);
-            (vertex, instance) = (vertex + size, instance + all);
-        }
-        for part in scene.posed.iter().filter(|part| part.surface.is_none()) {
-            let [visible, all] = part.count;
-            let count = if camera { visible } else { all };
-            if self.model(pass, part, skin) {
-                for instances in taken(part.instance, count) {
-                    pass.draw_indexed(part.indices.clone(), part.vertex, instances);
+        if chosen.is_none() {
+            for (size, [visible, all]) in self.sizes.into_iter().zip(scene.shapes) {
+                let count = if camera { visible } else { all };
+                tiled(pass, vertex..vertex + size, instance, count);
+                (vertex, instance) = (vertex + size, instance + all);
+            }
+            for part in scene.posed.iter().filter(|part| part.surface.is_none()) {
+                let [visible, all] = part.count;
+                let count = if camera { visible } else { all };
+                if self.model(pass, part, skin) {
+                    for instances in taken(part.instance, count) {
+                        pass.draw_indexed(part.indices.clone(), part.vertex, instances);
+                    }
                 }
             }
+            self.lands.draw(pass, &scene.lands, cascade, |i| {
+                tile(i).map_or(&self.white[skin], |t| t.1)
+            });
         }
-        self.lands.draw(pass, &scene.lands, cascade, |i| {
-            tile(i).map_or(&self.white[skin], |t| t.1)
-        });
         // Last, for they change the pipeline.
         let own = |i: usize| match cascade {
             Some(_) => self.own.get(i)?.as_ref().map(|own| &own.caster),
