@@ -77,6 +77,11 @@ fn as_cloth(at: Point, base: Surface) -> Surface {
 // The game's `fn` takes the place of the one of the same name, see `surface.rs`.
 fn surface(at: Point, base: Surface) -> Surface { return base; } // hook
 fn displace(at: Point) -> vec3f { return vec3f(0.0); } // hook
+fn relight(at: Point, s: Surface, light: vec3f) -> vec3f { return light; } // hook
+// The object's own picture at any place of it, for a surface of the game: the image
+// of its `Pattern` or the texture of its model; white without one. Out of the public
+// part for it reads a binding, see `surface.rs`.
+fn picture(uv: vec2f, level: f32) -> vec4f { return textureSampleLevel(image, image_sampler, uv, level); }
 // The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
 // The aim is what `narrowed` takes. The top is of the image that a `Spot` throws, longer
 // the narrower it is, and in w the layer of the image; 0 without one.
@@ -798,7 +803,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     // The realistic look stays as light: the tone curve comes after, over the image.
     // A picture of the game shines through itself, not as one flat color.
     let glow = lit(look.glow) * select(vec3f(1.0), lit(drawn.rgb), v.pattern.w == 3.0);
-    var color = light + glow + lit(shines);
+    var color = relight(at, look, light) + glow + lit(shines);
     if !real { color = shown(color); }
     if frame.fog_end.x > 0.0 {
         let away = distance(v.world, frame.eye.xyz) - frame.fog.w;

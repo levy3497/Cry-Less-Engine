@@ -1756,7 +1756,7 @@ fn caster_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
     let image = group(&[
         entry(
             0,
-            wgpu::ShaderStages::FRAGMENT,
+            wgpu::ShaderStages::VERTEX_FRAGMENT,
             wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -1765,7 +1765,7 @@ fn caster_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         ),
         entry(
             1,
-            wgpu::ShaderStages::FRAGMENT,
+            wgpu::ShaderStages::VERTEX_FRAGMENT,
             wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         ),
     ]);
@@ -1860,8 +1860,8 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
     ]);
     let float = Sample::Float { filterable: true };
     let image = group(&[
-        (Stages::FRAGMENT, texture(float, Shape::D2)),
-        (Stages::FRAGMENT, Type::Sampler(Sampler::Filtering)),
+        (Stages::VERTEX_FRAGMENT, texture(float, Shape::D2)),
+        (Stages::VERTEX_FRAGMENT, Type::Sampler(Sampler::Filtering)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
         (Stages::FRAGMENT, texture(float, Shape::D2)),
