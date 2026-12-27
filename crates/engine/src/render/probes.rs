@@ -181,8 +181,13 @@ impl Renderer {
         let size = grid.step * Vec3::from(grid.count.map(|c| (c - 1) as f32));
         let middle = grid.origin + size / 2.0;
         // What shades the box from somewhat outside of it, too.
-        let cascade = || shadow::Cascade::around(world, middle, size.length() / 2.0 + 4.0);
-        let still = Scene::still(world, std::array::from_fn(|_| cascade()), &mut self.still);
+        // Only the first is read; nor does `Sky::sky_shade` count inside the box.
+        let cascades = std::array::from_fn(|i| {
+            let mut one = shadow::Cascade::around(world, middle, size.length() / 2.0 + 4.0);
+            one.off |= i > 0;
+            one
+        });
+        let still = Scene::still(world, cascades, &mut self.still);
         let lamps = lamps(world);
         let seen = Seen {
             grid,
@@ -298,8 +303,10 @@ impl Renderer {
                 for cascade in &still.cascades {
                     frame.extend(cascade.matrix.to_cols_array());
                 }
-                for cascade in &still.cascades {
-                    frame.extend(cascade.measures());
+                for (i, cascade) in still.cascades.iter().enumerate() {
+                    let measures = cascade.measures();
+                    // The last one says how much `Sky::sky_shade` takes: nothing.
+                    frame.extend(if i < 4 { measures } else { [0.0; 4] });
                 }
                 let add = sky.toward_sun().extend(1.0);
                 frame.extend(at.extend(lamps.len() as f32).to_array());
@@ -403,7 +410,7 @@ impl Renderer {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.meshes(still, &mut encoder);
         let placed = job.placed.as_ref();
-        for i in 0..shadow::CASCADES {
+        for i in 0..self.shadows.count() {
             self.objects(
                 &mut self.shadows.pass(&mut encoder, i),
                 still,

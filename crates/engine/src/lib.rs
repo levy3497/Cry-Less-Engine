@@ -198,6 +198,19 @@ pub struct Particles {
     pub add: bool,
 }
 
+/// What the `Particles` of the same object are made of. Without it they shine by
+/// themselves and go through everything.
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+pub struct ParticleBody {
+    /// The sun, the sky and the lamps light them, in place of their own glow.
+    #[serde(default)]
+    pub lit: bool,
+    /// They land on the tops of the `Solid` boxes and on the terrain under the
+    /// emitter, and bounce once with this share of their speed, from 0 to 1.
+    #[serde(default)]
+    pub bounce: Option<f32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize, Default)]
 pub struct Camera {
     pub eye: [f32; 3],

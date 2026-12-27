@@ -12,8 +12,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
-/// The fourth map is only drawn with `Sky::fine_shadows`.
-pub(super) const CASCADES: usize = 4;
+/// Four of the sun, the last only with `Sky::fine_shadows`, then the one seen
+/// from above for `Sky::sky_shade`.
+pub(super) const CASCADES: usize = SUNS + 1;
+const SUNS: usize = 4;
+/// From the middle to a side of the map seen from above, in metres.
+const OVERHEAD: f32 = 40.0;
 /// How far each map reaches, as a part of `World::shadows`. A camera whose target
 /// is farther than that stretches the last one.
 /// How many lamps cast a shadow, the side of each of their six maps and how near
@@ -23,8 +27,8 @@ const LAMP_SIZE: u32 = 512;
 const LAMP_NEAR: f32 = 0.05;
 /// The maps that the casters are told apart for: the cascades, then the lamps.
 pub(crate) const PASSES: usize = CASCADES + LAMPS;
-const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0, 1.0];
-const FINE_ENDS: [f32; CASCADES] = [7.0 / 160.0, 20.0 / 160.0, 55.0 / 160.0, 1.0];
+const ENDS: [f32; SUNS] = [15.0 / 160.0, 50.0 / 160.0, 1.0, 1.0];
+const FINE_ENDS: [f32; SUNS] = [7.0 / 160.0, 20.0 / 160.0, 55.0 / 160.0, 1.0];
 /// The last part of each map mixes with the next one; `render.wgsl` has the same.
 const BLEND: f32 = 0.1;
 /// How far toward the sun an object still casts a shadow into the view.
@@ -61,6 +65,30 @@ impl Cascade {
             half,
             fine: false,
             off: world.shadows.is_nan() || world.shadows <= 0.0,
+        }
+    }
+
+    /// The map seen from above, with `Sky::sky_shade` in place of how far it
+    /// reaches.
+    pub fn overhead(world: &World) -> Self {
+        let much = if world.sky.sky_shade > 0.0 {
+            world.sky.sky_shade.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let turn = look_to_mat4(Vec3::ZERO, Vec3::NEG_Y, Vec3::X);
+        // In steps of 5 m, which are whole texels: the map is drawn again only
+        // when the eye goes past one.
+        let eye = turn.transform_point3(world.camera.eye.into());
+        let center = (eye / 5.0).round() * 5.0;
+        let half = OVERHEAD;
+        let sides = orthographic(-half, half, -half, half, -REACH, half);
+        Self {
+            matrix: sides * Mat4::from_translation(-center) * turn,
+            end: much,
+            half,
+            fine: true,
+            off: much <= 0.0,
         }
     }
 
@@ -105,11 +133,14 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
     // The maps still need a size when off.
     let reach = if off { 1.0 } else { world.shadows.min(FAR) };
     let fine = world.sky.fine_shadows;
-    let used = if fine { CASCADES } else { CASCADES - 1 };
+    let used = if fine { SUNS } else { SUNS - 1 };
     let mut ends = if fine { FINE_ENDS } else { ENDS }.map(|part| part * reach);
     ends[used - 1] = ends[used - 1].max(target * 1.25).min(FAR);
-    ends[CASCADES - 1] = ends[used - 1];
+    ends[SUNS - 1] = ends[used - 1];
     std::array::from_fn(|i| {
+        if i == SUNS {
+            return Cascade::overhead(world);
+        }
         let start = if i == 0 {
             0.0
         } else {
@@ -312,7 +343,8 @@ impl Shadows {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let (cascades, map) = layers(device, &pipeline, SHADOW_SIZE, CASCADES);
+        // The others are made when something asks for them.
+        let (cascades, map) = layers(device, &pipeline, SHADOW_SIZE, SUNS - 1);
         // Next to nothing until a lamp asks for a shadow.
         let (_, lamp_map) = layers(device, &pipeline, 1, 1);
         Self {
@@ -336,6 +368,14 @@ impl Shadows {
         lanterns: &[Lantern],
         time: f32,
     ) -> Vec<f32> {
+        let needed = match cascades.iter().rposition(|one| !one.off) {
+            Some(last) => (last + 1).max(SUNS - 1),
+            None => SUNS - 1,
+        };
+        if self.cascades.len() < needed {
+            (self.cascades, self.map) = layers(device, &self.pipeline, SHADOW_SIZE, needed);
+            self.sun = [None; CASCADES];
+        }
         for (cascade, (matrix, ..)) in cascades.iter().zip(&self.cascades) {
             queue.write_buffer(matrix, 0, &bytes(&cascade.matrix.to_cols_array()));
             queue.write_buffer(matrix, 64, &bytes(&[time, 0.0, 0.0, 0.0]));
@@ -401,6 +441,11 @@ impl Shadows {
         self.sun = [None; CASCADES];
     }
 
+    /// How many maps of the sun there are now.
+    pub fn count(&self) -> usize {
+        self.cascades.len()
+    }
+
     /// The pass that fills one map of the sun; the caller draws the casters in it.
     pub fn pass<'a>(
         &self,
@@ -442,6 +487,27 @@ mod tests {
     use crate::{Light, Pos, Rotation, Shape, Terrain};
     use gltf::texture::WrappingMode;
 
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn sky_shade_darkens_under_a_roof_and_not_the_open_floor() {
+        let floor = |sky_shade: f32| {
+            let world = world(|w| {
+                (w.sky.sky_shade, w.shadows) = (sky_shade, 0.0);
+                // Only the light from all around.
+                w.sky.sun_color = [0.0; 3];
+                w.camera.eye = [0.0, 1.0, 6.0];
+                w.camera.target = [0.0, 0.0, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([20.0, 1.0, 20.0])));
+                w.spawn((Pos([0.0, 2.0, 0.0]), Shape::Box([2.0, 0.2, 4.0])));
+            });
+            // Under the roof, then beside it.
+            look(&world, [[50, 50], [2, 50]]).map(|c| i32::from(c[1]))
+        };
+        let ([under, open], [shaded, left]) = (floor(0.0), floor(1.0));
+        assert!(under - shaded > 20, "{under} {shaded}");
+        assert!((open - left).abs() <= 2, "{open} {left}");
+    }
+
     /// Smaller moves than a texel, in every direction and also with a turn.
     #[test]
     fn a_moving_camera_moves_the_maps_by_whole_texels() {
@@ -482,7 +548,7 @@ mod tests {
                 (w.camera.eye, w.camera.fov_degrees) = (eye, fov);
                 let view = crate::describe::View::new(&w, frame);
                 let mut start = 0.0;
-                for (i, cascade) in cascades(&w, frame).iter().enumerate() {
+                for (i, cascade) in cascades(&w, frame).iter().take(SUNS).enumerate() {
                     for n in 0..27 {
                         let [x, y, z] = [n % 3, n / 3 % 3, n / 9].map(|v| v as f32 / 2.0);
                         let (from, to) = view.ray([x, y]);

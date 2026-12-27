@@ -54,9 +54,9 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 /// Of an emitter of particles, in place of an instance.
-const EMITTER: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+const EMITTER: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32,
-    9 => Float32x3];
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4, 13 => Float32x4];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
@@ -1189,7 +1189,7 @@ impl Renderer {
         self.own_pipelines(&scene, (into, if sky.msaa { msaa::SAMPLES } else { 1 }));
         self.mark(encoder, 0);
         let old = self.shadows.old(&scene, self.moved);
-        for i in (0..shadow::CASCADES).filter(|&i| old[i]) {
+        for i in (0..self.shadows.count()).filter(|&i| old[i]) {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
                 &scene,
@@ -2318,6 +2318,46 @@ pub(crate) mod tests {
             let i = (y * EDGE as usize + x) * 4;
             [pixels[i], pixels[i + 1], pixels[i + 2]]
         })
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn particles_land_on_a_solid_box_and_take_the_light() {
+        let drawn = |lit: bool, bounce: Option<f32>, sun: f32| {
+            let world = world(|w| {
+                (w.camera.eye, w.camera.target) = (FRONT, [0.0; 3]);
+                (w.sky.sun_color, w.sky.ambient) = ([sun; 3], [0.0; 3]);
+                w.sky.background = [0.0; 3];
+                // A thin floor, seen edge on in the middle of the image.
+                w.spawn((
+                    Pos([0.0, -0.05, 0.0]),
+                    crate::Collider::Box([6.0, 0.1, 6.0]),
+                    crate::Solid,
+                ));
+                let falling = crate::Particles {
+                    rate: 60.0,
+                    life: 2.0,
+                    velocity: [0.0, -2.0, 0.0],
+                    size: 0.4,
+                    end: 1.0,
+                    color: [0.0, 1.0, 0.0],
+                    ..Default::default()
+                };
+                let made = crate::ParticleBody { lit, bounce };
+                w.spawn((Pos([0.0, 1.0, 0.0]), falling, made));
+                w.tick = 200;
+            });
+            // Over the floor and under it.
+            let [over, under] = look(&world, [[50, 45], [50, 70]]);
+            (over[1], under[1])
+        };
+        let (over, under) = drawn(false, None, 1.0);
+        assert!(over > 200 && under > 200, "{over} {under}");
+        let (over, under) = drawn(false, Some(0.0), 1.0);
+        assert!(over > 200 && under < 50, "{over} {under}");
+        let (dark, _) = drawn(true, None, 0.0);
+        assert!(dark < 50, "{dark}");
     }
 
     #[cfg(feature = "effects")]
