@@ -37,9 +37,37 @@ pub(crate) struct Placed {
     pub missing: Option<char>,
 }
 
+/// Lets a context draw the letters of a font of the game, those that the ones before
+/// it lack. Again with the same one does nothing.
+fn add(context: &Context, font: &'static [u8]) {
+    use egui::epaint::text::{FontData, FontInsert, FontPriority, InsertFontFamily};
+    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace];
+    let families = families.map(|family| InsertFontFamily {
+        family,
+        priority: FontPriority::Lowest,
+    });
+    context.add_font(FontInsert::new(
+        &format!("game {:p}", font.as_ptr()),
+        FontData::from_static(font),
+        families.into(),
+    ));
+}
+
+impl crate::World {
+    /// A font of the game, from the bytes of a TTF or OTF file, normally
+    /// `include_bytes!`, for the letters that the engine's own lacks, in `Text` and in
+    /// menus: another alphabet, symbols, icons. Call it in `setup`. A file that is not
+    /// a font stops the game.
+    pub fn add_font(&mut self, font: &'static [u8]) {
+        self.fonts.push(font);
+        add(self.parts.ui.context(), font);
+    }
+}
+
 /// Lays out the lines of a frame, for the renderer and for `describe`.
 pub(crate) fn paint(
     context: &Context,
+    fonts: &[&'static [u8]],
     lines: &[Text],
     (width, height): (u32, u32),
 ) -> (Vec<Placed>, FullOutput) {
@@ -52,6 +80,7 @@ pub(crate) fn paint(
     for viewport in input.viewports.values_mut() {
         viewport.native_pixels_per_point = Some(scale);
     }
+    fonts.iter().for_each(|font| add(context, font));
     context.begin_pass(input);
     let painter = context.layer_painter(LayerId::background());
     let placed = lines
@@ -110,9 +139,9 @@ thread_local! {
 }
 
 /// Where each line lands, without drawing it.
-pub(crate) fn place(lines: &[Text], frame: (u32, u32)) -> Vec<Placed> {
+pub(crate) fn place(lines: &[Text], fonts: &[&'static [u8]], frame: (u32, u32)) -> Vec<Placed> {
     MEASURE.with(|context| {
-        let (placed, mut output) = paint(context, lines, frame);
+        let (placed, mut output) = paint(context, fonts, lines, frame);
         // egui panics when texture changes are dropped by accident.
         output.textures_delta.clear();
         placed
@@ -124,13 +153,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_font_of_the_game_is_taken_once_and_text_still_lands() {
+        let all = egui::FontDefinitions::default();
+        let std::borrow::Cow::Borrowed(font) = all.font_data.values().next().unwrap().font else {
+            panic!("the font of egui is not borrowed");
+        };
+        let mut w = crate::World::default();
+        w.add_font(font);
+        let line = Text::new("a", [0.5, 0.5]);
+        for _ in 0..2 {
+            let [placed] = &place(std::slice::from_ref(&line), &w.fonts, (640, 480))[..] else {
+                panic!()
+            };
+            assert!(placed.missing.is_none() && placed.rect[2] > 0);
+        }
+    }
+
+    #[test]
     fn a_long_line_at_a_corner_stays_inside_the_frame() {
         for position in [[0., 0.], [1., 1.]] {
             let line = Text {
                 size: 255,
                 ..Text::new("W".repeat(64), position)
             };
-            let [placed] = &place(&[line], (640, 480))[..] else {
+            let [placed] = &place(&[line], &[], (640, 480))[..] else {
                 panic!()
             };
             let [x, y, w, h] = placed.rect;
@@ -142,6 +188,6 @@ mod tests {
     #[test]
     fn letters_the_font_lacks_are_told() {
         let line = Text::new("olá ção 漢", [0.5, 0.5]);
-        assert_eq!(place(&[line], (640, 480))[0].missing, Some('漢'));
+        assert_eq!(place(&[line], &[], (640, 480))[0].missing, Some('漢'));
     }
 }
