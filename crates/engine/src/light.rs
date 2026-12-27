@@ -42,6 +42,10 @@ pub struct Sky {
     pub focus: f32,
     /// How soft the edges of the sun's shadows are: 1 is normal, 0 leaves them hard.
     pub soft: f32,
+    /// How many `Probes` a window makes again at each frame when what they see
+    /// changes, showing the old light meanwhile; each is made three times, once
+    /// for each bounce. 0 makes all at once, which stops the game for a moment.
+    pub probes_per_frame: f32,
     /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
     /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
@@ -117,6 +121,7 @@ impl Sky {
             contact: 0.0,
             focus: 0.0,
             soft: 0.0,
+            probes_per_frame: 0.0,
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,
