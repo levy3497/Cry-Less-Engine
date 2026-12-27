@@ -719,7 +719,9 @@ pub(crate) fn describe(
         data["terrain_blocks"] = blocks;
     }
     // How many in each cascade of the sun's shadows, the nearest first.
-    data["shadow_casters"] = json!(scene.shadows);
+    // The fourth map only exists with `Sky::fine_shadows`.
+    let maps = if world.sky.fine_shadows { 4 } else { 3 };
+    data["shadow_casters"] = json!(scene.shadows[..maps]);
     let lamps = lamps(world);
     let lights: Vec<Value> = lamps
         .iter()
