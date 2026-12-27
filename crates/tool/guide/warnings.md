@@ -37,4 +37,4 @@ In `describe`, an object with `hidden_by` has its center behind another one, eve
 
 `no_effect`: `what` is on and does not change the image; `needs` says what it needs. When it is about objects, `ids` brings up to 5 of them and `total` how many there are. `set` also answers with it. Turn on what is missing or remove the option.
 
-In `model_ignored`, `ignored` brings `second_uv`, `nearest_filter`, `morph_targets`, `more_than_4_joints`, `cameras` or the name of a glTF extension.
+In `model_ignored`, `ignored` brings `second_uv`, `morph_targets`, `more_than_4_joints`, `cameras` or the name of a glTF extension.

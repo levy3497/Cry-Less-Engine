@@ -967,7 +967,7 @@ mod tests {
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 6] = [
+        let cases: [(Edit, &[&str]); 5] = [
             (
                 |t| {
                     t["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(1);
@@ -975,10 +975,6 @@ mod tests {
                         json!(1);
                 },
                 &["second_uv"],
-            ),
-            (
-                |t| t["samplers"][0]["magFilter"] = json!(9728),
-                &["nearest_filter"],
             ),
             (
                 |t| t["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}]),

@@ -336,6 +336,8 @@ pub struct World {
     /// Of the first picture of each `load_sheet`, how many there are and how many
     /// show per second.
     sheets: std::collections::BTreeMap<usize, (usize, f32)>,
+    /// The pictures of `pixelated`.
+    pixelated: std::collections::BTreeSet<usize>,
 }
 
 impl World {

@@ -225,6 +225,15 @@ impl crate::World {
         Picture(first)
     }
 
+    /// Shows a picture close up as squares, not blended, as pixel art asks: on
+    /// shapes, terrain and particles, all drawings of a sheet. Gives it back, as in
+    /// `w.pixelated(w.load_image(png))`. Marks, beams and spotlights still blend.
+    pub fn pixelated(&mut self, picture: Picture) -> Picture {
+        let drawings = self.sheets.get(&picture.0).map_or(1, |sheet| sheet.0);
+        self.pixelated.extend(picture.0..picture.0 + drawings);
+        picture
+    }
+
     /// The place in `pictures` of what a picture shows this long after it began.
     pub(crate) fn drawing(&self, picture: Picture, seconds: f64) -> usize {
         let Some(&(count, per_second)) = self.sheets.get(&picture.0) else {
@@ -482,6 +491,9 @@ mod tests {
             (still.0, after.0..after.0 + 1)
         );
         assert!(w.drawings(Picture(99)).is_empty());
+        assert!(w.pixelated.is_empty());
+        assert_eq!(w.pixelated(sheet), sheet);
+        assert!(w.pixelated.iter().copied().eq(w.drawings(sheet)));
         let relief = Some(sheet);
         let pattern = Some(Pattern::Image {
             image: sheet,

@@ -148,6 +148,8 @@ pub(crate) struct Renderer {
     /// normal map, as `scene::picture` names them.
     pictures: Vec<(Weak<Image>, wgpu::TextureView)>,
     tiles: HashMap<(usize, usize), Skin>,
+    /// The `World::pixelated` that `tiles` were made with.
+    pixelated: std::collections::BTreeSet<usize>,
     lands: Lands,
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
@@ -302,6 +304,7 @@ impl Renderer {
             [&pipeline, &shadows.pipeline],
             [&blank, &flat, &blank, &black],
             repeat,
+            false,
         );
         #[cfg(feature = "ui")]
         let texts = menus::Texts::new(&device, format);
@@ -338,6 +341,7 @@ impl Renderer {
             decals: Default::default(),
             pictures: vec![],
             tiles: HashMap::new(),
+            pixelated: Default::default(),
             bodies: vec![],
             skinning,
             culler,
@@ -481,6 +485,8 @@ impl Renderer {
                             .or(finish)
                             .or(shine)
                             .map_or([wgpu::AddressMode::Repeat; 2], |t| t.wrap);
+                        let first = color.or(bumps).or(finish).or(shine);
+                        let nearest = first.is_some_and(|t| t.nearest);
                         let color = color.map_or_else(white, |t| images[t.image].clone());
                         let bumps = bumps.map_or(&self.flat, |t| &images[t.image]);
                         let finish = finish.map_or_else(white, |t| images[t.image].clone());
@@ -491,6 +497,7 @@ impl Renderer {
                             pipelines,
                             [&color, bumps, &finish, shine],
                             wrap,
+                            nearest,
                         )
                     });
                 }
@@ -527,6 +534,10 @@ impl Renderer {
             self.pictures.clear();
             self.tiles.clear();
         }
+        if self.pixelated != world.pixelated {
+            self.pixelated.clone_from(&world.pixelated);
+            self.tiles.clear();
+        }
         for image in &world.pictures[self.pictures.len()..] {
             let view = upload(&self.device, &self.queue, image);
             self.pictures.push((Arc::downgrade(image), view));
@@ -550,6 +561,7 @@ impl Renderer {
                     pipelines,
                     [color, bumps, &none, &self.black],
                     repeat,
+                    world.pixelated.contains(&key.0),
                 )
             });
         }
@@ -1933,11 +1945,16 @@ fn skin(
     [camera, shadow]: [&wgpu::RenderPipeline; 2],
     [color, bumps, finish, shine]: [&wgpu::TextureView; 4],
     [across, down]: [wgpu::AddressMode; 2],
+    nearest: bool,
 ) -> Skin {
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: across,
         address_mode_v: down,
-        mag_filter: wgpu::FilterMode::Linear,
+        mag_filter: if nearest {
+            wgpu::FilterMode::Nearest
+        } else {
+            wgpu::FilterMode::Linear
+        },
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
