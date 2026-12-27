@@ -43,6 +43,9 @@ struct Options {
 #[derive(Serialize, Deserialize)]
 struct File {
     game: String,
+    /// Of `Game::save_version`.
+    #[serde(default)]
+    version: u32,
     next: u64,
     tick: u64,
     camera: Camera,
@@ -110,6 +113,21 @@ impl Game {
         self
     }
 
+    /// Lets saves of earlier versions of the game load after its components
+    /// changed. `version` goes up with each such change and is kept in the file
+    /// (0 without this). `change` runs for every component and global of an older
+    /// save, with the version it has, its name and its fields: change the fields,
+    /// rename it, or make the name empty to drop it. A save of a later version
+    /// is refused.
+    pub fn save_version(
+        mut self,
+        version: u32,
+        change: fn(u32, &mut String, &mut serde_json::Value),
+    ) -> Self {
+        self.upgrade = Some((version, change));
+        self
+    }
+
     /// Remembers the player's choices from one run to the next: the master
     /// volume, full screen and the global `T`, for the game's own, such as keys
     /// and difficulty. Saved games leave them alone. Needs `saves`.
@@ -130,6 +148,28 @@ impl Game {
         self.store.last_options = current_options(&self).unwrap_or_default();
         self
     }
+}
+
+/// Rewrites one component of an older save, see `Game::save_version`.
+pub(crate) type Upgrade = fn(u32, &mut String, &mut serde_json::Value);
+
+/// One saved component as this version of the game reads it, and its name now.
+fn upgraded(
+    upgrade: Option<(u32, Upgrade)>,
+    from: u32,
+    kind: &str,
+    value: Saved,
+) -> Result<(String, Saved), String> {
+    let mut name = kind.to_owned();
+    let Some((_, change)) = upgrade.filter(|(version, _)| from < *version) else {
+        return Ok((name, value));
+    };
+    let mut json: serde_json::Value = value
+        .deserialized()
+        .map_err(|e| changed(kind, &e.to_string()))?;
+    change(from, &mut name, &mut json);
+    let value = Saved::serialized(&json).map_err(|e| changed(kind, &e.to_string()))?;
+    Ok((name, value))
 }
 
 /// Puts back what `Codec::keep` found.
@@ -454,6 +494,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     }
     let file = File {
         game: id,
+        version: game.upgrade.map_or(0, |(version, _)| version),
         next: w.next,
         tick: w.tick,
         camera: w.camera,
@@ -492,34 +533,55 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     let file = game.store.read(name)?.ok_or("there is no such save")?;
     #[cfg(feature = "physics")]
     let physics = crate::physics::read(file.physics.as_bytes().ok_or("the file is damaged")?)?;
+    let from = file.version;
+    if from > game.upgrade.map_or(0, |(version, _)| version) {
+        return Err("the file is from a later version of the game".into());
+    }
     let mut fresh = World::default();
     for id in file.objects {
         let entity = fresh.ecs.spawn(());
         fresh.name(id, entity);
-    }
-    for (kind, values) in file.components {
-        let codec = game.types.iter().find(|(known, ..)| *known == kind);
-        let (.., codec) =
-            codec.ok_or_else(|| format!("this version of the game has no component `{kind}`"))?;
-        for (id, value) in values {
-            let entity = *fresh.ids.get(&id).ok_or("the file is damaged")?;
-            (codec.read)(&mut fresh.ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
-        }
     }
     let find = |kind: &str| {
         let found = game.types.iter().find(|(known, ..)| known == kind);
         let missing = || format!("this version of the game has no component `{kind}`");
         found.map(|(.., codec)| codec).ok_or_else(missing)
     };
+    // Old names and what they are now, for the marks of the changes.
+    let mut renamed = BTreeMap::new();
+    for (kind, values) in file.components {
+        for (id, value) in values {
+            let (now, value) = upgraded(game.upgrade, from, &kind, value)?;
+            renamed.insert(kind.clone(), now.clone());
+            if now.is_empty() {
+                continue;
+            }
+            let entity = *fresh.ids.get(&id).ok_or("the file is damaged")?;
+            (find(&now)?.read)(&mut fresh.ecs, entity, &value).map_err(|e| changed(&now, &e))?;
+        }
+    }
     for (kind, value) in file.globals {
-        let codec = find(&kind)?;
+        let (now, value) = upgraded(game.upgrade, from, &kind, value)?;
+        renamed.insert(kind, now.clone());
+        if now.is_empty() {
+            continue;
+        }
+        let codec = find(&now)?;
         let ecs = &mut fresh.ecs;
         let entity = *fresh.global.get_or_insert_with(|| ecs.spawn(()));
-        (codec.read)(ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
+        (codec.read)(ecs, entity, &value).map_err(|e| changed(&now, &e))?;
     }
     let mut marks = BTreeMap::new();
     for (kind, kind_marks) in file.changes {
-        marks.insert(find(&kind)?.id, kind_marks);
+        let now = renamed.get(&kind).unwrap_or(&kind);
+        match find(now) {
+            Ok(codec) => {
+                marks.insert(codec.id, kind_marks);
+            }
+            // An older save may mark what is gone.
+            Err(_) if from < game.upgrade.map_or(0, |(version, _)| version) => {}
+            Err(missing) => return Err(missing),
+        }
     }
     let w = &mut game.world;
     for (_, model) in fresh.each::<Model>() {
@@ -1145,6 +1207,58 @@ mod tests {
         let error = without_default.world.save_error().unwrap();
         assert!(error.contains("`Life` changed"), "{error}");
         assert!(error.contains("armor"), "{error}");
+    }
+
+    #[test]
+    fn an_old_save_is_rewritten_by_the_game() {
+        mod old {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life(pub u32, pub u32);
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Gone(pub u32);
+        }
+        #[derive(Clone, Serialize, Deserialize)]
+        struct Health {
+            now: u32,
+            most: u32,
+        }
+        fn blank() -> Game {
+            Game::new().saves("test")
+        }
+        let mut g = blank().register::<old::Life>().register::<old::Gone>();
+        let id = g.world.spawn((old::Life(3, 9), old::Gone(1)));
+        g.world.save("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+
+        let mut newer = blank()
+            .register::<Health>()
+            .save_version(1, |from, name, value| {
+                assert_eq!(from, 0);
+                match name.as_str() {
+                    "Life" => {
+                        *name = "Health".into();
+                        *value = json!({"now": value[0], "most": value[1]});
+                    }
+                    "Gone" => name.clear(),
+                    _ => {}
+                }
+            });
+        newer.store = g.store;
+        newer.world.load("a");
+        run(&mut newer, 1);
+        assert_eq!(newer.world.save_error(), None);
+        let health = newer.world.get::<Health>(id).unwrap();
+        assert_eq!((health.now, health.most), (3, 9));
+
+        newer.world.save("b");
+        run(&mut newer, 1);
+        let mut before = blank().register::<Health>();
+        before.store = newer.store;
+        before.world.load("b");
+        run(&mut before, 1);
+        let error = before.world.save_error().unwrap();
+        assert!(error.contains("later version"), "{error}");
     }
 
     #[derive(Clone, Default, Serialize, Deserialize)]
