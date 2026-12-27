@@ -967,7 +967,7 @@ mod tests {
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 6] = [
+        let cases: [(Edit, &[&str]); 5] = [
             (
                 |t| {
                     t["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(1);
