@@ -222,7 +222,19 @@ pub(crate) struct Gathered {
     effect: String,
 }
 
+impl Gathered {
+    /// Objects drawn and objects left out of the frame.
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        (self.scene.drawn, self.scene.culled)
+    }
+}
+
 impl Renderer {
+    /// Draw commands since it was made.
+    pub(crate) fn drawn(&self) -> usize {
+        self.draws.get()
+    }
+
     pub fn new(
         adapter: &wgpu::Adapter,
         format: wgpu::TextureFormat,

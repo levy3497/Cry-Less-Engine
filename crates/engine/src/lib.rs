@@ -100,7 +100,7 @@ pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
 #[cfg(feature = "ui")]
 pub use text::Text;
-pub use time::{State, Timer};
+pub use time::{FrameStats, State, Timer};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
@@ -262,6 +262,8 @@ pub struct World {
     changes: changes::Changes,
     /// What the systems did, for `profile`: counts, not times. Not for the game.
     work: BTreeMap<&'static str, u64>,
+    /// Of the last frame the window drew.
+    stats: FrameStats,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
     /// For errors that must say which global.

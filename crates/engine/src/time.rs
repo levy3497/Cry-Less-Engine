@@ -9,6 +9,22 @@ use std::any::TypeId;
 pub trait State: Component + Clone + PartialEq + Serialize + DeserializeOwned {}
 impl<S: Component + Clone + PartialEq + Serialize + DeserializeOwned> State for S {}
 
+/// How the last frame of the window went, for choices of picture only, such as
+/// fewer particles on a slow computer. It is real time, which no replay repeats:
+/// never use it in a rule. All zero in tests and without a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    /// Real seconds from the frame before to this one, waiting for the display
+    /// included.
+    pub seconds: f32,
+    /// Draw commands sent to the GPU.
+    pub draws: usize,
+    /// Objects drawn.
+    pub objects: usize,
+    /// Objects left out because the camera cannot see them.
+    pub culled: usize,
+}
+
 /// No object has it: `changes` keeps under it that a state was just entered.
 const NOBODY: Id = Id(0);
 
@@ -21,6 +37,11 @@ impl World {
         } else {
             self.time_scale() / 60.0
         }
+    }
+
+    /// The last frame of the window. See `FrameStats`: not for rules.
+    pub fn frame_stats(&self) -> FrameStats {
+        self.stats
     }
 
     /// Slow motion: 0.25 moves physics, navigation, animation and `delta` at a
@@ -277,5 +298,18 @@ mod tests {
         assert_eq!(steps(Timer::once(0.0)), 1);
         let mut t = Timer::once(1.0);
         assert!(!t.tick(0.0) && !t.finished());
+    }
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use crate::{FrameStats, Game};
+    use serde_json::json;
+
+    #[test]
+    fn without_a_window_the_frame_stats_are_zero() {
+        let mut g = Game::new();
+        g.handle(&json!({"op": "step", "n": 5}));
+        assert_eq!(g.world.frame_stats(), FrameStats::default());
     }
 }
