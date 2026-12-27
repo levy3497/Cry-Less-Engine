@@ -1,39 +1,39 @@
 ## Menus
 
-Menus são do [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), refeitos em todo passo dentro de um `tick`: `egui::Area::new(..).show(&w.ui(), ..)`.
+Menus are from [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), rebuilt every step inside a `tick`: `egui::Area::new(..).show(&w.ui(), ..)`.
 
-- `describe` lista os widgets do último passo em `ui`: `{"role":"Button","label":"Jogar","rect":[x,y,largura,altura]}`, em pixels de `frame`. Texto digitado, caixa marcada e número de barra vêm em `value`; o texto de um `Label` também. `disabled` marca o que não aceita clique.
-- Janela nova leva um ou dois passos; só `click` já espera.
-- A tela tem sempre 540 pontos de altura.
-- O jogo também recebe as teclas e o mouse. Antes de usá-los, pergunte se o menu os quer, depois de mostrar o menu no mesmo passo: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` para o mouse e `ui.egui_wants_keyboard_input()` para o teclado.
-- Um cursor preso não chega aos menus, e o clique depois do Esc o prende de novo. Chame `w.capture_cursor(false)` enquanto o menu estiver aberto.
+- `describe` lists the widgets of the last step in `ui`: `{"role":"Button","label":"Play","rect":[x,y,width,height]}`, in pixels of `frame`. Typed text, a checked box and a slider number come in `value`; the text of a `Label` too. `disabled` marks what does not accept clicks.
+- A new window takes one or two steps; only `click` already waits.
+- The screen is always 540 points high.
+- The game also receives the keys and the mouse. Before using them, ask whether the menu wants them, after showing the menu in the same step: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` for the mouse and `ui.egui_wants_keyboard_input()` for the keyboard.
+- A captured cursor does not reach menus, and the click after Esc captures it again. Call `w.capture_cursor(false)` while the menu is open.
 
-## Pausa e menus
+## Pause and menus
 
-A aparência do menu é do jogo. Antes do código, decida em comentário: de que material é este mundo, onde o menu fica na tela e como se vê o item escolhido. "Janela cinza no centro" não é resposta, e uma coluna de botões também é só uma das formas. Use `egui::Area`, que não tem moldura, desenhe cada item e confira com um `shot`:
+The look of the menu belongs to the game. Before the code, decide in a comment: what material this world is made of, where the menu sits on screen and how the chosen item is seen. "A gray window in the middle" is not an answer, and a column of buttons is also only one of the shapes. Use `egui::Area`, which has no frame, draw each item and check with a `shot`:
 
 ```rust
 use cryless::egui::{self, Painter, Rect, Response, Sense, Ui, Vec2, WidgetInfo, Role};
 
-/// Um item sem aparência: `desenhar` recebe a área e se está escolhido.
-fn item(ui: &mut Ui, nome: &str, tamanho: Vec2, desenhar: impl FnOnce(&Painter, Rect, bool)) -> Response {
-    let (area, r) = ui.allocate_exact_size(tamanho, Sense::click());
-    desenhar(ui.painter(), area, r.hovered() || r.has_focus());
-    // Sem isto, `describe`, `click` e os testes não veem o item.
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, nome));
+/// An item without a look: `draw` receives the area and whether it is chosen.
+fn item(ui: &mut Ui, name: &str, size: Vec2, draw: impl FnOnce(&Painter, Rect, bool)) -> Response {
+    let (area, r) = ui.allocate_exact_size(size, Sense::click());
+    draw(ui.painter(), area, r.hovered() || r.has_focus());
+    // Without this, `describe`, `click` and tests do not see the item.
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     r
 }
 
-fn pause_menu(w: &mut cryless::World, tamanho: Vec2) {
+fn pause_menu(w: &mut cryless::World, size: Vec2) {
     if w.just_pressed("escape") {
         w.pause(!w.paused());
     }
     if !w.paused() {
         return;
     }
-    egui::Area::new(egui::Id::unique("pausa")).show(&w.ui(), |ui| {
-        if item(ui, "Continuar", tamanho, |p, area, on| {
-            // O seu desenho: formas do `Painter`, texto, cores do mundo.
+    egui::Area::new(egui::Id::unique("pause")).show(&w.ui(), |ui| {
+        if item(ui, "Continue", size, |p, area, on| {
+            // Your drawing: `Painter` shapes, text, colors of the world.
         })
         .clicked()
         {
@@ -43,27 +43,27 @@ fn pause_menu(w: &mut cryless::World, tamanho: Vec2) {
 }
 ```
 
-## Fonte própria
+## Your own font
 
-A fonte é parte do visual: não deixe a padrão. Ponha um `.ttf` ou `.otf` em `resources/` e registre no `setup`:
+The font is part of the look: do not leave the default. Put a `.ttf` or `.otf` in `resources/` and register it in `setup`:
 
 ```rust
 use cryless::egui::{FontData, FontDefinitions, FontFamily, FontId};
 
-/// No `setup`: `fonte(w, include_bytes!("../resources/titulo.ttf"))`.
-fn fonte(w: &mut cryless::World, arquivo: &'static [u8]) {
-    let mut fontes = FontDefinitions::default();
-    fontes.font_data.insert("titulo".into(), FontData::from_static(arquivo).into());
-    fontes.families.insert(FontFamily::Name("titulo".into()), vec!["titulo".into()]);
-    w.ui().set_fonts(fontes);
+/// In `setup`: `font(w, include_bytes!("../resources/title.ttf"))`.
+fn font(w: &mut cryless::World, file: &'static [u8]) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("title".into(), FontData::from_static(file).into());
+    fonts.families.insert(FontFamily::Name("title".into()), vec!["title".into()]);
+    w.ui().set_fonts(fonts);
 }
 
-/// Use no `Painter` (`p.text`) ou em `RichText::font`.
-fn titulo(tamanho: f32) -> FontId {
-    FontId::new(tamanho, FontFamily::Name("titulo".into()))
+/// Use it in the `Painter` (`p.text`) or in `RichText::font`.
+fn title(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("title".into()))
 }
 ```
 
-- Use só fonte com licença livre (OFL, por exemplo) e ponha a licença num arquivo `LICENSE-fonte.txt` do projeto, que vai no pacote. **Não copie fontes do sistema.** Se não houver fonte no projeto, peça uma ao dono, sugerindo qual combina.
-- Confira se ela tem os acentos.
-- O componente `Text` usa sempre a fonte padrão: texto com a sua fonte é desenhado no `egui`.
+- Use only a freely licensed font (OFL, for example) and put the license in a `LICENSE-font.txt` file of the project, which goes in the package. **Do not copy system fonts.** If there is no font in the project, ask the owner for one, suggesting which fits.
+- Check that it has the accents of the game's language.
+- The `Text` component always uses the default font: text in your font is drawn in `egui`.
