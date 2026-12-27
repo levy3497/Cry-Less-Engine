@@ -501,6 +501,8 @@ struct Key {
     weight: [u32; 2],
     /// Of each `Layer`, its bone, its clip with the time, and how much it shows.
     layers: Vec<(String, String, u64, u8, u32)>,
+    /// Of each `Bend`, its bone and numbers.
+    bends: Vec<(String, [u32; 7])>,
     mirrored: bool,
     /// The bones that a `Limb` holds, and where.
     held: Vec<(usize, [u32; 16])>,
@@ -526,8 +528,20 @@ impl Key {
                 .iter()
                 .map(|l| {
                     let (bone, clip) = (l.bone.clone(), l.clip.clone());
-                    let (time, shown) = (l.time.to_bits(), l.shown.to_bits());
+                    let shown = (l.shown * l.weight).to_bits();
+                    let time = l.time.to_bits();
                     (bone, clip, time, l.playback as u8, shown)
+                })
+                .collect(),
+            bends: model
+                .bends
+                .iter()
+                .map(|b| {
+                    let numbers = [b.turn, b.shift].concat();
+                    let all = std::array::from_fn(|i| {
+                        numbers.get(i).copied().unwrap_or(b.scale).to_bits()
+                    });
+                    (b.bone.clone(), all)
                 })
                 .collect(),
             mirrored: model.mirrored(),

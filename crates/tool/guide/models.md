@@ -40,6 +40,10 @@ fn aim(model: Model, held: bool) -> Model {
 
 Layers (`Layer`): the clip moves the bone you give and those below it; the rest of the body follows the model's clip. The bone name is the file's; one that does not exist gives `no_bone`, with the list of the ones there are. Another layer on the same bone takes its place gradually, in `seconds`; on different bones they add up (waving with one arm and aiming with the other).
 
+Mixing two clips by a measure (walk and run by speed, calm and angry by mood): a looped `Layer` on the first bone, with `weight` from 0 to 1 set in every step.
+
+Bones by code: `model.bend(Bend { turn: [0.0, 30.0, 0.0], ..Bend::new("head") })`, then `w.set(id, model)`, turns, moves (`shift`) or sizes (`scale`) a bone on top of the clips: looking at something, a foot on a slope, a dial, a lid. `w.bone(id, "hand")` tells where a bone is in the world and how it is turned, to hold, aim or emit from it.
+
 `stretch: [1.0, 2.0, 1.0]` stretches the model per axis, and the `Collider::mesh` or `hull` made from it.
 
 `query` lists the clips of each model in `models`; asking for one that does not exist leaves the model still, and `describe` warns `no_clip` with the list of the ones there are. A clip without a name is its number: `"0"`.
