@@ -4,10 +4,13 @@
 use crate::World;
 use glam::Vec3;
 use kira::backend::{Backend, DefaultBackend};
+use kira::effect::filter::{FilterBuilder, FilterHandle};
+use kira::effect::reverb::{ReverbBuilder, ReverbHandle};
 use kira::sound::FromFileError;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
-use kira::{AudioManager, AudioManagerSettings, Decibels, Tween};
+use kira::track::{TrackBuilder, TrackHandle};
+use kira::{AudioManager, AudioManagerSettings, Decibels, Mix, Tween};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -31,6 +34,35 @@ pub struct Sound {
     /// Where it comes from: farther is quieter, and the camera decides the side.
     /// `None` sounds the same everywhere.
     pub at: Option<[f32; 3]>,
+    /// How fast it plays, which also raises or lowers its pitch: 1 as recorded,
+    /// 2 an octave up in half the time. From 0.05 to 8.
+    #[serde(default = "as_recorded")]
+    pub speed: f32,
+    /// The bus it goes through, for `World::set_bus`. 0 is straight to the mix.
+    #[serde(default)]
+    pub bus: u8,
+}
+
+fn as_recorded() -> f32 {
+    1.0
+}
+
+fn rate(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed.clamp(0.05, 8.0)
+    } else {
+        1.0
+    }
+}
+
+/// What a bus does to every sound on it. All zero changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bus {
+    /// Cuts what is higher than this, in hertz, as under water or behind a
+    /// wall. 0 is off.
+    pub low_pass: f32,
+    /// The echo of a room, from 0, none, to 1, only the echo.
+    pub reverb: f32,
 }
 
 /// One sound that was started, numbered in order.
@@ -48,6 +80,9 @@ pub(crate) struct Started {
     /// Steps that passed while the game was paused. A loop never needs it.
     #[serde(skip)]
     waited: u64,
+    /// Steps of the sound heard beyond the ones that passed, by its speed.
+    #[serde(skip)]
+    extra: f64,
 }
 
 impl Sound {
@@ -57,6 +92,8 @@ impl Sound {
             volume: 1.0,
             looped: false,
             at: None,
+            speed: 1.0,
+            bus: 0,
         }
     }
 }
@@ -121,6 +158,8 @@ pub(crate) struct Audio {
     loads: u64,
     /// None until the game sets it: the full volume.
     master: Option<f32>,
+    /// Only the buses the game has set.
+    buses: BTreeMap<u8, Bus>,
 }
 
 impl Audio {
@@ -129,6 +168,10 @@ impl Audio {
         let loops = self.started.iter();
         let loops = loops.filter(|s| s.sound.looped && s.ended.is_none());
         (self.last, loops.cloned().collect())
+    }
+
+    pub(crate) fn buses(&self) -> BTreeMap<u8, Bus> {
+        self.buses.clone()
     }
 
     pub(crate) fn name(&mut self, asset: usize, name: &str) {
@@ -186,8 +229,8 @@ impl Audio {
 
     /// Plays only these, from their beginning. Voices keep their numbers, so one
     /// kept in a component is still the same music.
-    pub(crate) fn restore(&mut self, (last, music): (u64, Vec<Started>)) {
-        (self.last, self.started) = (last, music);
+    pub(crate) fn restore(&mut self, (last, music): (u64, Vec<Started>), buses: BTreeMap<u8, Bus>) {
+        (self.last, self.started, self.buses) = (last, music, buses);
         self.loads += 1;
     }
 
@@ -205,7 +248,11 @@ impl Audio {
                 continue;
             };
             let steps = (data.duration().as_secs_f64() * 60.0).ceil() as u64;
-            if s.ended.is_none() && !s.sound.looped && tick - s.tick - s.waited >= steps {
+            if s.ended.is_some() || s.sound.looped {
+                continue;
+            }
+            s.extra += f64::from(rate(s.sound.speed)) - 1.0;
+            if (tick - s.tick - s.waited) as f64 + s.extra >= steps as f64 {
                 s.ended = Some(tick);
             }
         }
@@ -274,6 +321,7 @@ impl World {
             ended: None,
             stopped: false,
             waited: 0,
+            extra: 0.0,
         });
         voice
     }
@@ -290,6 +338,24 @@ impl World {
     pub fn set_volume(&mut self, voice: Voice, volume: f32) -> bool {
         let found = self.parts.audio.playing(voice);
         found.map(|s| s.sound.volume = volume).is_some()
+    }
+
+    /// Changes how fast a sound that is playing goes, and so its pitch.
+    pub fn set_speed(&mut self, voice: Voice, speed: f32) -> bool {
+        let found = self.parts.audio.playing(voice);
+        found.map(|s| s.sound.speed = speed).is_some()
+    }
+
+    /// Changes what a bus does, also to what is already playing on it. A sound
+    /// joins a bus by `Sound::bus` when it starts; 0 is the mix itself and
+    /// cannot be changed.
+    #[track_caller]
+    pub fn set_bus(&mut self, bus: u8, effects: Bus) {
+        assert!(
+            bus != 0,
+            "bus 0 is the mix itself; put the sound on bus 1 or more"
+        );
+        self.parts.audio.buses.insert(bus, effects);
     }
 
     /// The volume of the whole game, from 0 to 1, over the one of each sound.
@@ -348,9 +414,58 @@ impl World {
                 entry["volume"] = json!(round(gain));
                 entry["side"] = json!(round(side));
             }
+            if s.sound.speed != 1.0 {
+                entry["speed"] = json!(round(rate(s.sound.speed)));
+            }
+            if s.sound.bus != 0 {
+                let bus = self.parts.audio.buses.get(&s.sound.bus);
+                let bus = bus.copied().unwrap_or_default();
+                entry["bus"] = json!(s.sound.bus);
+                entry["low_pass"] = json!(round(bus.low_pass));
+                entry["reverb"] = json!(round(bus.reverb));
+            }
             entry
         });
         (list.collect(), all.len())
+    }
+}
+
+/// A bus being heard.
+struct Track {
+    track: TrackHandle,
+    filter: FilterHandle,
+    reverb: ReverbHandle,
+}
+
+impl Track {
+    fn open<B: Backend>(manager: &mut AudioManager<B>) -> Option<Self> {
+        let mut builder = TrackBuilder::new().sound_capacity(128);
+        let filter = builder.add_effect(FilterBuilder::new().mix(Mix::DRY));
+        let reverb = builder.add_effect(ReverbBuilder::new().mix(Mix::DRY));
+        let track = manager.add_sub_track(builder).ok()?;
+        Some(Self {
+            track,
+            filter,
+            reverb,
+        })
+    }
+
+    fn set(&mut self, bus: Bus) {
+        let cut = f64::from(bus.low_pass);
+        if cut > 0.0 {
+            self.filter
+                .set_cutoff(cut.clamp(20.0, 20_000.0), Tween::default());
+            self.filter.set_mix(Mix::WET, Tween::default());
+        } else {
+            self.filter.set_mix(Mix::DRY, Tween::default());
+        }
+        // Written this way, what is not a number is none.
+        let echo = if bus.reverb > 0.0 {
+            bus.reverb.min(1.0)
+        } else {
+            0.0
+        };
+        self.reverb.set_mix(Mix(echo), Tween::default());
     }
 }
 
@@ -358,6 +473,8 @@ impl World {
 pub(crate) struct Speakers<B: Backend = DefaultBackend> {
     manager: Option<AudioManager<B>>,
     voices: BTreeMap<Voice, Handle>,
+    /// One track for each bus that has had a sound.
+    buses: BTreeMap<u8, Track>,
     last: Voice,
     loads: u64,
     paused: bool,
@@ -372,6 +489,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
         Self {
             manager,
             voices: BTreeMap::new(),
+            buses: BTreeMap::new(),
             last: Voice(0),
             loads: 0,
             paused: false,
@@ -411,33 +529,59 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             // One that ended by itself keeps its last samples.
             now.is_some_and(|s| s.ended.is_none())
         });
+        let effects = &world.parts.audio.buses;
+        for (number, track) in &mut self.buses {
+            track.set(effects.get(number).copied().unwrap_or_default());
+        }
         for s in started {
             let (gain, side) = world.heard(&s.sound);
             let level = Decibels((20.0 * gain.log10()).max(Decibels::SILENCE.0));
             if let Some(handle) = self.voices.get_mut(&s.voice) {
                 both!(handle, h => h.set_volume(level, Tween::default()));
                 both!(handle, h => h.set_panning(side, Tween::default()));
+                let speed = f64::from(rate(s.sound.speed));
+                both!(handle, h => h.set_playback_rate(speed, Tween::default()));
             } else if s.voice > self.last && !s.stopped && !self.paused {
                 let Some(clip) = &world.parts.audio.sounds[s.sound.asset] else {
                     continue;
                 };
                 // Fails only with more than 128 at once; the newest is then not heard.
+                let number = s.sound.bus;
+                if number != 0
+                    && !self.buses.contains_key(&number)
+                    && let Some(mut track) = Track::open(manager)
+                {
+                    track.set(effects.get(&number).copied().unwrap_or_default());
+                    self.buses.insert(number, track);
+                }
+                let speed = f64::from(rate(s.sound.speed));
+                let bus = self.buses.get_mut(&number);
                 let handle = match clip {
                     Clip::Whole(data) => {
                         let mut data = data.as_ref().clone().volume(level).panning(side);
+                        data = data.playback_rate(speed);
                         if s.sound.looped {
                             data = data.loop_region(..);
                         }
-                        manager.play(data).ok().map(Handle::Whole)
+                        match bus {
+                            Some(b) => b.track.play(data).ok(),
+                            None => manager.play(data).ok(),
+                        }
+                        .map(Handle::Whole)
                     }
                     Clip::Long { file, .. } => {
                         let file = std::io::Cursor::new(file.clone());
                         StreamingSoundData::from_cursor(file).ok().and_then(|data| {
                             let mut data = data.volume(level).panning(side);
+                            data = data.playback_rate(speed);
                             if s.sound.looped {
                                 data = data.loop_region(..);
                             }
-                            manager.play(data).ok().map(Handle::Long)
+                            match bus {
+                                Some(b) => b.track.play(data).ok(),
+                                None => manager.play(data).ok(),
+                            }
+                            .map(Handle::Long)
                         })
                     }
                 };
@@ -608,6 +752,105 @@ mod tests {
         assert!(w.heard(&sound).1 < -0.9);
         w.camera.target = [0.0, 1.0, 0.0];
         assert!(w.heard(&sound).1 > 0.9);
+    }
+
+    /// A square wave of one tone, mono, 8000 samples a second.
+    fn square(hertz: u32, samples: u32) -> Vec<u8> {
+        let data: Vec<u8> = (0..samples)
+            .flat_map(|i| {
+                let high = (i * hertz * 2 / 8000).is_multiple_of(2);
+                (if high { 8000i16 } else { -8000 }).to_le_bytes()
+            })
+            .collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([8000u32, 16000].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([2u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(data);
+        wav
+    }
+
+    #[test]
+    fn a_bus_muffles_and_echoes_what_is_already_playing() {
+        let mut w = world();
+        let high = w.load_sound(square(2000, 4000));
+        let mut speakers = Speakers::<Memory>::open();
+        w.play(Sound {
+            looped: true,
+            bus: 1,
+            ..high
+        });
+        let clear = listen(&mut speakers, &w)[0];
+        assert!(clear > 0.01);
+        w.set_bus(
+            1,
+            Bus {
+                low_pass: 100.0,
+                ..Bus::default()
+            },
+        );
+        let muffled = listen(&mut speakers, &w)[0];
+        assert!(muffled < clear * 0.1, "{muffled} {clear}");
+        assert_eq!(w.sounds().0[0]["low_pass"], 100.0);
+        assert_eq!(speakers.voices.len(), 1, "the same voice, not a new one");
+        w.set_bus(1, Bus::default());
+        assert!(listen(&mut speakers, &w)[0] > clear * 0.8);
+
+        // The echo goes on after the sound is stopped.
+        let echo_after = |reverb| {
+            let mut w = world();
+            let high = w.load_sound(square(500, 4000));
+            let mut speakers = Speakers::<Memory>::open();
+            w.set_bus(
+                2,
+                Bus {
+                    reverb,
+                    ..Bus::default()
+                },
+            );
+            let voice = w.play(Sound {
+                looped: true,
+                bus: 2,
+                ..high
+            });
+            for _ in 0..10 {
+                listen(&mut speakers, &w);
+            }
+            w.stop(voice);
+            listen(&mut speakers, &w)[0]
+        };
+        assert_eq!(echo_after(0.0), 0.0);
+        assert!(echo_after(0.8) > 0.001);
+    }
+
+    #[test]
+    fn speed_shortens_a_sound_also_while_it_plays() {
+        // One second.
+        let ended = |start: f32, later: Option<f32>| {
+            let mut w = world();
+            let tone = w.load_sound(square(500, 8000));
+            let voice = w.play(Sound {
+                speed: start,
+                ..tone
+            });
+            advance(&mut w, 30);
+            if let Some(speed) = later {
+                assert!(w.set_speed(voice, speed));
+            }
+            advance(&mut w, 150);
+            w.sounds().0[0]["ended"].as_u64().unwrap()
+        };
+        assert_eq!(ended(1.0, None), 60);
+        assert_eq!(ended(2.0, None), 30);
+        assert_eq!(ended(0.5, None), 120);
+        assert_eq!(ended(1.0, Some(3.0)), 40);
+        // What is not a number plays as recorded.
+        assert_eq!(ended(f32::NAN, None), 60);
     }
 
     #[test]
@@ -797,7 +1040,7 @@ mod tests {
 
         // Twice: the second finds a voice with the same number still playing.
         for _ in 0..2 {
-            w.parts.audio.restore(saved.clone());
+            w.parts.audio.restore(saved.clone(), BTreeMap::new());
             let [l, r] = listen(&mut speakers, &w);
             assert!(l > 0.01 && r < 0.001, "{l} {r}");
             assert_eq!(speakers.voices.len(), 1);
@@ -821,6 +1064,8 @@ mod tests {
                             volume: 1.0,
                             looped: true,
                             at: None,
+                            speed: 1.0,
+                            bus: 0,
                         });
                         w.move_sound(voice, [1.0, 0.0, 0.0]);
                     }

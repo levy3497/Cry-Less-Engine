@@ -75,7 +75,7 @@ mod window;
 #[cfg(feature = "attach")]
 pub use attach::Attach;
 #[cfg(feature = "sound")]
-pub use audio::{Sound, Voice};
+pub use audio::{Bus, Sound, Voice};
 pub use beam::Beam;
 #[cfg(feature = "ui")]
 pub use egui;
