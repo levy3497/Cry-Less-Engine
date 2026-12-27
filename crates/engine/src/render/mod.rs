@@ -3017,6 +3017,36 @@ pub(crate) mod tests {
     #[cfg(feature = "effects")]
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_pass_reads_what_it_wrote_the_frame_before() {
+        use crate::ScreenPass;
+        let mut world = world(|w| {
+            dark(w);
+            w.sky.background = [0.0; 3];
+        });
+        let adds = "fn effect(uv: vec2f) -> vec3f { return previous(uv) + vec3f(0.25, 0.0, 0.0); }";
+        // Alone, and with one after it that reads it.
+        for after in [false, true] {
+            world.passes = vec![ScreenPass::new(adds)];
+            if after {
+                let same = "fn effect(uv: vec2f) -> vec3f { return color(uv); }";
+                world.passes.push(ScreenPass::new(same));
+            }
+            let mut image = Camera2Image::new().unwrap();
+            let mut red = |world: &World| {
+                let pixels = decode(image.png(world, EDGE, EDGE, &[]).unwrap());
+                pixels[(EDGE as usize / 2 * EDGE as usize + EDGE as usize / 2) * 4]
+            };
+            let [first, second, third] = [red(&world), red(&world), red(&world)];
+            assert!(
+                first > 30 && second > first + 30 && third > second + 30,
+                "{after}: {first} {second} {third}"
+            );
+        }
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
     fn a_pass_reads_the_normal_and_what_moved_on_screen() {
         use crate::ScreenPass;
         let mut world = world(|w| {
