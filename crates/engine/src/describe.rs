@@ -977,10 +977,6 @@ mod tests {
                 &["second_uv"],
             ),
             (
-                |t| t["samplers"][0]["magFilter"] = json!(9728),
-                &["nearest_filter"],
-            ),
-            (
                 |t| t["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}]),
                 &["morph_targets"],
             ),

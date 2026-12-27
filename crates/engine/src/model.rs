@@ -268,6 +268,8 @@ impl Made {
 pub(crate) struct Texture {
     pub image: usize,
     pub wrap: [wgpu::AddressMode; 2],
+    /// Read close up as squares, as pixel art asks, not blended.
+    pub nearest: bool,
 }
 
 pub(crate) struct Part {
@@ -490,12 +492,6 @@ fn ignored(file: &Value) -> Vec<String> {
     let primitives: Vec<_> = meshes.flat_map(|m| list(&m["primitives"])).collect();
     let found = [
         ("second_uv", materials.iter().any(second_uv)),
-        (
-            "nearest_filter",
-            list(&file["samplers"])
-                .iter()
-                .any(|s| s["magFilter"] == 9728), // glTF's NEAREST
-        ),
         (
             "morph_targets",
             primitives.iter().any(|p| !list(&p["targets"]).is_empty()),
@@ -835,6 +831,7 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         .map(|t| Texture {
             image: t.source().index(),
             wrap: [wrap(t.sampler().wrap_s()), wrap(t.sampler().wrap_t())],
+            nearest: t.sampler().mag_filter() == Some(gltf::texture::MagFilter::Nearest),
         })
         .collect();
     let mut textures: Vec<Texture> = textures;
@@ -853,11 +850,13 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
             );
             let image = ready(images.len()).unwrap_or_else(|| recipe.of(&images));
             recipes.push(recipe);
-            let wrap = textures[mapped.or(shade.map(|s| s.0)).unwrap_or(0)].wrap;
+            let like = &textures[mapped.or(shade.map(|s| s.0)).unwrap_or(0)];
+            let (wrap, nearest) = (like.wrap, like.nearest);
             images.push(image);
             textures.push(Texture {
                 image: images.len() - 1,
                 wrap,
+                nearest,
             });
             textures.len() - 1
         }));
@@ -870,7 +869,11 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
         };
         let key = (texture, factor.map(f32::to_bits));
         part.shine = Some(*made.entry(key).or_insert_with(|| {
-            let (source, wrap) = (textures[texture].image, textures[texture].wrap);
+            let Texture {
+                image: source,
+                wrap,
+                nearest,
+            } = textures[texture];
             let recipe = Made::Shine(source, factor);
             let image = ready(images.len()).unwrap_or_else(|| recipe.of(&images));
             recipes.push(recipe);
@@ -878,6 +881,7 @@ pub(crate) fn load(whole: &[u8]) -> Result<Arc<Asset>, String> {
             textures.push(Texture {
                 image: images.len() - 1,
                 wrap,
+                nearest,
             });
             textures.len() - 1
         }));
