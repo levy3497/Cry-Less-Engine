@@ -1,5 +1,5 @@
 //! What is done to the whole image: the scene is drawn into an image of its own,
-//! shaded and blurred by its depth, then glow, edges and the game's effect.
+//! shaded and blurred by its depth, then the game's own passes, glow, edges.
 
 use std::cell::Cell;
 
@@ -24,9 +24,9 @@ struct Images {
     out: (u32, u32),
     wide: bool,
     /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass, a last
-    /// step after `finish` and reflections have their images whole; those of the others are one
-    /// pixel.
-    uses: [bool; 9],
+    /// step after `finish`, reflections, passes before the tone and more than one
+    /// after it have their images whole; those of the others are one pixel.
+    uses: [bool; 11],
     /// The depth of the scene when it is larger than the screen.
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
@@ -48,8 +48,12 @@ struct Images {
     edges: wgpu::TextureView,
     weights: wgpu::TextureView,
     smoothed: wgpu::TextureView,
-    /// The finished image, for the game's effect to read.
+    /// The finished image, for the game's passes to read.
     done: wgpu::TextureView,
+    /// What the passes before the tone draw in turn, and those after it, as large
+    /// as the screen.
+    early: [wgpu::TextureView; 2],
+    late: [wgpu::TextureView; 2],
     glow: [wgpu::TextureView; LEVELS],
 }
 
@@ -81,9 +85,10 @@ pub(super) struct Post {
     /// `occlude`, `gather`, `apply`, `smear` and `reflect_half`.
     shapes: [Option<[wgpu::RenderPipeline; 5]>; 2],
     shape: wgpu::Buffer,
-    /// The last effect asked for, and its pipeline if it compiled.
-    effect: (String, Option<wgpu::RenderPipeline>),
-    info: wgpu::Buffer,
+    /// The source and format of each pass compiled, and its pipeline if it did.
+    compiled: Vec<((String, wgpu::TextureFormat), Option<wgpu::RenderPipeline>)>,
+    /// Those of this frame, as `passes` readied them.
+    ready: Vec<Ready>,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     /// For `Sky::auto_exposure`: its step, the one pixel it keeps, and the game's
@@ -110,8 +115,8 @@ impl Post {
             glows: Default::default(),
             shapes: Default::default(),
             shape: uniform(device, 240),
-            effect: Default::default(),
-            info: uniform(device, 16),
+            compiled: vec![],
+            ready: vec![],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
@@ -187,7 +192,9 @@ impl Post {
         let shaping = [sky.contact, sky.focus, sky.reflections, sky.bounce];
         let shaping = shaping.iter().any(|&v| v > 0.0);
         // As `run` picks where `finish` draws.
-        let after = sky.smaa || self.effect.1.is_some() || size != out;
+        let early = self.ready.iter().filter(|one| one.before_tone).count();
+        let late = self.ready.len() - early;
+        let after = sky.smaa || late > 0 || size != out;
         let uses = [
             sky.taa,
             sky.smaa,
@@ -198,6 +205,8 @@ impl Post {
             glass,
             after,
             sky.reflections > 0.0,
+            early > 0,
+            late > 1,
         ];
         if self
             .images
@@ -239,6 +248,8 @@ impl Post {
                 glass,
                 after,
                 mirrors,
+                early,
+                late,
             ] = uses;
             self.images = Some(Images {
                 size,
@@ -255,6 +266,10 @@ impl Post {
                 behind: image(only(glass), 0, format),
                 history: std::array::from_fn(|_| image(only(taa), 0, format)),
                 done: image(only(after), 0, self.format),
+                early: std::array::from_fn(|_| image(only(early), 0, format)),
+                late: std::array::from_fn(|_| {
+                    image(if late { out } else { (1, 1) }, 0, self.format)
+                }),
                 edges: image(only(smaa), 0, MARKS),
                 weights: image(only(smaa), 0, MARKS),
                 smoothed: image(only(smaa), 0, self.format),
@@ -315,35 +330,40 @@ impl Post {
         }
     }
 
-    /// Compiles the game's effect, once for each source. True when there is one to run.
-    pub fn effect(&mut self, device: &wgpu::Device, source: &str) -> bool {
-        if source != self.effect.0 {
-            let failed = |error: &dyn std::fmt::Display| {
-                eprintln!("World::effect does not compile: {error}");
-                None
-            };
-            let compiled = (!source.is_empty()).then(|| {
-                if let Err(error) = crate::effect::check(source) {
-                    return failed(&error);
-                }
-                let code = crate::effect::whole(source);
-                // What is right may still be refused by the driver.
-                let inner = device.push_error_scope(wgpu::ErrorFilter::Internal);
-                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("World::effect"),
-                    source: wgpu::ShaderSource::Wgsl(code.into()),
-                });
-                let made = pipeline(device, &module, "show", None, self.format);
-                let refused = pollster::block_on(scope.pop());
-                match refused.or(pollster::block_on(inner.pop())) {
-                    None => Some(made),
-                    Some(error) => failed(&error),
-                }
+    /// Compiles the game's passes, once for each source, for a narrow or a wide
+    /// scene. True when there is one to run.
+    pub fn passes(
+        &mut self,
+        device: &wgpu::Device,
+        passes: &[crate::ScreenPass],
+        wide: bool,
+    ) -> bool {
+        let format = |before: bool| {
+            if before && wide { WIDE } else { self.format }
+        };
+        self.compiled.retain(|((code, made), _)| {
+            passes
+                .iter()
+                .any(|one| one.code == *code && format(one.before_tone) == *made)
+        });
+        self.ready.clear();
+        for one in passes.iter().filter(|one| !one.code.is_empty()) {
+            let key = (one.code.clone(), format(one.before_tone));
+            let found = self.compiled.iter().position(|(made, _)| *made == key);
+            let at = found.unwrap_or_else(|| {
+                let made = compile(device, &key.0, key.1);
+                self.compiled.push((key, made));
+                self.compiled.len() - 1
             });
-            self.effect = (source.to_owned(), compiled.flatten());
+            if let Some(pipeline) = &self.compiled[at].1 {
+                self.ready.push(Ready {
+                    pipeline: pipeline.clone(),
+                    before_tone: one.before_tone,
+                    values: one.values,
+                });
+            }
         }
-        self.effect.1.is_some()
+        !self.ready.is_empty()
     }
 
     /// From the image of `scene` to `target`.
@@ -483,6 +503,15 @@ impl Post {
             }
         }
         let smear = shapes.as_ref().filter(|_| blur > 0.0).map(|all| &all[3]);
+        // What a pass of the game is told, for an image of `size`.
+        let told = |one: &Ready, size: (u32, u32)| {
+            let mut info = vec![seen.seconds, size.0 as f32, size.1 as f32, 0.0];
+            info.extend(one.values);
+            info.extend(seen.eye);
+            info.push(0.0);
+            info.extend(seen.back.to_cols_array());
+            super::buffer(device, &info, wgpu::BufferUsages::UNIFORM)
+        };
         let turn = self.taa.turn();
         if let Some((resolve, past)) = sky
             .taa
@@ -504,6 +533,16 @@ impl Post {
             let shape = (3, self.shape.as_entire_binding());
             pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
             source = &images.moved;
+        }
+        let early = self.ready.iter().filter(|one| one.before_tone);
+        for (i, one) in early.enumerate() {
+            let [scene, sampler] = from(source);
+            let info = told(one, images.size);
+            let info = (2, info.as_entire_binding());
+            let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
+            let to = &images.early[i % 2];
+            pass(&one.pipeline, &[scene, sampler, info, depth], to, clear);
+            source = to;
         }
         if let Some(measure) = self.measure.as_ref().filter(|_| adapt > 0.0) {
             let [scene, sampler] = from(source);
@@ -535,10 +574,10 @@ impl Post {
         let glow = (2, wgpu::BindingResource::TextureView(&images.glow[0]));
         let with = (3, self.uniform.as_entire_binding());
         let entries = [scene, sampler, glow, with, adapted];
-        let effect = self.effect.1.as_ref();
+        let late: Vec<&Ready> = self.ready.iter().filter(|one| !one.before_tone).collect();
         let smaa = self.smaa.as_ref().filter(|_| sky.smaa);
         // As large as the screen and with nothing after it, a step goes there.
-        let direct = effect.is_none() && images.size == images.out;
+        let direct = late.is_empty() && images.size == images.out;
         if direct && smaa.is_none() {
             pass(&self.finish, &entries, target, clear);
             return;
@@ -557,15 +596,57 @@ impl Post {
             pass(blend, &entries, &images.smoothed, clear);
             done = &images.smoothed;
         }
-        let Some(effect) = effect else {
+        if late.is_empty() {
             pass(&self.shrink, &from(done), target, clear);
             return;
-        };
-        let info = [seen.seconds, images.out.0 as f32, images.out.1 as f32, 0.0];
-        queue.write_buffer(&self.info, 0, &super::bytes(&info));
-        let [done, sampler] = from(done);
-        let info = (2, self.info.as_entire_binding());
-        pass(effect, &[done, sampler, info], target, clear);
+        }
+        for (i, one) in late.iter().enumerate() {
+            let [scene, sampler] = from(done);
+            let info = told(one, images.out);
+            let info = (2, info.as_entire_binding());
+            let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
+            let to = match i + 1 == late.len() {
+                true => target,
+                false => &images.late[i % 2],
+            };
+            pass(&one.pipeline, &[scene, sampler, info, depth], to, clear);
+            done = to;
+        }
+    }
+}
+
+/// One pass of the game, compiled, with its numbers of this frame.
+struct Ready {
+    pipeline: wgpu::RenderPipeline,
+    before_tone: bool,
+    values: [f32; 4],
+}
+
+fn compile(
+    device: &wgpu::Device,
+    source: &str,
+    format: wgpu::TextureFormat,
+) -> Option<wgpu::RenderPipeline> {
+    let failed = |error: &dyn std::fmt::Display| {
+        eprintln!("a pass of World::passes does not compile: {error}");
+        None
+    };
+    if let Err(error) = crate::effect::check(source) {
+        return failed(&error);
+    }
+    let code = crate::effect::whole(source);
+    // What is right may still be refused by the driver.
+    let inner = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("World::passes"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let made = pipeline(device, &module, "show", None, format);
+    let refused = pollster::block_on(scope.pop());
+    match refused.or(pollster::block_on(inner.pop())) {
+        None => Some(made),
+        Some(error) => failed(&error),
     }
 }
 

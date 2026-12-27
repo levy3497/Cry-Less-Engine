@@ -21,7 +21,7 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos. Com `until` para antes, quando vem (`porta.Door.open=true`, `heroi.Pos.1<0`, `hit` ou o texto de um `tell`), e responde `reached`; com `watch` (`["heroi.Pos"]`) lista em `watched` cada mudança |
 | `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
-| `describe` | diz em texto o que a câmera vê, o que mudou, os menus, quais sons tocam e os valores atuais de `camera`, `sky`, `shadows` e `effect` |
+| `describe` | diz em texto o que a câmera vê, o que mudou, os menus, quais sons tocam e os valores atuais de `camera`, `sky`, `shadows` e `passes` |
 | `query` | lê os objetos e seus componentes registrados |
 | `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem. Sem `name` nem `id` muda o mundo: veja "Ajustar ao vivo" |
 | `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
@@ -57,14 +57,14 @@ O que se faz ao vivo não vai para o código. Para guardar:
 
 `set` sem `name` nem `id` muda o mundo com o jogo rodando, e o `shot` seguinte já mostra:
 
-- `field`: `sky`, `camera`, `shadows`, `effect` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
+- `field`: `sky`, `camera`, `shadows`, `passes` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
 - `describe` mostra os valores atuais com esses mesmos nomes: leia, mude e confira sem imagem.
 - A resposta traz `was` e `now`; para desfazer, mande o `was`.
 - Nome ou valor errado: vem o erro e nada muda. O que ficou ligado sem mudar nada vem em `warnings` (`effects_off`, `no_effect`), com o que falta.
-- `effect` recebe o WGSL (veja a página `visual`). Se não compilar, a resposta traz o erro com a linha, e o efeito de antes continua. `""` tira o efeito.
+- `passes` recebe a lista de passes de tela (veja a página `visual`): `[{"code": "fn effect(uv: vec2f) -> vec3f { ... }"}]`. Se um não compilar, a resposta traz o erro com a linha, e a lista de antes continua. `[]` tira todos; `passes.0.values` muda só os números.
 - Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
 - Para escolher entre valores, `compare`: `variations` é uma lista de listas de `set`, `[[{"field":CAMPO,"value":A}], [{"field":CAMPO,"value":B}]]`, e uma variação pode mudar vários campos. Vai com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
-- `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos o `effect`; carregar um save traz o dele, e `step` avisa.
+- `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos os `passes`; carregar um save traz o dele, e `step` avisa.
 
 ## Registro e linhas de ajuda
 

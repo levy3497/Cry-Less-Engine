@@ -36,6 +36,7 @@ mod cooked;
 mod crash;
 mod describe;
 mod effect;
+pub use effect::ScreenPass;
 mod events;
 mod files;
 #[cfg(feature = "gamepad")]
@@ -305,11 +306,10 @@ pub struct World {
     /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
     /// default and not part of a save.
     pub pose_rate: f32,
-    /// A screen effect of the game's own, in WGSL, run over the finished image and
-    /// under text and menus. It defines `fn effect(uv: vec2f) -> vec3f` and may call
-    /// `color(uv)`, `time()` and `size()`. Empty runs none, and so does one that does
-    /// not compile, which `describe` warns about. Not part of a save.
-    pub effect: String,
+    /// Screen passes of the game's own, run in this order over the image and under
+    /// text and menus: those `before_tone`, then the others. Need the `effects`
+    /// feature. Not part of a save.
+    pub passes: Vec<ScreenPass>,
     /// See `load_surface`.
     surfaces: Vec<std::sync::Arc<surface::Loaded>>,
     /// See `set_panorama`.

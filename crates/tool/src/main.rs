@@ -119,7 +119,7 @@ struct Set {
     /// One object.
     id: Option<u64>,
     /// Component and what is inside it, such as "Walker.speed", "Pos.1" or "Pos". Of
-    /// the world: `sky`, `camera`, `shadows`, `effect` or what is inside, such as
+    /// the world: `sky`, `camera`, `shadows`, `passes` or what is inside, such as
     /// "sky.bloom", "sky.fog.end" or "camera.eye".
     field: String,
     /// The new value, as `query` shows it, or for the world as `describe`
@@ -283,7 +283,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, which sounds play or just played, and the current `camera`, `sky`, `shadows` and `effect` as `set` takes them. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
+        description = "Read what the camera sees as text: where each object is on screen, what is out of view, what changed, the menus with their buttons, which sounds play or just played, and the current `camera`, `sky`, `shadows` and `passes` as `set` takes them. With `map`, a picture in letters: what is ahead of what. Prefer it to shot"
     )]
     fn describe(&self, Parameters(p): Parameters<Describe>) -> CallToolResult {
         self.with(|s| {
@@ -295,7 +295,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change a component of a running game, or the sky, camera, shadows and screen effect of its world, without rebuilding. The code does not change: reload repeats it, start drops it. When the game's code writes over a change of the world, `step` says so in `overwritten`"
+        description = "Change a component of a running game, or the sky, camera, shadows and screen passes of its world, without rebuilding. The code does not change: reload repeats it, start drops it. When the game's code writes over a change of the world, `step` says so in `overwritten`"
     )]
     fn set(&self, Parameters(p): Parameters<Set>) -> CallToolResult {
         self.with(|s| s.call(p.request()))
