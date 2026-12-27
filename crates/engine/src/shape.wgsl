@@ -268,7 +268,8 @@ fn mirrored(px: vec2i) -> vec4f {
 
 // The mean along the way the pixel came on the screen since the last step.
 @fragment fn smear(v: Out) -> @location(0) vec4f {
-    let px = vec2i(v.position.xy);
+    // The image may be larger than the depth, when TAA built it.
+    let px = vec2i(v.uv * vec2f(textureDimensions(depth)));
     let now = textureSampleLevel(image, linear, v.uv, 0.0);
     let old = shape.before * vec4f(placed(px, deep(px)), 1.0);
     if old.w <= 0.0 { return now; }

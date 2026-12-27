@@ -46,6 +46,9 @@ pub struct Sky {
     /// changes, showing the old light meanwhile; each is made three times, once
     /// for each bounce. 0 makes all at once, which stops the game for a moment.
     pub probes_per_frame: f32,
+    /// Sharper shadows of the sun near the eye, from one more map. With `soft`,
+    /// their edges also open with the distance to what casts them.
+    pub fine_shadows: bool,
     /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
     /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
@@ -122,6 +125,7 @@ impl Sky {
             focus: 0.0,
             soft: 0.0,
             probes_per_frame: 0.0,
+            fine_shadows: false,
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,

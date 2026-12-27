@@ -981,7 +981,10 @@ impl Renderer {
             let post = self
                 .post
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
-            seen = post.taa.aside(straight, size);
+            let part = taa::part(world.render_scale);
+            let small = [width, height].map(|v| ((v as f32 * part) as u32).max(1));
+            let places = taa::places(world.render_scale);
+            seen = post.taa.aside(straight, small.into(), places);
         }
         self.poses.culled_by_gpu = self.culler.is_some();
         let scene = Scene::new(world, size, &mut self.poses);
@@ -1118,8 +1121,9 @@ impl Renderer {
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = self.kept(0, &lights);
-        let reaching = tiles::tiles(
+        let reaching = tiles::layered(
             seen,
+            glam::Vec3::from(camera.eye),
             lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range)),
         );
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
@@ -1463,7 +1467,6 @@ impl Renderer {
                 let shown = post::Seen {
                     depth: &deep,
                     back: seen.inverse(),
-                    now: straight,
                     before: before.map_or(straight, |camera| {
                         view(camera, width as f32 / height as f32)
                     }),
@@ -2184,7 +2187,7 @@ impl Camera2Image {
         #[cfg(feature = "effects")]
         if world.sky.taa {
             let view = color.create_view(&Default::default());
-            for _ in 1..taa::PLACES {
+            for _ in 1..taa::places(world.render_scale) {
                 Self::alone(r, world, (width, height), &view);
             }
         }
@@ -2650,7 +2653,7 @@ pub(crate) mod tests {
             let lamps = lamps(&w);
             let reaching = time(Box::new(|| {
                 let lamps = lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range));
-                std::hint::black_box(tiles::tiles(seen, lamps));
+                std::hint::black_box(tiles::layered(seen, glam::Vec3::ZERO, lamps));
             }));
             let mut poses = scene::Poses::default();
             let [scene, cores] = [false, true].map(|on| {
@@ -2910,6 +2913,43 @@ pub(crate) mod tests {
         world.camera.target[0] += 0.3;
         let [right, left, _] = middle(&world);
         assert!(left > 200 && right == 0, "{right} {left}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn taa_builds_a_sharper_image_from_a_smaller_scene() {
+        // Thin bars, which a scene of half the size cannot hold in one frame.
+        let picture = |scale: f32, taa: bool| {
+            let mut world = world(|w| {
+                w.render_scale = scale;
+                w.sky.taa = taa;
+                w.sky.background = [0.0; 3];
+                for i in 0..12 {
+                    let x = i as f32 * 0.37 - 2.0;
+                    w.spawn((Pos([x, 0.0, 0.0]), Shape::Box([0.07, 3.0, 0.1])));
+                }
+            });
+            world.camera = crate::Camera::perspective(60.0);
+            world.camera.eye = [0.0, 0.0, 4.0];
+            world.camera.target = [0.0; 3];
+            let png = Camera2Image::new()
+                .unwrap()
+                .png(&world, EDGE, EDGE, &[])
+                .unwrap();
+            decode(png)
+        };
+        // Against the whole scene with TAA, whose edges are smooth.
+        let whole = picture(1.0, true);
+        let off = |other: Vec<u8>| {
+            let apart = whole
+                .iter()
+                .zip(other)
+                .map(|(a, b)| u64::from(a.abs_diff(b)));
+            apart.sum::<u64>()
+        };
+        let (stretched, built) = (off(picture(0.5, false)), off(picture(0.5, true)));
+        assert!(built * 6 < stretched * 5, "{built} {stretched}");
     }
 
     #[cfg(feature = "effects")]

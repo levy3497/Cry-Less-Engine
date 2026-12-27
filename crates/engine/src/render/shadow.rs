@@ -12,7 +12,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
-pub(super) const CASCADES: usize = 3;
+/// The fourth map is only drawn with `Sky::fine_shadows`.
+pub(super) const CASCADES: usize = 4;
 /// How far each map reaches, as a part of `World::shadows`. A camera whose target
 /// is farther than that stretches the last one.
 /// How many lamps cast a shadow, the side of each of their six maps and how near
@@ -22,7 +23,8 @@ const LAMP_SIZE: u32 = 512;
 const LAMP_NEAR: f32 = 0.05;
 /// The maps that the casters are told apart for: the cascades, then the lamps.
 pub(crate) const PASSES: usize = CASCADES + LAMPS;
-const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0];
+const ENDS: [f32; CASCADES] = [15.0 / 160.0, 50.0 / 160.0, 1.0, 1.0];
+const FINE_ENDS: [f32; CASCADES] = [7.0 / 160.0, 20.0 / 160.0, 55.0 / 160.0, 1.0];
 /// The last part of each map mixes with the next one; `render.wgsl` has the same.
 const BLEND: f32 = 0.1;
 /// How far toward the sun an object still casts a shadow into the view.
@@ -33,6 +35,7 @@ pub(crate) struct Cascade {
     pub matrix: Mat4,
     end: f32,
     half: f32,
+    fine: bool,
     /// `World::shadows` is zero: nothing is drawn into the map.
     pub off: bool,
 }
@@ -56,6 +59,7 @@ impl Cascade {
             matrix: sides * Mat4::from_translation(-turn.transform_point3(center)) * turn,
             end: 1.0e9,
             half,
+            fine: false,
             off: world.shadows.is_nan() || world.shadows <= 0.0,
         }
     }
@@ -65,7 +69,8 @@ impl Cascade {
         // A surface must not shade itself: the bias is 8 cm toward the sun, and
         // the offset along the normal grows with the texels.
         let (bias, offset) = (0.08 / self.depth(), 0.02 + 1.4 * self.texel());
-        [self.end, bias, offset, 0.0]
+        let metre = if self.fine { 0.5 / self.half } else { 0.0 };
+        [self.end, bias, offset, metre]
     }
 
     /// Whether a ball may shade what this map covers. In doubt, such as with NaN, it may.
@@ -99,8 +104,11 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
     let off = world.shadows.is_nan() || world.shadows <= 0.0;
     // The maps still need a size when off.
     let reach = if off { 1.0 } else { world.shadows.min(FAR) };
-    let mut ends = ENDS.map(|part| part * reach);
-    ends[CASCADES - 1] = ends[CASCADES - 1].max(target * 1.25).min(FAR);
+    let fine = world.sky.fine_shadows;
+    let used = if fine { CASCADES } else { CASCADES - 1 };
+    let mut ends = if fine { FINE_ENDS } else { ENDS }.map(|part| part * reach);
+    ends[used - 1] = ends[used - 1].max(target * 1.25).min(FAR);
+    ends[CASCADES - 1] = ends[used - 1];
     std::array::from_fn(|i| {
         let start = if i == 0 {
             0.0
@@ -129,7 +137,8 @@ pub(crate) fn cascades(world: &World, (width, height): (u32, u32)) -> [Cascade; 
             matrix: sides * Mat4::from_translation(-center) * turn,
             end,
             half,
-            off,
+            fine,
+            off: off || i >= used,
         }
     })
 }
