@@ -155,9 +155,8 @@ mod tests {
     #[test]
     fn a_font_of_the_game_is_taken_once_and_text_still_lands() {
         let all = egui::FontDefinitions::default();
-        let std::borrow::Cow::Borrowed(font) = all.font_data.values().next().unwrap().font else {
-            panic!("the font of egui is not borrowed");
-        };
+        let data = all.font_data.values().next().unwrap();
+        let font: &'static [u8] = data.font.as_ref().as_ref().to_vec().leak();
         let mut w = crate::World::default();
         w.add_font(font);
         let line = Text::new("a", [0.5, 0.5]);
