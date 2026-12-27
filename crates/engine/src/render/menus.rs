@@ -100,13 +100,14 @@ impl Texts {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         lines: Vec<Text>,
+        fonts: &[&'static [u8]],
         size: (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
         if self.shown.0 == lines && self.shown.1 == size {
             return;
         }
-        let (_, output) = crate::text::paint(&self.context, &lines, size);
+        let (_, output) = crate::text::paint(&self.context, fonts, &lines, size);
         let scale = output.pixels_per_point;
         let shapes = self.context.tessellate(output.shapes, scale);
         let screen = ScreenDescriptor {

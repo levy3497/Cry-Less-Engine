@@ -5,6 +5,7 @@ Menus are from [`egui`](https://docs.rs/egui/0.38.1) (feature `ui`), rebuilt eve
 - `describe` lists the widgets of the last step in `ui`: `{"role":"Button","label":"Play","rect":[x,y,width,height]}`, in pixels of `frame`. Typed text, a checked box and a slider number come in `value`; the text of a `Label` too. `disabled` marks what does not accept clicks.
 - A new window takes one or two steps; only `click` already waits.
 - The screen is always 540 points high.
+- Letters that the default font lacks (another alphabet, symbols, icons): `w.add_font(include_bytes!("../resources/font.ttf"))` in `setup`, for `Text` and menus. For another look of the whole menu, set the fonts of `egui` itself.
 - The game also receives the keys and the mouse. Before using them, ask whether the menu wants them, after showing the menu in the same step: `ui.is_pointer_over_egui() || ui.egui_is_using_pointer()` for the mouse and `ui.egui_wants_keyboard_input()` for the keyboard.
 - A captured cursor does not reach menus, and the click after Esc captures it again. Call `w.capture_cursor(false)` while the menu is open.
 

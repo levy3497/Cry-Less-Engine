@@ -384,7 +384,7 @@ fn texts(_: &World, _: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
 /// The lines on screen with their rectangles, and what is wrong with them.
 fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     let lines: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
-    let placed = crate::text::place(&lines, frame);
+    let placed = crate::text::place(&lines, &world.fonts, frame);
     let mut warnings = vec![];
     for (i, (line, at)) in lines.iter().zip(&placed).enumerate() {
         if at.shrunk {

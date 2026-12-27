@@ -327,6 +327,9 @@ pub struct World {
     /// text and menus: those `before_tone`, then the others. Need the `effects`
     /// feature. Not part of a save.
     pub passes: Vec<ScreenPass>,
+    /// See `add_font`.
+    #[cfg(feature = "ui")]
+    fonts: Vec<&'static [u8]>,
     /// See `load_surface`.
     surfaces: Vec<std::sync::Arc<surface::Loaded>>,
     /// See `set_panorama`.

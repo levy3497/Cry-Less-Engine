@@ -1023,8 +1023,14 @@ impl Renderer {
             .map(|(_, text)| text)
             .collect();
         #[cfg(feature = "ui")]
-        self.texts
-            .update(&self.device, &self.queue, lines, size, encoder);
+        self.texts.update(
+            &self.device,
+            &self.queue,
+            lines,
+            &world.fonts,
+            size,
+            encoder,
+        );
         #[cfg(not(feature = "ui"))]
         let _ = encoder;
         Gathered {

@@ -127,6 +127,10 @@ impl Drop for Ui {
 }
 
 impl Ui {
+    pub fn context(&self) -> &Context {
+        &self.context
+    }
+
     /// Before the ticks of the game.
     pub fn begin(&mut self, frame: (u32, u32), events: Vec<Event>) {
         self.steps += 1;
