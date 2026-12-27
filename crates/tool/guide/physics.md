@@ -199,6 +199,8 @@ fn land(w: &mut World) {
 }
 ```
 
+Land larger than one square: several of the same recipe, each with `origin` equal to its `Pos` in X and Z, meet without a step (`Terrain { origin: [200.0, 0.0], ..hills }` at `Pos([200.0, 0.0, 0.0])`). With your own `map`, repeat the shared row of corners in both.
+
 Ground with your own map: give `map`, one height per cell corner, `cells + 1` on each side, first along +Z and then +X, from 0 to 500 m. Drawing, physics, paths and `ground` use these heights.
 
 ```rust

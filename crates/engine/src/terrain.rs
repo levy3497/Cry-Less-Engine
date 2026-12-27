@@ -80,6 +80,10 @@ pub struct Terrain {
     pub octaves: u32,
     /// Strength of each layer relative to the one before, from 0 to 1.
     pub roughness: f32,
+    /// Where in the generated land the center sits, in meters along X and Z. Two
+    /// squares of the same recipe side by side meet when each has its `Pos` here.
+    #[serde(default)]
+    pub origin: [f32; 2],
     /// Ground of the game, in place of the generated one. `seed`, `height`,
     /// `hills`, `octaves` and `roughness` then change nothing.
     // shortcut: `query` and saved games carry every corner; keep the map by name
@@ -97,6 +101,7 @@ impl Default for Terrain {
             hills: 50.0,
             octaves: 4,
             roughness: 0.4,
+            origin: [0.0; 2],
             map: None,
         }
     }
@@ -161,8 +166,31 @@ impl Terrain {
         if let Some(map) = &self.map {
             return map.heights[x * (self.cells as usize + 1) + z];
         }
-        let n = self.noise(self.line(x), self.line(z));
+        self.generated(x as f32, z as f32)
+    }
+
+    /// The noise at a corner, which may be one past the sides.
+    fn generated(&self, x: f32, z: f32) -> f32 {
+        let at = |i: f32| (i / self.cells as f32 - 0.5) * self.size;
+        let n = self.noise(at(x) + self.origin[0], at(z) + self.origin[1]);
         (n * 0.5 + 0.5).clamp(0.0, 1.0) * self.height
+    }
+
+    /// From the corner before to the one after along each axis. Generated land
+    /// goes on past its sides, so two that meet light the same along the seam.
+    fn slopes(&self, heights: &Heights, x: usize, z: usize) -> (Vec3, Vec3) {
+        let last = heights.side - 1;
+        if self.map.is_none() && (x == 0 || x == last || z == 0 || z == last) {
+            let [x, z] = [x as f32, z as f32];
+            let cell = 2.0 * self.size / self.cells as f32;
+            let across = self.generated(x + 1.0, z) - self.generated(x - 1.0, z);
+            let along = self.generated(x, z + 1.0) - self.generated(x, z - 1.0);
+            return (Vec3::new(cell, across, 0.0), Vec3::new(0.0, along, cell));
+        }
+        let at = |x: usize, z: usize| self.point(heights, x * heights.side + z);
+        let across = at((x + 1).min(last), z) - at(x.saturating_sub(1), z);
+        let along = at(x, (z + 1).min(last)) - at(x, z.saturating_sub(1));
+        (across, along)
     }
 
     #[track_caller]
@@ -279,8 +307,7 @@ impl Terrain {
             .map(|i| {
                 let (x, z) = (i / heights.side, i % heights.side);
                 let at = |x: usize, z: usize| self.point(&heights, x * heights.side + z);
-                let across = at((x + 1).min(last), z) - at(x.saturating_sub(1), z);
-                let along = at(x, (z + 1).min(last)) - at(x, z.saturating_sub(1));
+                let (across, along) = self.slopes(&heights, x, z);
                 let n = along.cross(across).normalize();
                 let p = at(x, z);
                 let given = self.map.as_ref().and_then(|map| map.colors.get(i));
@@ -427,6 +454,7 @@ mod tests {
         hills: 18.0,
         octaves: 3,
         roughness: 0.4,
+        origin: [0.0; 2],
         map: None,
     };
     const AT: [f32; 3] = [5.0, -2.0, 11.0];
@@ -500,6 +528,29 @@ mod tests {
 
     /// 70 cells: two whole blocks along each side, and one cut short.
     const LARGE: Terrain = Terrain { cells: 70, ..LAND };
+
+    #[test]
+    fn two_squares_of_one_recipe_meet() {
+        let east = Terrain {
+            origin: [LAND.size, 0.0],
+            ..LAND
+        };
+        let (west, east_heights) = (LAND.heights(), east.heights());
+        let last = west.side - 1;
+        for z in 0..west.side {
+            let one = west.values[last * west.side + z];
+            let other = east_heights.values[z];
+            assert!((one - other).abs() < 1e-3, "{z}: {one} {other}");
+            // The same light on both sides of the seam.
+            let normal = |land: &Terrain, heights: &Heights, x| {
+                let (across, along) = land.slopes(heights, x, z);
+                along.cross(across).normalize()
+            };
+            let one = normal(&LAND, &west, last);
+            let other = normal(&east, &east_heights, 0);
+            assert!(one.distance(other) < 1e-3, "{z}: {one} {other}");
+        }
+    }
 
     #[test]
     fn a_map_of_the_game_gives_the_ground_and_the_colors() {
