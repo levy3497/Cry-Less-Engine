@@ -938,6 +938,7 @@ mod tests {
             speed: 1.0,
             bus: 0,
             resume: false,
+            through_pause: false,
         }
     }
 

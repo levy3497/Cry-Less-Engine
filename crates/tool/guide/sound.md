@@ -21,6 +21,8 @@ fn quieter(w: &mut World, voice: Voice) {
 
 A sound longer than 10 s stays in memory as the file and is opened when it plays; nothing changes in the game's code.
 
+In `World::pause(true)` every sound waits, the ones started then included. With `Sound { through_pause: true, ..sound }` it plays through the pause: menu clicks, the music of a pause screen.
+
 ## Muffling, echoing and changing pitch
 
 ```rust

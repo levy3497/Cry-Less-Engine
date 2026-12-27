@@ -124,7 +124,7 @@ pub fn animation(game: Game) -> Game {
 #[cfg(feature = "sound")]
 pub fn sound(game: Game) -> Game {
     game.system_if(Stage::Sound, running, |w| w.parts.audio.step(w.tick))
-        .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait())
+        .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait(w.tick))
         .on_query(|w, reply| reply["volume"] = json!(w.master_volume()))
 }
 

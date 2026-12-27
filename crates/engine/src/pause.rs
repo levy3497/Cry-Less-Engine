@@ -6,7 +6,7 @@ impl World {
     /// Stops physics, navigation, animation and sound from this step on, until
     /// `pause(false)`. The game's own functions and `tick` go on, so that a menu
     /// can run: the ones that move things should first ask `paused`. A sound
-    /// started meanwhile waits too.
+    /// started meanwhile waits too, unless it has `Sound::through_pause`.
     pub fn pause(&mut self, on: bool) {
         self.paused = on;
     }
