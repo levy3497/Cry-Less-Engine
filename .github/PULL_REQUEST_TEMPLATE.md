@@ -1,23 +1,23 @@
-## Objetivo
+## Goal
 
-Qual problema ou capacidade geral esta mudança resolve? Vincule a issue, quando houver.
+What general problem or capability does this change solve? Link the issue, if any.
 
-## Escopo e contrato
+## Scope and contract
 
-- Área(s) e arquivos afetados:
-- Consumidores, compatibilidade e migração (ou não se aplica):
-- [ ] Não altera decisões arquiteturais registradas.
-- [ ] Se altera uma decisão, inclui ou atualiza um ADR.
+- Affected areas and files:
+- Consumers, compatibility and migration (or not applicable):
+- [ ] Does not change recorded architectural decisions.
+- [ ] If it changes a decision, includes or updates an ADR.
 
-## Validação
+## Validation
 
-- Revisão testada e comandos executados:
-- Resultado e controle negativo, quando aplicável:
-- Lacunas de cobertura:
-- Riscos residuais e reversão:
+- Revision tested and commands run:
+- Result and negative control, when applicable:
+- Coverage gaps:
+- Residual risks and how to revert:
 
-Vincule a CI quando aplicável. Não inclua logs brutos, inventários de hardware, caminhos pessoais ou resultados de computadores pessoais.
+Link CI when applicable. Do not include raw logs, hardware inventories, personal paths or results from personal computers.
 
-## Revisão e integração
+## Review and integration
 
-Indique `next` como base de desenvolvimento (ou `next` → `main` apenas na promoção), dependências de outras mudanças e a revisão independente, quando disponível. A decisão de integração cabe ao mantenedor, conforme [manutenção](https://github.com/levy3497/Cry-Less-Engine/blob/next/docs/projeto/manutencao.md). Uma mudança no head exige reavaliar as evidências afetadas.
+State `next` as the development base (or `next` → `main` only for promotion), dependencies on other changes and the independent review, when available. The integration decision belongs to the maintainer, per [maintenance](https://github.com/levy3497/Cry-Less-Engine/blob/next/docs/project/maintenance.md). A change to the head requires reassessing the affected evidence.

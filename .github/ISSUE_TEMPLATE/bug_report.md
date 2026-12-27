@@ -1,33 +1,33 @@
 ---
-name: Relato de problema
-about: Registrar comportamento incorreto com evidências reproduzíveis
+name: Bug report
+about: Record wrong behaviour with reproducible evidence
 title: "[Bug] "
 labels: bug
 assignees: ""
 ---
 
-## Resumo
+## Summary
 
-O que aconteceu?
+What happened?
 
-## Resultado esperado
+## Expected result
 
-O que deveria acontecer?
+What should happen?
 
-## Como reproduzir
+## How to reproduce
 
 1.
 2.
 3.
 
-## Ambiente
+## Environment
 
-- Sistema operacional:
-- Branch, commit ou versão
-- Backend gráfico e tipo de ambiente (CI, VM ou desktop)
-- Sessão gráfica no Linux (Wayland ou X11)
-- Configuração relevante:
+- Operating system:
+- Branch, commit or version
+- Graphics backend and kind of environment (CI, VM or desktop)
+- Graphical session on Linux (Wayland or X11)
+- Relevant configuration:
 
-## Evidências
+## Evidence
 
-Inclua uma reprodução mínima, um resultado sanitizado ou um link de CI revisado. Não anexe dados de computadores pessoais, logs brutos, configurações, inventários de hardware ou segredos.
+Include a minimal reproduction, a sanitized result or a reviewed CI link. Do not attach data from personal computers, raw logs, configuration, hardware inventories or secrets.

@@ -2575,7 +2575,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The measure of `docs/projeto/plano-gpu.md`: models in different poses,
+    /// The measure of `docs/project/gpu-plan.md`: models in different poses,
     /// objects, lamps and particles. Counts are checked; times are only shown.
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver; times with --release --nocapture"]

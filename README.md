@@ -12,7 +12,7 @@
   <a href="https://github.com/levy3497/Cry-Less-Engine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/levy3497/Cry-Less-Engine/ci.yml?branch=next&style=flat-square&label=next%20build&color=D94E28" alt="Development build status"></a>
 </p>
 
-[Get started](docs/guias/instalacao.md) · [Guide for the agent](crates/tool/README.md) · [Roadmap](docs/projeto/roadmap.md)
+[Get started](docs/guides/installation.md) · [Guide for the agent](crates/tool/README.md) · [Roadmap](docs/project/roadmap.md)
 
 ## Why Cry Less?
 
@@ -24,19 +24,20 @@ The project is in early alpha. Interfaces and saved games may break between vers
 
 - **World:** entities and components, a fixed step of 60 per second, exact replay, saved games and repeatable random numbers.
 - **Physics:** solids, bodies, walkers that climb steps, sensors, collision groups, contacts with their impulse, rays and sweeps, on Rapier.
-- **Graphics:** GLB models with skeletal animation, textures and cutouts, materials, a sun with shadows, lamps, generated terrain with levels of detail, on wgpu.
+- **Graphics:** GLB models with skeletal animation, textures and cutouts, materials, normal maps, a sun with shadows, lamps and spot lights, sky and weather, particles, decals and beams, image effects, your own shaders and terrain with levels of detail, on wgpu.
 - **Menus and text:** egui widgets, listed as text for the agent.
 - **Enemies:** paths around obstacles, over stairs and terrain.
-- **Sound, keyboard and mouse,** pause, volume and full screen.
+- **Sound, keyboard, mouse and controller,** pause, volume and full screen.
+- **Large worlds:** regions built and erased as the camera moves, joints and ragdolls.
 - **The `cle` tool:** an MCP server and a command line that create, run, inspect, test and package a game.
 
-These foundations have explicit limits, listed in [ADR 0063](docs/decisoes/0063-rewrite-for-agents.md). CI builds and tests on Windows and Linux and opens a real window on Wayland and X11 with software Vulkan. Physical GPUs and audio devices still need testing by people.
+These foundations have explicit limits, listed in [ADR 0063](docs/decisions/0063-rewrite-for-agents.md). CI builds and tests on Windows and Linux and opens a real window on Wayland and X11 with software Vulkan. Physical GPUs and audio devices still need testing by people.
 
 `next` tracks development; `main` holds versions promoted by the maintainer. Read the documentation from the branch you use.
 
 ## Getting started
 
-Install stable Rust and the native dependencies in the [installation guide](docs/guias/instalacao.md), then play the demo:
+Install stable Rust and the native dependencies in the [installation guide](docs/guides/installation.md), then play the demo:
 
 ```sh
 git clone --branch next https://github.com/levy3497/Cry-Less-Engine.git
@@ -56,7 +57,7 @@ A reproducible bug, or a note that the build and the demo worked on your compute
 
 ## Documentation
 
-[Installation](docs/guias/instalacao.md) · [Development](docs/guias/desenvolvimento.md) · [Architecture](docs/projeto/arquitetura.md) · [Decisions](docs/decisoes/README.md) · [Contributing](CONTRIBUTING.md) · [Full index](docs/README.md)
+[Installation](docs/guides/installation.md) · [Development](docs/guides/development.md) · [Architecture](docs/project/architecture.md) · [Decisions](docs/decisions/README.md) · [Contributing](CONTRIBUTING.md) · [Full index](docs/README.md)
 
 ## License
 

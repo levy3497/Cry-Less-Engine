@@ -1,12 +1,12 @@
-# Pedido
+# Request
 
-Você está na pasta de um jogo novo, feito com a Cry Less Engine. Leia o guia (`cle guide`, ou a ferramenta `guide` do MCP) e faça o jogo pedido abaixo. Trabalhe só nesta pasta e não mude a engine. Pare quando o jogo estiver pronto.
+You are in the folder of a new game, made with Cry Less Engine. Read the guide (`cle guide`, or the MCP `guide` tool) and make the game requested below. Work only in this folder and do not change the engine. Stop when the game is ready.
 
-Vale para todos os pedidos:
+Applies to every request:
 
-- O jogo inteiro sai de `fn game() -> Game`, em `src/main.rs`, como no modelo.
-- Os objetos citados `assim` têm esse `Name`, em minúsculas. As posições são `[x, z]`, em metros, e as distâncias são no plano do chão.
-- O `player` começa em `[0, 0]` e anda a 3 m/s: `w` vai para +Z, `s` para -Z, `a` para +X e `d` para -X.
-- Os textos entre aspas aparecem na tela exatamente assim, num componente `Text` ou num menu que o `describe` veja.
-- A mesma entrada dá sempre o mesmo jogo.
+- The whole game comes out of `fn game() -> Game`, in `src/main.rs`, as in the template.
+- Objects quoted `like this` have that `Name`, in lowercase. Positions are `[x, z]`, in meters, and distances are on the ground plane.
+- The `player` starts at `[0, 0]` and walks at 3 m/s: `w` goes to +Z, `s` to -Z, `a` to +X and `d` to -X.
+- Texts in quotes appear on screen exactly like that (they stay in Portuguese), in a `Text` component or in a menu that `describe` sees.
+- The same input always gives the same game.
 
