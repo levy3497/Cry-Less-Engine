@@ -55,7 +55,7 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Reflexo de objetos: `w.sky.reflections` espelha nas superfícies lisas (`Material` com `roughness` baixo; `metal` espelha mais) o que aparece na tela. O que está fora dela ou escondido não reflete.
 - Luz rebatida: `w.sky.bounce` leva a luz e a cor de uma superfície para as vizinhas (até 2 m, só do que aparece na tela).
 - MSAA: `w.sky.msaa = true` amostra 4 vezes a borda de cada objeto; mais barato que `antialias`.
-- TAA: `w.sky.taa = true` mistura quadros seguidos; alisa borda e detalhe fino. O que se mexe sozinho pode deixar rastro.
+- TAA: `w.sky.taa = true` mistura quadros seguidos; alisa borda e detalhe fino, e segue o que anda. Com `w.render_scale` abaixo de 1, reconstrói a imagem no tamanho da tela a partir da cena menor: mais nítido que só esticar, com menos pixels sombreados; o que é mais fino que um pixel da cena menor sai fraco. Pose de animação, partículas e meio transparente podem deixar rastro.
 - SMAA: `w.sky.smaa = true` acha as bordas da imagem pronta e alisa ao longo delas; melhor que `smooth`, que ele substitui.
 - Bordas que não tremem: `w.sky.antialias` (até 1) desenha a cena maior e reduz. Custa caro: 1 desenha quatro vezes os pixels. `smooth` é o barato.
 - Correção de cor: `w.sky.saturation`, `contrast` e `warmth` (-1 a 1; 0 não muda).
