@@ -1,102 +1,153 @@
 ## Receitas
 
-Pedidos comuns que pedem várias peças juntas. Copie as chamadas; números, teclas e cores são do seu jogo.
+Peças que servem a muitos gêneros. Elas mostram como as chamadas se juntam: números, teclas, cores e regras entram por parâmetro, e quem decide é o seu jogo. Nenhuma é o jeito certo; se o seu pede outra coisa, mude.
 
-## Câmera atrás que não atravessa parede, e andar para onde ela olha
+| Receita | Serve a |
+| --- | --- |
+| Câmera e andar | primeira ou terceira pessoa, vista de cima |
+| Cursor no mundo | estratégia, apontar e clicar, tiro, construção |
+| Grade sem física | turnos, tabuleiro, quebra-cabeça |
+| Área que muda a regra | água, escada, gravidade baixa, lama |
+| Efeito curto | impacto, explosão, coleta, magia |
+| Texto aos poucos | diálogo, narração, terminal |
+| Níveis de qualidade | qualquer jogo |
+
+## Câmera e andar
+
+Uma câmera só: com `distance` 0 é a dos olhos; longe, por trás; com `pitch` perto de 1.5, de cima. Parada ou de lado não precisa disto: escreva `eye` e `target` uma vez (`Camera::orthographic` para vista reta).
 
 ```rust
 use cryless::{Id, Pos, Rotation, Walker, World};
 use serde::{Deserialize, Serialize};
 
-/// Giro e altura em radianos, distância em metros. É um global: registre, ou o save falha.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+/// Giro e altura em radianos (positiva olha para baixo), distância em metros.
+/// É um global: registre, ou o save falha.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 struct View {
     yaw: f32,
     pitch: f32,
     distance: f32,
 }
 
-fn start() -> View {
-    View { yaw: 0.0, pitch: 0.4, distance: 6.0 }
-}
-
-fn orbit(w: &mut World, player: Id, sens: f32) {
-    let mut v: View = w.global().unwrap_or_else(start);
-    let ([dx, dy], [sx, sy]) = (w.mouse_moved(), w.right_stick());
-    v.yaw -= dx * sens + sx * 0.04;
-    v.pitch = (v.pitch + dy * sens - sy * 0.03).clamp(-0.2, 1.3);
-    v.distance = (v.distance - w.wheel() * 0.5).clamp(2.0, 12.0);
+/// `turn`: quanto girar neste passo, em radianos, do mouse, do controle ou de teclas.
+/// `head`: altura do olhar acima do `Pos`.
+fn follow_camera(w: &mut World, who: Id, turn: [f32; 2], head: f32) {
+    let mut v: View = w.global().unwrap_or_default();
+    v.yaw -= turn[0];
+    v.pitch = (v.pitch + turn[1]).clamp(-1.5, 1.5);
     w.set_global(v);
-    let Some(Pos([x, y, z])) = w.get(player) else { return };
-    let target = [x, y + 0.5, z];
-    let ((s, c), (up, flat)) = (v.yaw.sin_cos(), v.pitch.sin_cos());
-    let way = [-s * flat, up, -c * flat];
-    let eye = std::array::from_fn(|i| target[i] + way[i] * v.distance);
+    let Some(Pos([x, y, z])) = w.get(who) else { return };
+    let at = [x, y + head, z];
+    let ((s, c), (down, flat)) = (v.yaw.sin_cos(), v.pitch.sin_cos());
+    let ahead = [s * flat, -down, c * flat];
+    let along = |d: f32| std::array::from_fn(|i| at[i] + ahead[i] * d);
+    if v.distance <= 0.0 {
+        (w.camera.eye, w.camera.target) = (at, along(1.0));
+        return;
+    }
     // Uma bola, não um raio: a lente não entra na quina. Só para no que tem colisão.
-    let free = w.sweep(target, eye, 0.2, Some(player)).map_or(v.distance, |hit| hit.distance);
-    w.camera.eye = std::array::from_fn(|i| target[i] + way[i] * free);
-    w.camera.target = target;
+    let hit = w.sweep(at, along(-v.distance), 0.2, Some(who));
+    let free = hit.map_or(v.distance, |hit| hit.distance);
+    (w.camera.eye, w.camera.target) = (along(-free), at);
 }
 
-fn walk(w: &mut World, player: Id, speed: f32) {
-    let v: View = w.global().unwrap_or_else(start);
+/// Anda para onde a câmera olha. `keys`: frente, trás, esquerda e direita.
+fn walk(w: &mut World, who: Id, keys: [&str; 4], speed: f32) {
+    let v: View = w.global().unwrap_or_default();
     let axis = |plus, minus| f32::from(w.pressed(plus)) - f32::from(w.pressed(minus));
     let [x, y] = w.left_stick();
-    let (side, ahead) = (axis("at:d", "at:a") + x, axis("at:w", "at:s") + y);
+    let (side, ahead) = (axis(keys[3], keys[2]) + x, axis(keys[0], keys[1]) + y);
     let scale = speed / side.hypot(ahead).max(1.0); // na diagonal não corre mais
     let (s, c) = v.yaw.sin_cos();
     let (x, z) = ((s * ahead - c * side) * scale, (c * ahead + s * side) * scale);
-    let Some(mut walker) = w.get::<Walker>(player) else { return };
+    let Some(mut walker) = w.get::<Walker>(who) else { return };
     walker.velocity = [x, walker.velocity[1], z];
-    w.set(player, walker);
+    w.set(who, walker);
     if x != 0.0 || z != 0.0 {
-        w.set(player, Rotation([0.0, x.atan2(z).to_degrees(), 0.0])); // a frente é +Z
+        w.set(who, Rotation([0.0, x.atan2(z).to_degrees(), 0.0])); // a frente é +Z
     }
 }
 ```
 
-Ponha com `tick_unpaused`, `walk` e depois `orbit`, e no `setup` chame `w.capture_cursor(true)`. `sweep` é da feature `physics`.
+Use com `tick_unpaused`. Para girar com o mouse, `w.capture_cursor(true)` e `turn` de `w.mouse_moved()` vezes a sensibilidade. `sweep` é da feature `physics`.
 
-## Água, e nadar nela
-
-A água é desenho: não tem colisão. Quem nada é o jogo, com um `Sensor` no volume dela.
+## Cursor no mundo
 
 ```rust
-use cryless::{Collider, Color, Fall, Id, Opacity, Pos, Sensor, Shape, Surfaced, Walker, World};
+use cryless::{Follow, Hit, Id, World};
 
-const WATER: &str = "fn surface(at: Point, base: Surface) -> Surface { return as_water(at, base); }";
-
-/// `at` é o centro do volume; o fundo é um `Solid` seu, mais abaixo.
-fn lake(w: &mut World, at: [f32; 3], size: [f32; 3]) -> Id {
-    let surface = w.load_surface(WATER);
-    let look = (Shape::Box(size), Color([0.1, 0.35, 0.5]), Opacity(0.7));
-    let water = Surfaced { surface, values: [0.0; 4] };
-    w.spawn((Pos(at), look.0, look.1, look.2, water, Collider::Box(size), Sensor))
+/// O que está sob o cursor, ou sob o meio da tela com `[0.5, 0.5]` (mira).
+/// `skip`: quem atira, para o raio não parar nele.
+fn under(w: &World, at: [f32; 2], skip: Option<Id>) -> Option<Hit> {
+    let (from, to) = w.camera_ray(at);
+    w.ray(from, to, skip)
 }
 
-/// Dentro da água o personagem não cai, e sobe ou desce com as teclas do jogo.
-fn swim(w: &mut World, lake: Id, player: Id, up: f32) {
-    if !w.touching(lake).contains(&player) {
-        w.remove::<Fall>(player);
+/// Manda uma unidade com `Follow` até onde o jogador clicou.
+fn order(w: &mut World, unit: Id, button: &str) {
+    if !w.just_pressed(button) {
         return;
     }
-    w.set(player, Fall(0.0));
-    if let Some(mut walker) = w.get::<Walker>(player) {
-        walker.velocity[1] = up;
-        w.set(player, walker);
+    let (Some(hit), Some(mut follow)) = (under(w, w.cursor(), Some(unit)), w.get::<Follow>(unit))
+    else {
+        return;
+    };
+    follow.to = hit.point;
+    w.set(unit, follow);
+}
+```
+
+O raio só acerta o que tem colisão. Para um rótulo em cima de um objeto, o caminho inverso é `screen_point`.
+
+## Grade sem física
+
+Turnos e tabuleiro não precisam de física: a regra vive em componentes, e a casa sob o cursor é uma conta.
+
+```rust
+use cryless::World;
+
+/// A casa de lado `size` sob o cursor, num chão em `height`. Nada se a câmera não o vê.
+fn cell(w: &World, size: f32, height: f32) -> Option<[i32; 2]> {
+    let (from, to) = w.camera_ray(w.cursor());
+    let t = (height - from[1]) / (to[1] - from[1]);
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let at = |i: usize| ((from[i] + (to[i] - from[i]) * t) / size).floor() as i32;
+    Some([at(0), at(2)])
+}
+```
+
+## Área que muda a regra
+
+Um `Sensor` diz quem está dentro; o que muda é do jogo. Na água ou numa escada: sem queda, e a velocidade vertical vem das teclas.
+
+```rust
+use cryless::{Fall, Id, Walker, World};
+
+/// `fall`: quanto da gravidade vale dentro (0 flutua). `rise`: velocidade para cima, se houver.
+fn zone(w: &mut World, area: Id, who: Id, fall: f32, rise: Option<f32>) {
+    if !w.touching(area).contains(&who) {
+        w.remove::<Fall>(who);
+        return;
+    }
+    w.set(who, Fall(fall));
+    if let (Some(rise), Some(mut walker)) = (rise, w.get::<Walker>(who)) {
+        walker.velocity[1] = rise;
+        w.set(who, walker);
     }
 }
 ```
 
-Reflexo é `sky.reflections` (feature `effects`). Respingo ao entrar: veja abaixo.
+A aparência é à parte: água é um `Shape` com `Opacity` e `load_surface` com `as_water` (página `visual`).
 
-## Respingo, poeira dos passos e outros sopros
+## Efeito curto
 
-As partículas são calculadas do relógio e saem do lugar onde o objeto está **agora**. Disso saem três regras:
+As partículas são calculadas do relógio e saem do lugar onde o objeto está **agora**:
 
-- Um emissor novo já aparece com partículas de todas as idades, e tirá-lo apaga todas na hora. Um sopro é um objeto de vida curta.
-- Mover o emissor arrasta as que já saíram. Rastro que fica no chão é um objeto por passo, não um emissor no personagem.
-- Fumaça, chuva e vaga-lumes são um emissor parado que fica.
+- Um emissor novo já aparece com partículas de todas as idades, e tirá-lo apaga todas na hora. Um efeito curto é um objeto de vida curta.
+- Mover o emissor arrasta as que já saíram. Marca que fica para trás é um objeto por vez, não um emissor em quem anda.
+- O que é contínuo e parado (chuva, fumaça, chama) é um emissor que fica.
 
 ```rust
 use cryless::{Particles, Pos, World};
@@ -106,22 +157,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 struct Until(u64);
 
-fn burst(w: &mut World, at: [f32; 3], color: [f32; 3]) {
-    let drops = Particles {
-        rate: 120.0,
-        life: 0.4,
-        velocity: [0.0, 2.0, 0.0],
-        spread: 1.5,
-        fall: 9.8,
-        size: 0.06,
-        end: 0.0,
-        color,
-        image: None,
-        spin: 0.0,
-        add: false,
-    };
-    let until = Until(w.tick() + 18);
-    w.spawn((Pos(at), drops, until));
+/// A forma, a cor e a força são de quem chama.
+fn burst(w: &mut World, at: [f32; 3], particles: Particles, steps: u64) {
+    let until = Until(w.tick() + steps);
+    w.spawn((Pos(at), particles, until));
 }
 
 fn expire(w: &mut World) {
@@ -133,68 +172,67 @@ fn expire(w: &mut World) {
 }
 ```
 
-## Fala letra por letra
+## Texto aos poucos
 
 ```rust
 use cryless::{Sound, World, egui};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Speech {
+struct Typing {
     text: String,
     shown: f32,
 }
 
-/// Uma batida por letra; espaço e pontuação sem som. `enter` completa a frase e depois fecha.
-fn speak(w: &mut World, beep: Sound, per_second: f32) {
-    let Some(mut s) = w.global::<Speech>() else { return };
-    let (total, before) = (s.text.chars().count(), s.shown as usize);
-    s.shown += w.delta() * per_second;
-    if w.just_pressed("enter") {
+/// `next` completa o texto e depois fecha. `beep`: som por letra, se o jogo quiser.
+fn typing(w: &mut World, next: &str, per_second: f32, beep: Option<Sound>) {
+    let Some(mut t) = w.global::<Typing>() else { return };
+    let (total, before) = (t.text.chars().count(), t.shown as usize);
+    t.shown += w.delta() * per_second;
+    if w.just_pressed(next) {
         if before >= total {
-            w.remove_global::<Speech>();
+            w.remove_global::<Typing>();
             return;
         }
-        s.shown = total as f32;
-    } else if before < total && s.shown as usize > before {
-        if s.text.chars().nth(before).is_some_and(char::is_alphanumeric) {
+        t.shown = total as f32;
+    } else if let Some(beep) = beep {
+        let new = before < total && t.shown as usize > before;
+        if new && t.text.chars().nth(before).is_some_and(char::is_alphanumeric) {
             w.play(beep);
         }
     }
-    let line: String = s.text.chars().take(s.shown as usize).collect();
-    egui::Area::new(egui::Id::unique("fala"))
-        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -24.0])
-        .show(&w.ui(), |ui| ui.label(line));
-    w.set_global(s);
+    let line: String = t.text.chars().take(t.shown as usize).collect();
+    // Onde fica e que cara tem é do seu jogo: veja `menus`.
+    egui::Area::new(egui::Id::unique("typing")).show(&w.ui(), |ui| ui.label(line));
+    w.set_global(t);
 }
 ```
 
-A caixa, a fonte e o retrato são o seu desenho: veja `menus`.
+## Níveis de qualidade
 
-## Opção Bonito / Leve
-
-Os efeitos são campos de `w.sky`: a opção é um global seu e uma função que escreve o céu. `Game::options` a lembra.
+Os efeitos são campos de `w.sky` e `w.shadows`: o nível é um global seu, e `Game::options` o lembra.
 
 ```rust
 use cryless::{Game, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Look {
-    pretty: bool,
+struct Quality(usize);
+
+/// Cada nível é uma função do jogo que escreve o céu e a sombra.
+fn apply(w: &mut World, levels: &[fn(&mut World)]) {
+    let Quality(level) = w.global().unwrap_or_default();
+    if let Some(write) = levels.get(level) {
+        write(w);
+    }
 }
 
-fn apply(w: &mut World) {
-    let pretty = w.global::<Look>().unwrap_or_default().pretty;
-    w.sky.taa = pretty;
-    w.sky.smooth = !pretty;
-    w.sky.soft = if pretty { 1.0 } else { 0.0 };
-    w.sky.bloom = if pretty { 0.3 } else { 0.0 };
-    w.shadows = if pretty { 30.0 } else { 15.0 };
-}
-
-fn game() -> Game {
-    Game::new().saves("meu-jogo").register::<Look>().options::<Look>().tick(apply)
+fn game(levels: &'static [fn(&mut World)]) -> Game {
+    Game::new()
+        .saves("meu-jogo")
+        .register::<Quality>()
+        .options::<Quality>()
+        .tick(move |w| apply(w, levels))
 }
 ```
 

@@ -37,6 +37,6 @@ fn clicked(w: &World) -> Option<Id> {
 - `w.set_frame_limit(30)`: menos quadros; 0 segue a tela.
 - Câmera seguindo por trás é só uma das escolhas: há também a parada, a de cima, a de lado e a dos olhos do personagem. Decida pelo que o jogador precisa ver.
 - Primeira pessoa: `w.capture_cursor(true)` e `w.mouse_moved()`, em pixels. `w.wheel()` é a roda. `w.cursor_captured()` é falso enquanto o jogador soltou o cursor: boa hora para pausar.
-- Câmera que gira em volta do personagem, sem atravessar parede, e andar para onde ela olha: página `receitas`.
+- Câmera que acompanha alguém sem atravessar parede, e andar para onde ela olha: página `receitas`.
 
 `Camera::orthographic(span)` é a câmera reta, sem perspectiva, para vista de cima, de lado ou isométrica: cabem `span` metros de baixo a cima do quadro (`camera.span` muda).

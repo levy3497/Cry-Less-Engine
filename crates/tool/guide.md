@@ -17,31 +17,29 @@ Os exemplos deste guia só mostram nomes e chamadas da API. Tema, cor, luz, câm
 
 Antes de programar algo à mão, procure aqui. A engine já faz:
 
-| O pedido fala em | Use | Página |
+| Precisa de | Use | Página |
 | --- | --- | --- |
-| poeira, respingo, fumaça, fogo, neve, folhas caindo, vaga-lumes | `Particles`, `ParticleBody` | `visual`, `receitas` |
-| água, lava, ondas | `load_surface` com `as_water`, `load_sheet` | `receitas`, `visual` |
-| folha, pele ou tecido com a luz | `as_leaf`, `as_skin`, `as_cloth` | `visual` |
-| bandeira ou grama ao vento | `displace` de `load_surface` em malha densa | `visual`, `modelos` |
-| capa, corda, corrente, ponte que balança | `Joint` | `fisica` |
-| céu, nuvens, névoa, pôr do sol | `sky.atmosphere`, `clouds`, `mist`, `fog` | `visual` |
-| sombra suave, brilho, imagem sem serrilha | `sky.soft`, `bloom`, `taa` | `visual` |
-| luz que rebate e tinge | `Probes`, `sky.bounce` | `visual` |
-| lâmpada, lanterna, holofote | `Light`, `Spot` | `visual` |
-| pegadas, manchas, pintura no chão | `Decal` | `visual` |
-| laser, relâmpago, rastro reto | `Beam` | `visual` |
-| câmera que não atravessa parede; andar para onde se olha | `sweep` | `receitas` |
-| correr, pular, nadar, planar, voar | `Walker`, `Fall` | `fisica`, `receitas` |
-| empurrar, derrubar, cair mole | `Body`, `ragdoll` | `fisica` |
-| chegar a um lugar, pegar um item | `Sensor` | `fisica` |
-| personagem que segue ou foge | `Follow`, `path` | `fisica` |
-| ilha, morros, chão | `Terrain` | `fisica` |
-| animação com transição, braços e pernas separados | `Model::fade_to`, `Model::over` | `modelos` |
-| mapa grande | `Game::region` | `componentes` |
-| diálogo, menu, pausa, volume, tela cheia | `egui`, `Game::options` | `menus`, `receitas` |
-| salvar, recorde | `Game::saves` | `salvar` |
-| controle e vibração | feature `gamepad` | `entrada` |
-| música por lugar, som que vem de um ponto | `Sound`, `set_volume`, `move_sound` | `som` |
+| ver: primeira ou terceira pessoa, de cima, de lado, isométrica | `Camera`, `sweep`, `orthographic` | `entrada`, `receitas` |
+| mirar, clicar no mundo, escolher uma casa | `camera_ray`, `ray`, `screen_point` | `entrada`, `receitas` |
+| mover personagem ou unidade, pular, voar, nadar | `Walker`, `Fall` | `fisica`, `receitas` |
+| ir sozinho até um lugar, perseguir, fugir | `Follow`, `path` | `fisica` |
+| empurrar, cair, colidir, bater com força | `Body`, `contacts`, `impulse`, `ragdoll` | `fisica` |
+| saber quem entrou num lugar | `Sensor` | `fisica` |
+| peças presas: porta, roda, corda, corrente | `Joint` | `fisica` |
+| chão grande, relevo | `Terrain` | `fisica` |
+| mapa que não cabe na memória | `Game::region` | `componentes` |
+| fases, turnos, tempo, câmera lenta | `Game::state`, `Timer`, `set_time_scale` | `componentes` |
+| modelo, animação, malha feita no código | `Model`, `add_mesh` | `modelos` |
+| lâmpada, foco de luz, luz que rebate | `Light`, `Spot`, `Probes` | `visual` |
+| céu, clima, sombra, pós-imagem | campos de `w.sky`, `passes` | `visual` |
+| efeito no ar: fogo, fumaça, chuva, faíscas | `Particles`, `ParticleBody` | `visual`, `receitas` |
+| linha que brilha: laser, raio, tiro | `Beam` | `visual` |
+| marca pintada numa superfície | `Decal` | `visual` |
+| superfície que se comporta: líquido, tecido, folha, pele | `load_surface`, `as_water`, `as_cloth`, `as_leaf`, `as_skin` | `visual` |
+| texto, placar, menu, diálogo, opções | `Text`, `egui`, `Game::options` | `menus`, `receitas` |
+| teclado, mouse, controle | `pressed`, `left_stick`, `rumble` | `entrada` |
+| música e efeitos, som que vem de um ponto | `Sound`, `set_volume`, `move_sound` | `som` |
+| guardar progresso e recordes | `Game::saves` | `salvar` |
 
 Se o que você precisa não está aqui nem nas páginas, procure em `crates/engine/src` antes de dizer que falta.
 
@@ -138,5 +136,5 @@ O resto está em páginas. **Antes de programar um destes assuntos, abra a pági
 | `menus` | qualquer menu ou tela com botões |
 | `som` | tocar música ou efeito |
 | `salvar` | salvar o jogo ou lembrar opções |
-| `receitas` | câmera em terceira pessoa, água, sopros de partículas, fala, Bonito / Leve |
+| `receitas` | juntar peças: câmera, cursor no mundo, grade, áreas, efeitos curtos, texto aos poucos |
 | `avisos` | entender um `warnings` do `describe` |
