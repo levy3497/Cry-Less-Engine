@@ -22,6 +22,8 @@ struct Images {
     size: (u32, u32),
     /// That of the screen, smaller than `size` with `Sky::antialias`.
     out: (u32, u32),
+    /// That of the image after TAA: `out` when TAA builds it from a smaller scene.
+    full: (u32, u32),
     wide: bool,
     /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass, a last
     /// step after `finish`, reflections, passes before the tone and more than one
@@ -65,8 +67,6 @@ pub(super) struct Seen<'a> {
     pub depth: &'a wgpu::TextureView,
     /// From the screen, as this frame was drawn, to the world.
     pub back: glam::Mat4,
-    /// The view of this frame, without the step aside of TAA.
-    pub now: glam::Mat4,
     /// The view before the last step.
     pub before: glam::Mat4,
     pub eye: [f32; 3],
@@ -161,10 +161,8 @@ impl Post {
     /// Where the movement of the frame goes, when something asks for it.
     pub fn motion(&self) -> Option<wgpu::TextureView> {
         let images = self.images.as_ref()?;
-        self.ready
-            .iter()
-            .any(|one| one.moves)
-            .then(|| images.moving.clone())
+        // TAA, or a pass of the game that reads it.
+        images.uses[11].then(|| images.moving.clone())
     }
 
     /// The depth that goes with a scene larger than the screen.
@@ -194,9 +192,11 @@ impl Post {
                     .map(|(entry, format)| pipeline(device, &module, entry, None, format)),
             );
         }
+        let upscale = sky.taa && size.0 < out.0;
+        let full = if upscale { out } else { size };
         if sky.taa {
             let format = if wide { WIDE } else { self.format };
-            self.taa.prepare(device, wide, format);
+            self.taa.prepare(device, wide, upscale, format);
         } else {
             self.taa.forget();
         }
@@ -205,7 +205,7 @@ impl Post {
         // As `run` picks where `finish` draws.
         let early = self.ready.iter().filter(|one| one.before_tone).count();
         let late = self.ready.len() - early;
-        let after = sky.smaa || late > 0 || size != out;
+        let after = sky.smaa || late > 0 || full != out;
         let uses = [
             sky.taa,
             sky.smaa,
@@ -218,7 +218,7 @@ impl Post {
             sky.reflections > 0.0,
             early > 0,
             late > 1,
-            self.ready.iter().any(|one| one.moves),
+            sky.taa || self.ready.iter().any(|one| one.moves),
         ];
         if self
             .images
@@ -250,6 +250,7 @@ impl Post {
             };
             // What an effect that is off would use takes no memory.
             let only = |used: bool| if used { size } else { (1, 1) };
+            let whole = |used: bool| if used { full } else { (1, 1) };
             let [
                 taa,
                 smaa,
@@ -267,6 +268,7 @@ impl Post {
             self.images = Some(Images {
                 size,
                 out,
+                full,
                 wide,
                 uses,
                 depth: image(only(size != out), 0, super::DEPTH),
@@ -275,18 +277,18 @@ impl Post {
                 mirrors: image(only(mirrors), 1, format),
                 bounced: image(only(bounce), 1, format),
                 shaped: image(only(shaping), 0, format),
-                moved: image(only(blur), 0, format),
+                moved: image(whole(blur), 0, format),
                 behind: image(only(glass), 0, format),
-                history: std::array::from_fn(|_| image(only(taa), 0, format)),
-                done: image(only(after), 0, self.format),
+                history: std::array::from_fn(|_| image(whole(taa), 0, format)),
+                done: image(whole(after), 0, self.format),
                 moving: image(only(moving), 0, super::motion::FORMAT),
-                early: std::array::from_fn(|_| image(only(early), 0, format)),
+                early: std::array::from_fn(|_| image(whole(early), 0, format)),
                 late: std::array::from_fn(|_| {
                     image(if late { out } else { (1, 1) }, 0, self.format)
                 }),
-                edges: image(only(smaa), 0, MARKS),
-                weights: image(only(smaa), 0, MARKS),
-                smoothed: image(only(smaa), 0, self.format),
+                edges: image(whole(smaa), 0, MARKS),
+                weights: image(whole(smaa), 0, MARKS),
+                smoothed: image(whole(smaa), 0, self.format),
                 // Of the screen, or the glow would spread less with a larger scene.
                 glow: std::array::from_fn(|i| {
                     let size = if bloom { out } else { (1, 1) };
@@ -530,7 +532,10 @@ impl Post {
         let turn = self.taa.turn();
         if let Some((resolve, past)) = sky
             .taa
-            .then(|| self.taa.next(queue, images.wide, seen.back, seen.now))
+            .then(|| {
+                let ratio = images.full.0 as f32 / images.size.0 as f32;
+                self.taa.next(queue, images.wide, ratio.max(1.0))
+            })
             .flatten()
         {
             let [scene, sampler] = from(source);
@@ -538,7 +543,8 @@ impl Post {
             let past = (3, past.as_entire_binding());
             let history = &images.history[1 - turn];
             let history = (4, wgpu::BindingResource::TextureView(history));
-            let entries = [scene, sampler, depth, past, history];
+            let moving = (5, wgpu::BindingResource::TextureView(&images.moving));
+            let entries = [scene, sampler, depth, past, history, moving];
             pass(resolve, &entries, &images.history[turn], clear);
             source = &images.history[turn];
         }
@@ -552,7 +558,7 @@ impl Post {
         let early = self.ready.iter().filter(|one| one.before_tone);
         for (i, one) in early.enumerate() {
             let [scene, sampler] = from(source);
-            let info = told(one, images.size);
+            let info = told(one, images.full);
             let info = (2, info.as_entire_binding());
             let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
             let to = &images.early[i % 2];
@@ -598,7 +604,7 @@ impl Post {
         let late: Vec<&Ready> = self.ready.iter().filter(|one| !one.before_tone).collect();
         let smaa = self.smaa.as_ref().filter(|_| sky.smaa);
         // As large as the screen and with nothing after it, a step goes there.
-        let direct = late.is_empty() && images.size == images.out;
+        let direct = late.is_empty() && images.full == images.out;
         if direct && smaa.is_none() {
             pass(&self.finish, &entries, target, clear);
             return;
