@@ -190,8 +190,7 @@ impl Renderer {
         lights.resize(lights.len().max(super::LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
         // Every lamp for every part: the parts of the screen mean nothing here.
-        let mut reaching: Vec<u32> = (0..144).flat_map(|_| [288, lamps.len() as u32]).collect();
-        reaching.extend(0..lamps.len() as u32);
+        let reaching = super::tiles::everywhere(lamps.len() as u32);
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
         let reaching = buffer(&self.device, &reaching, wgpu::BufferUsages::STORAGE);
         // No marks: they are too small for what a probe sees.
