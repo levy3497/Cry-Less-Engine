@@ -380,11 +380,16 @@ fn stepped(world: &World, asset: &Asset, mut model: Model) -> Model {
 }
 
 /// The floats of an emitter, as `Emitter` of `render.wgsl` reads them.
-pub(super) const EMITTER_FLOATS: usize = 36;
+pub(super) const EMITTER_FLOATS: usize = 40;
 
-/// How many particles an emitter has now, its floats and, when they have a picture,
-/// which of them show each drawing of it.
-type Sparks = (u32, [f32; EMITTER_FLOATS], Vec<(Range<u32>, usize)>);
+/// How many particles an emitter has now, its floats, when they have a picture
+/// which of them show each drawing of it, and the game's surface that flies them.
+type Sparks = (
+    u32,
+    [f32; EMITTER_FLOATS],
+    Vec<(Range<u32>, usize)>,
+    Option<usize>,
+);
 
 /// Every emitter at this step, from the step alone, the farthest first.
 fn particles(world: &World) -> Vec<Sparks> {
@@ -392,17 +397,35 @@ fn particles(world: &World) -> Vec<Sparks> {
     let emitter = |(id, one): (Id, Particles)| {
         let Pos([x, y, z]) = world.get(id).filter(|_| !world.hides(id))?;
         let (rate, life) = (f64::from(one.rate), f64::from(one.life));
-        if !(rate > 0.0 && life > 0.0) {
+        // Seconds since it began.
+        let since = now - one.start as f64 / 60.0;
+        if !(life > 0.0 && since >= 0.0) {
             return None;
         }
-        let end = (now * rate).floor() as i64;
+        // The number of the first one, how many, how long ago it left and the
+        // time between two.
         // shortcut: at most 2000 of each emitter.
-        let first = (((now - life) * rate).floor() as i64 + 1)
-            .max(end - 2000)
-            .max(0);
+        let (first, count, oldest, apart) = if one.burst > 0 {
+            if since >= life {
+                return None;
+            }
+            (0, one.burst.min(2000), since, 0.0)
+        } else if rate > 0.0 {
+            let end = (since * rate).floor() as i64;
+            let first = (((since - life) * rate).floor() as i64 + 1)
+                .max(end - 2000)
+                .max(0);
+            let count = (end - first + 1).max(0) as u32;
+            (first, count, since - first as f64 / rate, 1.0 / rate)
+        } else {
+            return None;
+        };
         let ([vx, vy, vz], [r, g, b]) = (one.velocity, one.color);
-        let oldest = (now - first as f64 / rate) as f32;
-        let seed = id.0.wrapping_mul(1_000_003).wrapping_add(first as u64) as u32;
+        // Two bursts of one object, one after the other, do not fly alike.
+        let again = u64::from(one.burst.min(1)) * one.start;
+        let seed =
+            id.0.wrapping_mul(1_000_003)
+                .wrapping_add(first as u64 + again) as u32;
         let made = world.get::<ParticleBody>(id).unwrap_or_default();
         let mut floats = [0.0; EMITTER_FLOATS];
         floats[..20].copy_from_slice(&[
@@ -418,8 +441,8 @@ fn particles(world: &World) -> Vec<Sparks> {
             g,
             b,
             one.fall,
-            oldest,
-            (1.0 / rate) as f32,
+            oldest as f32,
+            apart as f32,
             one.life,
             f32::from_bits(seed),
             one.end.max(0.0),
@@ -443,16 +466,22 @@ fn particles(world: &World) -> Vec<Sparks> {
                 floats[24 + 4 * k..28 + 4 * k].copy_from_slice(&rect);
             }
         }
-        let count = (end - first + 1).max(0) as u32;
+        let own = world.get::<Surfaced>(id).filter(|own| {
+            let loaded = world.surfaces.get(own.surface.0);
+            loaded.is_some_and(|loaded| loaded.error.is_none())
+        });
+        if let Some(own) = own {
+            floats[36..].copy_from_slice(&own.values);
+        }
         // By age, so those at the same drawing are together.
         let shows = |i: u32| {
-            let age = now - (first + i64::from(i)) as f64 / rate;
+            let age = oldest - f64::from(i) * apart;
             one.image.map(|image| world.drawing(image, age))
         };
         let all: Vec<u32> = (0..count).collect();
         let runs = all.chunk_by(|a, b| shows(*a) == shows(*b));
         let runs = runs.filter_map(|run| Some((run[0]..run[0] + run.len() as u32, shows(run[0])?)));
-        Some((count, floats, runs.collect()))
+        Some((count, floats, runs.collect(), own.map(|own| own.surface.0)))
     };
     let emitters = world.each::<Particles>().into_iter();
     let mut all: Vec<Sparks> = emitters.filter_map(emitter).collect();
@@ -1500,6 +1529,19 @@ mod tests {
         assert_eq!((one.sparks.len(), one.sparks[0].0), (1, 10));
         let bits = |scene: &Scene| scene.sparks[0].1.map(f32::to_bits);
         assert_eq!(bits(&one), bits(&sparks(&w)));
+        // A stream that began at a step has only what left since then.
+        let (id, mut emitter) = w.each::<Particles>()[0];
+        emitter.start = 570;
+        w.set(id, emitter);
+        assert_eq!(sparks(&w).sparks[0].0, 6);
+        // A burst leaves all at once, lasts `life` and is gone.
+        (emitter.start, emitter.burst) = (600, 7);
+        w.set(id, emitter);
+        for (tick, count) in [(599, None), (600, Some(7)), (659, Some(7)), (660, None)] {
+            w.tick = tick;
+            let drawn = sparks(&w).sparks.first().map(|one| one.0);
+            assert_eq!(drawn, count, "at step {tick}");
+        }
     }
 
     #[test]
