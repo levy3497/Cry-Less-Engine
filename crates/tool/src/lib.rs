@@ -101,16 +101,16 @@ macro_rules! pages {
     };
 }
 pages!(
-    "componentes",
-    "entrada",
-    "fisica",
-    "modelos",
+    "components",
+    "input",
+    "physics",
+    "models",
     "visual",
     "menus",
-    "som",
-    "salvar",
-    "receitas",
-    "avisos"
+    "sound",
+    "saving",
+    "recipes",
+    "warnings"
 );
 
 const REPLY: &str = "@cle ";
