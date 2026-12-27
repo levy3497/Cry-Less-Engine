@@ -150,7 +150,7 @@ fn faded(w: &mut World) {
 }
 ```
 
-- The code defines `fn effect(uv: vec2f) -> vec3f`; `uv` goes from 0 to 1, from the top left corner. It may call `color(uv)`, `depth(uv)` (meters from the camera to the solid seen there), `place(uv)` (the point in the world), `normal(uv)` (the face there, without smoothing), `motion(uv)` (how much that point moved on screen since the previous frame, in `uv`), `time()`, `size()` and `value()`.
+- The code defines `fn effect(uv: vec2f) -> vec3f`; `uv` goes from 0 to 1, from the top left corner. It may call `color(uv)`, `depth(uv)` (meters from the camera to the solid seen there), `place(uv)` (the point in the world), `normal(uv)` (the face there, without smoothing), `motion(uv)` (how much that point moved on screen since the previous frame, in `uv`), `previous(uv)` (what this same pass wrote in the frame before: trails, smears, slow fades, simulations on the screen; black at first), `time()`, `size()` and `value()`.
 - `before_tone: true` runs before the film curve and the bloom: with `sky.exposure`, `color` is the light and goes past 1. The default runs on the finished color. All the before ones run before the others.
 - `values` changes every frame without compiling again: change the numbers, not the code text.
 - Glass and half transparent things do not enter `depth`. Where there is nothing, `depth` is very large.

@@ -91,6 +91,9 @@ pub(super) struct Post {
     compiled: Vec<((String, wgpu::TextureFormat), Option<wgpu::RenderPipeline>)>,
     /// Those of this frame, as `passes` readied them.
     ready: Vec<Ready>,
+    /// What each pass that reads `previous` wrote, in turns.
+    past: Vec<(Past, [wgpu::TextureView; 2])>,
+    flip: Cell<usize>,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     /// For `Sky::auto_exposure`: its step, the one pixel it keeps, and the game's
@@ -119,6 +122,8 @@ impl Post {
             shape: uniform(device, 240),
             compiled: vec![],
             ready: vec![],
+            past: vec![],
+            flip: Cell::new(0),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
@@ -296,6 +301,20 @@ impl Post {
                 }),
             });
         }
+        let mut old = std::mem::take(&mut self.past);
+        let ready = self.ready.iter().enumerate();
+        self.past = ready
+            .filter_map(|(slot, one)| {
+                let (code, format) = one.keeps.as_ref()?;
+                let size = if one.before_tone { full } else { out };
+                let past = (slot, code.clone(), *format, size);
+                let views = match old.iter().position(|one| one.0 == past) {
+                    Some(at) => old.swap_remove(at).1,
+                    None => std::array::from_fn(|_| kept(device, size, *format)),
+                };
+                Some((past, views))
+            })
+            .collect();
         let images = self.images.as_ref().expect("just made");
         images.scene.clone()
     }
@@ -377,6 +396,10 @@ impl Post {
                     before_tone: one.before_tone,
                     values: one.values,
                     moves: one.code.contains("motion("),
+                    keeps: one
+                        .code
+                        .contains("previous(")
+                        .then(|| (key.0.clone(), key.1)),
                 });
             }
         }
@@ -555,17 +578,25 @@ impl Post {
             pass(smear, &[scene, sampler, depth, shape], &images.moved, clear);
             source = &images.moved;
         }
-        let early = self.ready.iter().filter(|one| one.before_tone);
-        for (i, one) in early.enumerate() {
+        let flip = self.flip.replace(1 - self.flip.get());
+        let own = |slot| {
+            let found = self.past.iter().find(|one| one.0.0 == slot);
+            found.map(|one| &one.1)
+        };
+        let early = self.ready.iter().enumerate();
+        let early = early.filter(|(_, one)| one.before_tone);
+        for (i, (slot, one)) in early.enumerate() {
             let [scene, sampler] = from(source);
             let info = told(one, images.full);
             let info = (2, info.as_entire_binding());
             let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
-            let to = &images.early[i % 2];
+            let to = own(slot).map_or(&images.early[i % 2], |views| &views[flip]);
+            let past = own(slot).map_or(source, |views| &views[1 - flip]);
+            let past = (5, wgpu::BindingResource::TextureView(past));
             let moving = (4, wgpu::BindingResource::TextureView(&images.moving));
             pass(
                 &one.pipeline,
-                &[scene, sampler, info, depth, moving],
+                &[scene, sampler, info, depth, moving, past],
                 to,
                 clear,
             );
@@ -601,7 +632,8 @@ impl Post {
         let glow = (2, wgpu::BindingResource::TextureView(&images.glow[0]));
         let with = (3, self.uniform.as_entire_binding());
         let entries = [scene, sampler, glow, with, adapted];
-        let late: Vec<&Ready> = self.ready.iter().filter(|one| !one.before_tone).collect();
+        let late = self.ready.iter().enumerate();
+        let late: Vec<(usize, &Ready)> = late.filter(|(_, one)| !one.before_tone).collect();
         let smaa = self.smaa.as_ref().filter(|_| sky.smaa);
         // As large as the screen and with nothing after it, a step goes there.
         let direct = late.is_empty() && images.full == images.out;
@@ -627,23 +659,31 @@ impl Post {
             pass(&self.shrink, &from(done), target, clear);
             return;
         }
-        for (i, one) in late.iter().enumerate() {
+        for (i, &(slot, one)) in late.iter().enumerate() {
             let [scene, sampler] = from(done);
             let info = told(one, images.out);
             let info = (2, info.as_entire_binding());
             let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
-            let to = match i + 1 == late.len() {
-                true => target,
-                false => &images.late[i % 2],
+            let last = i + 1 == late.len();
+            let to = match own(slot) {
+                Some(views) => &views[flip],
+                None if last => target,
+                None => &images.late[i % 2],
             };
+            let past = own(slot).map_or(done, |views| &views[1 - flip]);
+            let past = (5, wgpu::BindingResource::TextureView(past));
             let moving = (4, wgpu::BindingResource::TextureView(&images.moving));
             pass(
                 &one.pipeline,
-                &[scene, sampler, info, depth, moving],
+                &[scene, sampler, info, depth, moving, past],
                 to,
                 clear,
             );
             done = to;
+            // One that is kept is drawn aside, and then shown.
+            if last && own(slot).is_some() {
+                pass(&self.shrink, &from(done), target, clear);
+            }
         }
     }
 }
@@ -655,6 +695,34 @@ struct Ready {
     values: [f32; 4],
     /// It asks how things move, which then has to be drawn.
     moves: bool,
+    /// It reads what it wrote before: its source and format.
+    keeps: Option<(String, wgpu::TextureFormat)>,
+}
+
+/// Which pass keeps an image, and of what format and size.
+type Past = (usize, String, wgpu::TextureFormat, (u32, u32));
+
+/// Black until it is drawn.
+fn kept(
+    device: &wgpu::Device,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
 }
 
 fn compile(

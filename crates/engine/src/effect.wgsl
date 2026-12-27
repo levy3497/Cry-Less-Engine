@@ -12,6 +12,8 @@ struct Info {
 @group(0) @binding(2) var<uniform> info: Info;
 @group(0) @binding(3) var deep: texture_depth_2d;
 @group(0) @binding(4) var moving: texture_2d<f32>;
+// What the pass wrote in the frame before, when it asks.
+@group(0) @binding(5) var earlier: texture_2d<f32>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -52,12 +54,15 @@ fn motion(uv: vec2f) -> vec2f {
     let size = vec2f(textureDimensions(moving));
     return textureLoad(moving, vec2i(clamp(uv * size, vec2f(0.0), size - 1.0)), 0).xy;
 }
+fn previous(uv: vec2f) -> vec3f {
+    return textureSampleLevel(earlier, linear, uv, 0.0).rgb;
+}
 fn time() -> f32 { return info.clock.x; }
 fn size() -> vec2f { return info.clock.yz; }
 fn value() -> vec4f { return info.values; }
 
 @fragment fn show(v: Out) -> @location(0) vec4f {
     // Every binding is used, whatever the pass leaves out.
-    _ = image; _ = linear; _ = info; _ = deep; _ = moving;
+    _ = image; _ = linear; _ = info; _ = deep; _ = moving; _ = earlier;
     return vec4f(effect(v.uv), 1.0);
 }
