@@ -182,6 +182,9 @@ pub(crate) struct Renderer {
     /// what they see.
     #[cfg(feature = "effects")]
     probes: Option<probes::Baked>,
+    /// The next ones, being made.
+    #[cfg(feature = "effects")]
+    baking: Option<probes::Job>,
     #[cfg(feature = "effects")]
     still: scene::Poses,
     #[cfg(feature = "ui")]
@@ -352,6 +355,8 @@ impl Renderer {
             poses: Default::default(),
             #[cfg(feature = "effects")]
             probes: None,
+            #[cfg(feature = "effects")]
+            baking: None,
             #[cfg(feature = "effects")]
             still: Default::default(),
             #[cfg(feature = "ui")]
@@ -3421,6 +3426,37 @@ pub(crate) mod tests {
         let red = |c: [u8; 3]| i32::from(c[0]) - i32::from(c[1]);
         let (without, with) = (floor(0.0), floor(1.0));
         assert!(red(with) > red(without) + 10, "{without:?} {with:?}");
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn probes_made_a_few_at_a_time_end_as_those_made_at_once() {
+        let room = |sky: f32, per_frame: u32| {
+            world(|w| {
+                (w.sky.exposure, w.sky.probes_per_frame) = (1.0, per_frame as f32);
+                w.sky.ambient = [sky; 3];
+                let (size, spacing) = ([4.0, 2.0, 4.0], 2.0);
+                w.spawn((Pos([0.0, 1.0, 0.0]), crate::Probes { size, spacing }));
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([6.0, 1.0, 6.0])));
+                w.spawn((Pos([0.0, 2.5, 0.0]), Shape::Box([3.0, 0.2, 3.0])));
+            })
+        };
+        let drawn =
+            |camera: &mut Camera2Image, w: &World| decode(camera.png(w, EDGE, EDGE, &[]).unwrap());
+        let mut window = Camera2Image::new().unwrap();
+        window.0.live = true;
+        let before = drawn(&mut window, &room(0.1, 4));
+        let after = room(0.9, 4);
+        let whole = drawn(&mut Camera2Image::new().unwrap(), &room(0.9, 0));
+        let mut passed = 0;
+        while drawn(&mut window, &after) != whole {
+            passed += 1;
+            assert!(passed < 100, "the probes never ended");
+        }
+        // Not all in the frame that saw the change.
+        assert!(passed > 5, "{passed}");
+        assert_ne!(before, whole);
     }
 
     #[cfg(feature = "effects")]
