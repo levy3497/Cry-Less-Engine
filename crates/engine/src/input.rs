@@ -505,6 +505,24 @@ mod tests {
     #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
     struct Log(Vec<Value>);
 
+    #[test]
+    fn a_leaning_camera_turns_the_picture_the_other_way() {
+        let mut w = World {
+            camera: Camera::perspective(60.0),
+            ..World::default()
+        };
+        (w.camera.eye, w.camera.target) = ([0.0, 0.0, 5.0], [0.0; 3]);
+        let level = w.screen_point([1.0, 0.0, 0.0]).unwrap();
+        assert!(level[0] > 0.5 && (level[1] - 0.5).abs() < 1e-5, "{level:?}");
+        // Leaning a quarter turn to the right, what was on the right is on top.
+        w.camera.roll = 90.0;
+        let leaning = w.screen_point([1.0, 0.0, 0.0]).unwrap();
+        assert!(
+            leaning[1] < 0.5 && (leaning[0] - 0.5).abs() < 1e-5,
+            "{leaning:?}"
+        );
+    }
+
     fn game() -> Game {
         Game::new()
             .setup(|w| w.gravity = [0.0, -9.81, 0.0])

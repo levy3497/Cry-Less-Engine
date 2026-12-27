@@ -219,6 +219,9 @@ pub struct Camera {
     /// Meters from the bottom to the top of a straight view, without
     /// perspective: far things keep their size. Zero uses `fov_degrees`.
     pub span: f32,
+    /// How far the camera leans to its right around where it looks, in degrees:
+    /// the picture turns the other way. 0 keeps the horizon level.
+    pub roll: f32,
 }
 
 impl Camera {
@@ -230,6 +233,7 @@ impl Camera {
             target: [0.0; 3],
             fov_degrees,
             span: 0.0,
+            roll: 0.0,
         }
     }
 
@@ -253,7 +257,9 @@ impl Camera {
             right = forward.cross(Vec3::Z);
         }
         let right = right.normalize();
-        [right, right.cross(forward), forward]
+        let up = right.cross(forward);
+        let (sin, cos) = self.roll.to_radians().sin_cos();
+        [right * cos - up * sin, up * cos + right * sin, forward]
     }
 }
 
