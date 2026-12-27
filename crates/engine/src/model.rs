@@ -56,6 +56,35 @@ pub struct Model {
     /// The engine advances them; `over` and `lift` add and take them away.
     #[serde(default)]
     pub layers: Vec<Layer>,
+    /// Bones that the game turns or moves on top of the clips; see `bend`.
+    #[serde(default)]
+    pub bends: Vec<Bend>,
+}
+
+/// A bone moved by code, on top of what the clips say: a head that looks at
+/// something, a foot on a slope, a hatch that opens.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bend {
+    /// By its name in the file; one without a name is its number: "0".
+    pub bone: String,
+    /// Added turn in degrees, as a `Rotation`, on the bone's own axes.
+    pub turn: [f32; 3],
+    /// Added way from its parent bone, in the units of the file.
+    pub shift: [f32; 3],
+    /// Times its size.
+    pub scale: f32,
+}
+
+impl Bend {
+    /// Changes nothing. Set what differs: `Bend { turn: [0.0, 30.0, 0.0], ..Bend::new("head") }`.
+    pub fn new(bone: &str) -> Self {
+        Self {
+            bone: bone.to_owned(),
+            turn: [0.0; 3],
+            shift: [0.0; 3],
+            scale: 1.0,
+        }
+    }
 }
 
 /// A clip that moves one bone and those under it, while the clip of the `Model` has
@@ -77,6 +106,14 @@ pub struct Layer {
     pub shown: f32,
     /// It is going away.
     pub leaving: bool,
+    /// The most it shows, from 0 to 1: with a layer on the first bone, it mixes two
+    /// clips by any measure, such as speed between a walk and a run.
+    #[serde(default = "full")]
+    pub weight: f32,
+}
+
+fn full() -> f32 {
+    1.0
 }
 
 impl Layer {
@@ -92,6 +129,7 @@ impl Layer {
             time: 0.0,
             shown: 0.0,
             leaving: false,
+            weight: 1.0,
         }
     }
 
@@ -148,6 +186,7 @@ impl Model {
             offset: [0.0; 3],
             fade: None,
             layers: vec![],
+            bends: vec![],
         }
     }
 
@@ -192,6 +231,14 @@ impl Model {
             self = self.lift(&layer.bone);
             self.layers.push(layer);
         }
+        self
+    }
+
+    /// Turns, moves or sizes a bone on top of the clips, until asked otherwise; one
+    /// for each bone, and `Bend::new(bone)` puts it back.
+    pub fn bend(mut self, bend: Bend) -> Self {
+        self.bends.retain(|old| old.bone != bend.bone);
+        self.bends.push(bend);
         self
     }
 
@@ -1337,10 +1384,19 @@ impl Asset {
             clip.pose(layer.playback.time(layer.time, clip.duration), &mut over);
             let under = self.under(&layer.bone);
             let moved = local.iter_mut().zip(over).zip(under);
+            let amount = layer.shown * layer.weight.clamp(0.0, 1.0);
             for (((t, r, s), (ot, or, os)), _) in moved.filter(|(_, under)| *under) {
-                *t = t.lerp(ot, layer.shown);
-                *r = r.slerp(or, layer.shown);
-                *s = s.lerp(os, layer.shown);
+                *t = t.lerp(ot, amount);
+                *r = r.slerp(or, amount);
+                *s = s.lerp(os, amount);
+            }
+        }
+        for bend in &model.bends {
+            let nodes = self.names.iter().zip(&mut local);
+            for (_, (t, r, s)) in nodes.filter(|(name, _)| **name == bend.bone) {
+                *t += Vec3::from(bend.shift);
+                *r *= crate::Rotation(bend.turn).quat();
+                *s *= bend.scale;
             }
         }
         let mut global = vec![Mat4::IDENTITY; local.len()];
@@ -1554,6 +1610,18 @@ impl crate::World {
             Err(error) => panic!("cannot load the model: {error}"),
         }
         Model::new(self.parts.models.len() - 1)
+    }
+
+    /// Where a bone of an object's model is now, in the world, and how it is turned:
+    /// to hold something in a hand, aim from an eye, put a spark on a foot.
+    pub fn bone(&self, id: crate::Id, name: &str) -> Option<([f32; 3], crate::Rotation)> {
+        let model = self.get::<Model>(id)?;
+        let asset = self.asset(&model)?;
+        let node = asset.names.iter().position(|one| one == name)?;
+        let held = crate::ragdoll::of(self, id, &model);
+        let at = self.place(id, &model) * asset.global(&model, &held)[node];
+        let (_, turn, position) = at.to_scale_rotation_translation();
+        Some((position.to_array(), crate::Rotation::from_quat(turn)))
     }
 
     /// The file of a model; none when the game made up `asset`.
@@ -1940,6 +2008,18 @@ mod tests {
             w.animate();
         }
         assert!(layers(&w).is_empty(), "both are gone");
+        // A bone moved by code is found where it was put.
+        let at = |w: &crate::World| w.bone(id, "2").unwrap().0;
+        let before = at(&w);
+        let model = w.get::<Model>(id).unwrap();
+        let bend = Bend {
+            shift: [0.0, 1.0, 0.0],
+            ..Bend::new("2")
+        };
+        w.set(id, model.bend(bend.clone()).bend(bend));
+        assert_eq!(w.get::<Model>(id).unwrap().bends.len(), 1);
+        assert_ne!(at(&w), before);
+        assert!(w.bone(id, "nobody").is_none());
     }
 
     #[test]

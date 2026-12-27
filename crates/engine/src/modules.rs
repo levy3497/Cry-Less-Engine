@@ -248,7 +248,8 @@ fn animation_check(w: &World, out: &mut Vec<Value>) {
                 out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
             }
         }
-        for bone in model.layers.iter().map(|l| &l.bone) {
+        let layered = model.layers.iter().map(|l| &l.bone);
+        for bone in layered.chain(model.bends.iter().map(|b| &b.bone)) {
             if !asset.names.contains(bone) {
                 let has = &asset.names[..asset.names.len().min(64)];
                 out.push(json!({"code": "no_bone", "id": id, "bone": bone, "has": has}));
