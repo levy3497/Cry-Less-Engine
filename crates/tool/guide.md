@@ -4,6 +4,10 @@ O jogo usa só o crate `cryless`. Para detalhes de um tipo, leia os comentários
 
 Medidas: metros, segundos, quilos e graus. Y é para cima. Posições, cores e velocidades são `[f32; 3]`; cores vão de 0 a 1. Um passo é 1/60 de segundo, sempre.
 
+## Tempo do ciclo
+
+`start` e `reload` respondem `build_s`: os segundos que a compilação levou. Compilar é a parte lenta; se pesar, junte as mudanças de código num `reload` só e ache os valores com o jogo aberto (`set`, `compare`), sem compilar. O tempo de passo e de quadro vem do `profile`.
+
 ## Exemplo não é modelo
 
 Os exemplos deste guia só mostram nomes e chamadas da API. Tema, cor, luz, câmera, teclas, regras e nomes são do seu jogo. Por isso muitos exemplos recebem esses valores por parâmetro: quem chama decide.
