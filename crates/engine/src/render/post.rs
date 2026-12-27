@@ -387,7 +387,7 @@ impl Post {
             let found = self.compiled.iter().position(|(made, _)| *made == key);
             let at = found.unwrap_or_else(|| {
                 let made = compile(device, &key.0, key.1);
-                self.compiled.push((key, made));
+                self.compiled.push((key.clone(), made));
                 self.compiled.len() - 1
             });
             if let Some(pipeline) = &self.compiled[at].1 {
