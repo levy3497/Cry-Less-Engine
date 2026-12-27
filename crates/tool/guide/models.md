@@ -104,6 +104,7 @@ fn leave(w: &mut World, tree: &Model, birds: &Sound) {
 - A file only enters the game at `finish_loading`: the step is the game's choice, not the disk's. For a loading screen, ask for the files, leave the screen for a few steps and then call it.
 - A missing or broken file makes `finish_loading` fail with its name.
 - To reload: the development window does it by itself; in `cle`, call `files`.
+- Any other file there (levels, tables, dialogue): `w.read_file("levels/first.json")` gives its bytes at once, in the game and in the packed one.
 
 ## Cooking textures
 

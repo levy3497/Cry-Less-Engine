@@ -102,6 +102,14 @@ fn read(name: &str, kind: Kind) -> Read {
 }
 
 impl World {
+    /// The bytes of any file of `resources/`, such as `"levels/first.json"`: tables,
+    /// levels, dialogue, whatever the game reads for itself, found where the models
+    /// are. It is read at once, so call it where a wait does not show. It may have
+    /// changed since the game was saved.
+    pub fn read_file(&self, name: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(path(name)).map_err(|e| format!("cannot read `{name}`: {e}"))
+    }
+
     /// A GLB of `resources/`, such as `"hero.glb"`. It is read in another thread
     /// and shows after `finish_loading`. Asking again gives the same model.
     pub fn model_file(&mut self, name: &str) -> Model {
@@ -355,5 +363,15 @@ mod tests {
         g.handle(&json!({"op":"step","n":1}));
         assert_eq!(g.world.sounds().1, 0);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod read {
+    #[test]
+    fn a_missing_file_is_told_by_name() {
+        let w = crate::World::default();
+        let told = w.read_file("no/such.txt").unwrap_err();
+        assert!(told.contains("no/such.txt"), "{told}");
     }
 }
