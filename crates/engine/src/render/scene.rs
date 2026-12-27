@@ -8,12 +8,14 @@ use crate::describe::View;
 use crate::lod;
 use crate::model::{self, Asset, Skeleton};
 use crate::ragdoll::{self, Held};
+use crate::surface::Loaded;
 use crate::{
     Color, Id, Material, Model, Opacity, Particles, Pattern, Playback, Pos, Rotation, Shape,
-    Terrain, World, threads,
+    Surfaced, Terrain, World, threads,
 };
 use glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -253,6 +255,42 @@ pub(super) fn instance(
     out.extend([sides, cutoff, 1.0, metal]);
 }
 
+/// Readies an instance for a surface of the game: `values` go where the size of a
+/// pattern is, so checker and grid give way, and a picture keeps its size apart.
+/// Under half of the alpha it gives is not drawn, but in what is half seen through,
+/// which its alpha fades.
+fn surfaced(one: &mut [f32], values: [f32; 4], through: bool) {
+    match one[27] as u32 {
+        1 | 2 => one[27] = 0.0,
+        3 => one[26] = one[28],
+        _ => {}
+    }
+    one[28..32].copy_from_slice(&values);
+    if through {
+        one[33] = -1.0;
+    } else if one[33] == 0.0 {
+        one[33] = 0.5;
+    }
+}
+
+/// Shapes of one mesh and one surface of the game.
+pub(crate) struct Own {
+    pub surface: usize,
+    pub mesh: usize,
+    /// The first of its instances: how many are visible, which come first, and in all.
+    pub instance: u32,
+    pub count: [u32; 2],
+}
+
+/// One shape with a surface, while the scene is made.
+struct Owned {
+    surface: usize,
+    mesh: usize,
+    hidden: usize,
+    casts: [bool; PASSES],
+    floats: Vec<f32>,
+}
+
 /// The instance of one part of a model. The file says what the object's `Material`
 /// does not, when the image is real and no `Pattern` covers it.
 fn of_part(
@@ -301,10 +339,11 @@ pub(crate) struct Clear {
     pub shape: usize,
     pub part: Option<Posed>,
     pub instance: u32,
+    pub surface: Option<usize>,
 }
 
-/// Its distance from the eye, what it is and its instance.
-type Far = (f32, usize, Option<Posed>, Vec<f32>);
+/// Its distance from the eye, what it is, its instance and its surface.
+type Far = (f32, usize, Option<Posed>, Vec<f32>, Option<usize>);
 
 /// The `Opacity` of an object; glass without one is nearly all seen through.
 fn seen_through(opacity: Option<Opacity>, finish: Material) -> f32 {
@@ -528,6 +567,7 @@ type Solid = (
     Option<Material>,
     Option<Rotation>,
     Option<Opacity>,
+    Option<Surfaced>,
 );
 
 /// A shape as it was placed last time: while nothing of it changes, only whether it
@@ -562,6 +602,7 @@ struct Share {
     one: Vec<f32>,
     masks: [[Vec<[bool; PASSES]>; 2]; 4],
     far: Vec<Far>,
+    own: Vec<Owned>,
     count: [usize; 2],
     shadows: [usize; CASCADES],
     /// Of each shape of its run, in order.
@@ -580,6 +621,7 @@ impl Share {
             .iter_mut()
             .for_each(Vec::clear);
         self.far.clear();
+        self.own.clear();
         (self.count, self.shadows, self.remade) = Default::default();
     }
 }
@@ -595,6 +637,7 @@ fn solids(world: &World, out: &mut Vec<Solid>, seconds: f64, shown: impl Fn(Id) 
         Option<&'a Material>,
         Option<&'a Rotation>,
         Option<&'a Opacity>,
+        Option<&'a Surfaced>,
     );
     let mut every = world
         .ecs
@@ -603,7 +646,7 @@ fn solids(world: &World, out: &mut Vec<Solid>, seconds: f64, shown: impl Fn(Id) 
     out.extend(
         every
             .iter()
-            .filter_map(|(entity, shape, at, color, finish, turn, clear)| {
+            .filter_map(|(entity, shape, at, color, finish, turn, clear, own)| {
                 let id = world.named(entity).filter(|id| shown(*id))?;
                 let finish = finish.map(|finish| world.finish_at(*finish, seconds));
                 let color = color.copied();
@@ -615,6 +658,7 @@ fn solids(world: &World, out: &mut Vec<Solid>, seconds: f64, shown: impl Fn(Id) 
                     finish,
                     turn.copied(),
                     clear.copied(),
+                    own.copied(),
                 ))
             }),
     );
@@ -631,6 +675,7 @@ pub(crate) struct Posed {
     pub instance: u32,
     pub count: [u32; 2],
     pub asset: usize,
+    pub surface: Option<usize>,
     pub texture: Option<usize>,
     pub relief: Option<usize>,
     pub finish: Option<usize>,
@@ -651,6 +696,7 @@ impl Posed {
             instance: 0,
             count: [1, 1],
             asset,
+            surface: None,
             texture: part.texture,
             relief: part.relief,
             finish: part.finish,
@@ -659,14 +705,16 @@ impl Posed {
     }
 }
 
-/// Place, finish, whether the camera sees it, which shadow maps take it and tint.
-type Member = (Id, Mat4, Material, bool, [bool; PASSES], [f32; 4]);
+/// Place, finish, whether the camera sees it, which shadow maps take it, tint and
+/// the values of its surface.
+type Member = (Id, Mat4, Material, bool, [bool; PASSES], [f32; 4], [f32; 4]);
 
 /// The models that share a pose and a level.
 struct Group {
     pose: Arc<Pose>,
     asset: usize,
     level: usize,
+    surface: Option<usize>,
     members: Vec<Member>,
 }
 
@@ -678,6 +726,14 @@ pub(crate) struct Scene {
     pub(super) shapes: [[u32; 2]; 4],
     /// How many of the last boxes are parts of a `Beam`.
     pub(super) beams: u32,
+    /// The shapes with a surface of the game, after the others.
+    pub(super) own: Vec<Own>,
+    /// The surfaces of the game, when anything here has one.
+    pub(super) surfaces: Vec<Arc<Loaded>>,
+    pub(super) time: f32,
+    /// What the shadows come from besides the instances: the surfaces in use, and
+    /// the time when one reads it. 0 without any.
+    pub(super) stamp: u64,
     /// The instances are in the same order wherever the camera is, for the GPU to
     /// choose from: all count as visible in `shapes` and `Posed::count`.
     pub(super) unsorted: bool,
@@ -762,16 +818,28 @@ impl Scene {
         self::solids(world, &mut solids, seconds, |id| {
             !world.hides(id) && !moves(id)
         });
-        let unsorted = !all && poses.culled_by_gpu && solids.len() >= culling::LEAST;
+        // shortcut: with a surface in the scene the processor chooses what is seen.
+        let owns = !all && world.ecs.query::<&Surfaced>().iter().next().is_some();
+        let unsorted = !all && !owns && poses.culled_by_gpu && solids.len() >= culling::LEAST;
+        // The surface of an object, if it compiles; the light probes see none.
+        // Outside the closure: the world itself cannot go to other cores.
+        let loaded = &world.surfaces;
+        let surface_of = |own: Option<Surfaced>| {
+            let own = own.filter(|_| !all)?;
+            let loaded = loaded.get(own.surface.0)?;
+            (loaded.error.is_none()).then_some((own.surface.0, own.values, loaded.moves))
+        };
         let shape = |out: &mut Share, k: usize, one: &Solid| {
-            let (id, shape, Pos(at), color, finish, turn, clear) = *one;
+            let (id, shape, Pos(at), color, finish, turn, clear, own) = *one;
+            let own = surface_of(own);
+            let moves = own.is_some_and(|own| own.2);
             let finish = finish.unwrap_or_default();
             let place = || {
                 let turn = turn.unwrap_or_default().quat();
                 Mat4::from_rotation_translation(turn, at.into())
             };
             let Color([r, g, b]) = color.unwrap_or(Color([0.8; 3]));
-            let hidden = usize::from(!all && !camera.sees(at.into(), reach(shape)));
+            let hidden = usize::from(!all && !moves && !camera.sees(at.into(), reach(shape)));
             out.count[hidden] += 1;
             let alpha = seen_through(clear, finish);
             if alpha < 1.0 || glass(finish) {
@@ -781,13 +849,39 @@ impl Scene {
                         let mut one = vec![];
                         instance(&mut one, place() * piece, color, finish, false, 0.0);
                         one[INSTANCE_FLOATS - 2] = alpha;
-                        out.far.push((eye.distance(at.into()), mesh, None, one));
+                        if let Some((_, values, _)) = own {
+                            surfaced(&mut one, values, true);
+                        }
+                        let own = own.map(|own| own.0);
+                        out.far
+                            .push((eye.distance(at.into()), mesh, None, one, own));
                     }
                 }
                 return;
             }
-            let caught = catch(&mut out.shadows, id, at.into(), reach(shape));
+            let mut caught = catch(&mut out.shadows, id, at.into(), reach(shape));
+            // What a surface moves may shade from anywhere.
+            if moves {
+                caught = [true; PASSES];
+            }
             let hidden = if unsorted { 0 } else { hidden };
+            if let Some((surface, values, _)) = own {
+                let at = place();
+                for (mesh, piece) in pieces(shape) {
+                    let color = [r, g, b, piece.w_axis.y];
+                    let mut floats = vec![];
+                    instance(&mut floats, at * piece, color, finish, true, 0.0);
+                    surfaced(&mut floats, values, false);
+                    out.own.push(Owned {
+                        surface,
+                        mesh,
+                        hidden,
+                        casts: caught,
+                        floats,
+                    });
+                }
+                return;
+            }
             if out.made[k].as_ref().is_none_or(|made| made.of != *one) {
                 let mut made = Placed {
                     of: *one,
@@ -843,6 +937,24 @@ impl Scene {
             });
             [seen, all]
         });
+        let mut owned: Vec<Owned> = shares.iter_mut().flat_map(|s| s.own.drain(..)).collect();
+        owned.sort_by_key(|one| (one.surface, one.mesh, one.hidden));
+        let mut own = vec![];
+        for run in owned.chunk_by(|a, b| (a.surface, a.mesh) == (b.surface, b.mesh)) {
+            own.push(Own {
+                surface: run[0].surface,
+                mesh: run[0].mesh,
+                instance: casts.len() as u32,
+                count: [
+                    run.iter().filter(|one| one.hidden == 0).count() as u32,
+                    run.len() as u32,
+                ],
+            });
+            for one in run {
+                instances.extend_from_slice(&one.floats);
+                casts.push(one.casts);
+            }
+        }
         let (mut count, mut shadows, mut far) = ([0; 2], [0; CASCADES], vec![]);
         let mut remade = 0;
         for share in &mut shares {
@@ -865,11 +977,12 @@ impl Scene {
             Option<&'a Material>,
             Option<&'a Color>,
             Option<&'a Opacity>,
+            Option<&'a Surfaced>,
         );
         let mut every = world.ecs.query::<Parts>();
         let mut models: Vec<_> = every
             .iter()
-            .filter_map(|(entity, model, at, turn, finish, color, clear)| {
+            .filter_map(|(entity, model, at, turn, finish, color, clear, own)| {
                 let id = world.named(entity)?;
                 let limp = limbs.contains_key(&id);
                 let clips = model.clip.is_some() || model.fade.is_some();
@@ -877,7 +990,12 @@ impl Scene {
                 let shown = !world.hides(id) && !moves(id) && !playing;
                 let asset = world.asset(model).filter(|_| shown)?;
                 let at = at.copied().unwrap_or_default();
-                let how = (finish.copied(), color.copied(), clear.copied());
+                let how = (
+                    finish.copied(),
+                    color.copied(),
+                    clear.copied(),
+                    own.copied(),
+                );
                 Some((id, asset, model, at, turn.copied(), how))
             })
             .collect();
@@ -941,7 +1059,7 @@ impl Scene {
         let mut groups: Vec<Group> = vec![];
         let mut found = HashMap::new();
         let placed = stood.iter().flatten().zip(&models);
-        for (was, &(id, asset, model, _, _, (finish, color, clear))) in placed {
+        for (was, &(id, asset, model, _, _, (finish, color, clear, own))) in placed {
             let pose = match poses.kept.get(&was.key) {
                 Some(pose) => pose.clone(),
                 None => {
@@ -961,8 +1079,13 @@ impl Scene {
             let place = was.place;
             let ball = pose.skeleton.radius * model.size().abs().max_element();
             let center = place.transform_point3(pose.skeleton.center);
-            let visible = all || camera.sees(center, ball);
-            let caught = catch(&mut shadows, id, center, ball);
+            let own = surface_of(own);
+            let moves = own.is_some_and(|own| own.2);
+            let visible = all || moves || camera.sees(center, ball);
+            let mut caught = catch(&mut shadows, id, center, ball);
+            if moves {
+                caught = [true; PASSES];
+            }
             count[usize::from(!visible)] += 1;
             // One level for every pass, or a model would shade itself.
             let level = if all {
@@ -980,26 +1103,40 @@ impl Scene {
                         let color = [r, g, b, 0.0];
                         of_part(&mut one, world, part, place, color, finish);
                         one[INSTANCE_FLOATS - 2] = alpha;
+                        if let Some((_, values, _)) = own {
+                            surfaced(&mut one, values, true);
+                        }
                         let posed = Posed::new(pose, model.asset, (part, indices, vertex));
-                        far.push((eye.distance(center), 0, Some(posed), one));
+                        let own = own.map(|own| own.0);
+                        far.push((eye.distance(center), 0, Some(posed), one, own));
                     }
                 }
                 continue;
             }
-            let group = *found.entry((Arc::as_ptr(pose), level)).or_insert_with(|| {
-                groups.push(Group {
-                    pose: pose.clone(),
-                    asset: model.asset,
-                    level,
-                    members: vec![],
+            let surface = own.map(|own| own.0);
+            let group = *found
+                .entry((Arc::as_ptr(pose), level, surface))
+                .or_insert_with(|| {
+                    groups.push(Group {
+                        pose: pose.clone(),
+                        asset: model.asset,
+                        level,
+                        surface,
+                        members: vec![],
+                    });
+                    groups.len() - 1
                 });
-                groups.len() - 1
-            });
             let Color([r, g, b]) = color.unwrap_or(Color([1.0; 3]));
             let color = [r, g, b, 0.0];
-            groups[group]
-                .members
-                .push((id, place, finish, visible, caught, color));
+            groups[group].members.push((
+                id,
+                place,
+                finish,
+                visible,
+                caught,
+                color,
+                own.map_or([0.0; 4], |o| o.1),
+            ));
         }
         drop(every);
         poses.stood = stood;
@@ -1028,6 +1165,7 @@ impl Scene {
                 let one = || Posed::new(&group.pose, group.asset, (part, indices.clone(), vertex));
                 posed.push(Posed {
                     instance: (instances.len() / INSTANCE_FLOATS) as u32,
+                    surface: group.surface,
                     count: match (mixed, unsorted) {
                         (true, _) => [0, all],
                         (false, true) => [all, all],
@@ -1035,16 +1173,23 @@ impl Scene {
                     },
                     ..one()
                 });
-                for &(_, place, finish, _, _, color) in
+                for &(_, place, finish, _, _, color, values) in
                     group.members.iter().filter(|m| mixed && m.3)
                 {
                     let mut floats = vec![];
                     of_part(&mut floats, world, part, place, color, finish);
+                    if group.surface.is_some() {
+                        surfaced(&mut floats, values, false);
+                    }
                     let center = place.transform_point3(group.pose.skeleton.center);
-                    far.push((eye.distance(center), 0, Some(one()), floats));
+                    far.push((eye.distance(center), 0, Some(one()), floats, group.surface));
                 }
-                for &(_, place, finish, _, caught, color) in &group.members {
+                for &(_, place, finish, _, caught, color, values) in &group.members {
                     of_part(&mut instances, world, part, place, color, finish);
+                    if group.surface.is_some() {
+                        let at = instances.len() - INSTANCE_FLOATS;
+                        surfaced(&mut instances[at..], values, false);
+                    }
                     casts.push(caught);
                 }
             }
@@ -1060,20 +1205,44 @@ impl Scene {
         far.sort_by(|a, b| b.0.total_cmp(&a.0));
         let clear = far
             .into_iter()
-            .map(|(_, shape, part, one)| {
+            .map(|(_, shape, part, one, surface)| {
                 let instance = (instances.len() / INSTANCE_FLOATS) as u32;
                 instances.extend(one);
                 Clear {
                     shape,
                     part,
                     instance,
+                    surface,
                 }
             })
             .collect();
+        let time = moment(world, all) as f32;
+        let used = own.iter().map(|one| one.surface);
+        let used = used.chain(posed.iter().filter_map(|part| part.surface));
+        let used: Vec<usize> = used.collect();
+        let surfaces = match owns {
+            true => world.surfaces.clone(),
+            false => vec![],
+        };
+        let stamp = match used.is_empty() {
+            true => 0,
+            false => {
+                let mut hasher = DefaultHasher::new();
+                used.hash(&mut hasher);
+                if used.iter().any(|&i| surfaces[i].timed) {
+                    time.to_bits().hash(&mut hasher);
+                }
+                hasher.finish()
+            }
+        };
         Self {
             instances,
             shapes,
             beams,
+            own,
+            surfaces,
+            time,
+            stamp,
             unsorted,
             chosen: None,
             posed,

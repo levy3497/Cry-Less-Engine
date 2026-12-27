@@ -47,7 +47,8 @@ impl Game {
             .register::<Pos>()
             .register::<Shape>()
             .register::<Color>()
-            .register::<Rotation>();
+            .register::<Rotation>()
+            .register::<crate::Surfaced>();
         #[cfg(feature = "ui")]
         let game = game.with(ui);
         #[cfg(feature = "paths")]

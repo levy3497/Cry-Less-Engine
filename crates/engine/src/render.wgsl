@@ -5,7 +5,8 @@ struct Frame {
     shade: array<mat4x4f, 3>, reach: array<vec4f, 3>,
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
-    // In the w of the sun's color, 1 for the realistic look.
+    // In the w of the sun's color, 1 for the realistic look; in that of the ambient
+    // one, the seconds of the game.
     sun: vec4f, sun_color: vec4f, ambient: vec4f,
     // Which way a straight view looks; 1 in w when the view is straight.
     look: vec4f,
@@ -17,13 +18,27 @@ struct Frame {
     // one to the next; how many along each axis.
     grid: vec4f, step: vec4f, count: vec4f,
 }
+// What a surface of the game reads: where in the world and in the object, the
+// direction out of it, where in its image, the seconds of the game and `values`.
+struct Point {
+    world: vec3f, local: vec3f, normal: vec3f, uv: vec2f, time: f32, values: vec4f,
+}
+// What the light then falls on. Colors are as seen, like `Color`; the normal is of
+// the world and of length 1.
+struct Surface {
+    color: vec3f, alpha: f32, normal: vec3f, roughness: f32, metal: f32, glow: vec3f,
+}
+// The game's `fn` takes the place of the one of the same name, see `surface.rs`.
+fn surface(at: Point, base: Surface) -> Surface { return base; } // hook
+fn displace(at: Point) -> vec3f { return vec3f(0.0); } // hook
 // The range is in place.w; in color.w, 1 + which maps are its, 0 without a shadow.
 // The aim is what `narrowed` takes. The top is of the image that a `Spot` throws, longer
 // the narrower it is, and in w the layer of the image; 0 without one.
 struct Lamp { place: vec4f, color: vec4f, aim: vec4f, top: vec4f }
 @group(0) @binding(0) var<uniform> frame: Frame;
 // The shadow pass has only this in its place.
-@group(0) @binding(0) var<uniform> cascade: mat4x4f;
+@group(0) @binding(0) var<uniform> cascade: Turn;
+struct Turn { view: mat4x4f, time: vec4f }
 @group(0) @binding(1) var shadows: texture_depth_2d_array;
 @group(0) @binding(2) var compare: sampler_comparison;
 @group(0) @binding(3) var<storage, read> lamps: array<Lamp>;
@@ -83,9 +98,11 @@ fn placed(v: In) -> Out {
     let model = mat4x4f(v.a, v.b, v.c, v.d);
     // Scale is per axis, so normals are divided by it before normalizing.
     let size = vec3f(dot(v.a.xyz, v.a.xyz), dot(v.b.xyz, v.b.xyz), dot(v.c.xyz, v.c.xyz));
-    let world = model * vec4f(v.p, 1.0);
+    var world = model * vec4f(v.p, 1.0);
     let normal = (model * vec4f(v.n / size, 0.0)).xyz;
     let local = v.p * sqrt(size) + vec3f(0.0, v.color.w, 0.0);
+    world += vec4f(displace(Point(world.xyz, local, normalize(normal), v.uv,
+        frame.ambient.w, v.measure)), 0.0);
     return Out(frame.view * world, vec4f(v.color.rgb, 1.0) * v.tint, v.uv, normal,
         world.xyz, local, v.n / sqrt(size), v.glow, v.pattern, v.measure, v.sides);
 }
@@ -105,7 +122,7 @@ struct Emitter {
     @location(9) look: vec3f,
 }
 // From -1 to 1, the same for the same particle on every computer.
-fn noise(seed: u32) -> f32 {
+fn scatter(seed: u32) -> f32 {
     var x = seed * 747796405u + 2891336453u;
     x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
     x = (x >> 22u) ^ x;
@@ -114,7 +131,7 @@ fn noise(seed: u32) -> f32 {
 // Where one is, and in w its size.
 fn flown(v: Emitter, i: u32, age: f32) -> vec4f {
     let seed = (v.seed + i) * 3u;
-    let aside = vec3f(noise(seed), noise(seed + 1u), noise(seed + 2u));
+    let aside = vec3f(scatter(seed), scatter(seed + 1u), scatter(seed + 2u));
     let way = v.velocity.xyz + aside * v.velocity.w;
     let at = v.place.xyz + way * age - vec3f(0.0, v.glow.w * age * age / 2.0, 0.0);
     return vec4f(at, max(v.place.w * mix(1.0, v.look.x, age / v.time.z), 0.001));
@@ -133,7 +150,7 @@ struct Sprite {
         vec2f(-0.5, -0.5), vec2f(0.5, 0.5), vec2f(-0.5, 0.5));
     let corner = corners[k];
     // Upright, unless it spins.
-    let own = noise((v.seed + i) * 3u + 0x40000000u);
+    let own = scatter((v.seed + i) * 3u + 0x40000000u);
     let angle = select(0.0, own * 3.1415927 + sign(own) * v.look.y * age, v.look.y != 0.0);
     let turned = vec2f(corner.x * cos(angle) - corner.y * sin(angle),
         corner.x * sin(angle) + corner.y * cos(angle));
@@ -173,15 +190,28 @@ struct Sprite {
 struct Cast {
     @builtin(position) position: vec4f, @location(0) uv: vec2f,
     @location(1) alpha: f32, @location(2) @interpolate(flat) cutoff: f32,
+    @location(3) world: vec3f, @location(4) local: vec3f, @location(5) normal: vec3f,
+    @location(6) @interpolate(flat) values: vec4f,
 }
 @vertex fn shadow(v: In) -> Cast {
-    let position = cascade * mat4x4f(v.a, v.b, v.c, v.d) * vec4f(v.p, 1.0);
+    let model = mat4x4f(v.a, v.b, v.c, v.d);
+    let size = vec3f(dot(v.a.xyz, v.a.xyz), dot(v.b.xyz, v.b.xyz), dot(v.c.xyz, v.c.xyz));
+    let world = (model * vec4f(v.p, 1.0)).xyz;
+    let normal = normalize((model * vec4f(v.n / size, 0.0)).xyz);
+    let local = v.p * sqrt(size) + vec3f(0.0, v.color.w, 0.0);
+    let off = displace(Point(world, local, normal, v.uv, cascade.time.x, v.measure));
+    var position = cascade.view * model * vec4f(v.p, 1.0);
+    position += cascade.view * vec4f(off, 0.0);
     // What mixes with what is behind shades where it hides half of it.
-    return Cast(position, v.uv, v.tint.a, select(v.sides.y, 0.5, v.sides.y < 0.0));
+    return Cast(position, v.uv, v.tint.a, select(v.sides.y, 0.5, v.sides.y < 0.0),
+        world + off, local, normal, v.measure);
 }
 // What is cut out of a surface is cut out of its shadow.
 @fragment fn cut(v: Cast) {
-    if textureSample(image, image_sampler, v.uv).a * v.alpha < v.cutoff { discard; }
+    let drawn = textureSample(image, image_sampler, v.uv);
+    let at = Point(v.world, v.local, v.normal, v.uv, cascade.time.x, v.values);
+    let base = Surface(drawn.rgb, drawn.a * v.alpha, v.normal, 1.0, 0.0, vec3f(0.0));
+    if surface(at, base).alpha < v.cutoff { discard; }
 }
 // A color as light, and back. Without `linear` both leave it as it is.
 fn lit(c: vec3f) -> vec3f {
@@ -207,7 +237,8 @@ fn tiled(v: Out) -> vec2f {
         let turn = select(v.local_normal.z, -v.local_normal.x, side.x > side.z);
         at *= vec2f(select(1.0, -1.0, turn < 0.0), -1.0);
     }
-    return at / v.measure.xy + 0.5;
+    // With a surface of the game, the size is in the pattern and `measure` its values.
+    return at / select(v.measure.xy, vec2f(v.pattern.z), v.pattern.z > 0.0) + 0.5;
 }
 fn patterned(v: Out, base: vec3f) -> vec3f {
     if v.pattern.w == 0.0 || v.pattern.w >= 3.0 { return base; }
@@ -484,16 +515,20 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     var shine = textureSample(finish, image_sampler, uv).rgb;
     if v.pattern.w != 4.0 { shine = vec3f(1.0); }
     shine = select(shine, vec3f(1.0), vec3<bool>(false, v.pattern.x == 0.0, v.pattern.y == 0.0));
-    let roughness = v.glow.w * shine.g;
-    let metal = v.sides.w * shine.b;
     let real = frame.sun_color.w == 1.0;
     // Before any pixel is dropped: it looks at its neighbors.
     var normal = normalize(v.normal) * select(-1.0, 1.0, front);
     let rough = bumped(normal, v.world, uv, map);
-    if texel.a < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
     // Without a map there is one flat pixel, which rounds a little off level.
     if real || textureDimensions(relief).x > 1u { normal = rough; }
-    var base = lit(patterned(v, texel.rgb));
+    let at = Point(v.world, v.local, normalize(v.normal), uv, frame.ambient.w, v.measure);
+    let look = surface(at, Surface(patterned(v, texel.rgb), texel.a, normal,
+        v.glow.w * shine.g, v.sides.w * shine.b, v.glow.rgb));
+    if look.alpha < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
+    if any(look.normal != normal) { normal = normalize(look.normal); }
+    let roughness = look.roughness;
+    let metal = look.metal;
+    var base = lit(look.color);
     base = painted(base, v.world, normalize(v.normal), dpdx(v.world), dpdy(v.world));
     let to_eye = select(normalize(frame.eye.xyz - v.world), -frame.look.xyz, frame.look.w == 1.0);
 
@@ -533,7 +568,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     }
     // The realistic look stays as light: the tone curve comes after, over the image.
     // A picture of the game shines through itself, not as one flat color.
-    let glow = lit(v.glow.rgb) * select(vec3f(1.0), lit(drawn.rgb), v.pattern.w == 3.0);
+    let glow = lit(look.glow) * select(vec3f(1.0), lit(drawn.rgb), v.pattern.w == 3.0);
     var color = light + glow + lit(shines);
     if !real { color = shown(color); }
     if frame.fog_end.x > 0.0 {
@@ -559,7 +594,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         color = mix(through * mix(vec3f(1.0), base, 0.5), color, alpha);
         alpha = 1.0;
     }
-    if v.sides.y < 0.0 { alpha *= texel.a; }
+    if v.sides.y < 0.0 { alpha *= look.alpha; }
     // For `shape.wgsl`: 1 minus how much this solid pixel mirrors.
     if frame.fog_end.z > 0.0 && alpha >= 1.0 && v.sides.y >= 0.0 {
         let polish = clamp(1.0 - roughness, 0.0, 1.0);

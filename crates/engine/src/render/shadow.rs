@@ -218,7 +218,7 @@ fn layers(
     let layer = |i| {
         let matrix = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -259,6 +259,7 @@ fn lamp_keys(scene: &Scene) -> Vec<u64> {
             lantern.id.0.hash(h);
             lantern.at.to_array().map(f32::to_bits).hash(h);
             lantern.range.to_bits().hash(h);
+            scene.stamp.hash(h);
             for land in &scene.lands {
                 land.hash_cast(CASCADES + l, h);
             }
@@ -324,9 +325,11 @@ impl Shadows {
         queue: &wgpu::Queue,
         cascades: &[Cascade; CASCADES],
         lanterns: &[Lantern],
+        time: f32,
     ) -> Vec<f32> {
         for (cascade, (matrix, ..)) in cascades.iter().zip(&self.cascades) {
             queue.write_buffer(matrix, 0, &bytes(&cascade.matrix.to_cols_array()));
+            queue.write_buffer(matrix, 64, &bytes(&[time, 0.0, 0.0, 0.0]));
         }
         if self.lamps.len() < 6 * lanterns.len() {
             let count = 6 * lanterns.len();
@@ -337,6 +340,7 @@ impl Shadows {
         for (face, (matrix, ..)) in lanterns.iter().flat_map(Lantern::faces).zip(&self.lamps) {
             let face = face.to_cols_array();
             queue.write_buffer(matrix, 0, &bytes(&face));
+            queue.write_buffer(matrix, 64, &bytes(&[time, 0.0, 0.0, 0.0]));
             all.extend(face);
         }
         all
@@ -363,7 +367,7 @@ impl Shadows {
             let cascade = &scene.cascades[i];
             let key = hash(|h| {
                 cascade.matrix.to_cols_array().map(f32::to_bits).hash(h);
-                (cascade.off, scene.instances.len()).hash(h);
+                (cascade.off, scene.instances.len(), scene.stamp).hash(h);
                 // The same instances cut in other shapes are another shadow.
                 scene.shapes.iter().for_each(|[_, all]| all.hash(h));
                 for land in &scene.lands {

@@ -57,6 +57,7 @@ mod random;
 mod region;
 mod render;
 mod save;
+mod surface;
 mod task;
 mod terrain;
 mod testing;
@@ -91,6 +92,7 @@ pub use physics::{
 };
 pub use ragdoll::Limb;
 pub use region::Region;
+pub use surface::{Surface, Surfaced};
 pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
@@ -308,6 +310,8 @@ pub struct World {
     /// `color(uv)`, `time()` and `size()`. Empty runs none, and so does one that does
     /// not compile, which `describe` warns about. Not part of a save.
     pub effect: String,
+    /// See `load_surface`.
+    surfaces: Vec<std::sync::Arc<surface::Loaded>>,
     /// See `set_panorama`.
     panorama: Option<std::sync::Arc<model::Image>>,
     /// See `load_image`.
