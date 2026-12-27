@@ -543,6 +543,8 @@ pub struct Game {
     world: World,
     types: Vec<(String, Reader, save::Codec)>,
     store: save::Store,
+    /// Of `save_version`.
+    upgrade: Option<(u32, save::Upgrade)>,
     /// Sorted by stage.
     systems: Vec<(Stage, Turn)>,
     ops: Vec<(&'static str, Op)>,
