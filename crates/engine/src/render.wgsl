@@ -28,6 +28,51 @@ struct Point {
 // the world and of length 1.
 struct Surface {
     color: vec3f, alpha: f32, normal: vec3f, roughness: f32, metal: f32, glow: vec3f,
+    // How much of the sun passes through from behind or wraps around, by color.
+    through: vec3f,
+    // How much the edges seen at a slant shine, as cloth does.
+    sheen: f32,
+}
+// Ready looks for a surface of the game to call.
+// Small waves that run with the time, over what faces up.
+fn as_water(at: Point, base: Surface) -> Surface {
+    var s = base;
+    var slope = vec2f(0.0);
+    var way = vec2f(1.0, 0.3);
+    var turns = 1.3;
+    for (var i = 0; i < 4; i++) {
+        let d = normalize(way);
+        slope += d * cos(dot(at.world.xz, d) * turns + at.time * sqrt(9.8 * turns)) * 0.05;
+        way = vec2f(0.4 * way.x - 0.9 * way.y, 0.9 * way.x + 0.4 * way.y);
+        turns *= 1.8;
+    }
+    s.normal = normalize(base.normal - vec3f(slope.x, 0.0, slope.y) * max(base.normal.y, 0.0));
+    s.roughness = 0.04;
+    s.metal = 0.0;
+    return s;
+}
+// Light goes a little into it and comes out red.
+fn as_skin(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.55;
+    s.metal = 0.0;
+    s.through = base.color * vec3f(0.6, 0.25, 0.18);
+    return s;
+}
+// A thin leaf: lit from behind, it shows its color.
+fn as_leaf(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.7;
+    s.metal = 0.0;
+    s.through = base.color * 0.7;
+    return s;
+}
+fn as_cloth(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.95;
+    s.metal = 0.0;
+    s.sheen = 1.0;
+    return s;
 }
 // The game's `fn` takes the place of the one of the same name, see `surface.rs`.
 fn surface(at: Point, base: Surface) -> Surface { return base; } // hook
@@ -211,7 +256,7 @@ struct Cast {
 @fragment fn cut(v: Cast) {
     let drawn = textureSample(image, image_sampler, v.uv);
     let at = Point(v.world, v.local, v.normal, v.uv, cascade.time.x, v.values);
-    let base = Surface(drawn.rgb, drawn.a * v.alpha, v.normal, 1.0, 0.0, vec3f(0.0));
+    let base = Surface(drawn.rgb, drawn.a * v.alpha, v.normal, 1.0, 0.0, vec3f(0.0), vec3f(0.0), 0.0);
     if surface(at, base).alpha < v.cutoff { discard; }
 }
 // A color as light, and back. Without `linear` both leave it as it is.
@@ -565,7 +610,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     if real || textureDimensions(relief).x > 1u { normal = rough; }
     let at = Point(v.world, v.local, normalize(v.normal), uv, frame.ambient.w, v.measure);
     let look = surface(at, Surface(patterned(v, texel.rgb), texel.a, normal,
-        v.glow.w * shine.g, v.sides.w * shine.b, v.glow.rgb));
+        v.glow.w * shine.g, v.sides.w * shine.b, v.glow.rgb, vec3f(0.0), 0.0));
     if look.alpha < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
     if any(look.normal != normal) { normal = normalize(look.normal); }
     let roughness = look.roughness;
@@ -584,8 +629,19 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
         light = base * frame.ambient.rgb
             + answer(base, roughness, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     }
-    // shortcut: parts of the screen only; also cut by depth when lamps pile up
-    // one behind the other.
+    // Only of the sun. Its own thickness does not shade it: the shadow is read a
+    // step toward the sun.
+    if any(look.through > vec3f(0.0)) {
+        let facing = dot(normal, frame.sun.xyz);
+        let around_it = max((facing + 0.5) / 1.5, 0.0) - max(facing, 0.0) + max(-facing, 0.0) * 0.7;
+        let past = sunlit(v.world + frame.sun.xyz * 0.3, frame.sun.xyz, frame.ground.w);
+        light += lit(look.through) * frame.sun_color.rgb * around_it * past;
+    }
+    if look.sheen > 0.0 {
+        let rim = pow(1.0 - clamp(dot(normal, to_eye), 0.0, 1.0), 4.0);
+        let falls = frame.ambient.rgb + frame.sun_color.rgb * open * max(dot(normal, frame.sun.xyz), 0.0);
+        light += base * falls * rim * look.sheen * 1.5;
+    }
     let list = lamps_at(v.world);
     for (var k = 0u; k < list.y; k++) {
         let i = reaching[list.x + k];
