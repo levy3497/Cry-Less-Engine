@@ -13,7 +13,7 @@ use kira::track::{TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, Mix, Tween};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A sound this far from the camera, in metres, has half its volume.
@@ -45,6 +45,10 @@ pub struct Sound {
     /// bar and a tail is not cut. Off, loops start over and the rest is not kept.
     #[serde(default)]
     pub resume: bool,
+    /// Plays while the game is paused, even if started then: the sounds of a
+    /// pause menu, or music that goes on. Off, it waits for the pause to end.
+    #[serde(default)]
+    pub through_pause: bool,
 }
 
 fn as_recorded() -> f32 {
@@ -110,6 +114,7 @@ impl Sound {
             speed: 1.0,
             bus: 0,
             resume: false,
+            through_pause: false,
         }
     }
 }
@@ -259,15 +264,21 @@ impl Audio {
     }
 
     /// Takes the place of `step` while the game is paused.
-    pub(crate) fn wait(&mut self) {
-        for s in &mut self.started {
-            s.waited += 1;
-        }
+    pub(crate) fn wait(&mut self, tick: u64) {
+        self.advance(tick, true);
     }
 
     /// Ends sounds by their length in steps, so no device is needed to know it.
     pub(crate) fn step(&mut self, tick: u64) {
+        self.advance(tick, false);
+    }
+
+    fn advance(&mut self, tick: u64, paused: bool) {
         for s in &mut self.started {
+            if paused && !s.sound.through_pause {
+                s.waited += 1;
+                continue;
+            }
             let Some(data) = &self.sounds[s.sound.asset] else {
                 continue;
             };
@@ -501,6 +512,8 @@ pub(crate) struct Speakers<B: Backend = DefaultBackend> {
     /// One track for each bus that has had a sound.
     buses: BTreeMap<u8, Track>,
     last: Voice,
+    /// Started during a pause, so after `last`: not to be started again.
+    early: BTreeSet<Voice>,
     loads: u64,
     paused: bool,
 }
@@ -516,6 +529,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             voices: BTreeMap::new(),
             buses: BTreeMap::new(),
             last: Voice(0),
+            early: BTreeSet::new(),
             loads: 0,
             paused: false,
         }
@@ -533,12 +547,17 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 both!(handle, h => h.stop(Tween::default()));
             }
             self.voices.clear();
+            self.early.clear();
             (self.last, self.loads) = (Voice(0), world.parts.audio.loads);
         }
         // Only when it changes: asking again would restart the fade.
         if self.paused != world.paused {
             self.paused = world.paused;
-            for handle in self.voices.values_mut() {
+            for (voice, handle) in &mut self.voices {
+                let now = started.iter().find(|s| s.voice == *voice);
+                if now.is_some_and(|s| s.sound.through_pause) {
+                    continue;
+                }
                 if self.paused {
                     both!(handle, h => h.pause(Tween::default()));
                 } else {
@@ -566,7 +585,11 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 both!(handle, h => h.set_panning(side, Tween::default()));
                 let speed = f64::from(rate(s.sound.speed));
                 both!(handle, h => h.set_playback_rate(speed, Tween::default()));
-            } else if s.voice > self.last && !s.stopped && !self.paused {
+            } else if s.voice > self.last
+                && !s.stopped
+                && (!self.paused || s.sound.through_pause)
+                && !self.early.contains(&s.voice)
+            {
                 let Some(clip) = &world.parts.audio.sounds[s.sound.asset] else {
                     continue;
                 };
@@ -616,12 +639,16 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                 };
                 if let Some(handle) = handle {
                     self.voices.insert(s.voice, handle);
+                    if self.paused {
+                        self.early.insert(s.voice);
+                    }
                 }
             }
         }
         // What starts during a pause is still to be played.
         if !self.paused {
             self.last = Voice(world.parts.audio.last);
+            self.early.clear();
         }
     }
 }
@@ -1053,6 +1080,29 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_through_the_pause_is_heard_in_it_and_only_once() {
+        let mut g = Game::new();
+        let rise = g.world.load_sound(RISE);
+        let click = Sound {
+            through_pause: true,
+            ..rise
+        };
+        let mut speakers = Speakers::<Memory>::open();
+        g.world.pause(true);
+        listen(&mut speakers, &g.world);
+        g.world.play(click);
+        assert!(listen(&mut speakers, &g.world)[0] > 0.01);
+        for _ in 0..60 {
+            g.step();
+            listen(&mut speakers, &g.world);
+        }
+        let (list, _) = g.world.sounds();
+        assert!(list[0].get("ended").is_some(), "{list:?}");
+        g.world.pause(false);
+        assert_eq!(listen(&mut speakers, &g.world), [0.0; 2]);
+    }
+
+    #[test]
     fn a_loop_stopped_and_forgotten_between_frames_goes_quiet() {
         let mut w = world();
         let rise = w.load_sound(RISE);
@@ -1125,6 +1175,7 @@ mod tests {
                             speed: 1.0,
                             bus: 0,
                             resume: false,
+                            through_pause: false,
                         });
                         w.move_sound(voice, [1.0, 0.0, 0.0]);
                     }
