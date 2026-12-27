@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn walkers_that_avoid_pass_each_other_with_room() {
-        let mut g = Game::default();
+        let mut g = Game::new();
         block(&mut g.world, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
         let ends = [[0.0, 0.9, -5.0], [0.0, 0.9, 5.0]];
         let pair = [[0, 1], [1, 0]].map(|[from, to]| {
