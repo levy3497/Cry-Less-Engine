@@ -22,7 +22,7 @@ fn game() -> Game {
 
 A física vai junto: o jogo carregado segue igual ao que continuou (velocidade, giro, contatos).
 
-Salva componentes e globais (todos registrados, senão falha), as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição.
+Salva componentes e globais (todos registrados, senão falha), as mudanças que o próximo passo vai ler, a câmera, o céu, a gravidade, o sorteio e as músicas em repetição (com `Sound::resume`, todo som, de onde estava).
 
 `w.has_save("slot-1")`, num `tick`, diz se há o save, para mostrar "Continuar".
 

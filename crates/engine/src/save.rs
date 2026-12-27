@@ -52,7 +52,7 @@ struct File {
     gravity: [f32; 3],
     slow: Option<f32>,
     random: Random,
-    /// The last voice number and the loops playing.
+    /// The last voice number, the loops playing and what else resumes.
     #[cfg(feature = "sound")]
     audio: (u64, Vec<Started>),
     #[cfg(feature = "sound")]
@@ -464,7 +464,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         slow: w.slow,
         random: std::mem::take(&mut w.random),
         #[cfg(feature = "sound")]
-        audio: w.parts.audio.saved(),
+        audio: w.parts.audio.saved(w.tick),
         #[cfg(feature = "sound")]
         buses: w.parts.audio.buses(),
         objects: w.ids.keys().copied().collect(),
@@ -937,6 +937,7 @@ mod tests {
             at: None,
             speed: 1.0,
             bus: 0,
+            resume: false,
         }
     }
 

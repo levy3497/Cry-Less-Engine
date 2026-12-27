@@ -44,3 +44,5 @@ fn engine(w: &mut World, voice: Voice, throttle: f32) {
 ```
 
 Para filtrar um som só, dê a ele um canal só dele. O canal é escolhido ao tocar (`Sound::bus`) e não muda depois. Os canais vão no save.
+
+Um save guarda só as músicas em repetição, e carregar as recomeça do início. Com `Sound { resume: true, ..som }` o som volta de onde estava, repetido ou não: a música continua no compasso e a cauda de um sino não é cortada.

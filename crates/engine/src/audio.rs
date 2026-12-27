@@ -41,6 +41,10 @@ pub struct Sound {
     /// The bus it goes through, for `World::set_bus`. 0 is straight to the mix.
     #[serde(default)]
     pub bus: u8,
+    /// A saved game brings it back where it was, loop or not: music keeps its
+    /// bar and a tail is not cut. Off, loops start over and the rest is not kept.
+    #[serde(default)]
+    pub resume: bool,
 }
 
 fn as_recorded() -> f32 {
@@ -83,6 +87,17 @@ pub(crate) struct Started {
     /// Steps of the sound heard beyond the ones that passed, by its speed.
     #[serde(skip)]
     extra: f64,
+    /// Where in the sound it began, in steps: above 0 after a load of one that
+    /// resumes.
+    #[serde(default)]
+    from: f64,
+}
+
+impl Started {
+    /// How far into the sound it is, in steps.
+    fn position(&self, tick: u64) -> f64 {
+        self.from + (tick - self.tick - self.waited) as f64 + self.extra
+    }
 }
 
 impl Sound {
@@ -94,6 +109,7 @@ impl Sound {
             at: None,
             speed: 1.0,
             bus: 0,
+            resume: false,
         }
     }
 }
@@ -163,11 +179,19 @@ pub(crate) struct Audio {
 }
 
 impl Audio {
-    /// What a save keeps: the last voice number and the loops playing.
-    pub(crate) fn saved(&self) -> (u64, Vec<Started>) {
-        let loops = self.started.iter();
-        let loops = loops.filter(|s| s.sound.looped && s.ended.is_none());
-        (self.last, loops.cloned().collect())
+    /// What a save keeps: the last voice number, the loops playing and what
+    /// else resumes.
+    pub(crate) fn saved(&self, tick: u64) -> (u64, Vec<Started>) {
+        let kept = self.started.iter();
+        let kept = kept.filter(|s| (s.sound.looped || s.sound.resume) && s.ended.is_none());
+        let kept = kept.map(|s| {
+            let mut s = s.clone();
+            if s.sound.resume {
+                (s.from, s.tick) = (s.position(tick), tick);
+            }
+            s
+        });
+        (self.last, kept.collect())
     }
 
     pub(crate) fn buses(&self) -> BTreeMap<u8, Bus> {
@@ -227,7 +251,7 @@ impl Audio {
         }
     }
 
-    /// Plays only these, from their beginning. Voices keep their numbers, so one
+    /// Plays only these, loops from their beginning unless they resume. Voices keep their numbers, so one
     /// kept in a component is still the same music.
     pub(crate) fn restore(&mut self, (last, music): (u64, Vec<Started>), buses: BTreeMap<u8, Bus>) {
         (self.last, self.started, self.buses) = (last, music, buses);
@@ -248,11 +272,11 @@ impl Audio {
                 continue;
             };
             let steps = (data.duration().as_secs_f64() * 60.0).ceil() as u64;
-            if s.ended.is_some() || s.sound.looped {
+            if s.ended.is_some() {
                 continue;
             }
             s.extra += f64::from(rate(s.sound.speed)) - 1.0;
-            if (tick - s.tick - s.waited) as f64 + s.extra >= steps as f64 {
+            if !s.sound.looped && s.position(tick) >= steps as f64 {
                 s.ended = Some(tick);
             }
         }
@@ -322,6 +346,7 @@ impl World {
             stopped: false,
             waited: 0,
             extra: 0.0,
+            from: 0.0,
         });
         voice
     }
@@ -555,11 +580,15 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                     self.buses.insert(number, track);
                 }
                 let speed = f64::from(rate(s.sound.speed));
+                let mut at = s.from / 60.0;
+                if s.sound.looped {
+                    at %= clip.duration().as_secs_f64();
+                }
                 let bus = self.buses.get_mut(&number);
                 let handle = match clip {
                     Clip::Whole(data) => {
                         let mut data = data.as_ref().clone().volume(level).panning(side);
-                        data = data.playback_rate(speed);
+                        data = data.playback_rate(speed).start_position(at);
                         if s.sound.looped {
                             data = data.loop_region(..);
                         }
@@ -573,7 +602,7 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
                         let file = std::io::Cursor::new(file.clone());
                         StreamingSoundData::from_cursor(file).ok().and_then(|data| {
                             let mut data = data.volume(level).panning(side);
-                            data = data.playback_rate(speed);
+                            data = data.playback_rate(speed).start_position(at);
                             if s.sound.looped {
                                 data = data.loop_region(..);
                             }
@@ -854,6 +883,35 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_that_resumes_comes_back_where_it_was() {
+        // Half a second of silence, then half a second of tone.
+        let mut wav = square(500, 8000);
+        wav[44..44 + 8000].fill(0);
+        let after_load = |looped, resume| {
+            let mut w = world();
+            let sound = w.load_sound(wav.clone());
+            let voice = w.play(Sound {
+                looped,
+                resume,
+                ..sound
+            });
+            advance(&mut w, 40);
+            let saved = w.parts.audio.saved(w.tick);
+            w.parts.audio.restore(saved, BTreeMap::new());
+            let heard = listen(&mut Speakers::<Memory>::open(), &w)[0] > 0.01;
+            advance(&mut w, 19);
+            let still = w.parts.audio.playing(voice).is_some();
+            advance(&mut w, 1);
+            (heard, still, w.parts.audio.playing(voice).is_some())
+        };
+        assert_eq!(after_load(false, true), (true, true, false));
+        assert_eq!(after_load(true, true), (true, true, true));
+        // As before: a loop starts over and a short sound is gone.
+        assert_eq!(after_load(true, false), (false, true, true));
+        assert_eq!(after_load(false, false), (false, false, false));
+    }
+
+    #[test]
     fn a_long_sound_is_kept_as_its_file_and_still_heard() {
         // Twelve seconds of a square wave: 8000 samples a second, one of 16 bits.
         let samples: Vec<u8> = (0..96_000i32)
@@ -1028,7 +1086,7 @@ mod tests {
             ..looped
         });
         w.play(rise);
-        let saved = w.parts.audio.saved();
+        let saved = w.parts.audio.saved(w.tick);
         assert_eq!(saved.1.len(), 1, "a sound that ends by itself is not kept");
         listen(&mut speakers, &w);
         w.stop(left);
@@ -1066,6 +1124,7 @@ mod tests {
                             at: None,
                             speed: 1.0,
                             bus: 0,
+                            resume: false,
                         });
                         w.move_sound(voice, [1.0, 0.0, 0.0]);
                     }
