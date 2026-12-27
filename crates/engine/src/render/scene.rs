@@ -1532,7 +1532,7 @@ mod tests {
 
     #[test]
     fn a_surface_leaves_the_gpu_choosing_the_rest() {
-        let mut w = World::default();
+        let mut w = world(|_| ());
         let surface =
             w.load_surface("fn surface(at: Point, base: Surface) -> Surface { return base; }");
         for i in 0..culling::LEAST {
