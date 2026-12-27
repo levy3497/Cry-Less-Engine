@@ -10,7 +10,8 @@ struct Shape {
     what: vec4f,
     // From the world to the screen.
     front: mat4x4f,
-    // The view before the last step; then in x how much of the movement smears.
+    // The view before the last step; then in x how much of the movement smears and
+    // in y whether the contact shade looks for horizons.
     before: mat4x4f, blur: vec4f,
 }
 @group(0) @binding(0) var image: texture_2d<f32>;
@@ -50,6 +51,32 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
     return select(before, after, dot(after, after) < dot(before, before));
 }
 
+// The shade of `Sky::horizon_contact`: along eight ways over the surface, the
+// highest thing seen hides what is under it.
+fn horizons(px: vec2i, p: vec3f, n: vec3f, at: vec2f) -> f32 {
+    let reach = 1.5;
+    let texel = max(distance(p, placed(px + vec2i(1, 0), deep(px))), 0.00001);
+    let radius = min(reach / texel, f32(textureDimensions(depth).y) * 0.3);
+    let turn = fract(52.9829189 * fract(dot(at, vec2f(0.06711056, 0.00583715))));
+    var covered = 0.0;
+    for (var way = 0; way < 8; way++) {
+        let angle = (f32(way) + turn) * 0.7853982;
+        let toward = vec2f(cos(angle), sin(angle)) * radius;
+        var high = 0.0;
+        for (var i = 0; i < 6; i++) {
+            let far = (f32(i) + 0.5) / 6.0;
+            let to = seen(px + vec2i(toward * far * far)) - p;
+            let away = length(to);
+            if away > 0.0001 {
+                let near = clamp(1.0 - away * away / (reach * reach), 0.0, 1.0);
+                high = max(high, max(dot(n, to / away) - 0.05, 0.0) * near);
+            }
+        }
+        covered += high * high;
+    }
+    return clamp(1.0 - covered / 8.0 * 1.5 * shape.what.x, 0.0, 1.0);
+}
+
 // How open each pixel is: 1 with nothing near it over its surface. One pixel of
 // each four is looked at; `apply` spreads them.
 // shortcut: 16 samples within 0.7 m; make the reach a choice when a game
@@ -61,6 +88,7 @@ fn along(px: vec2i, p: vec3f, step: vec2i) -> vec3f {
     let p = placed(px, d);
     var n = normalize(cross(along(px, p, vec2i(0, 1)), along(px, p, vec2i(1, 0))));
     if dot(n, shape.eye.xyz - p) < 0.0 { n = -n; }
+    if shape.blur.y > 0.0 { return vec4f(vec3f(horizons(px, p, n, v.position.xy)), 1.0); }
     let reach = 0.7;
     let texel = max(distance(p, placed(px + vec2i(1, 0), d)), 0.00001);
     let radius = min(reach / texel, f32(textureDimensions(depth).y) * 0.2);

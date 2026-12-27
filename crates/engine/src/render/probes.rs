@@ -20,6 +20,8 @@ const WAIT: u32 = 30;
 /// How many frames between two looks of a window for a change: a look builds the
 /// whole still scene.
 const LOOK: u32 = 15;
+/// Pixels on a side of each of the six pictures of `Sky::local_reflections`.
+const CAPTURE: u32 = 128;
 /// Each pass carries the light one surface farther.
 const PASSES: usize = 3;
 
@@ -81,8 +83,20 @@ struct Seen {
 pub(super) struct Baked {
     seen: Seen,
     pub grid: Grid,
-    /// Six texels across for the six ways, one row for each probe.
+    /// Six texels across for the six ways, one row for each probe; below them,
+    /// the pictures of `Sky::local_reflections`.
     pub light: wgpu::TextureView,
+    /// The row where those pictures start, 0 without them.
+    capture: u32,
+}
+
+impl Baked {
+    /// The last three vectors of the frame of `render.wgsl`.
+    pub fn measures(&self) -> [f32; 12] {
+        let mut measures = self.grid.measures(true);
+        measures[7] = self.capture as f32;
+        measures
+    }
 }
 
 /// The probes being made again, a part at each frame.
@@ -220,14 +234,22 @@ impl Renderer {
         let places: Vec<Vec3> = grid.places().collect();
         let probes = places.len() as u32;
         let target = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let (wide, tall) = match sky.local_reflections {
+            true => (6 * CAPTURE, probes + CAPTURE),
+            false => (6, probes),
+        };
         let view = |renderer: &Self, width, height, format| {
             let texture = renderer.texture(width, height, format, target);
             texture.create_view(&Default::default())
         };
         let atlas = view(self, 6 * FACE, FACE * probes, post::WIDE);
         let depth = view(self, 6 * FACE, FACE * probes, DEPTH);
-        let dark = view(self, 6, probes, post::WIDE);
-        let lit = [0, 1].map(|_| view(self, 6, probes, post::WIDE));
+        let dark = view(self, wide, tall, post::WIDE);
+        let lit = [0, 1].map(|_| {
+            let usage = target | wgpu::TextureUsages::COPY_DST;
+            let texture = self.texture(wide, tall, post::WIDE, usage);
+            texture.create_view(&Default::default())
+        });
         let faces = self.shadows.update(
             &self.device,
             &self.queue,
@@ -265,8 +287,11 @@ impl Renderer {
         let ways = ways();
         let near = crate::describe::NEAR;
         let lens = perspective(std::f32::consts::FRAC_PI_2, 1.0, near, crate::describe::FAR);
+        // Last, the point of `Sky::local_reflections`: the middle of the box.
+        let middle = grid.origin + grid.step * Vec3::from(grid.count.map(|c| (c - 1) as f32)) / 2.0;
         let uniforms: Vec<wgpu::Buffer> = places
             .iter()
+            .chain(sky.local_reflections.then_some(&middle))
             .flat_map(|&at| ways.map(|(way, up)| (at, lens * look_to_mat4(at, way, up), way)))
             .map(|(at, seen, way)| {
                 let mut frame = seen.to_cols_array().to_vec();
@@ -391,7 +416,8 @@ impl Renderer {
             let mut pass = self.shadows.lamp_pass(&mut encoder, face);
             self.objects(&mut pass, still, placed, Some(lamp));
         }
-        let probes = job.uniforms.len() as u32 / 6;
+        let capture = job.seen.sky.local_reflections;
+        let probes = job.uniforms.len() as u32 / 6 - u32::from(capture);
         let all = probes * PASSES as u32;
         let end = job.done.saturating_add(most).min(all);
         while job.done < end {
@@ -404,31 +430,7 @@ impl Renderer {
             };
             let after = &job.lit[pass_at % 2];
             let uniforms = &job.uniforms[first as usize * 6..(first + count) as usize * 6];
-            let frames: Vec<wgpu::BindGroup> = uniforms
-                .iter()
-                .map(|uniform| {
-                    group(
-                        &self.device,
-                        &job.pipeline.get_bind_group_layout(0),
-                        &[
-                            uniform.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&self.shadows.map),
-                            wgpu::BindingResource::Sampler(&self.shadows.compare),
-                            job.lights.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&self.panorama.1),
-                            wgpu::BindingResource::Sampler(&self.around),
-                            wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
-                            job.faces.as_entire_binding(),
-                            job.reaching.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&job.blank),
-                            job.marks.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&job.layers),
-                            job.marked.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(before),
-                        ],
-                    )
-                })
-                .collect();
+            let frames = self.probe_frames(&job, uniforms, before);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(cleared(&job.atlas))],
                 depth_stencil_attachment: Some(super::depth_to(&job.depth)),
@@ -456,18 +458,91 @@ impl Renderer {
             drop(pass);
             job.done += count;
         }
+        let light = job.lit[(PASSES - 1) % 2].clone();
+        if job.done == all && capture {
+            self.capture(&job, &mut encoder, &light, probes);
+        }
         self.queue.submit([encoder.finish()]);
         if job.done < all {
             self.baking = Some(job);
             return;
         }
-        let light = job.lit[(PASSES - 1) % 2].clone();
         let grid = job.seen.grid;
         self.probes = Some(Baked {
             seen: job.seen,
             grid,
             light,
+            capture: if capture { probes } else { 0 },
         });
+    }
+
+    /// Draws the six pictures from the middle of the box, lit by `light`, and
+    /// copies them under its rows of probes.
+    fn capture(
+        &mut self,
+        job: &Job,
+        encoder: &mut wgpu::CommandEncoder,
+        light: &wgpu::TextureView,
+        probes: u32,
+    ) {
+        use wgpu::TextureUsages as Use;
+        let usage = Use::RENDER_ATTACHMENT | Use::COPY_SRC;
+        let color = self.texture(6 * CAPTURE, CAPTURE, post::WIDE, usage);
+        let depth = self.texture(6 * CAPTURE, CAPTURE, DEPTH, usage);
+        // What is read can not be what is copied into in the same pass.
+        let frames = self.probe_frames(job, &job.uniforms[probes as usize * 6..], light);
+        let color_view = color.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(cleared(&color_view))],
+            depth_stencil_attachment: Some(super::depth_to(
+                &depth.create_view(&Default::default()),
+            )),
+            ..Default::default()
+        });
+        for (i, frame) in (0u32..).zip(&frames) {
+            let side = CAPTURE as f32;
+            pass.set_viewport((i * CAPTURE) as f32, 0.0, side, side, 0.0, 1.0);
+            pass.set_pipeline(&job.pipeline);
+            pass.set_bind_group(0, frame, &[]);
+            self.objects(&mut pass, &job.still, job.placed.as_ref(), None);
+        }
+        drop(pass);
+        let mut into = light.texture().as_image_copy();
+        into.origin.y = probes;
+        encoder.copy_texture_to_texture(color.as_image_copy(), into, color.size());
+    }
+
+    fn probe_frames(
+        &self,
+        job: &Job,
+        uniforms: &[wgpu::Buffer],
+        before: &wgpu::TextureView,
+    ) -> Vec<wgpu::BindGroup> {
+        uniforms
+            .iter()
+            .map(|uniform| {
+                group(
+                    &self.device,
+                    &job.pipeline.get_bind_group_layout(0),
+                    &[
+                        uniform.as_entire_binding(),
+                        wgpu::BindingResource::TextureView(&self.shadows.map),
+                        wgpu::BindingResource::Sampler(&self.shadows.compare),
+                        job.lights.as_entire_binding(),
+                        wgpu::BindingResource::TextureView(&self.panorama.1),
+                        wgpu::BindingResource::Sampler(&self.around),
+                        wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
+                        job.faces.as_entire_binding(),
+                        job.reaching.as_entire_binding(),
+                        wgpu::BindingResource::TextureView(&job.blank),
+                        job.marks.as_entire_binding(),
+                        wgpu::BindingResource::TextureView(&job.layers),
+                        job.marked.as_entire_binding(),
+                        wgpu::BindingResource::TextureView(before),
+                    ],
+                )
+            })
+            .collect()
     }
 }
 

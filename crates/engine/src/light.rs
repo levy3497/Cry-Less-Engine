@@ -46,6 +46,12 @@ pub struct Sky {
     /// changes, showing the old light meanwhile; each is made three times, once
     /// for each bounce. 0 makes all at once, which stops the game for a moment.
     pub probes_per_frame: f32,
+    /// With `Probes`, smooth surfaces inside the box mirror what is seen from
+    /// its middle, not the sky; `reflections` covers it where the screen can.
+    pub local_reflections: bool,
+    /// A better way to find the shade of `contact`, which reaches 1.5 metres
+    /// and is darker in corners than on what only stands near.
+    pub horizon_contact: bool,
     /// Sharper shadows of the sun near the eye, from one more map. With `soft`,
     /// their edges also open with the distance to what casts them.
     pub fine_shadows: bool,
@@ -125,6 +131,8 @@ impl Sky {
             focus: 0.0,
             soft: 0.0,
             probes_per_frame: 0.0,
+            local_reflections: false,
+            horizon_contact: false,
             fine_shadows: false,
             reflections: 0.0,
             bounce: 0.0,

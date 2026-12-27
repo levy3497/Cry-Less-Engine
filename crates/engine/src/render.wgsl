@@ -315,6 +315,44 @@ fn probed(world: vec3f, n: vec3f) -> vec4f {
     }
     return vec4f(light / max(all, 0.0001), part);
 }
+// What is seen from the middle of the box of the probes along the mirrored ray
+// `d` from a point, where it leaves the box; w is 0 where only the sky is. The
+// six pictures, of 128, are under the rows of the probes, as `probes.wgsl`
+// takes them.
+fn captured(world: vec3f, d: vec3f) -> vec4f {
+    let low = frame.grid.xyz;
+    let high = low + frame.step.xyz * (frame.count.xyz - 1.0);
+    let way = select(d, vec3f(0.00001), abs(d) < vec3f(0.00001));
+    let ends = max((low - world) / way, (high - world) / way);
+    let to = world + way * max(min(ends.x, min(ends.y, ends.z)), 0.0) - (low + high) * 0.5;
+    let size = abs(to);
+    var face = select(4, 5, to.z < 0.0);
+    var forward = vec3f(0.0, 0.0, sign(to.z));
+    var up = vec3f(0.0, 1.0, 0.0);
+    if size.x >= max(size.y, size.z) {
+        face = select(0, 1, to.x < 0.0);
+        forward = vec3f(sign(to.x), 0.0, 0.0);
+    } else if size.y >= size.z {
+        face = select(2, 3, to.y < 0.0);
+        forward = vec3f(0.0, sign(to.y), 0.0);
+        up = vec3f(0.0, 0.0, 1.0);
+    }
+    let along = max(dot(to, forward), 0.00001);
+    let uv = vec2f(dot(to, cross(forward, up)), -dot(to, up)) / along;
+    let at = clamp(uv * 64.0 + 63.5, vec2f(0.0), vec2f(127.0));
+    let first = vec2i(at);
+    let part = fract(at);
+    let corner = vec2i(face * 128, i32(frame.step.w));
+    var seen = vec4f(0.0);
+    for (var k = 0; k < 4; k++) {
+        let next = vec2i(k & 1, k >> 1);
+        let share = mix(1.0 - part, part, vec2f(next));
+        let texel = textureLoad(probes, corner + min(first + next, vec2i(127)), 0);
+        let solid = min(texel.a * 255.0, 1.0);
+        seen += vec4f(texel.rgb, 1.0) * solid * share.x * share.y;
+    }
+    return vec4f(seen.rgb / max(seen.w, 0.0001), seen.w);
+}
 // What reaches a surface from all around: the ambient light from above, the
 // ground's from below, and on smooth surfaces the line between them, mirrored.
 fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
@@ -331,6 +369,12 @@ fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: ve
     }
     let near = probed(world, n);
     soft = mix(soft, near.rgb, near.w);
+    // Sharp on a smooth surface, the light of the probes on a rough one.
+    if frame.step.w > 0.0 && near.w > 0.0 {
+        let seen = captured(world, back);
+        let room = mix(seen.rgb, probed(world, back).rgb, roughness);
+        mirrored = mix(mirrored, room, near.w * seen.w);
+    }
     let f0 = mix(vec3f(0.04), base, metal);
     let grazing = max(vec3f(1.0 - roughness), f0) - f0;
     let f = f0 + grazing * pow(1.0 - max(dot(n, v), 0.0), 5.0);

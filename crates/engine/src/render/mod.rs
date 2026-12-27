@@ -1113,7 +1113,7 @@ impl Renderer {
         });
         #[cfg(feature = "effects")]
         if let Some(baked) = &self.probes {
-            frame.extend(baked.grid.measures(true));
+            frame.extend(baked.measures());
         }
         frame.resize(FRAME_BYTES as usize / 4, 0.0);
         self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
@@ -3497,6 +3497,62 @@ pub(crate) mod tests {
         // Not all in the frame that saw the change.
         assert!(passed > 5, "{passed}");
         assert_ne!(before, whole);
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_smooth_floor_in_a_box_mirrors_the_wall_and_not_the_sky() {
+        let floor = |local: bool| {
+            let world = world(|w| {
+                (w.sky.exposure, w.sky.local_reflections) = (1.0, local);
+                (w.sky.ambient, w.sky.ground) = ([0.1, 0.1, 0.9], [0.1, 0.1, 0.9]);
+                w.camera.eye = [0.0, 2.0, 2.0];
+                w.camera.target = [0.0, 0.0, -0.5];
+                let size = [6.0, 3.0, 6.0];
+                w.spawn((Pos([0.0, 1.5, 0.0]), crate::Probes { size, spacing: 2.0 }));
+                let smooth = crate::Material {
+                    roughness: Some(0.0),
+                    metal: Some(1.0),
+                    ..Default::default()
+                };
+                w.spawn((
+                    Pos([0.0, -0.5, 0.0]),
+                    Shape::Box([8.0, 1.0, 8.0]),
+                    Color([0.8; 3]),
+                    smooth,
+                ));
+                w.spawn((
+                    Pos([0.0, 2.0, -3.0]),
+                    Shape::Box([8.0, 4.0, 0.2]),
+                    Color([0.9, 0.05, 0.05]),
+                ));
+            });
+            // Where the floor mirrors the wall.
+            look(&world, [[50, 55]])[0]
+        };
+        let (sky, room) = (floor(false), floor(true));
+        assert!(sky[2] > sky[0], "{sky:?}");
+        assert!(room[0] > room[2], "{room:?}");
+    }
+
+    #[test]
+    #[cfg(feature = "effects")]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_horizon_shade_darkens_the_corner_and_not_the_open_floor() {
+        let looked = |contact: f32| {
+            let world = world(|w| {
+                (w.sky.contact, w.sky.horizon_contact) = (contact, true);
+                w.camera.eye = [0.0, 3.0, 4.0];
+                w.camera.target = [0.0, 0.5, 0.0];
+                w.spawn((Pos([0.0, -0.5, 0.0]), Shape::Box([8.0, 1.0, 8.0])));
+                w.spawn((Pos([0.0, 1.0, -1.0]), Shape::Box([8.0, 2.0, 0.2])));
+            });
+            look(&world, [[50, 52], [50, 90]]).map(|c| i32::from(c[1]))
+        };
+        let ([corner, open], [shaded, left]) = (looked(0.0), looked(1.0));
+        assert!(corner - shaded > 8, "{corner} {shaded}");
+        assert!((open - left).abs() <= 2, "{open} {left}");
     }
 
     #[cfg(feature = "effects")]
