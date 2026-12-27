@@ -87,7 +87,7 @@ pub(crate) fn whole(own: &str, engine: &str) -> String {
     let kept = engine.lines().filter(|line| {
         let hook = line.ends_with("// hook");
         !hook
-            || !["surface", "displace"]
+            || !["surface", "displace", "relight"]
                 .iter()
                 .any(|name| line.starts_with(&format!("fn {name}(")) && defines(own, name))
     });
@@ -122,8 +122,11 @@ fn reads_time(module: &naga::Module, info: &naga::valid::ModuleInfo) -> bool {
 /// Whether it reads the time, or why it does not compile.
 fn check(own: &str) -> Result<bool, String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
-    if !defines(own, "surface") && !defines(own, "displace") {
-        return Err("a surface defines `fn surface` or `fn displace`".into());
+    if !["surface", "displace", "relight"]
+        .iter()
+        .any(|name| defines(own, name))
+    {
+        return Err("a surface defines `fn surface`, `fn displace` or `fn relight`".into());
     }
     let compiled = |code: &str| {
         let module = naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code))?;
@@ -152,10 +155,11 @@ fn check(own: &str) -> Result<bool, String> {
 }
 
 impl World {
-    /// A surface of the game's own, in WGSL, for `Surfaced`. It defines one or both of
+    /// A surface of the game's own, in WGSL, for `Surfaced`. It defines any of
     /// `fn surface(at: Point, base: Surface) -> Surface`, run for each pixel before the
-    /// light, and `fn displace(at: Point) -> vec3f`, which moves each vertex, in metres
-    /// of the world. One that does not compile is not used, and `describe` warns.
+    /// light; `fn displace(at: Point) -> vec3f`, which moves each vertex, in metres of
+    /// the world; and `fn relight(at: Point, s: Surface, light: vec3f) -> vec3f`, which
+    /// says what shows of the light that fell on the pixel. One that does not compile is not used, and `describe` warns.
     pub fn load_surface(&mut self, wgsl: &str) -> Surface {
         let checked = check(wgsl);
         self.surfaces.push(Arc::new(Loaded {
@@ -276,6 +280,11 @@ mod tests {
             }
             fn displace(at: Point) -> vec3f { return picture(at.uv, 0.0).rgb * 0.0; }";
         assert!(green(drawn(own, None, false)[0]));
+        // Its own light: green however the light falls.
+        let flat = "fn relight(at: Point, s: Surface, light: vec3f) -> vec3f {
+                return vec3f(0.0, 1.0, 0.0);
+            }";
+        assert!(green(drawn(flat, None, false)[0]));
         // A broken one is not used: the box keeps its red.
         let [middle, _] = drawn("fn surface() {}", None, false);
         assert!(middle[0] > middle[1], "{middle:?}");
@@ -393,6 +402,8 @@ mod tests {
                 return s;
             }";
         assert_eq!(check(reads), Ok(false));
+        let flat = "fn relight(at: Point, s: Surface, light: vec3f) -> vec3f { return s.color; }";
+        assert_eq!(check(flat), Ok(false));
         // Names that the engine also has, one of them of an entry point.
         let own = "fn lit(x: f32) -> f32 { return x; }
             fn shadow (x: f32) -> f32 { return lit(x); }

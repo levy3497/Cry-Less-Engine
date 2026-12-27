@@ -120,6 +120,7 @@ fn pool(w: &mut World) -> Id {
 }
 ```
 
+- `relight(at, s, light)`, a third function: `light` is what sun, shadows and lamps left on the pixel, and what it returns is what shows, before `glow` and fog. Steps of light and dark, hatching, a rim, flat color that no light touches (`return s.color;`). With the realistic look (`exposure` above 0) `light` is linear and before the tone curve.
 - `Point`: `world` and `normal` (of the world), `local` (of the object, in meters), `uv`, `time` (game seconds) and `values` (the four numbers of the component).
 - `Surface`: `color`, `alpha`, `normal`, `roughness`, `metal`, `glow`, `through` (color of the sun that goes through from behind or wraps around, as in leaves and skin; goes through up to about 30 cm of thickness) and `sheen` (shine on edges seen from the side, as in cloth). It arrives with what the object would already have (color, texture, `Material`); change only what you want.
 - `picture(uv, level)` reads the object's own image anywhere, also in `displace`: that of its `Pattern::Image` or its model's texture, white without one; `level` 0.0 is the sharpest. Move, warp or repeat it, or keep in it data of your own: heights, a mask of where to dissolve, a table of colors.
