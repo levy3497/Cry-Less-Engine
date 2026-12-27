@@ -173,9 +173,13 @@ impl Renderer {
             ..Default::default()
         });
 
-        let faces =
-            self.shadows
-                .update(&self.device, &self.queue, &still.cascades, &still.lanterns);
+        let faces = self.shadows.update(
+            &self.device,
+            &self.queue,
+            &still.cascades,
+            &still.lanterns,
+            0.0,
+        );
         // The probes draw the maps of the lamps for what stands still.
         self.shadows.forget();
         let mut faces = faces;

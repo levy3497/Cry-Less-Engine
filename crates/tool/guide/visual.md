@@ -73,3 +73,37 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - Imagem animada: `let p = w.load_sheet(include_bytes!("../resources/agua.png"), [colunas, linhas], por_segundo);` no lugar de `load_image`. O PNG tem os desenhos em colunas e linhas iguais, a partir do canto de cima à esquerda. O mesmo `p` serve em tudo que recebe imagem: `Pattern::Image` (água, tela, lava), `relief` (ondas), `Decal`, `Beam`, `Spot` e `Particles`. Todos mostram o mesmo desenho ao mesmo tempo, menos as partículas; para tochas fora de compasso, carregue a folha outra vez com outra velocidade. As sondas de luz veem só o primeiro desenho.
 - Imagem que brilha (tela, letreiro, lava): `glow` no mesmo `Material` do `Pattern::Image` acende a imagem com as cores dela; `[1.0; 3]` mostra como ela é.
 - Mapa de relevo (normal map): `relief` acima é outra imagem de `load_image`, com o mesmo desenho e tamanho da cor; `None` fica liso. É o padrão do glTF (verde para cima; plano é `[128, 128, 255]`). A luz do sol e das lâmpadas responde a cada saliência, com ou sem `exposure`. Faça-o da altura do material (junta de tijolo, veio, amassado): em cada ponto, `normalize([altura à esquerda - à direita, altura abaixo - acima, 1 / força])`, guardado como `(v * 0.5 + 0.5) * 255`. Num `.glb`, ponha a cor e o mapa no material do modelo (no Blender, nó Normal Map ligado no Principled) e a engine os lê sozinha. Superfície grande sem textura parece plástico: dê cor e relevo ao chão, às paredes e aos personagens.
+
+## Superfície própria
+
+`w.load_surface(wgsl)` no `setup` e o componente `Surfaced` num objeto com `Shape` ou `Model`: o seu shader diz o que há na superfície, e a engine continua fazendo luz, sombra, decalque e névoa.
+
+```rust
+use cryless::{Color, Id, Pos, Shape, Surfaced, World};
+
+/// Ondas: `displace` move os vértices (em metros do mundo), `surface` pinta.
+const WATER: &str = r#"
+fn wave(at: Point) -> f32 { return sin(at.world.x * 2.0 + at.time * at.values.x); }
+fn displace(at: Point) -> vec3f { return vec3f(0.0, wave(at) * 0.1, 0.0); }
+fn surface(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.color = base.color * (0.8 + 0.2 * wave(at));
+    s.roughness = 0.1;
+    return s;
+}
+"#;
+
+fn pool(w: &mut World) -> Id {
+    let surface = w.load_surface(WATER);
+    let own = Surfaced { surface, values: [3.0, 0.0, 0.0, 0.0] };
+    w.spawn((Pos::default(), Shape::Box([8.0, 0.2, 8.0]), Color([0.1, 0.4, 0.6]), own))
+}
+```
+
+- `Point`: `world` e `normal` (do mundo), `local` (do objeto, em metros), `uv`, `time` (segundos do jogo) e `values` (os quatro números do componente).
+- `Surface`: `color`, `alpha`, `normal`, `roughness`, `metal`, `glow`. Chega com o que o objeto já teria (cor, textura, `Material`); mude só o que quiser.
+- Alfa abaixo de 0.5 recorta, também na sombra; com `Opacity`, apaga aos poucos. A sombra não conhece `base.color` nem `base.normal`: recorte por `local`, `uv`, `time` ou `values`.
+- `displace` não refaz a normal (dê a sua em `surface`) nem muda colisão, `describe` ou clique. Vértice que não existe não se move: caixa tem só os cantos; para onda use `Model` com malha densa ou esfera.
+- Toma o lugar de `Pattern::Checker` e `Grid`; `Pattern::Image` e a textura do modelo chegam em `base.color`. Não vale em `Terrain`, partículas nem `Beam`; as sondas de luz veem o objeto sem ela.
+- WGSL com erro não derruba o jogo: o objeto sai sem a superfície e `describe` avisa `bad_surface` com a linha. Sem `@binding` nem `override`.
+- Custo: cada superfície é um desenho à parte, a cena deixa de escolher o visível na placa e, se o código usa `time`, as sombras são refeitas a cada passo.

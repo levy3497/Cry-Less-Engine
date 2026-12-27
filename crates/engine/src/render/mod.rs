@@ -96,10 +96,23 @@ struct Body {
     skins: Skins,
 }
 
+/// What one surface of the game is drawn with.
+struct Own {
+    of: Arc<crate::surface::Loaded>,
+    module: wgpu::ShaderModule,
+    caster: wgpu::RenderPipeline,
+    /// The solid and half seen pipelines, for each format and samples so far.
+    lit: Vec<((wgpu::TextureFormat, u32), [wgpu::RenderPipeline; 2])>,
+}
+
 pub(crate) struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    /// The pipelines of the game's surfaces, by their place in `World`.
+    own: Vec<Option<Own>>,
+    /// The format and samples that the camera draws them into now.
+    own_seen: (wgpu::TextureFormat, u32),
     clear: wgpu::RenderPipeline,
     sparks: wgpu::RenderPipeline,
     /// Particles with a picture.
@@ -278,6 +291,8 @@ impl Renderer {
             device,
             queue,
             pipeline,
+            own: vec![],
+            own_seen: (format, 1),
             clear,
             sparks,
             sprites,
@@ -676,7 +691,7 @@ impl Renderer {
             tiled(pass, vertex..vertex + size, instance, count);
             (vertex, instance) = (vertex + size, instance + all);
         }
-        for part in &scene.posed {
+        for part in scene.posed.iter().filter(|part| part.surface.is_none()) {
             let [visible, all] = part.count;
             let count = if camera { visible } else { all };
             if self.model(pass, part, skin) {
@@ -688,6 +703,91 @@ impl Renderer {
         self.lands.draw(pass, &scene.lands, cascade, |i| {
             tile(i).map_or(&self.white[skin], |t| t.1)
         });
+        // Last, for they change the pipeline.
+        let own = |i: usize| match cascade {
+            Some(_) => self.own.get(i)?.as_ref().map(|own| &own.caster),
+            None => self.own_lit(i).map(|own| &own[0]),
+        };
+        if !scene.own.is_empty() {
+            pass.set_vertex_buffer(0, self.mesh.slice(..));
+        }
+        for one in &scene.own {
+            let Some(pipeline) = own(one.surface) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            let [visible, all] = one.count;
+            let count = if camera { visible } else { all };
+            let first: u32 = self.sizes[..one.mesh].iter().sum();
+            tiled(
+                pass,
+                first..first + self.sizes[one.mesh],
+                one.instance,
+                count,
+            );
+        }
+        for part in &scene.posed {
+            let Some(pipeline) = part.surface.and_then(own) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            let [visible, all] = part.count;
+            let count = if camera { visible } else { all };
+            if self.model(pass, part, skin) {
+                for instances in taken(part.instance, count) {
+                    pass.draw_indexed(part.indices.clone(), part.vertex, instances);
+                }
+            }
+        }
+    }
+
+    /// Makes what the surfaces of a scene are drawn with, once each.
+    fn own_pipelines(&mut self, scene: &Scene, seen: (wgpu::TextureFormat, u32)) {
+        self.own_seen = seen;
+        let posed = scene.posed.iter().map(|part| part.surface);
+        let clear = scene.clear.iter().map(|one| one.surface);
+        let shapes = scene.own.iter().map(|one| Some(one.surface));
+        for i in shapes.chain(posed).chain(clear).flatten() {
+            let loaded = &scene.surfaces[i];
+            if self.own.len() <= i {
+                self.own.resize_with(i + 1, || None);
+            }
+            // Of another world, or not made yet.
+            let stale = self.own[i]
+                .as_ref()
+                .is_none_or(|own| !Arc::ptr_eq(&own.of, loaded));
+            if stale {
+                let code = crate::surface::whole(&loaded.code, &shaders::source("render.wgsl"));
+                let module = self
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("surface"),
+                        source: wgpu::ShaderSource::Wgsl(code.into()),
+                    });
+                self.own[i] = Some(Own {
+                    of: loaded.clone(),
+                    caster: object_pipeline(&self.device, &module, None, "shadow", 1),
+                    module,
+                    lit: vec![],
+                });
+            }
+            let own = self.own[i].as_mut().expect("just made");
+            if !own.lit.iter().any(|one| one.0 == seen) {
+                let layout = layout(&self.device);
+                let pipelines = [false, true].map(|clear| {
+                    let into = Some((seen.0, clear, &layout));
+                    object_pipeline(&self.device, &own.module, into, "vs", seen.1)
+                });
+                own.lit.push((seen, pipelines));
+            }
+        }
+    }
+
+    /// The solid and half seen pipelines of a surface for what is drawn now.
+    fn own_lit(&self, i: usize) -> Option<&[wgpu::RenderPipeline; 2]> {
+        let own = self.own.get(i)?.as_ref()?;
+        let lit = own.lit.iter().find(|one| one.0 == self.own_seen);
+        lit.map(|one| &one.1)
     }
 
     /// `objects`, where the GPU chose what this pass takes.
@@ -905,9 +1005,13 @@ impl Renderer {
         for cascade in &scene.cascades {
             frame.extend(cascade.measures());
         }
-        let faces =
-            self.shadows
-                .update(&self.device, &self.queue, &scene.cascades, &scene.lanterns);
+        let faces = self.shadows.update(
+            &self.device,
+            &self.queue,
+            &scene.cascades,
+            &scene.lanterns,
+            scene.time,
+        );
         // Above 0 is the realistic look, whose light always adds up linearly.
         let real = cfg!(feature = "effects") && sky.exposure > 0.0;
         let real_w = f32::from(u8::from(real));
@@ -916,7 +1020,7 @@ impl Renderer {
             (camera.eye, lamps.len() as f32),
             (sky.toward_sun().to_array(), add),
             (sky.sun_color, real_w),
-            (sky.ambient, 0.0),
+            (sky.ambient, scene.time),
         ] {
             frame.extend(rgb);
             frame.push(w);
@@ -1004,6 +1108,11 @@ impl Renderer {
             views.extend(cascades.map(|one| culling::planes(one.matrix, one.off)));
             scene.chosen = culler.choose(&self.device, encoder, placed, &views, batches);
         }
+        let into = match real {
+            true => wgpu::TextureFormat::Rgba16Float,
+            false => self.format,
+        };
+        self.own_pipelines(&scene, (into, if sky.msaa { msaa::SAMPLES } else { 1 }));
         self.mark(encoder, 0);
         let old = self.shadows.old(&scene, self.moved);
         for i in (0..shadow::CASCADES).filter(|&i| old[i]) {
@@ -1225,9 +1334,10 @@ impl Renderer {
         }
         // From the farthest, so that the nearer ones mix over them.
         if let Some(placed) = placed.as_ref().filter(|_| !scene.clear.is_empty()) {
-            pass.set_pipeline(mixed);
             pass.set_vertex_buffer(1, placed.slice(..));
             for one in &scene.clear {
+                let own = one.surface.and_then(|i| self.own_lit(i));
+                pass.set_pipeline(own.map_or(mixed, |own| &own[1]));
                 self.draws.set(self.draws.get() + 1);
                 let instances = one.instance..one.instance + 1;
                 if let Some(part) = &one.part {
@@ -1455,7 +1565,8 @@ fn object_pipeline(
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: None,
-        layout: seen.map(|(.., layout)| layout),
+        // Written down for the shadows too: the surfaces of the game share it.
+        layout: Some(seen.map_or(&caster_layout(device), |(.., layout)| layout)),
         vertex: wgpu::VertexState {
             module,
             entry_point: Some(entry),
@@ -1482,6 +1593,52 @@ fn object_pipeline(
         },
         multiview_mask: None,
         cache: None,
+    })
+}
+
+/// What `shadow` and `cut` bind: the map's view and time, then the image.
+fn caster_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
+    let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty,
+        count: None,
+    };
+    let group = |entries: &[wgpu::BindGroupLayoutEntry]| {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries,
+        })
+    };
+    let turn = group(&[entry(
+        0,
+        wgpu::ShaderStages::VERTEX_FRAGMENT,
+        wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+    )]);
+    let image = group(&[
+        entry(
+            0,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        ),
+        entry(
+            1,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        ),
+    ]);
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(&turn), Some(&image)],
+        immediate_size: 0,
     })
 }
 
@@ -2002,16 +2159,16 @@ impl Camera2Image {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Color, Light, Material, Pattern, Pos, Rotation, Shape};
     use gltf::texture::WrappingMode;
 
-    pub(super) const EDGE: u32 = 101;
+    pub(crate) const EDGE: u32 = 101;
     /// A camera on +Z that looks at the origin; one metre there is 21.7 pixels.
-    pub(super) const FRONT: [f32; 3] = [0.0, 0.0, 5.0];
+    pub(crate) const FRONT: [f32; 3] = [0.0, 0.0, 5.0];
 
-    pub(super) fn world(setup: impl FnOnce(&mut World)) -> World {
+    pub(crate) fn world(setup: impl FnOnce(&mut World)) -> World {
         let mut world = World::default();
         crate::lit(&mut world);
         setup(&mut world);
@@ -2019,7 +2176,7 @@ mod tests {
     }
 
     /// The pixels of a PNG, four bytes each.
-    pub(super) fn decode(png: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn decode(png: Vec<u8>) -> Vec<u8> {
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .unwrap();
@@ -2029,7 +2186,7 @@ mod tests {
     }
 
     /// Red, green and blue of some pixels of a square frame.
-    pub(super) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
+    pub(crate) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
         let png = Camera2Image::new()
             .unwrap()
             .png(world, EDGE, EDGE, &[])

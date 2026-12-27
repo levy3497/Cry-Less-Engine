@@ -656,6 +656,11 @@ pub(crate) fn describe(
     if let Err(error) = crate::effect::check(&world.effect) {
         told.push(json!({"code": "bad_effect", "error": error}));
     }
+    for (i, one) in world.surfaces.iter().enumerate() {
+        if let Some(error) = &one.error {
+            told.push(json!({"code": "bad_surface", "surface": i, "error": error}));
+        }
+    }
     for check in &world.parts.checks {
         check(world, &mut told);
     }
