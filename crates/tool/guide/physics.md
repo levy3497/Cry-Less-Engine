@@ -15,6 +15,8 @@
 - `Carry`, along with `Solid`, takes characters and bodies on top, moving or turning.
 - `Fall(x)` multiplies gravity on one object: 0 floats, negative rises.
 - `Attach { offset, turn, ..Attach::to(owner) }` fixes one object to another; it cannot be a `Body` or `Walker`.
+- Pushing a `Body`: `impulse` and `impulse_at(point)` once; `force`, `force_at(point)` and `torque` for one step each, so call them in every step while they last (thrust, wind, a spring, buoyancy, a magnet).
+- `w.within(at, turn, collider)` lists what touches a shape there: a blast, reach, room to place something.
 
 ```rust
 use cryless::{Body, Collider, Groups, Id, Pos, Sensor, Shape, Walker, World};
