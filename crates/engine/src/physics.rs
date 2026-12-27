@@ -383,6 +383,8 @@ pub(crate) struct Physics {
     pub(crate) touching: BTreeMap<Id, Vec<Id>>,
     /// Pairs touching after the last step, both ways round.
     pairs: BTreeMap<(Id, Id), Touch>,
+    /// Bodies with a force or torque that lasts only the next step.
+    forced: Vec<RigidBodyHandle>,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -555,6 +557,12 @@ pub(crate) fn step(w: &mut World) {
     p.ride(&movers);
     let pairs = p.walk(w, &movers);
     p.rapier.step();
+    for handle in p.forced.drain(..) {
+        if let Some(body) = p.rapier.bodies.get_mut(handle) {
+            body.reset_forces(false);
+            body.reset_torques(false);
+        }
+    }
     p.meet(pairs);
     p.write_back(w);
     let before = p.touching.clone();
@@ -1482,14 +1490,41 @@ impl Physics {
             .map(|(id, _)| *id)
     }
 
+    /// Does something to the body of a `Body`; false without one.
+    fn body(&mut self, id: Id, act: impl FnOnce(&mut RigidBody)) -> Option<RigidBodyHandle> {
+        let made = self.made.get(&id).filter(|m| m.kind == Kind::Body)?;
+        act(&mut self.rapier.bodies[made.handle]);
+        Some(made.handle)
+    }
+
     pub(crate) fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
-        match self.made.get(&id) {
-            Some(made) if made.kind == Kind::Body => {
-                self.rapier.bodies[made.handle].apply_impulse(vector(push), true);
-                true
-            }
-            _ => false,
-        }
+        self.body(id, |b| b.apply_impulse(vector(push), true))
+            .is_some()
+    }
+
+    fn lasting(&mut self, id: Id, act: impl FnOnce(&mut RigidBody)) -> bool {
+        let handle = self.body(id, act);
+        self.forced.extend(handle);
+        handle.is_some()
+    }
+
+    /// What touches a shape placed somewhere, in creation order.
+    fn within(&self, form: &Form, at: Pose) -> Vec<Id> {
+        let Some(area) = form.rapier() else {
+            return vec![];
+        };
+        let area = area.build();
+        self.made
+            .iter()
+            .filter(|(_, made)| made.kind != Kind::Sensor)
+            .filter(|(_, made)| {
+                let collider = &self.rapier.colliders[made.collider];
+                let now = self.rapier.bodies[made.handle].position();
+                intersection_test(now, collider.shape(), &at, area.shape())
+                    .is_ok_and(|hit| hit.intersecting)
+            })
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     pub(crate) fn ray(
@@ -1651,6 +1686,45 @@ impl World {
         self.parts.physics.impulse(id, push)
     }
 
+    /// Like `impulse` at a point of the world, which also makes it spin.
+    pub fn impulse_at(&mut self, id: Id, push: [f32; 3], point: [f32; 3]) -> bool {
+        let physics = &mut self.parts.physics;
+        physics
+            .body(id, |b| {
+                b.apply_impulse_at_point(vector(push), vector(point), true)
+            })
+            .is_some()
+    }
+
+    /// Pushes a `Body` through its center during the next step, in newtons: call it in
+    /// every step for as long as it lasts. Forces of one step add up. False as `impulse`.
+    pub fn force(&mut self, id: Id, force: [f32; 3]) -> bool {
+        let physics = &mut self.parts.physics;
+        physics.lasting(id, |b| b.add_force(vector(force), true))
+    }
+
+    /// Like `force` at a point of the world, which also turns it.
+    pub fn force_at(&mut self, id: Id, force: [f32; 3], point: [f32; 3]) -> bool {
+        let physics = &mut self.parts.physics;
+        physics.lasting(id, |b| {
+            b.add_force_at_point(vector(force), vector(point), true)
+        })
+    }
+
+    /// Turns a `Body` about an axis of the world during the next step, in newton metres.
+    pub fn torque(&mut self, id: Id, torque: [f32; 3]) -> bool {
+        let physics = &mut self.parts.physics;
+        physics.lasting(id, |b| b.add_torque(vector(torque), true))
+    }
+
+    /// What has a collider that touches this shape at `at`, turned as a `Rotation`, as
+    /// of the last step, in creation order: for blasts, reach and room to place
+    /// something. Sensors are left out, as are `Mesh` and `Hull` as the shape.
+    pub fn within(&self, at: [f32; 3], turn: [f32; 3], shape: Collider) -> Vec<Id> {
+        let form = Form::Collider(shape);
+        self.parts.physics.within(&form, pose(at, turn))
+    }
+
     /// The first object on the way, as of the last step. Sensors do not block. The
     /// ray also passes what the `Groups` of `ignore` do not collide with; an object
     /// with only `Groups` serves, for a shot with groups of its own. With `None` it
@@ -1709,6 +1783,41 @@ mod tests {
             Collider::from(shape),
             walker,
         ))
+    }
+
+    #[test]
+    fn a_force_lasts_one_step_and_a_shape_finds_what_it_touches() {
+        let mut g = Game::new().setup(|w| {
+            floor(w);
+            let ball = Shape::Sphere(0.5);
+            w.spawn((
+                Pos([0.0, 5.0, 0.0]),
+                ball,
+                Collider::from(ball),
+                Body::new(2.0),
+            ));
+        });
+        run(&mut g, 1);
+        let ball = Id(2);
+        let steps = (1.0 / g.world.delta()).round() as u32;
+        let along = |g: &Game| g.world.get::<Pos>(ball).unwrap().0[0];
+        for _ in 0..steps {
+            assert!(g.world.force(ball, [2.0, 0.0, 0.0]));
+            run(&mut g, 1);
+        }
+        // 2 newtons on 2 kilograms for a second.
+        let first = along(&g);
+        assert!((first - 0.5).abs() < 0.05, "{first}");
+        run(&mut g, steps);
+        let second = along(&g) - first;
+        assert!((second - 1.0).abs() < 0.05, "{second}");
+        assert!(!g.world.force(Id(1), [1.0; 3]));
+        let at = g.world.get::<Pos>(ball).unwrap().0;
+        assert_eq!(g.world.within(at, [0.0; 3], Collider::Sphere(0.2)), [ball]);
+        assert_eq!(
+            g.world.within([0.0; 3], [0.0; 3], Collider::Box([1.0; 3])),
+            [Id(1)]
+        );
     }
 
     /// A still world costs the step nothing: what `profile` counts says so.
