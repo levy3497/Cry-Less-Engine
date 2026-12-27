@@ -25,6 +25,8 @@ mod shadow;
 mod taa;
 mod terrain;
 mod tiles;
+#[cfg(feature = "effects")]
+mod weather;
 
 pub(crate) use scene::{Scene, meshes, pieces};
 
@@ -159,6 +161,9 @@ pub(crate) struct Renderer {
     /// Made on the first frame with `Sky::shafts`.
     #[cfg(feature = "effects")]
     mist: Option<mist::Mist>,
+    /// Made on the first frame with `Sky::mist` or `Sky::clouds`.
+    #[cfg(feature = "effects")]
+    weather: Option<weather::Weather>,
     format: wgpu::TextureFormat,
     #[cfg(feature = "effects")]
     backdrop: Option<backdrop::Backdrop>,
@@ -342,6 +347,8 @@ impl Renderer {
             last_view: None,
             #[cfg(feature = "effects")]
             mist: None,
+            #[cfg(feature = "effects")]
+            weather: None,
             format,
             #[cfg(feature = "effects")]
             backdrop: None,
@@ -1330,38 +1337,69 @@ impl Renderer {
         pass.set_bind_group(0, &frame, &[]);
         self.objects(&mut pass, &scene, placed.as_ref(), None);
         #[cfg(feature = "effects")]
-        if shafts > 0.0 {
+        if shafts > 0.0 || sky.mist > 0.0 || sky.clouds > 0.0 {
             drop(pass);
             let samples = self.msaa.as_ref().filter(|_| many.is_some());
             if let Some(msaa) = samples {
                 msaa.resolve_depth(&self.device, encoder, &deep);
             }
             let into = if real { post::WIDE } else { self.format };
-            let mist = self
-                .mist
-                .get_or_insert_with(|| mist::Mist::new(&self.device, shader(&self.device)));
-            let lit = mist::Lit {
-                frame: &self.uniform,
-                shadows: &self.shadows.map,
-                compare: &self.shadows.compare,
-                lamps: &lights,
-                reaching: &reaching,
-                layers: &layers,
-                sampler: &self.around,
-                depth: &deep,
-                samples: samples.and_then(msaa::Msaa::samples),
-                back: seen.inverse(),
-            };
-            mist.draw(
-                &self.device,
-                &self.queue,
-                encoder,
-                color,
-                resolve,
-                into,
-                extent,
-                lit,
-            );
+            if shafts > 0.0 {
+                let mist = self
+                    .mist
+                    .get_or_insert_with(|| mist::Mist::new(&self.device, shader(&self.device)));
+                let lit = mist::Lit {
+                    frame: &self.uniform,
+                    shadows: &self.shadows.map,
+                    compare: &self.shadows.compare,
+                    lamps: &lights,
+                    reaching: &reaching,
+                    layers: &layers,
+                    sampler: &self.around,
+                    depth: &deep,
+                    samples: samples.and_then(msaa::Msaa::samples),
+                    back: seen.inverse(),
+                };
+                mist.draw(
+                    &self.device,
+                    &self.queue,
+                    encoder,
+                    color,
+                    resolve,
+                    into,
+                    extent,
+                    lit,
+                );
+            }
+            if sky.mist > 0.0 || sky.clouds > 0.0 {
+                let high = if sky.mist_height > 0.0 {
+                    sky.mist_height
+                } else {
+                    4.0
+                };
+                let mut data = seen.inverse().to_cols_array().to_vec();
+                for (rgb, w) in [
+                    (camera.eye, scene.time),
+                    (sky.toward_sun().to_array(), sky.mist.clamp(0.0, 8.0)),
+                    (sky.sun_color, high),
+                    (sky.ambient, sky.clouds.clamp(0.0, 1.0)),
+                ] {
+                    data.extend(rgb);
+                    data.push(w);
+                }
+                let samples = if many.is_some() { msaa::SAMPLES } else { 1 };
+                self.weather
+                    .get_or_insert_with(|| weather::Weather::new(&self.device))
+                    .draw(
+                        &self.device,
+                        &self.queue,
+                        encoder,
+                        (color, resolve),
+                        (into, samples),
+                        &deep,
+                        data.try_into().expect("a mat4 and four vectors"),
+                    );
+            }
             pass = again(encoder, color, resolve, hidden);
             pass.set_bind_group(0, &frame, &[]);
         }
@@ -1540,6 +1578,8 @@ fn pixel_reads(
             all * lamps as u64 * if soft { 16 } else { 8 },
         ),
         ("shafts", effects(sky.shafts), quarter * 32),
+        ("mist", effects(sky.mist), all * 24),
+        ("clouds", effects(sky.clouds), all * 2),
         ("contact", effects(sky.contact), quarter * 16),
         ("reflections", effects(sky.reflections), quarter * 96),
         ("bounce", effects(sky.bounce), quarter * 32),
@@ -2273,6 +2313,49 @@ pub(crate) mod tests {
             let i = (y * EDGE as usize + x) * 4;
             [pixels[i], pixels[i + 1], pixels[i + 2]]
         })
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn mist_hides_what_is_far_and_low_and_clouds_cover_the_sky() {
+        let picture = |mist: f32, clouds: f32, msaa: bool| {
+            let world = world(|w| {
+                (w.sky.mist, w.sky.clouds, w.sky.msaa) = (mist, clouds, msaa);
+                w.sky.background = [0.0, 0.0, 0.6];
+                w.camera.eye = [0.0, 3.0, 10.0];
+                w.camera.target = [0.0, 8.0, -20.0];
+                w.spawn((
+                    Pos([0.0, 1.0, -25.0]),
+                    Shape::Box([60.0, 4.0, 1.0]),
+                    Color([0.0; 3]),
+                ));
+            });
+            let png = Camera2Image::new()
+                .unwrap()
+                .png(&world, EDGE, EDGE, &[])
+                .unwrap();
+            decode(png)
+        };
+        // Red of the black wall, and how much the sky varies.
+        let wall = |image: &[u8]| {
+            let rows = image.chunks(EDGE as usize * 4);
+            rows.map(|row| u32::from(row[50 * 4]))
+                .skip(50)
+                .min()
+                .unwrap()
+        };
+        let sky = |image: &[u8]| {
+            let reds = image[..EDGE as usize * 4 * 40].iter().step_by(4);
+            reds.clone().max().unwrap() - reds.min().unwrap()
+        };
+        let clear = picture(0.0, 0.0, false);
+        for msaa in [false, true] {
+            assert!(wall(&picture(1.0, 0.0, msaa)) > wall(&clear) + 30);
+            assert!(sky(&picture(0.0, 0.6, msaa)) > sky(&clear) + 40);
+        }
+        // The same world at the same time gives the same image.
+        assert_eq!(picture(1.0, 0.6, false), picture(1.0, 0.6, false));
     }
 
     fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {

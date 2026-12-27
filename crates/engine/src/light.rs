@@ -81,6 +81,16 @@ pub struct Sky {
     /// around lamps. 1 is a light mist; 0 none. Only in front of objects, not
     /// against the background.
     pub shafts: f32,
+    /// Mist that hangs low and drifts, thinner the higher it is, over things and
+    /// over the sky. 1 is a morning mist, 0 none. See-through things are not
+    /// behind it. Needs the `effects` feature, like `clouds`.
+    pub mist: f32,
+    /// How high `mist` reaches, in metres over y = 0: 0 is 4.
+    pub mist_height: f32,
+    /// How much of the sky clouds cover, from 0 to 1; they drift and take the
+    /// color of `sun_color` and `ambient`. Only seen by a camera that looks up,
+    /// not in mirrors nor in the light of the sky.
+    pub clouds: f32,
     /// What moves across the screen because the camera moved in the last step is
     /// smeared that way. 1 is the whole movement; 0 off. Objects that move by
     /// themselves stay sharp.
@@ -131,6 +141,9 @@ impl Sky {
             contrast: 0.0,
             warmth: 0.0,
             shafts: 0.0,
+            mist: 0.0,
+            mist_height: 0.0,
+            clouds: 0.0,
             motion_blur: 0.0,
             atmosphere: 0.0,
         }
