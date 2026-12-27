@@ -1121,8 +1121,9 @@ impl Renderer {
         // A binding cannot be empty.
         lights.resize(lights.len().max(LAMP_FLOATS), 0.0);
         let lights = self.kept(0, &lights);
-        let reaching = tiles::tiles(
+        let reaching = tiles::layered(
             seen,
+            glam::Vec3::from(camera.eye),
             lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range)),
         );
         let reaching: Vec<f32> = reaching.into_iter().map(f32::from_bits).collect();
@@ -2652,7 +2653,7 @@ pub(crate) mod tests {
             let lamps = lamps(&w);
             let reaching = time(Box::new(|| {
                 let lamps = lamps.iter().map(|&(_, at, l, _)| (at.into(), l.range));
-                std::hint::black_box(tiles::tiles(seen, lamps));
+                std::hint::black_box(tiles::layered(seen, glam::Vec3::ZERO, lamps));
             }));
             let mut poses = scene::Poses::default();
             let [scene, cores] = [false, true].map(|on| {
