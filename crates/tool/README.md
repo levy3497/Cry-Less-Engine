@@ -15,8 +15,8 @@ The game is a Rust program that uses the engine as a library. `cle` builds it, r
 | Tool | What it does |
 | --- | --- |
 | `new` | creates a minimal game in a new or empty folder |
-| `start` | builds and runs the game from the first step |
-| `reload` | rebuilds and replays the input up to the same point; if it does not compile, the previous game goes on |
+| `start` | builds and runs the game from the first step; `build_s` tells how many seconds the build took |
+| `reload` | rebuilds and replays the input up to the same point, and tells in `build_s` how long the build took; if it does not compile, the previous game goes on |
 | `input` | sets the held keys and buttons, moves the mouse and types text |
 | `click` | clicks a button or menu item by its label, waiting for it to appear |
 | `step` | advances fixed steps, 60 per second, and tells in `events` what happened: hits (`hit`, with the impulse), who entered (`enter`) and left (`leave`) a `Sensor` and what the game says with `World::tell`. Keeps the 64 newest. With `until` it stops early, when that happens (`door.Door.open=true`, `hero.Pos.1<0`, `hit` or the text of a `tell`), and answers `reached`; with `watch` (`["hero.Pos"]`) it lists every change in `watched` |

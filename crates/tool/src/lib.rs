@@ -456,30 +456,34 @@ pub struct Session {
 }
 
 impl Session {
-    fn build(&self, project: &Path) -> Result<PathBuf, String> {
-        build(project, |cargo| {
+    /// The executable and the seconds it took to build: the slow part of the cycle.
+    fn build(&self, project: &Path) -> Result<(PathBuf, f64), String> {
+        let start = std::time::Instant::now();
+        let built = build(project, |cargo| {
             if self.release {
                 cargo.arg("--release");
             }
-        })
+        })?;
+        Ok((built, (start.elapsed().as_secs_f64() * 10.0).round() / 10.0))
     }
 
     /// Builds and runs a game from its first step.
     pub fn start(&mut self, project: &Path) -> Result<Value, String> {
-        let built = self.build(project)?;
+        let (built, seconds) = self.build(project)?;
         self.game = None;
         self.game = Some(Game::spawn(&built, project)?);
         self.project = Some(project.to_owned());
         self.built = Some(built);
         self.history.clear();
-        Ok(json!({"tick": 0}))
+        Ok(json!({"tick": 0, "build_s": seconds}))
     }
 
     /// Rebuilds and returns to the same point. A build error keeps the old game.
     pub fn reload(&mut self) -> Result<Value, String> {
         let project = self.project.as_deref().ok_or("call start first")?;
-        let built = self.build(project)?;
-        let reply = self.replay(&built, self.history.clone(), None)?;
+        let (built, seconds) = self.build(project)?;
+        let mut reply = self.replay(&built, self.history.clone(), None)?;
+        reply["build_s"] = json!(seconds);
         self.built = Some(built);
         Ok(reply)
     }

@@ -4,6 +4,10 @@ The game uses only the `cryless` crate. For details of a type, read the comments
 
 Units: meters, seconds, kilograms and degrees. Y is up. Positions, colors and velocities are `[f32; 3]`; colors go from 0 to 1. One step is 1/60 of a second, always.
 
+## Cycle time
+
+`start` and `reload` answer `build_s`: the seconds the build took. Compiling is the slow part; if it weighs, gather the code changes into a single `reload` and find the values with the game open (`set`, `compare`), without compiling. The time of a step and of a frame comes from `profile`.
+
 ## An example is not a template
 
 The examples of this guide only show API names and calls. Theme, color, light, camera, keys, rules and names belong to your game. That is why many examples take those values as parameters: the caller decides.
