@@ -101,7 +101,7 @@ pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
 #[cfg(feature = "ui")]
 pub use text::Text;
-pub use time::{FrameStats, State, Timer};
+pub use time::{Ease, FrameStats, State, Timer, curve};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
