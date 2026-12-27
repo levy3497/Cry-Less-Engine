@@ -3,7 +3,7 @@ struct Frame {
     // One for each cascade of the sun's shadows. In reach: how far from the eye it
     // goes, then the bias of the depth, the offset along the normal and, with
     // `Sky::fine_shadows`, how much of the map a metre is.
-    shade: array<mat4x4f, 4>, reach: array<vec4f, 4>,
+    shade: array<mat4x4f, 5>, reach: array<vec4f, 5>,
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
     // In the w of the sun's color, 1 for the realistic look; in that of the ambient
@@ -315,6 +315,28 @@ fn probed(world: vec3f, n: vec3f) -> vec4f {
     }
     return vec4f(light / max(all, 0.0001), part);
 }
+// How much of the light from all around reaches a point under what stands over
+// it, seen in the last map. In the x of its `reach`, how much `Sky::sky_shade`
+// takes.
+fn under_sky(world: vec3f, n: vec3f) -> f32 {
+    let much = frame.reach[4].x;
+    if much == 0.0 { return 1.0; }
+    // Off its own surface, or a wall would shade itself.
+    let p = (frame.shade[4] * vec4f(world + n * 0.3, 1.0)).xyz;
+    let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
+    let inside = min(uv, 1.0 - uv);
+    let fade = clamp(min(inside.x, inside.y) * 10.0, 0.0, 1.0);
+    if fade == 0.0 { return 1.0; }
+    let reach = 1.5 * frame.reach[4].w;
+    var open = 0.0;
+    for (var k = 0; k < 24; k++) {
+        let angle = f32(k) * 2.39996;
+        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 24.0) * reach;
+        open += textureSampleCompareLevel(shadows, compare, uv + step, 4, p.z - frame.reach[4].y);
+    }
+    // A third is left to what comes from the sides and bounces.
+    return 1.0 - 0.67 * much * fade * (1.0 - open / 24.0);
+}
 // What reaches a surface from all around: the ambient light from above, the
 // ground's from below, and on smooth surfaces the line between them, mirrored.
 fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
@@ -329,6 +351,7 @@ fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: ve
         soft = skyward(n, blurred);
         mirrored = skyward(back, roughness * blurred);
     }
+    soft *= under_sky(world, n);
     let near = probed(world, n);
     soft = mix(soft, near.rgb, near.w);
     let f0 = mix(vec3f(0.04), base, metal);
@@ -581,7 +604,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
             + physical(base, roughness, metal, normal, to_eye, frame.sun.xyz)
                 * frame.sun_color.rgb * open;
     } else {
-        light = base * frame.ambient.rgb
+        light = base * frame.ambient.rgb * under_sky(v.world, normal)
             + answer(base, roughness, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     }
     // shortcut: parts of the screen only; also cut by depth when lamps pile up

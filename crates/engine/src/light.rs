@@ -45,6 +45,10 @@ pub struct Sky {
     /// Sharper shadows of the sun near the eye, from one more map. With `soft`,
     /// their edges also open with the distance to what casts them.
     pub fine_shadows: bool,
+    /// How much what stands over a place takes of the light from all around:
+    /// darker under roofs, trees and beside walls. 1 is normal, 0 none. Up to 40
+    /// metres around the eye; it is drawn again only when something there moves.
+    pub sky_shade: f32,
     /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
     /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
@@ -121,6 +125,7 @@ impl Sky {
             focus: 0.0,
             soft: 0.0,
             fine_shadows: false,
+            sky_shade: 0.0,
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,

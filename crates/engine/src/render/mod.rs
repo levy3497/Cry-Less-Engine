@@ -1177,7 +1177,7 @@ impl Renderer {
         self.own_pipelines(&scene, (into, if sky.msaa { msaa::SAMPLES } else { 1 }));
         self.mark(encoder, 0);
         let old = self.shadows.old(&scene, self.moved);
-        for i in (0..shadow::CASCADES).filter(|&i| old[i]) {
+        for i in (0..self.shadows.count()).filter(|&i| old[i]) {
             self.objects(
                 &mut self.shadows.pass(encoder, i),
                 &scene,
