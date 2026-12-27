@@ -19,6 +19,8 @@ fn quieter(w: &mut World, voice: Voice) {
 }
 ```
 
+A sound that no file has, made by code: `w.add_sound(rate, channels, &samples)` in `setup`, with samples from -1 to 1. Make loops of it and drive them with `set_speed` and `set_volume` (a motor, wind, a tone that follows a value), or one short sound for each thing that happens.
+
 A sound longer than 10 s stays in memory as the file and is opened when it plays; nothing changes in the game's code.
 
 In `World::pause(true)` every sound waits, the ones started then included. With `Sound { through_pause: true, ..sound }` it plays through the pause: menu clicks, the music of a pause screen.
