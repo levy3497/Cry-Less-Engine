@@ -49,6 +49,10 @@ pub struct Follow {
     pub path: Vec<[f32; 3]>,
     /// Set by the engine.
     pub arrived: bool,
+    /// Keeps this far, between centers, from the other walkers: it steers aside as
+    /// they come near, each passing by its own right. 0 steers around none.
+    #[serde(default)]
+    pub avoid: f32,
     /// Saved with the rest, so that a loaded game searches in the same steps.
     route: Option<Route>,
 }
@@ -1081,6 +1085,15 @@ pub(crate) fn step(w: &mut World) {
         floor.path(from, to, size[0], size[1])
     })
     .into_iter();
+    // Where the others are before this step moves anyone.
+    let crowd: Vec<(Id, Vec3)> = if all.iter().any(|one| one.2.avoid > 0.0) {
+        let walkers = w.each::<Walker>().into_iter();
+        walkers
+            .filter_map(|(id, _)| Some((id, w.get::<Pos>(id)?.0.into())))
+            .collect()
+    } else {
+        vec![]
+    };
     for (id, mut walker, mut follow, mut route, [radius, height], at, search) in all {
         let here = Vec3::from(at);
         if search {
@@ -1110,6 +1123,20 @@ pub(crate) fn step(w: &mut World) {
                 * follow
                     .speed
                     .min(way.length() * STEPS_PER_SECOND / w.time_scale())
+        });
+        // shortcut: looks at every walker, and one pushed off its way searches again;
+        // keep them in a grid when a game has hundreds that avoid.
+        let others = crowd.iter().filter(|one| one.0 != id);
+        let toward = others.fold(toward, |toward, (_, other)| {
+            let from = (here - *other).with_y(0.0);
+            let near = 1.0 - from.length() / follow.avoid;
+            if !(near > 0.0 && (here.y - other.y).abs() < height) || toward == Vec3::ZERO {
+                return toward;
+            }
+            let ahead = toward.normalize_or_zero();
+            let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+            let aside = from.normalize_or_zero() + right;
+            (toward + aside * near * follow.speed).clamp_length_max(follow.speed)
         });
         walker.velocity = [toward.x, walker.velocity[1], toward.z];
         w.update(id, walker);
@@ -1169,6 +1196,36 @@ mod tests {
 
     fn at(g: &Game, id: Id) -> [f32; 3] {
         g.world.get::<Pos>(id).unwrap().0
+    }
+
+    #[test]
+    fn walkers_that_avoid_pass_each_other_with_room() {
+        let mut g = Game::new();
+        block(&mut g.world, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
+        let ends = [[0.0, 0.9, -5.0], [0.0, 0.9, 5.0]];
+        let pair = [[0, 1], [1, 0]].map(|[from, to]| {
+            let id = walker(&mut g.world, ends[from], ends[to]);
+            let follow = g.world.get::<Follow>(id).unwrap();
+            g.world.set(
+                id,
+                Follow {
+                    avoid: 2.0,
+                    ..follow
+                },
+            );
+            id
+        });
+        let mut closest = f32::MAX;
+        for _ in 0..300 {
+            step(&mut g, 1);
+            let [a, b] = pair.map(|id| Vec3::from(at(&g, id)));
+            closest = closest.min(flat_distance(a, b));
+        }
+        assert!(closest > 0.9, "{closest}");
+        assert!(
+            pair.iter()
+                .all(|id| g.world.get::<Follow>(*id).unwrap().arrived)
+        );
     }
 
     #[test]

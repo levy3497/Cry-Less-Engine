@@ -186,7 +186,7 @@ fn reachable(w: &mut World, from: [f32; 3], to: [f32; 3]) -> bool {
 }
 ```
 
-`Follow` goes around only `Solid` and `Terrain`, not bodies or characters. Empty `path` and `arrived` false: there is no path.
+`Follow` goes around only `Solid` and `Terrain`, not bodies or characters. For walkers not to run into each other, set `follow.avoid` to the room to keep between centers, a little over two radii: they steer aside as they come near. It is local steering, not a new path, so a crowd at one narrow gap still queues. Empty `path` and `arrived` false: there is no path.
 
 ## Terrain
 
