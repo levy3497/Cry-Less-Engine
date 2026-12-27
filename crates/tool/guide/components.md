@@ -120,6 +120,7 @@ fn game() -> Game {
 - `tick_in(state, f)` runs only in that state, and `on_enter(state, f)` in its first step. For another stage, use `system_if(stage, move |w| w.is(&state), f)`.
 - `delta` is the game seconds of the step: 1/60, less in slow motion and zero in pause. Use it in everything that moves by itself.
 - `set_time_scale` slows physics, paths and animation, from 0.01 to 1. Sounds, menus and the step count do not change.
+- A value that changes along time (a door, a fade, a camera move, a flicker, a cutscene): `curve(&[(0.0, [0.0]), (2.0, [90.0])], seconds, Ease::InOut)` gives it at `seconds`, which you count, as with `Timer`. The value is any count of numbers. A sequence of events is game code that looks at the same count.
 - `Timer::once` ends once (`finished`), `Timer::every` repeats. Keep it in a component or global.
 
 ## Frame rate

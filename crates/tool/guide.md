@@ -33,6 +33,7 @@ Before programming something by hand, look here. The engine already does:
 | large ground, relief | `Terrain` | `physics` |
 | a map that does not fit in memory | `Game::region` | `components` |
 | phases, turns, time, slow motion | `Game::state`, `Timer`, `set_time_scale` | `components` |
+| a value that changes smoothly along time | `curve`, `Ease` | `components` |
 | a model, animation, a mesh made in code | `Model`, `add_mesh` | `models` |
 | a lamp, spotlight, bounced light | `Light`, `Spot`, `Probes` | `visual` |
 | sky, weather, shadow, post processing | fields of `w.sky`, `passes` | `visual` |
