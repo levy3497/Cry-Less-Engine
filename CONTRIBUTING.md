@@ -1,58 +1,58 @@
-# Contribuindo
+# Contributing
 
-A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar enquanto as provas técnicas validam a engine. Ao alterar um contrato, descreva o impacto nos consumidores e como migrar.
+Cry Less Engine is in early alpha. Interfaces and formats may change while technical proofs validate the engine. When changing a contract, describe the impact on consumers and how to migrate.
 
-## Antes de propor uma mudança
+## Before proposing a change
 
-1. Leia a [apresentação do repositório](README.md), a [visão do projeto](docs/projeto/visao.md) e a [arquitetura da engine](docs/projeto/arquitetura.md).
-2. Confira os [registros de decisão](docs/decisoes/README.md).
-3. Verifique se a proposta altera uma decisão já registrada. Mudanças arquiteturais devem incluir ou atualizar um ADR.
-4. Descreva o problema e o critério observável de conclusão antes de propor uma implementação.
+1. Read the [repository overview](README.md), the [project vision](docs/project/vision.md) and the [engine architecture](docs/project/architecture.md).
+2. Check the [decision records](docs/decisions/README.md).
+3. See whether the proposal changes an already recorded decision. Architectural changes must include or update an ADR.
+4. Describe the problem and the observable completion criterion before proposing an implementation.
 
-## Princípios para mudanças
+## Principles for changes
 
-- Não transforme recomendações antigas em decisões aprovadas sem registrar a escolha.
-- Não alegue que a engine compila, roda ou atinge desempenho sem evidência reproduzível.
-- Prefira alterações pequenas, com objetivo e escopo claros.
-- Evite adicionar módulos vazios apenas para antecipar uma estrutura futura.
-- Não introduza dependências sem comparar manutenção, licença, portabilidade, desempenho e custo de substituição.
-- Preserve a separação entre ferramentas de desenvolvimento e runtime.
-- Trate ferramentas de agentes como uma interface pública, validada e documentada.
-- Use as interfaces públicas para criar projetos e conteúdo. Altere o runtime apenas para implementar capacidades gerais ausentes, com contrato e teste de regressão.
+- Do not turn old recommendations into approved decisions without recording the choice.
+- Do not claim that the engine builds, runs or reaches a performance level without reproducible evidence.
+- Prefer small changes with a clear goal and scope.
+- Avoid adding empty modules only to anticipate a future structure.
+- Do not introduce dependencies without comparing maintenance, license, portability, performance and cost of replacement.
+- Preserve the separation between development tools and runtime.
+- Treat agent tools as a public interface, validated and documented.
+- Use the public interfaces to create projects and content. Change the runtime only to implement missing general capabilities, with a contract and a regression test.
 
-## Código e validação
+## Code and validation
 
-Cada mudança deve indicar como foi validada. Use testes, builds e inspeções adequados ao escopo. Informe os comandos, os resultados sanitizados e as lacunas de cobertura. Não esconda falhas conhecidas.
+Every change must say how it was validated. Use tests, builds and inspections suited to the scope. Report the commands, the sanitized results and the coverage gaps. Do not hide known failures.
 
-## Informações públicas
+## Public information
 
-Issues, pull requests, commits e anexos são públicos. Inclua apenas revisão, reprodução mínima e resultados sanitizados. Informe sistema e backend só se forem necessários para entender o problema.
+Issues, pull requests, commits and attachments are public. Include only the revision, a minimal reproduction and sanitized results. State system and backend only if needed to understand the problem.
 
-Não publique configurações pessoais, relatórios de coleta, testes de desempenho de computadores pessoais, logs brutos ou capturas do desktop. Use caminhos relativos ou marcadores. Revise também o diff, os anexos e a mensagem de commit antes de publicar.
+Do not publish personal configuration, collection reports, performance tests of personal computers, raw logs or desktop captures. Use relative paths or placeholders. Also review the diff, the attachments and the commit message before publishing.
 
 ## Pull requests
 
-1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
-2. Trabalhe em uma branch própria, a partir da base correta indicada abaixo. Se você contribui de fora, use um fork.
-3. Preencha o modelo do pull request com o objetivo, os testes executados e os links para issues e ADRs relacionados. Mudanças em contratos entre módulos devem identificar consumidores e impacto de compatibilidade.
-4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11. Para a `main`, a branch precisa estar em dia com a base antes do merge; para a `next`, não. Mudanças após a revisão devem ser reavaliadas.
+1. Open an issue to discuss broad changes and agree on scope before implementing. For a small fix, the pull request itself may describe the problem.
+2. Work on your own branch, from the correct base stated below. If you contribute from outside, use a fork.
+3. Fill in the pull request template with the goal, the tests run and links to related issues and ADRs. Changes to contracts between modules must identify consumers and compatibility impact.
+4. Resolve review conversations. The required CI checks Rust on Ubuntu and Windows and Vulkan on Wayland and X11. For `main`, the branch must be up to date with the base before merging; for `next`, it need not. Changes after review must be assessed again.
 
 ## Branches
 
-- `main` é a linha de marcos promovidos pelo mantenedor, não a base de desenvolvimento.
-- `next` é a linha contínua de desenvolvimento e integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
-- Apenas a `next` deste repositório pode promover uma série para `main` por PR. Depois da promoção, sincronize `main` com `next` por PR antes de iniciar outra série.
-- Use `subsistema/tipo/assunto` em minúsculas, por exemplo `physics/feat/colisao`, `render/fix/sombras` ou `infra/ci/promocao-next`. Consulte os tipos em [manutenção](docs/projeto/manutencao.md).
-- Na `next`, atualize a branch só quando houver conflito ou a mudança depender do que entrou; depois de mesclar em série, confira a CI do push. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.
+- `main` is the line of milestones promoted by the maintainer, not the development base.
+- `next` is the continuous development line and receives every change, including urgent fixes, documentation and maintenance. Create the branch from `origin/next` and open the PR against `next`.
+- Only the `next` of this repository may promote a series to `main` by PR. After the promotion, sync `main` with `next` by PR before starting another series.
+- Use `subsystem/type/subject` in lowercase, for example `physics/feat/collision`, `render/fix/shadows` or `infra/ci/next-promotion`. See the types in [maintenance](docs/project/maintenance.md).
+- On `next`, update the branch only when there is a conflict or the change depends on what went in; after merging a series, check the CI of the push. GitHub may remove task branches after integration. Preserve the permanent branches `main` and `next`; never use force push to fix a regression on them.
 
-## Manutenção na fase alfa
+## Maintenance during alpha
 
-A manutenção é responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. O autor de uma mudança não é seu único avaliador. O mantenedor decide a integração e promoção de cada série; pode delegar responsabilidades com escopo explícito.
+The maintainer is responsible for triage, for decisions on scope and compatibility and for merges. Anyone may report a problem, propose a change, open a pull request or take part in review. People and agents who prepare patches follow the same contribution flow. The author of a change is not its only reviewer. The maintainer decides the integration and promotion of each series, and may delegate responsibilities with explicit scope.
 
-A proteção de `main` e `next` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
+The protection of `main` and `next` requires a pull request, green CI and resolved conversations. It blocks direct push, force push and deletion, including for administrators. The rule is set to zero required approvals while there is a single maintainer, who can then merge their own pull requests through the protected flow. When there is a second maintainer with write access, the maintainers should review this policy and consider requiring an independent approval.
 
-O [guia de manutenção](docs/projeto/manutencao.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
+The [maintenance guide](docs/project/maintenance.md) shows how to route changes by area and follow regressions after merging a PR.
 
-Vincule mudanças de comportamento a seus critérios de aceite. Não implemente uma reescrita ampla em um PR de correção ou documentação.
+Tie behaviour changes to their acceptance criteria. Do not implement a broad rewrite in a fix or documentation PR.
 
-A licença atual do repositório é MIT. Contribuições devem ser compatíveis com essa licença.
+The current license of the repository is MIT. Contributions must be compatible with it.

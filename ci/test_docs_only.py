@@ -13,9 +13,9 @@ def record(path, old="100644", new="100644", status="M"):
 
 class ScopeTests(unittest.TestCase):
     def test_only_inert_markdown_can_skip(self):
-        self.assertIsNotNone(docs_only.markdown_paths(record("README.md") + record("docs/projeto/roadmap.md")))
+        self.assertIsNotNone(docs_only.markdown_paths(record("README.md") + record("docs/project/roadmap.md")))
         for path in ("crates/engine/src/lib.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml",
-                     "AGENTS.md", "docs/AGENTS.md", "docs/projeto/capture.png", "crates/tool/README.md",
+                     "AGENTS.md", "docs/AGENTS.md", "docs/project/capture.png", "crates/tool/README.md",
                      "crates/tool/template/walk.toml", "ci/docs_only.py"):
             with self.subTest(path=path):
                 self.assertIsNone(docs_only.markdown_paths(record("README.md") + record(path)))
@@ -51,7 +51,7 @@ class ScopeTests(unittest.TestCase):
             return dict(line.split("=") for line in out.read_text().splitlines())
 
     def test_only_inert_markdown_is_told_to_the_workflow(self):
-        self.assertEqual(self.outputs(["README.md", "docs/projeto/roadmap.md"]), {"docs_only": "true"})
+        self.assertEqual(self.outputs(["README.md", "docs/project/roadmap.md"]), {"docs_only": "true"})
         for env in ({}, {"event": "workflow_dispatch"}, {"PR_BASE": "other"}):
             paths = ["README.md"] if env else ["README.md", "Cargo.lock"]
             with self.subTest(env=env):

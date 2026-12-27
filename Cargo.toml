@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/engine", "crates/tool", "crates/demo"]
-exclude = ["docs/historico/prototipos/wgpu-window"]
+exclude = ["docs/history/prototypes/wgpu-window"]
 
 [patch.crates-io]
 parry3d = { git = "https://github.com/dimforge/parry.git", rev = "b3c3584ce9be9bf6edb821fd7548b817087131ff" }

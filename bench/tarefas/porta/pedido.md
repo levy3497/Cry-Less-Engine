@@ -1,7 +1,7 @@
-## Porta trancada
+## Locked door
 
-- Uma parede em z = 5, de x = -10 a x = 10, com 0,3 m de espessura, barra o jogador, que tem 0,4 m de raio.
-- No meio dela há uma `door` em `[0, 5]`, com 2 m de largura, que também barra.
-- Há uma `key` em `[5, 0]`. Apertar `e` a menos de 1,5 m dela pega a chave: ela sai do mundo.
-- Apertar `e` a menos de 2 m da porta, com a chave, abre: em até 1 s dá para passar por ela. Sem a chave, aparece "Trancada" e nada abre.
-- De mais longe, `e` não faz nada.
+- A wall at z = 5, from x = -10 to x = 10, 0.3 m thick, blocks the player, who has a 0.4 m radius.
+- In its middle there is a `door` at `[0, 5]`, 2 m wide, which also blocks.
+- There is a `key` at `[5, 0]`. Pressing `e` less than 1.5 m from it picks up the key: it leaves the world.
+- Pressing `e` less than 2 m from the door, with the key, opens it: within 1 s it can be passed through. Without the key, "Trancada" appears and nothing opens.
+- From farther away, `e` does nothing.

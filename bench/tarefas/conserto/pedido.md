@@ -1,7 +1,7 @@
-## Conserto
+## Repair
 
-O jogo desta pasta já existe: o jogador pega cada `crystal` e ganha 10 pontos, `e` acende e apaga a lâmpada, `k` salva e `l` carrega. Um jogador reclamou:
+The game in this folder already exists: the player picks up each `crystal` and earns 10 points, `e` turns the lamp on and off, `k` saves and `l` loads. A player complained:
 
-> Aperto K, pego mais um cristal, aperto L e nada volta. Uma vez os pontos também ficaram errados depois de carregar.
+> I press K, pick up one more crystal, press L and nothing comes back. Once the points were also wrong after loading.
 
-Conserte. Carregar devolve tudo como estava ao salvar: jogador, cristais, pontos e lâmpada. Não mude as regras, as teclas, os textos nem os nomes.
+Fix it. Loading gives everything back as it was on saving: player, crystals, points and lamp. Do not change the rules, keys, texts or names.

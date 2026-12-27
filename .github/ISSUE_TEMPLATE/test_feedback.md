@@ -1,21 +1,21 @@
 ---
-name: Feedback de teste
-about: Confirmar uma execução ou registrar uma dificuldade
-title: "[Teste] "
+name: Test feedback
+about: Confirm a run or record a difficulty
+title: "[Test] "
 ---
 
-## Revisão
+## Revision
 
-- Branch e commit:
-- Sistema e backend (ex.: Windows/DX12 ou Linux/Vulkan):
+- Branch and commit:
+- System and backend (e.g. Windows/DX12 or Linux/Vulkan):
 
-## Resultado
+## Result
 
-- Build: passou / falhou / não testado
-- Demo (janela, movimento, som e menu): passou / falhou / não testado
+- Build: passed / failed / not tested
+- Demo (window, movement, sound and menu): passed / failed / not tested
 
-## Observações (opcional)
+## Notes (optional)
 
-Se algo falhou, inclua o comando e o resultado esperado e observado. Uma execução bem-sucedida também é um feedback útil.
+If something failed, include the command and the expected and observed result. A successful run is also useful feedback.
 
-Não anexe logs brutos, dados do computador, caminhos pessoais ou inventário de hardware.
+Do not attach raw logs, computer data, personal paths or hardware inventory.
