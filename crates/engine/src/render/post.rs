@@ -25,8 +25,8 @@ struct Images {
     wide: bool,
     /// Which of TAA, SMAA, shaping, motion blur, bounce, glow, glass, a last
     /// step after `finish`, reflections, passes before the tone and more than one
-    /// after it have their images whole; those of the others are one pixel.
-    uses: [bool; 11],
+    /// after it and movement have their images whole; those of the others are one pixel.
+    uses: [bool; 12],
     /// The depth of the scene when it is larger than the screen.
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
@@ -54,6 +54,8 @@ struct Images {
     /// as the screen.
     early: [wgpu::TextureView; 2],
     late: [wgpu::TextureView; 2],
+    /// How far each point moved since the frame before.
+    moving: wgpu::TextureView,
     glow: [wgpu::TextureView; LEVELS],
 }
 
@@ -156,6 +158,15 @@ impl Post {
         Some(images.behind.clone())
     }
 
+    /// Where the movement of the frame goes, when something asks for it.
+    pub fn motion(&self) -> Option<wgpu::TextureView> {
+        let images = self.images.as_ref()?;
+        self.ready
+            .iter()
+            .any(|one| one.moves)
+            .then(|| images.moving.clone())
+    }
+
     /// The depth that goes with a scene larger than the screen.
     pub fn depth(&self) -> Option<wgpu::TextureView> {
         let images = self.images.as_ref()?;
@@ -207,6 +218,7 @@ impl Post {
             sky.reflections > 0.0,
             early > 0,
             late > 1,
+            self.ready.iter().any(|one| one.moves),
         ];
         if self
             .images
@@ -250,6 +262,7 @@ impl Post {
                 mirrors,
                 early,
                 late,
+                moving,
             ] = uses;
             self.images = Some(Images {
                 size,
@@ -266,6 +279,7 @@ impl Post {
                 behind: image(only(glass), 0, format),
                 history: std::array::from_fn(|_| image(only(taa), 0, format)),
                 done: image(only(after), 0, self.format),
+                moving: image(only(moving), 0, super::motion::FORMAT),
                 early: std::array::from_fn(|_| image(only(early), 0, format)),
                 late: std::array::from_fn(|_| {
                     image(if late { out } else { (1, 1) }, 0, self.format)
@@ -360,6 +374,7 @@ impl Post {
                     pipeline: pipeline.clone(),
                     before_tone: one.before_tone,
                     values: one.values,
+                    moves: one.code.contains("motion("),
                 });
             }
         }
@@ -541,7 +556,13 @@ impl Post {
             let info = (2, info.as_entire_binding());
             let depth = (3, wgpu::BindingResource::TextureView(seen.depth));
             let to = &images.early[i % 2];
-            pass(&one.pipeline, &[scene, sampler, info, depth], to, clear);
+            let moving = (4, wgpu::BindingResource::TextureView(&images.moving));
+            pass(
+                &one.pipeline,
+                &[scene, sampler, info, depth, moving],
+                to,
+                clear,
+            );
             source = to;
         }
         if let Some(measure) = self.measure.as_ref().filter(|_| adapt > 0.0) {
@@ -609,7 +630,13 @@ impl Post {
                 true => target,
                 false => &images.late[i % 2],
             };
-            pass(&one.pipeline, &[scene, sampler, info, depth], to, clear);
+            let moving = (4, wgpu::BindingResource::TextureView(&images.moving));
+            pass(
+                &one.pipeline,
+                &[scene, sampler, info, depth, moving],
+                to,
+                clear,
+            );
             done = to;
         }
     }
@@ -620,6 +647,8 @@ struct Ready {
     pipeline: wgpu::RenderPipeline,
     before_tone: bool,
     values: [f32; 4],
+    /// It asks how things move, which then has to be drawn.
+    moves: bool,
 }
 
 fn compile(

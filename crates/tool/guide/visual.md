@@ -128,7 +128,7 @@ fn faded(w: &mut World) {
 }
 ```
 
-- O código define `fn effect(uv: vec2f) -> vec3f`; `uv` vai de 0 a 1, do canto de cima à esquerda. Pode chamar `color(uv)`, `depth(uv)` (metros da câmera até o sólido visto ali), `place(uv)` (o ponto no mundo), `time()`, `size()` e `value()`.
+- O código define `fn effect(uv: vec2f) -> vec3f`; `uv` vai de 0 a 1, do canto de cima à esquerda. Pode chamar `color(uv)`, `depth(uv)` (metros da câmera até o sólido visto ali), `place(uv)` (o ponto no mundo), `normal(uv)` (a face ali, sem suavizar), `motion(uv)` (quanto aquele ponto andou na tela desde o quadro anterior, em `uv`), `time()`, `size()` e `value()`.
 - `before_tone: true` roda antes da curva de filme e do brilho: com `sky.exposure`, `color` é a luz e passa de 1. O padrão roda na cor pronta. Todos os de antes rodam antes dos outros.
 - `values` muda a cada quadro sem compilar de novo: mude os números, não o texto do código.
 - Vidro e o que é meio transparente não entram em `depth`. Onde não há nada, `depth` é muito grande.

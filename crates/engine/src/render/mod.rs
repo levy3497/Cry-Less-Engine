@@ -11,6 +11,8 @@ mod decals;
 mod menus;
 #[cfg(feature = "effects")]
 mod mist;
+#[cfg(feature = "effects")]
+mod motion;
 mod msaa;
 #[cfg(feature = "effects")]
 mod post;
@@ -148,6 +150,12 @@ pub(crate) struct Renderer {
     /// Made on the first frame that asks for an effect.
     #[cfg(feature = "effects")]
     post: Option<post::Post>,
+    /// Made when a frame first needs the movement of its points, and the view of the
+    /// last frame.
+    #[cfg(feature = "effects")]
+    motion: Option<motion::Motion>,
+    #[cfg(feature = "effects")]
+    last_view: Option<Mat4>,
     /// Made on the first frame with `Sky::shafts`.
     #[cfg(feature = "effects")]
     mist: Option<mist::Mist>,
@@ -328,6 +336,10 @@ impl Renderer {
             lands: Lands::default(),
             #[cfg(feature = "effects")]
             post: None,
+            #[cfg(feature = "effects")]
+            motion: None,
+            #[cfg(feature = "effects")]
+            last_view: None,
             #[cfg(feature = "effects")]
             mist: None,
             format,
@@ -850,6 +862,40 @@ impl Renderer {
     ) -> Option<((usize, usize), &wgpu::BindGroup)> {
         let key = scene::picture(&scene.instances, i)?;
         Some((key, &self.tiles.get(&key)?[skin]))
+    }
+
+    /// Fills `to` with how far each point of the image moved since the frame before.
+    #[cfg(feature = "effects")]
+    fn movement(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        to: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        scene: &Scene,
+        views: motion::Views,
+    ) {
+        if self.motion.is_none() {
+            self.motion = Some(motion::Motion::new(&self.device));
+        }
+        let motion = self.motion.as_ref().expect("just made");
+        let places = motion::Motion::places(&scene.moved);
+        let places =
+            (!places.is_empty()).then(|| buffer(&self.device, &places, wgpu::BufferUsages::VERTEX));
+        let mut pass = motion.begin(&self.device, &self.queue, encoder, to, depth, views);
+        let Some(places) = places else { return };
+        for (i, one) in scene.moved.iter().enumerate() {
+            pass.set_vertex_buffer(1, places.slice(i as u64 * motion::PLACES_BYTES..));
+            self.draws.set(self.draws.get() + 1);
+            if let Some(part) = &one.part {
+                if self.model(&mut pass, part, 0) {
+                    pass.draw_indexed(part.indices.clone(), part.vertex, 0..1);
+                }
+                continue;
+            }
+            pass.set_vertex_buffer(0, self.mesh.slice(..));
+            let first: u32 = self.sizes[..one.mesh].iter().sum();
+            pass.draw(first..first + self.sizes[one.mesh], 0..1);
+        }
     }
 
     /// Readies a pass to draw one part of a model, if it is on the GPU.
@@ -1390,6 +1436,22 @@ impl Renderer {
             self.mark(encoder, 3);
             if let (Some(msaa), true) = (&self.msaa, many.is_some()) {
                 msaa.resolve_depth(&self.device, encoder, &deep);
+            }
+            #[cfg(feature = "effects")]
+            let last = self.last_view.replace(straight).unwrap_or(straight);
+            #[cfg(feature = "effects")]
+            if let Some(to) = self
+                .post
+                .as_ref()
+                .filter(|_| after)
+                .and_then(post::Post::motion)
+            {
+                let views = motion::Views {
+                    seen,
+                    now: straight,
+                    before: last,
+                };
+                self.movement(encoder, &to, &deep, &scene, views);
             }
             #[cfg(feature = "effects")]
             if let Some(post) = self.post.as_ref().filter(|_| after) {
@@ -2802,6 +2864,47 @@ pub(crate) mod tests {
             world.passes = vec![ScreenPass::new(bad)];
             assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
         }
+    }
+
+    #[cfg(feature = "effects")]
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_pass_reads_the_normal_and_what_moved_on_screen() {
+        use crate::ScreenPass;
+        let mut world = world(|w| {
+            w.sky.background = [0.0; 3];
+            w.spawn((Pos::default(), Shape::Box([2.0; 3])));
+        });
+        world.camera = crate::Camera::perspective(60.0);
+        world.camera.eye = [0.0, 0.0, 4.0];
+        world.camera.target = [0.0; 3];
+        let mut image = Camera2Image::new().unwrap();
+        let mut middle = |world: &World| {
+            let pixels = decode(image.png(world, EDGE, EDGE, &[]).unwrap());
+            let at = (EDGE as usize / 2 * EDGE as usize + EDGE as usize / 2) * 4;
+            [pixels[at], pixels[at + 1], pixels[at + 2]]
+        };
+        // The face in sight looks at the camera, along z.
+        let normal = "fn effect(uv: vec2f) -> vec3f { return normal(uv) * 0.5 + 0.5; }";
+        world.passes = vec![ScreenPass::new(normal)];
+        assert!(near(middle(&world), [128, 128, 255], 3));
+        // Red for what moved to the right, green for what moved to the left.
+        let moved = "fn effect(uv: vec2f) -> vec3f {
+            let way = motion(uv).x * 100.0;
+            return vec3f(way, -way, 0.0);
+        }";
+        world.passes = vec![ScreenPass::new(moved)];
+        assert_eq!(middle(&world), [0; 3]);
+        let id = world.find::<(Shape, Pos)>()[0].0;
+        world.set(id, Pos([0.3, 0.0, 0.0]));
+        let [right, left, _] = middle(&world);
+        assert!(right > 200 && left == 0, "{right} {left}");
+        // Still again, and then the camera alone goes right: the box goes left.
+        assert_eq!(middle(&world), [0; 3]);
+        world.camera.eye[0] += 0.3;
+        world.camera.target[0] += 0.3;
+        let [right, left, _] = middle(&world);
+        assert!(left > 200 && right == 0, "{right} {left}");
     }
 
     #[cfg(feature = "effects")]

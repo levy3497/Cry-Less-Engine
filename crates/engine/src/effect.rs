@@ -10,7 +10,8 @@ use wgpu::naga;
 ///
 /// - `color(uv)`: the image so far.
 /// - `depth(uv)`: meters from the camera to the solid thing seen there.
-/// - `place(uv)`: where that is in the world.
+/// - `place(uv)`: where that is in the world, and `normal(uv)` the face there.
+/// - `motion(uv)`: how far it moved on screen since the frame before, in `uv`.
 /// - `time()`: seconds of game time; `size()`: pixels of the image; `value()`:
 ///   `values`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -36,7 +37,7 @@ impl ScreenPass {
 }
 
 /// What `effect.wgsl` binds.
-const BINDINGS: usize = 4;
+const BINDINGS: usize = 5;
 
 /// The shader around a pass. The game's part goes first, so that the lines an error
 /// tells are the game's own.
