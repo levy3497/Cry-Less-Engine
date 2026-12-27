@@ -85,24 +85,78 @@ pub(super) struct Baked {
     pub light: wgpu::TextureView,
 }
 
-/// The box of the first object that has one, when the image can use it.
-fn wanted(world: &World) -> Option<Grid> {
+/// The probes being made again, a part at each frame.
+pub(super) struct Job {
+    seen: Seen,
+    /// What has to stay as it was for the rest to be drawn.
+    assets: Assets,
+    still: Scene,
+    uniforms: Vec<wgpu::Buffer>,
+    atlas: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    /// What the first pass reads, then what each pass writes and the next reads.
+    dark: wgpu::TextureView,
+    lit: [wgpu::TextureView; 2],
+    lights: wgpu::Buffer,
+    faces: wgpu::Buffer,
+    reaching: wgpu::Buffer,
+    layers: wgpu::TextureView,
+    marks: wgpu::Buffer,
+    marked: wgpu::Buffer,
+    blank: wgpu::TextureView,
+    placed: Option<wgpu::Buffer>,
+    pipeline: wgpu::RenderPipeline,
+    gather: wgpu::RenderPipeline,
+    gathered: wgpu::BindGroup,
+    /// Probes made so far, counted again in each pass.
+    done: u32,
+}
+
+/// The files of the world and its terrains.
+#[derive(PartialEq)]
+struct Assets(Vec<usize>, Vec<Terrain>);
+
+fn assets(world: &World) -> Assets {
+    let models = world.parts.models.iter();
+    let models = models.map(|m| m.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize));
+    let pictures = world.pictures.iter().chain(world.panorama.iter());
+    let pictures = pictures.map(|p| Arc::as_ptr(p) as usize);
+    let lands = world.each::<Terrain>().into_iter().map(|(_, land)| land);
+    Assets(models.chain(pictures).collect(), lands.collect())
+}
+
+/// The box of the first object that has one, when the image can use it, and how
+/// many probes a window may make again at each frame.
+fn wanted(world: &World) -> Option<(Grid, u32)> {
     if world.sky.exposure <= 0.0 || world.sky.exposure.is_nan() || world.only.is_some() {
         return None;
     }
     let mut boxes = world.each::<Probes>().into_iter();
     let (id, probes) = boxes.find(|(id, _)| !world.hides(*id))?;
     let crate::Pos(at) = world.get(id)?;
-    Some(Grid::new(at.into(), probes))
+    Some((
+        Grid::new(at.into(), probes),
+        world.sky.probes_per_frame.max(0.0) as u32,
+    ))
 }
 
 impl Renderer {
     /// Makes the light of the probes again if what they see changed.
     pub(super) fn bake(&mut self, world: &World) {
-        let Some(grid) = wanted(world) else {
-            self.probes = None;
+        let Some((grid, per_frame)) = wanted(world) else {
+            (self.probes, self.baking) = (None, None);
             return;
         };
+        // What changes while they are being made is seen after.
+        if let Some(job) = self.baking.take()
+            && self.live
+            && per_frame > 0
+            && job.seen.grid == grid
+            && job.assets == assets(world)
+        {
+            self.go_on(world, job, per_frame);
+            return;
+        }
         if self.live && self.probes.as_ref().is_some_and(|b| b.seen.grid == grid) {
             self.unseen += 1;
             if self.unseen < LOOK {
@@ -136,7 +190,9 @@ impl Renderer {
             self.stale = 0;
             return;
         }
+        // Probes made a few at a time do not stop the game: no need to wait.
         if self.live
+            && per_frame == 0
             && self
                 .probes
                 .as_ref()
@@ -148,12 +204,17 @@ impl Renderer {
             }
         }
         self.stale = 0;
-        let light = self.render_probes(world, &still, grid);
-        self.probes = Some(Baked { seen, grid, light });
+        // Without probes to show meanwhile, all are made at once.
+        let at_once = !self.live
+            || per_frame == 0
+            || self.probes.as_ref().is_none_or(|b| b.seen.grid != grid);
+        let job = self.start(world, still, seen);
+        self.go_on(world, job, if at_once { u32::MAX } else { per_frame });
     }
 
-    fn render_probes(&mut self, world: &World, still: &Scene, grid: Grid) -> wgpu::TextureView {
-        self.textures(world, still);
+    fn start(&mut self, world: &World, still: Scene, seen: Seen) -> Job {
+        let grid = seen.grid;
+        self.textures(world, &still);
         let sky = world.sky;
         let lamps = lamps(world);
         let places: Vec<Vec3> = grid.places().collect();
@@ -167,12 +228,6 @@ impl Renderer {
         let depth = view(self, 6 * FACE, FACE * probes, DEPTH);
         let dark = view(self, 6, probes, post::WIDE);
         let lit = [0, 1].map(|_| view(self, 6, probes, post::WIDE));
-        let mut clear = self.device.create_command_encoder(&Default::default());
-        clear.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(cleared(&dark))],
-            ..Default::default()
-        });
-
         let faces = self.shadows.update(
             &self.device,
             &self.queue,
@@ -180,13 +235,11 @@ impl Renderer {
             &still.lanterns,
             0.0,
         );
-        // The probes draw the maps of the lamps for what stands still.
-        self.shadows.forget();
         let mut faces = faces;
         faces.resize(faces.len().max(16), 0.0);
         let faces = buffer(&self.device, &faces, wgpu::BufferUsages::STORAGE);
         // shortcut: a `Spot` with an image lights them without it.
-        let mut lights = self.lamp_data(&lamps, still, &[]);
+        let mut lights = self.lamp_data(&lamps, &still, &[]);
         lights.resize(lights.len().max(super::LAMP_FLOATS), 0.0);
         let lights = buffer(&self.device, &lights, wgpu::BufferUsages::STORAGE);
         // Every lamp for every part: the parts of the screen mean nothing here.
@@ -202,8 +255,6 @@ impl Renderer {
         let blank = self.blank();
         let placed = (!still.instances.is_empty())
             .then(|| buffer(&self.device, &still.instances, wgpu::BufferUsages::VERTEX));
-        self.lands.update(&self.device, world, &still.lands);
-        self.meshes(still, &mut clear);
         let pipeline = {
             let wide = self.wide.get_or_insert_with(|| {
                 object_pipelines(&self.device, &shader(&self.device), post::WIDE, 1)
@@ -286,73 +337,137 @@ impl Renderer {
             ],
         );
 
-        let mut encoder = clear;
+        Job {
+            seen,
+            assets: assets(world),
+            still,
+            uniforms,
+            atlas,
+            depth,
+            dark,
+            lit,
+            lights,
+            faces,
+            reaching,
+            layers,
+            marks,
+            marked,
+            blank,
+            placed,
+            pipeline,
+            gather,
+            gathered,
+            done: 0,
+        }
+    }
+
+    /// Makes up to `most` more probes of `job`; the last one puts them in use.
+    fn go_on(&mut self, world: &World, mut job: Job, most: u32) {
+        let still = &job.still;
+        self.textures(world, still);
+        self.shadows.update(
+            &self.device,
+            &self.queue,
+            &still.cascades,
+            &still.lanterns,
+            0.0,
+        );
+        // The probes draw the maps for what stands still.
+        self.shadows.forget();
+        self.lands.update(&self.device, world, &still.lands);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.meshes(still, &mut encoder);
+        let placed = job.placed.as_ref();
         for i in 0..shadow::CASCADES {
             self.objects(
                 &mut self.shadows.pass(&mut encoder, i),
                 still,
-                placed.as_ref(),
+                placed,
                 Some(i),
             );
         }
         for face in 0..6 * still.lanterns.len() {
             let lamp = shadow::CASCADES + face / 6;
             let mut pass = self.shadows.lamp_pass(&mut encoder, face);
-            self.objects(&mut pass, still, placed.as_ref(), Some(lamp));
+            self.objects(&mut pass, still, placed, Some(lamp));
         }
-        let mut before = &dark;
-        for after in (0..PASSES).map(|i| &lit[i % 2]) {
+        let probes = job.uniforms.len() as u32 / 6;
+        let all = probes * PASSES as u32;
+        let end = job.done.saturating_add(most).min(all);
+        while job.done < end {
+            let pass_at = (job.done / probes) as usize;
+            let first = job.done % probes;
+            let count = (end - job.done).min(probes - first);
+            let before = match pass_at {
+                0 => &job.dark,
+                i => &job.lit[(i - 1) % 2],
+            };
+            let after = &job.lit[pass_at % 2];
+            let uniforms = &job.uniforms[first as usize * 6..(first + count) as usize * 6];
             let frames: Vec<wgpu::BindGroup> = uniforms
                 .iter()
                 .map(|uniform| {
                     group(
                         &self.device,
-                        &pipeline.get_bind_group_layout(0),
+                        &job.pipeline.get_bind_group_layout(0),
                         &[
                             uniform.as_entire_binding(),
                             wgpu::BindingResource::TextureView(&self.shadows.map),
                             wgpu::BindingResource::Sampler(&self.shadows.compare),
-                            lights.as_entire_binding(),
+                            job.lights.as_entire_binding(),
                             wgpu::BindingResource::TextureView(&self.panorama.1),
                             wgpu::BindingResource::Sampler(&self.around),
                             wgpu::BindingResource::TextureView(&self.shadows.lamp_map),
-                            faces.as_entire_binding(),
-                            reaching.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&blank),
-                            marks.as_entire_binding(),
-                            wgpu::BindingResource::TextureView(&layers),
-                            marked.as_entire_binding(),
+                            job.faces.as_entire_binding(),
+                            job.reaching.as_entire_binding(),
+                            wgpu::BindingResource::TextureView(&job.blank),
+                            job.marks.as_entire_binding(),
+                            wgpu::BindingResource::TextureView(&job.layers),
+                            job.marked.as_entire_binding(),
                             wgpu::BindingResource::TextureView(before),
                         ],
                     )
                 })
                 .collect();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(cleared(&atlas))],
-                depth_stencil_attachment: Some(super::depth_to(&depth)),
+                color_attachments: &[Some(cleared(&job.atlas))],
+                depth_stencil_attachment: Some(super::depth_to(&job.depth)),
                 ..Default::default()
             });
-            for (i, frame) in (0u32..).zip(&frames) {
+            for (i, frame) in (first * 6..).zip(&frames) {
                 let (x, y) = (i % 6 * FACE, i / 6 * FACE);
                 pass.set_viewport(x as f32, y as f32, FACE as f32, FACE as f32, 0.0, 1.0);
-                pass.set_pipeline(&pipeline);
+                pass.set_pipeline(&job.pipeline);
                 pass.set_bind_group(0, frame, &[]);
-                self.objects(&mut pass, still, placed.as_ref(), None);
+                self.objects(&mut pass, still, placed, None);
             }
             drop(pass);
+            // Only the rows of these probes; the others stay.
+            let mut kept = cleared(after);
+            kept.ops.load = wgpu::LoadOp::Load;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(cleared(after))],
+                color_attachments: &[Some(kept)],
                 ..Default::default()
             });
-            pass.set_pipeline(&gather);
-            pass.set_bind_group(0, &gathered, &[]);
+            pass.set_scissor_rect(0, first, 6, count);
+            pass.set_pipeline(&job.gather);
+            pass.set_bind_group(0, &job.gathered, &[]);
             pass.draw(0..3, 0..1);
             drop(pass);
-            before = after;
+            job.done += count;
         }
-        let done = before.clone();
         self.queue.submit([encoder.finish()]);
-        done
+        if job.done < all {
+            self.baking = Some(job);
+            return;
+        }
+        let light = job.lit[(PASSES - 1) % 2].clone();
+        let grid = job.seen.grid;
+        self.probes = Some(Baked {
+            seen: job.seen,
+            grid,
+            light,
+        });
     }
 }
 
