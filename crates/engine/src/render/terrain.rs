@@ -331,11 +331,11 @@ mod tests {
             0 < near && near < middle && middle < far && far < 64,
             "{near} {middle} {far}"
         );
-        // The fourth map is off without `Sky::fine_shadows`.
-        assert_eq!(shadows, [1, 1, 1, 0]);
+        // The last two maps are off without what asks for them.
+        assert_eq!(shadows, [1, 1, 1, 0, 0]);
         // Another country.
         w.set(Id(1), Pos([5000.0, 0.0, 0.0]));
-        assert_eq!(count(&w), ([0; 3], [0; 4]));
+        assert_eq!(count(&w), ([0; 3], [0; 5]));
     }
 
     #[test]

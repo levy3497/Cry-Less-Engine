@@ -3,7 +3,7 @@ struct Frame {
     // One for each cascade of the sun's shadows. In reach: how far from the eye it
     // goes, then the bias of the depth, the offset along the normal and, with
     // `Sky::fine_shadows`, how much of the map a metre is.
-    shade: array<mat4x4f, 4>, reach: array<vec4f, 4>,
+    shade: array<mat4x4f, 5>, reach: array<vec4f, 5>,
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
     // In the w of the sun's color, 1 for the realistic look; in that of the ambient
@@ -28,6 +28,51 @@ struct Point {
 // the world and of length 1.
 struct Surface {
     color: vec3f, alpha: f32, normal: vec3f, roughness: f32, metal: f32, glow: vec3f,
+    // How much of the sun passes through from behind or wraps around, by color.
+    through: vec3f,
+    // How much the edges seen at a slant shine, as cloth does.
+    sheen: f32,
+}
+// Ready looks for a surface of the game to call.
+// Small waves that run with the time, over what faces up.
+fn as_water(at: Point, base: Surface) -> Surface {
+    var s = base;
+    var slope = vec2f(0.0);
+    var way = vec2f(1.0, 0.3);
+    var turns = 1.3;
+    for (var i = 0; i < 4; i++) {
+        let d = normalize(way);
+        slope += d * cos(dot(at.world.xz, d) * turns + at.time * sqrt(9.8 * turns)) * 0.05;
+        way = vec2f(0.4 * way.x - 0.9 * way.y, 0.9 * way.x + 0.4 * way.y);
+        turns *= 1.8;
+    }
+    s.normal = normalize(base.normal - vec3f(slope.x, 0.0, slope.y) * max(base.normal.y, 0.0));
+    s.roughness = 0.04;
+    s.metal = 0.0;
+    return s;
+}
+// Light goes a little into it and comes out red.
+fn as_skin(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.55;
+    s.metal = 0.0;
+    s.through = base.color * vec3f(0.6, 0.25, 0.18);
+    return s;
+}
+// A thin leaf: lit from behind, it shows its color.
+fn as_leaf(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.7;
+    s.metal = 0.0;
+    s.through = base.color * 0.7;
+    return s;
+}
+fn as_cloth(at: Point, base: Surface) -> Surface {
+    var s = base;
+    s.roughness = 0.95;
+    s.metal = 0.0;
+    s.sheen = 1.0;
+    return s;
 }
 // The game's `fn` takes the place of the one of the same name, see `surface.rs`.
 fn surface(at: Point, base: Surface) -> Surface { return base; } // hook
@@ -275,7 +320,7 @@ struct Cast {
 @fragment fn cut(v: Cast) {
     let drawn = textureSample(image, image_sampler, v.uv);
     let at = Point(v.world, v.local, v.normal, v.uv, cascade.time.x, v.values);
-    let base = Surface(drawn.rgb, drawn.a * v.alpha, v.normal, 1.0, 0.0, vec3f(0.0));
+    let base = Surface(drawn.rgb, drawn.a * v.alpha, v.normal, 1.0, 0.0, vec3f(0.0), vec3f(0.0), 0.0);
     if surface(at, base).alpha < v.cutoff { discard; }
 }
 // A color as light, and back. Without `linear` both leave it as it is.
@@ -379,6 +424,66 @@ fn probed(world: vec3f, n: vec3f) -> vec4f {
     }
     return vec4f(light / max(all, 0.0001), part);
 }
+// How much of the light from all around reaches a point under what stands over
+// it, seen in the last map. In the x of its `reach`, how much `Sky::sky_shade`
+// takes.
+fn under_sky(world: vec3f, n: vec3f) -> f32 {
+    let much = frame.reach[4].x;
+    if much == 0.0 { return 1.0; }
+    // Off its own surface, or a wall would shade itself.
+    let p = (frame.shade[4] * vec4f(world + n * 0.3, 1.0)).xyz;
+    let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
+    let inside = min(uv, 1.0 - uv);
+    let fade = clamp(min(inside.x, inside.y) * 10.0, 0.0, 1.0);
+    if fade == 0.0 { return 1.0; }
+    let reach = 1.5 * frame.reach[4].w;
+    var open = 0.0;
+    for (var k = 0; k < 24; k++) {
+        let angle = f32(k) * 2.39996;
+        let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 24.0) * reach;
+        open += textureSampleCompareLevel(shadows, compare, uv + step, 4, p.z - frame.reach[4].y);
+    }
+    // A third is left to what comes from the sides and bounces.
+    return 1.0 - 0.67 * much * fade * (1.0 - open / 24.0);
+}
+// What is seen from the middle of the box of the probes along the mirrored ray
+// `d` from a point, where it leaves the box; w is 0 where only the sky is. The
+// six pictures, of 128, are under the rows of the probes, as `probes.wgsl`
+// takes them.
+fn captured(world: vec3f, d: vec3f) -> vec4f {
+    let low = frame.grid.xyz;
+    let high = low + frame.step.xyz * (frame.count.xyz - 1.0);
+    let way = select(d, vec3f(0.00001), abs(d) < vec3f(0.00001));
+    let ends = max((low - world) / way, (high - world) / way);
+    let to = world + way * max(min(ends.x, min(ends.y, ends.z)), 0.0) - (low + high) * 0.5;
+    let size = abs(to);
+    var face = select(4, 5, to.z < 0.0);
+    var forward = vec3f(0.0, 0.0, sign(to.z));
+    var up = vec3f(0.0, 1.0, 0.0);
+    if size.x >= max(size.y, size.z) {
+        face = select(0, 1, to.x < 0.0);
+        forward = vec3f(sign(to.x), 0.0, 0.0);
+    } else if size.y >= size.z {
+        face = select(2, 3, to.y < 0.0);
+        forward = vec3f(0.0, sign(to.y), 0.0);
+        up = vec3f(0.0, 0.0, 1.0);
+    }
+    let along = max(dot(to, forward), 0.00001);
+    let uv = vec2f(dot(to, cross(forward, up)), -dot(to, up)) / along;
+    let at = clamp(uv * 64.0 + 63.5, vec2f(0.0), vec2f(127.0));
+    let first = vec2i(at);
+    let part = fract(at);
+    let corner = vec2i(face * 128, i32(frame.step.w));
+    var seen = vec4f(0.0);
+    for (var k = 0; k < 4; k++) {
+        let next = vec2i(k & 1, k >> 1);
+        let share = mix(1.0 - part, part, vec2f(next));
+        let texel = textureLoad(probes, corner + min(first + next, vec2i(127)), 0);
+        let solid = min(texel.a * 255.0, 1.0);
+        seen += vec4f(texel.rgb, 1.0) * solid * share.x * share.y;
+    }
+    return vec4f(seen.rgb / max(seen.w, 0.0001), seen.w);
+}
 // What reaches a surface from all around: the ambient light from above, the
 // ground's from below, and on smooth surfaces the line between them, mirrored.
 fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: vec3f) -> vec3f {
@@ -393,8 +498,15 @@ fn around(world: vec3f, base: vec3f, roughness: f32, metal: f32, n: vec3f, v: ve
         soft = skyward(n, blurred);
         mirrored = skyward(back, roughness * blurred);
     }
+    soft *= under_sky(world, n);
     let near = probed(world, n);
     soft = mix(soft, near.rgb, near.w);
+    // Sharp on a smooth surface, the light of the probes on a rough one.
+    if frame.step.w > 0.0 && near.w > 0.0 {
+        let seen = captured(world, back);
+        let room = mix(seen.rgb, probed(world, back).rgb, roughness);
+        mirrored = mix(mirrored, room, near.w * seen.w);
+    }
     let f0 = mix(vec3f(0.04), base, metal);
     let grazing = max(vec3f(1.0 - roughness), f0) - f0;
     let f = f0 + grazing * pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -629,7 +741,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     if real || textureDimensions(relief).x > 1u { normal = rough; }
     let at = Point(v.world, v.local, normalize(v.normal), uv, frame.ambient.w, v.measure);
     let look = surface(at, Surface(patterned(v, texel.rgb), texel.a, normal,
-        v.glow.w * shine.g, v.sides.w * shine.b, v.glow.rgb));
+        v.glow.w * shine.g, v.sides.w * shine.b, v.glow.rgb, vec3f(0.0), 0.0));
     if look.alpha < v.sides.y || (!front && v.sides.x <= 0.0) { discard; }
     if any(look.normal != normal) { normal = normalize(look.normal); }
     let roughness = look.roughness;
@@ -645,11 +757,22 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
             + physical(base, roughness, metal, normal, to_eye, frame.sun.xyz)
                 * frame.sun_color.rgb * open;
     } else {
-        light = base * frame.ambient.rgb
+        light = base * frame.ambient.rgb * under_sky(v.world, normal)
             + answer(base, roughness, normal, to_eye, frame.sun.xyz) * frame.sun_color.rgb * open;
     }
-    // shortcut: parts of the screen only; also cut by depth when lamps pile up
-    // one behind the other.
+    // Only of the sun. Its own thickness does not shade it: the shadow is read a
+    // step toward the sun.
+    if any(look.through > vec3f(0.0)) {
+        let facing = dot(normal, frame.sun.xyz);
+        let around_it = max((facing + 0.5) / 1.5, 0.0) - max(facing, 0.0) + max(-facing, 0.0) * 0.7;
+        let past = sunlit(v.world + frame.sun.xyz * 0.3, frame.sun.xyz, frame.ground.w);
+        light += lit(look.through) * frame.sun_color.rgb * around_it * past;
+    }
+    if look.sheen > 0.0 {
+        let rim = pow(1.0 - clamp(dot(normal, to_eye), 0.0, 1.0), 4.0);
+        let falls = frame.ambient.rgb + frame.sun_color.rgb * open * max(dot(normal, frame.sun.xyz), 0.0);
+        light += base * falls * rim * look.sheen * 1.5;
+    }
     let list = lamps_at(v.world);
     for (var k = 0u; k < list.y; k++) {
         let i = reaching[list.x + k];

@@ -42,9 +42,23 @@ pub struct Sky {
     pub focus: f32,
     /// How soft the edges of the sun's shadows are: 1 is normal, 0 leaves them hard.
     pub soft: f32,
+    /// How many `Probes` a window makes again at each frame when what they see
+    /// changes, showing the old light meanwhile; each is made three times, once
+    /// for each bounce. 0 makes all at once, which stops the game for a moment.
+    pub probes_per_frame: f32,
+    /// With `Probes`, smooth surfaces inside the box mirror what is seen from
+    /// its middle, not the sky; `reflections` covers it where the screen can.
+    pub local_reflections: bool,
+    /// A better way to find the shade of `contact`, which reaches 1.5 metres
+    /// and is darker in corners than on what only stands near.
+    pub horizon_contact: bool,
     /// Sharper shadows of the sun near the eye, from one more map. With `soft`,
     /// their edges also open with the distance to what casts them.
     pub fine_shadows: bool,
+    /// How much what stands over a place takes of the light from all around:
+    /// darker under roofs, trees and beside walls. 1 is normal, 0 none. Up to 40
+    /// metres around the eye; it is drawn again only when something there moves.
+    pub sky_shade: f32,
     /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
     /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
@@ -81,6 +95,16 @@ pub struct Sky {
     /// around lamps. 1 is a light mist; 0 none. Only in front of objects, not
     /// against the background.
     pub shafts: f32,
+    /// Mist that hangs low and drifts, thinner the higher it is, over things and
+    /// over the sky. 1 is a morning mist, 0 none. See-through things are not
+    /// behind it. Needs the `effects` feature, like `clouds`.
+    pub mist: f32,
+    /// How high `mist` reaches, in metres over y = 0: 0 is 4.
+    pub mist_height: f32,
+    /// How much of the sky clouds cover, from 0 to 1; they drift and take the
+    /// color of `sun_color` and `ambient`. Only seen by a camera that looks up,
+    /// not in mirrors nor in the light of the sky.
+    pub clouds: f32,
     /// What moves across the screen because the camera moved in the last step is
     /// smeared that way. 1 is the whole movement; 0 off. Objects that move by
     /// themselves stay sharp.
@@ -120,7 +144,11 @@ impl Sky {
             contact: 0.0,
             focus: 0.0,
             soft: 0.0,
+            probes_per_frame: 0.0,
+            local_reflections: false,
+            horizon_contact: false,
             fine_shadows: false,
+            sky_shade: 0.0,
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,
@@ -131,6 +159,9 @@ impl Sky {
             contrast: 0.0,
             warmth: 0.0,
             shafts: 0.0,
+            mist: 0.0,
+            mist_height: 0.0,
+            clouds: 0.0,
             motion_blur: 0.0,
             atmosphere: 0.0,
         }
