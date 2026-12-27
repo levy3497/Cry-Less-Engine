@@ -48,6 +48,31 @@ Camadas (`Layer`): o clipe move o osso que você der e os que estão abaixo dele
 
 Rig do Blender: exporte o `.glb` com os padrões. Ossos e pesos valem até 4 por vértice, e as curvas tocam como no arquivo. Cada clipe começa na sua primeira chave, então o laço não para no primeiro quadro. Expressões por *shape keys* não tocam (`morph_targets`).
 
+## Malha por código
+
+Terreno de formato próprio, casa gerada, cristal: `w.add_mesh(&Mesh { .. })` devolve um `Model` como o de `load_model` (feature `models`).
+
+```rust
+use cryless::{Collider, Color, Id, Mesh, Pos, Solid, World};
+
+/// Uma pirâmide de base 2 e altura 1, com uma ponta dura em cada face.
+fn pyramid(w: &mut World) -> Result<Id, String> {
+    let corners = [[-1.0, 0.0, -1.0], [-1.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 0.0, -1.0]];
+    let top = [0.0, 1.0, 0.0];
+    let positions: Vec<[f32; 3]> =
+        (0..4).flat_map(|i| [corners[i], corners[(i + 1) % 4], top]).collect();
+    let indices = (0..positions.len() as u32).collect();
+    let model = w.add_mesh(&Mesh { positions, indices, ..Mesh::default() })?;
+    let solid = Collider::hull(&model);
+    Ok(w.spawn((Pos::default(), model, Color([0.7, 0.3, 0.2]), Solid, solid)))
+}
+```
+
+- Três índices por triângulo, anti-horário visto de frente; o verso não se desenha.
+- `normals` vazio calcula: liso onde os triângulos dividem a posição, duro onde cada um tem a sua. `uvs` e `colors` são opcionais; textura vem do `Material` (`Pattern::Image`), e `Surfaced` vale.
+- Índice fora da faixa, lista de tamanho errado ou número não finito dão `Err` com o motivo.
+- O save guarda o identificador, não os triângulos: crie as mesmas malhas, na mesma ordem, no `setup`. As criadas durante o jogo somem ao abrir de novo. `unload_model` solta.
+
 ## Arquivos
 
 Ponha modelos e sons na pasta `resources/` do jogo: são lidos em outra thread e **recarregam com o jogo aberto**. Embutidos (`load_model(include_bytes!(..))`, `load_sound`) só mudam compilando.

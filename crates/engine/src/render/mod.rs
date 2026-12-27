@@ -2002,7 +2002,7 @@ impl Camera2Image {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Color, Light, Material, Pattern, Pos, Rotation, Shape};
     use gltf::texture::WrappingMode;
@@ -2011,7 +2011,7 @@ mod tests {
     /// A camera on +Z that looks at the origin; one metre there is 21.7 pixels.
     pub(super) const FRONT: [f32; 3] = [0.0, 0.0, 5.0];
 
-    pub(super) fn world(setup: impl FnOnce(&mut World)) -> World {
+    pub(crate) fn world(setup: impl FnOnce(&mut World)) -> World {
         let mut world = World::default();
         crate::lit(&mut world);
         setup(&mut world);
@@ -2019,7 +2019,7 @@ mod tests {
     }
 
     /// The pixels of a PNG, four bytes each.
-    pub(super) fn decode(png: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn decode(png: Vec<u8>) -> Vec<u8> {
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .unwrap();
@@ -2029,7 +2029,7 @@ mod tests {
     }
 
     /// Red, green and blue of some pixels of a square frame.
-    pub(super) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
+    pub(crate) fn look<const N: usize>(world: &World, at: [[usize; 2]; N]) -> [[u8; 3]; N] {
         let png = Camera2Image::new()
             .unwrap()
             .png(world, EDGE, EDGE, &[])

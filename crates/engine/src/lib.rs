@@ -81,6 +81,8 @@ pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
 pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky, Spot};
+#[cfg(feature = "models")]
+pub use model::Mesh;
 pub use model::{Fade, Layer, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
