@@ -590,7 +590,22 @@ struct Stood {
     /// A `Limb` moves it without any of these changing.
     limp: bool,
     place: Mat4,
+    /// Where it was drawn last, when that was elsewhere.
+    before: Option<Mat4>,
     key: Key,
+}
+
+/// One thing drawn that is not where it was drawn last: its mesh, or the part of a
+/// model, and the model matrix now and then.
+#[cfg_attr(not(feature = "effects"), allow(dead_code))]
+pub(super) struct Moved {
+    pub mesh: usize,
+    pub part: Option<Posed>,
+    pub places: [f32; 32],
+}
+
+fn places(now: &[f32], before: &[f32]) -> [f32; 32] {
+    std::array::from_fn(|i| if i < 16 { now[i] } else { before[i - 16] })
 }
 
 /// What one core makes of its run of the shapes.
@@ -603,6 +618,7 @@ struct Share {
     masks: [[Vec<[bool; PASSES]>; 2]; 4],
     far: Vec<Far>,
     own: Vec<Owned>,
+    moved: Vec<Moved>,
     count: [usize; 2],
     shadows: [usize; CASCADES],
     /// Of each shape of its run, in order.
@@ -622,6 +638,7 @@ impl Share {
             .for_each(Vec::clear);
         self.far.clear();
         self.own.clear();
+        self.moved.clear();
         (self.count, self.shadows, self.remade) = Default::default();
     }
 }
@@ -722,6 +739,9 @@ struct Group {
 /// see, and each shadow pass those that shade nothing in its part of the view.
 pub(crate) struct Scene {
     pub(super) instances: Vec<f32>,
+    /// The opaque things that are not where the frame before drew them.
+    #[cfg_attr(not(feature = "effects"), allow(dead_code))]
+    pub(super) moved: Vec<Moved>,
     /// Instances of each mesh: how many are visible, which come first, and in all.
     pub(super) shapes: [[u32; 2]; 4],
     /// How many of the last boxes are parts of a `Beam`.
@@ -897,6 +917,18 @@ impl Scene {
                     made.pieces[made.count].1.copy_from_slice(&out.one);
                     made.count += 1;
                 }
+                let was = out.made[k].as_ref().filter(|was| was.of.0 == id);
+                if let Some(was) = was.filter(|was| hidden == 0 && was.count == made.count) {
+                    for (now, was) in made.pieces[..made.count].iter().zip(&was.pieces) {
+                        if now.0 == was.0 && now.1[..16] != was.1[..16] {
+                            out.moved.push(Moved {
+                                mesh: now.0,
+                                part: None,
+                                places: places(&now.1[..16], &was.1[..16]),
+                            });
+                        }
+                    }
+                }
                 out.made[k] = Some(made);
                 out.remade += 1;
             }
@@ -956,12 +988,14 @@ impl Scene {
             }
         }
         let (mut count, mut shadows, mut far) = ([0; 2], [0; CASCADES], vec![]);
+        let mut moved = vec![];
         let mut remade = 0;
         for share in &mut shares {
             remade += share.remade;
             (0..2).for_each(|i| count[i] += share.count[i]);
             (0..CASCADES).for_each(|i| shadows[i] += share.shadows[i]);
             far.append(&mut share.far);
+            moved.append(&mut share.moved);
         }
         (poses.spare.solids, poses.spare.shares) = (solids, shares);
         let mut before = std::mem::take(&mut poses.kept);
@@ -1018,11 +1052,16 @@ impl Scene {
                     && was.model == *model
             });
             if same {
+                if let Some(was) = slot {
+                    was.before = None;
+                }
                 continue;
             }
             // Its size and offset are not changed by the steps of its pose.
             let place = world.place(id, model);
             let (stepped, held) = posing(id, asset, model, place);
+            let was = slot.as_ref().filter(|was| was.id == id);
+            let before = was.map(|was| was.place).filter(|was| *was != place);
             *slot = Some(Stood {
                 id,
                 model: model.clone(),
@@ -1031,6 +1070,7 @@ impl Scene {
                 from,
                 limp,
                 place,
+                before,
                 key: Key::new(asset, &stepped, &held),
             });
             remade += 1;
@@ -1112,6 +1152,15 @@ impl Scene {
                     }
                 }
                 continue;
+            }
+            if let Some(before) = was.before.filter(|_| visible) {
+                for (part, indices, vertex) in pose.parts(level) {
+                    moved.push(Moved {
+                        mesh: 0,
+                        part: Some(Posed::new(pose, model.asset, (part, indices, vertex))),
+                        places: places(&place.to_cols_array(), &before.to_cols_array()),
+                    });
+                }
             }
             let surface = own.map(|own| own.0);
             let group = *found
@@ -1237,6 +1286,7 @@ impl Scene {
         };
         Self {
             instances,
+            moved,
             shapes,
             beams,
             own,

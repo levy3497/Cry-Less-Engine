@@ -11,6 +11,7 @@ struct Info {
 }
 @group(0) @binding(2) var<uniform> info: Info;
 @group(0) @binding(3) var deep: texture_depth_2d;
+@group(0) @binding(4) var moving: texture_2d<f32>;
 
 struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -22,20 +23,41 @@ struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 fn color(uv: vec2f) -> vec3f {
     return textureSampleLevel(image, linear, uv, 0.0).rgb;
 }
+// Of the pixel of the depth that holds `uv`, from its middle.
 fn place(uv: vec2f) -> vec3f {
     let size = vec2f(textureDimensions(deep));
-    let pixel = vec2i(clamp(uv * size, vec2f(0.0), size - 1.0));
-    let screen = vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), textureLoad(deep, pixel, 0), 1.0);
+    let pixel = clamp(floor(uv * size), vec2f(0.0), size - 1.0);
+    let middle = (pixel + 0.5) / size;
+    let at = textureLoad(deep, vec2i(pixel), 0);
+    let screen = vec4f(middle * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), at, 1.0);
     let world = info.back * screen;
     return world.xyz / world.w;
 }
 fn depth(uv: vec2f) -> f32 { return distance(place(uv), info.eye.xyz); }
+// From the neighbors in depth: of the face itself, without smoothing.
+fn normal(uv: vec2f) -> vec3f {
+    let step = 1.0 / vec2f(textureDimensions(deep));
+    let at = place(uv);
+    // Of each way, the neighbor nearer in space: the other may be past an edge.
+    var right = place(uv + vec2f(step.x, 0.0)) - at;
+    let left = at - place(uv - vec2f(step.x, 0.0));
+    if length(left) < length(right) { right = left; }
+    var down = place(uv + vec2f(0.0, step.y)) - at;
+    let up = at - place(uv - vec2f(0.0, step.y));
+    if length(up) < length(down) { down = up; }
+    let way = cross(down, right);
+    return way / max(length(way), 1e-20);
+}
+fn motion(uv: vec2f) -> vec2f {
+    let size = vec2f(textureDimensions(moving));
+    return textureLoad(moving, vec2i(clamp(uv * size, vec2f(0.0), size - 1.0)), 0).xy;
+}
 fn time() -> f32 { return info.clock.x; }
 fn size() -> vec2f { return info.clock.yz; }
 fn value() -> vec4f { return info.values; }
 
 @fragment fn show(v: Out) -> @location(0) vec4f {
     // Every binding is used, whatever the pass leaves out.
-    _ = image; _ = linear; _ = info; _ = deep;
+    _ = image; _ = linear; _ = info; _ = deep; _ = moving;
     return vec4f(effect(v.uv), 1.0);
 }
