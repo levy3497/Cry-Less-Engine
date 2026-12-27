@@ -53,10 +53,6 @@ pub struct Follow {
     /// they come near, each passing by its own right. 0 steers around none.
     #[serde(default)]
     pub avoid: f32,
-    /// Keeps this far, between centers, from the other walkers: it steers aside as
-    /// they come near, each passing by its own right. 0 steers around none.
-    #[serde(default)]
-    pub avoid: f32,
     /// Saved with the rest, so that a loaded game searches in the same steps.
     route: Option<Route>,
 }
