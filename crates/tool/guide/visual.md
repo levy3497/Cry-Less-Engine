@@ -122,11 +122,12 @@ fn pool(w: &mut World) -> Id {
 
 - `Point`: `world` and `normal` (of the world), `local` (of the object, in meters), `uv`, `time` (game seconds) and `values` (the four numbers of the component).
 - `Surface`: `color`, `alpha`, `normal`, `roughness`, `metal`, `glow`, `through` (color of the sun that goes through from behind or wraps around, as in leaves and skin; goes through up to about 30 cm of thickness) and `sheen` (shine on edges seen from the side, as in cloth). It arrives with what the object would already have (color, texture, `Material`); change only what you want.
+- `picture(uv, level)` reads the object's own image anywhere, also in `displace`: that of its `Pattern::Image` or its model's texture, white without one; `level` 0.0 is the sharpest. Move, warp or repeat it, or keep in it data of your own: heights, a mask of where to dissolve, a table of colors.
 - Ready to call in `surface`: `as_water(at, base)` (small running waves), `as_skin`, `as_leaf` and `as_cloth`. E.g.: `return as_leaf(at, base);`.
 - Alpha below 0.5 cuts out, in the shadow too; with `Opacity`, it fades. The shadow does not know `base.color` or `base.normal`: cut by `local`, `uv`, `time` or `values`.
 - `displace` does not redo the normal (give yours in `surface`) nor changes collision, `describe` or clicks. A vertex that does not exist does not move: a box only has its corners; for waves use a `Model` with a dense mesh or a sphere.
 - It takes the place of `Pattern::Checker` and `Grid`; `Pattern::Image` and the model's texture arrive in `base.color`. It does not work on `Terrain`, particles or `Beam`; light probes see the object without it.
-- Your code sees only `Point`, `Surface`, the `as_*` looks and what it declares; the rest of the engine's shader is out of reach, so engine changes do not break it. Your functions may have any name.
+- Your code sees only `Point`, `Surface`, `picture`, the `as_*` looks and what it declares; the rest of the engine's shader is out of reach, so engine changes do not break it. Your functions may have any name.
 - WGSL with an error does not crash the game: the object comes out without the surface and `describe` warns `bad_surface` with the line. No `@binding` or `override`.
 - Cost: each surface is a separate draw, the scene stops choosing what is visible on the card and, if the code reads `at.time`, shadows are redone every step.
 

@@ -134,7 +134,12 @@ fn check(own: &str) -> Result<bool, String> {
     };
     let engine = include_str!("render.wgsl");
     // Alone with the public part first, so that nothing else of ours is in reach.
-    let (alone, info) = compiled(&format!("{own}\n{}", public(engine)))?;
+    // `picture` reads a binding of ours: a stand-in of the same shape.
+    let stand = match defines(own, "picture") {
+        true => "",
+        false => "fn picture(uv: vec2f, level: f32) -> vec4f { return vec4f(uv, level, 1.0); }",
+    };
+    let (alone, info) = compiled(&format!("{own}\n{}\n{stand}", public(engine)))?;
     let bound = alone
         .global_variables
         .iter()
@@ -262,6 +267,15 @@ mod tests {
         assert!(!green(drawn(&gone, None, false)[0]));
         let half = drawn(GREEN, Some(Opacity(0.5)), false)[0];
         assert!(half[1] > 60 && half[1] < 250, "{half:?}");
+        // The picture of an object without one is white, in both stages.
+        let own = "fn surface(at: Point, base: Surface) -> Surface {
+                var s = base;
+                s.color = vec3f(0.0);
+                s.glow = picture(at.uv, 0.0).rgb * vec3f(0.0, 1.0, 0.0);
+                return s;
+            }
+            fn displace(at: Point) -> vec3f { return picture(at.uv, 0.0).rgb * 0.0; }";
+        assert!(green(drawn(own, None, false)[0]));
         // A broken one is not used: the box keeps its red.
         let [middle, _] = drawn("fn surface() {}", None, false);
         assert!(middle[0] > middle[1], "{middle:?}");
@@ -373,6 +387,12 @@ mod tests {
             );
             assert!(check(&code).is_err(), "{inside}");
         }
+        let reads = "fn surface(at: Point, base: Surface) -> Surface {
+                var s = base;
+                s.color = picture(at.uv * 2.0, 0.0).rgb;
+                return s;
+            }";
+        assert_eq!(check(reads), Ok(false));
         // Names that the engine also has, one of them of an entry point.
         let own = "fn lit(x: f32) -> f32 { return x; }
             fn shadow (x: f32) -> f32 { return lit(x); }
