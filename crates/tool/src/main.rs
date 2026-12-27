@@ -238,7 +238,9 @@ impl Server {
         answer(cle::pack(p.project.as_ref()))
     }
 
-    #[tool(description = "Build a game and run it from the start, without a window")]
+    #[tool(
+        description = "Build a game and run it from the start, without a window. `build_s` is the seconds the build took"
+    )]
     fn start(&self, Parameters(p): Parameters<Project>) -> CallToolResult {
         self.with(|s| {
             s.release = p.release;
@@ -246,7 +248,9 @@ impl Server {
         })
     }
 
-    #[tool(description = "Rebuild after a code change and replay input up to the same point")]
+    #[tool(
+        description = "Rebuild after a code change and replay input up to the same point. `build_s` is the seconds the build took"
+    )]
     fn reload(&self) -> CallToolResult {
         self.with(Session::reload)
     }

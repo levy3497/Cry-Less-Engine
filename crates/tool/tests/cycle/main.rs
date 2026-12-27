@@ -131,7 +131,9 @@ fn edit_rebuild_and_return_to_the_same_point() {
     );
     assert_ne!(broken, good);
     std::fs::write(&main, broken).unwrap();
-    assert_eq!(session.reload().unwrap()["tick"], 47);
+    let reloaded = session.reload().unwrap();
+    assert_eq!(reloaded["tick"], 47);
+    assert!(reloaded["build_s"].as_f64().unwrap() > 0.0, "{reloaded}");
     assert_eq!(session.call(mark).unwrap(), marked);
     assert!(!gate_is_open(&mut session));
     let silent = session.call(json!({"op": "describe"})).unwrap();

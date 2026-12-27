@@ -15,8 +15,8 @@ O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, ro
 | Ferramenta | O que faz |
 | --- | --- |
 | `new` | cria um jogo mínimo numa pasta nova ou vazia |
-| `start` | compila e roda o jogo desde o primeiro passo |
-| `reload` | recompila e repete a entrada até o mesmo ponto; se não compilar, o jogo anterior continua |
+| `start` | compila e roda o jogo desde o primeiro passo; `build_s` diz quantos segundos a compilação levou |
+| `reload` | recompila e repete a entrada até o mesmo ponto, e diz em `build_s` o tempo da compilação; se não compilar, o jogo anterior continua |
 | `input` | define as teclas e os botões segurados, move o mouse e digita texto |
 | `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
 | `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos. Com `until` para antes, quando vem (`porta.Door.open=true`, `heroi.Pos.1<0`, `hit` ou o texto de um `tell`), e responde `reached`; com `watch` (`["heroi.Pos"]`) lista em `watched` cada mudança |
