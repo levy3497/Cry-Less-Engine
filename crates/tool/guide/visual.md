@@ -102,7 +102,8 @@ fn pool(w: &mut World) -> Id {
 ```
 
 - `Point`: `world` e `normal` (do mundo), `local` (do objeto, em metros), `uv`, `time` (segundos do jogo) e `values` (os quatro números do componente).
-- `Surface`: `color`, `alpha`, `normal`, `roughness`, `metal`, `glow`. Chega com o que o objeto já teria (cor, textura, `Material`); mude só o que quiser.
+- `Surface`: `color`, `alpha`, `normal`, `roughness`, `metal`, `glow`, `through` (cor do sol que atravessa por trás ou contorna, como em folha e pele; atravessa até uns 30 cm de espessura) e `sheen` (brilho nas bordas vistas de lado, como em tecido). Chega com o que o objeto já teria (cor, textura, `Material`); mude só o que quiser.
+- Prontas para chamar em `surface`: `as_water(at, base)` (ondas pequenas que correm), `as_skin`, `as_leaf` e `as_cloth`. Ex.: `return as_leaf(at, base);`.
 - Alfa abaixo de 0.5 recorta, também na sombra; com `Opacity`, apaga aos poucos. A sombra não conhece `base.color` nem `base.normal`: recorte por `local`, `uv`, `time` ou `values`.
 - `displace` não refaz a normal (dê a sua em `surface`) nem muda colisão, `describe` ou clique. Vértice que não existe não se move: caixa tem só os cantos; para onda use `Model` com malha densa ou esfera.
 - Toma o lugar de `Pattern::Checker` e `Grid`; `Pattern::Image` e a textura do modelo chegam em `base.color`. Não vale em `Terrain`, partículas nem `Beam`; as sondas de luz veem o objeto sem ela.

@@ -104,6 +104,39 @@ mod tests {
         return s;
     }";
 
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_ready_looks_change_how_the_light_answers() {
+        let drawn = |look_of: &str| {
+            let code =
+                format!("fn surface(at: Point, base: Surface) -> Surface {{ return {look_of}; }}");
+            let world = front(|w| {
+                // The sun behind the box, as it is for a leaf lit from behind.
+                w.sky.sun = [0.0, 0.6, -1.0];
+                let surface = w.load_surface(&code);
+                let values = [0.0; 4];
+                w.spawn((
+                    Pos::default(),
+                    Shape::Box([1.0, 1.0, 0.05]),
+                    Color([0.3, 0.8, 0.3]),
+                    Surfaced { surface, values },
+                ));
+            });
+            look(&world, [[50, 50]])[0][1]
+        };
+        let plain = drawn("base");
+        let leaf = drawn("as_leaf(at, base)");
+        assert!(leaf > plain.saturating_add(30), "{plain} {leaf}");
+        // Each of them compiles.
+        for code in [
+            "as_water(at, base)",
+            "as_skin(at, base)",
+            "as_cloth(at, base)",
+        ] {
+            assert!(drawn(code) > 0, "{code}");
+        }
+    }
+
     fn front(setup: impl FnOnce(&mut World)) -> World {
         world(|w| {
             (w.camera.eye, w.camera.target) = (FRONT, [0.0; 3]);
