@@ -46,6 +46,12 @@ pub struct Sky {
     /// changes, showing the old light meanwhile; each is made three times, once
     /// for each bounce. 0 makes all at once, which stops the game for a moment.
     pub probes_per_frame: f32,
+    /// With `Probes`, smooth surfaces inside the box mirror what is seen from
+    /// its middle, not the sky; `reflections` covers it where the screen can.
+    pub local_reflections: bool,
+    /// A better way to find the shade of `contact`, which reaches 1.5 metres
+    /// and is darker in corners than on what only stands near.
+    pub horizon_contact: bool,
     /// How much smooth surfaces mirror what is on the screen: 1 is as they would,
     /// 0 none. `Material::roughness` says which are smooth; a matte one mirrors
     /// nothing. What is off the screen or hidden is not mirrored. Needs the
@@ -122,6 +128,8 @@ impl Sky {
             focus: 0.0,
             soft: 0.0,
             probes_per_frame: 0.0,
+            local_reflections: false,
+            horizon_contact: false,
             reflections: 0.0,
             bounce: 0.0,
             antialias: 0.0,
