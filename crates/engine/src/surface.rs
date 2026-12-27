@@ -95,21 +95,46 @@ pub(crate) fn whole(own: &str, engine: &str) -> String {
     format!("{}\n{}", apart(own, engine), kept.join("\n"))
 }
 
-fn check(own: &str) -> Result<(), String> {
+/// Whether the game reads a `time`, its `Point`'s above all. `as_water` does too,
+/// but changes nothing that casts a shadow.
+fn reads_time(module: &naga::Module, info: &naga::valid::ModuleInfo) -> bool {
+    use naga::{Expression, TypeInner};
+    let own = module.functions.iter();
+    let mut own = own.filter(|(_, f)| f.name.as_deref() != Some("as_water"));
+    own.any(|(handle, function)| {
+        function.expressions.iter().any(|(_, one)| {
+            let Expression::AccessIndex { base, index } = *one else {
+                return false;
+            };
+            let mut of = info[handle][base].ty.inner_with(&module.types);
+            if let TypeInner::Pointer { base, .. } = *of {
+                of = &module.types[base].inner;
+            }
+            let TypeInner::Struct { members, .. } = of else {
+                return false;
+            };
+            let member = members.get(index as usize);
+            member.is_some_and(|m| m.name.as_deref() == Some("time"))
+        })
+    })
+}
+
+/// Whether it reads the time, or why it does not compile.
+fn check(own: &str) -> Result<bool, String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     if !defines(own, "surface") && !defines(own, "displace") {
         return Err("a surface defines `fn surface` or `fn displace`".into());
     }
     let compiled = |code: &str| {
         let module = naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code))?;
-        Validator::new(ValidationFlags::all(), Capabilities::MULTISAMPLED_SHADING)
+        let info = Validator::new(ValidationFlags::all(), Capabilities::MULTISAMPLED_SHADING)
             .validate(&module)
             .map_err(|e| e.emit_to_string(code))?;
-        Ok::<_, String>(module)
+        Ok::<_, String>((module, info))
     };
     let engine = include_str!("render.wgsl");
     // Alone with the public part first, so that nothing else of ours is in reach.
-    let alone = compiled(&format!("{own}\n{}", public(engine)))?;
+    let (alone, info) = compiled(&format!("{own}\n{}", public(engine)))?;
     let bound = alone
         .global_variables
         .iter()
@@ -118,7 +143,7 @@ fn check(own: &str) -> Result<(), String> {
         return Err("a surface cannot have `@binding`, `override` or entry points".into());
     }
     compiled(&whole(own, engine))?;
-    Ok(())
+    Ok(reads_time(&alone, &info))
 }
 
 impl World {
@@ -127,11 +152,12 @@ impl World {
     /// light, and `fn displace(at: Point) -> vec3f`, which moves each vertex, in metres
     /// of the world. One that does not compile is not used, and `describe` warns.
     pub fn load_surface(&mut self, wgsl: &str) -> Surface {
+        let checked = check(wgsl);
         self.surfaces.push(Arc::new(Loaded {
+            timed: checked == Ok(true),
             code: wgsl.to_owned(),
-            error: check(wgsl).err(),
+            error: checked.err(),
             moves: defines(wgsl, "displace"),
-            timed: wgsl.contains("time"),
         }));
         Surface(self.surfaces.len() - 1)
     }
@@ -303,6 +329,35 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_is_timed_only_when_it_reads_the_time() {
+        let timed = |body: &str| {
+            let code = format!(
+                "fn clock(p: Point) -> f32 {{ return p.time; }}
+                fn surface(at: Point, base: Surface) -> Surface {{ {body} }}"
+            );
+            // Without the helper, which by itself reads the time.
+            let code = if body.contains("clock(") {
+                code
+            } else {
+                code.lines().skip(1).collect()
+            };
+            let mut world = World::default();
+            let surface = world.load_surface(&code);
+            assert_eq!(world.surfaces[surface.0].error, None, "{code}");
+            world.surfaces[surface.0].timed
+        };
+        assert!(!timed("let lifetime = at.uv.x; return base;"));
+        assert!(!timed("/* time */ return as_water(at, base);"));
+        for reads in [
+            "var s = base; s.alpha = at.time; return s;",
+            "var p = at; var s = base; s.alpha = p.time; return s;",
+            "var s = base; s.alpha = clock(at); return s;",
+        ] {
+            assert!(timed(reads), "{reads}");
+        }
+    }
+
+    #[test]
     fn a_surface_sees_only_the_public_part_of_the_engine() {
         for inside in [
             "f32(arrayLength(&lamps))",
@@ -326,17 +381,17 @@ mod tests {
                 s.alpha = shadow(1.0);
                 return s;
             }";
-        assert_eq!(check(own), Ok(()));
+        assert_eq!(check(own), Ok(false));
     }
 
     #[test]
     fn a_surface_is_checked_and_the_error_tells_its_own_line() {
         let good = "fn surface(at: Point, base: Surface) -> Surface {\n    var s = base;\n    \
                     s.color = vec3f(at.uv, at.time);\n    return s;\n}";
-        assert_eq!(check(good), Ok(()));
+        assert_eq!(check(good), Ok(true));
         let moved = "fn displace(at: Point) -> vec3f { return at.normal * at.values.x; }";
-        assert_eq!(check(moved), Ok(()));
-        assert_eq!(check(&format!("{good}\n{moved}")), Ok(()));
+        assert_eq!(check(moved), Ok(false));
+        assert_eq!(check(&format!("{good}\n{moved}")), Ok(true));
         for (bad, why) in [
             (good.replace("at.uv", "nothing"), "nothing"),
             (good.replace("fn surface", "fn other"), "defines"),
