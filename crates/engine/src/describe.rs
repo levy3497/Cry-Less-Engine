@@ -498,7 +498,7 @@ fn effects_off(world: &World) -> bool {
         || sky.taa
         || sky.smaa
         || numbers.iter().any(|&v| v != 0.0)
-        || !world.effect.is_empty()
+        || !world.passes.is_empty()
         || world.panorama.is_some();
     asked && !cfg!(feature = "effects")
 }
@@ -653,8 +653,10 @@ pub(crate) fn describe(
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
     let mut told = idle(world);
-    if let Err(error) = crate::effect::check(&world.effect) {
-        told.push(json!({"code": "bad_effect", "error": error}));
+    for (i, pass) in world.passes.iter().enumerate() {
+        if let Err(error) = crate::effect::check(&pass.code) {
+            told.push(json!({"code": "bad_effect", "pass": i, "error": error}));
+        }
     }
     for (i, one) in world.surfaces.iter().enumerate() {
         if let Some(error) = &one.error {
@@ -698,7 +700,7 @@ pub(crate) fn describe(
         "texts": texts,
         "warnings": warnings,
     });
-    // The camera, the sky, the reach of the shadows and the effect, as `set` takes them.
+    // The camera, the sky, the reach of the shadows and the passes, as `set` takes them.
     if let (Some(data), Value::Object(mut now)) =
         (data.as_object_mut(), crate::live::settings(world))
     {
@@ -882,7 +884,8 @@ mod tests {
 
     #[test]
     fn a_broken_effect_of_the_code_is_told() {
-        let mut g = Game::new().setup(|w| w.effect = "fn effect() {}".into());
+        let mut g =
+            Game::new().setup(|w| w.passes = vec![crate::ScreenPass::new("fn effect() {}")]);
         let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
         assert!(told.contains("bad_effect"), "{told}");
     }

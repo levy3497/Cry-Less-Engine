@@ -78,6 +78,7 @@ Os registros de 0004 a 0062 tratam da primeira engine, com cenas em JSON, que o 
 - [0062 — Controle alternado](0062-switched-control.md)
 - [0063 — Jogo em Rust, programado por agentes](0063-rewrite-for-agents.md)
 - [0064 — Shader de superfície do jogo](0064-surface-shaders.md)
+- [0065 — Passes de tela em cadeia](0065-screen-passes.md)
 
 ## Modelo
 

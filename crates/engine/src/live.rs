@@ -6,7 +6,7 @@ use serde_json::{Value, from_value, json};
 
 /// What `set` reaches in the world, and `describe` tells, under the names of its fields.
 pub(crate) fn settings(w: &World) -> Value {
-    plain(json!({"camera": w.camera, "effect": w.effect, "shadows": w.shadows, "sky": w.sky}))
+    plain(json!({"camera": w.camera, "passes": w.passes, "shadows": w.shadows, "sky": w.sky}))
 }
 
 /// Every `f32` as it is written in the code: 0.8, not 0.800000011920929. It reads
@@ -69,7 +69,7 @@ impl Game {
                     format!("`{field}` does not exist; `{head}` has {}", has.join(", "))
                 }
                 None => format!(
-                    "`{field}` is not in the world, which has `camera`, `effect`, `shadows` \
+                    "`{field}` is not in the world, which has `camera`, `passes`, `shadows` \
                      and `sky`; for a component, `name` or `id` is required"
                 ),
             });
@@ -77,18 +77,22 @@ impl Game {
         if !fits(value) {
             return Err(format!("`{field}`: a number is too large"));
         }
-        if let ("effect", Some(source)) = (field, value.as_str()) {
-            crate::effect::check(source).map_err(|e| format!("`effect` does not compile: {e}"))?;
-        }
         let was = std::mem::replace(slot, value.clone());
         let (whole, w) = (all[head].take(), &mut self.world);
+        let told = |e: serde_json::Error| format!("`{field}`: {e}");
         match head {
-            "camera" => from_value(whole).map(|new| w.camera = new),
-            "effect" => from_value(whole).map(|new| w.effect = new),
-            "shadows" => from_value(whole).map(|new| w.shadows = new),
-            _ => from_value(whole).map(|new| w.sky = new),
+            "camera" => w.camera = from_value(whole).map_err(told)?,
+            "passes" => {
+                let passes: Vec<crate::ScreenPass> = from_value(whole).map_err(told)?;
+                for (i, pass) in passes.iter().enumerate() {
+                    crate::effect::check(&pass.code)
+                        .map_err(|e| format!("`passes.{i}` does not compile: {e}"))?;
+                }
+                w.passes = passes;
+            }
+            "shadows" => w.shadows = from_value(whole).map_err(told)?,
+            _ => w.sky = from_value(whole).map_err(told)?,
         }
-        .map_err(|e| format!("`{field}`: {e}"))?;
         // This may also have changed what an earlier `set` left, as `sky` does to `sky.bloom`.
         let all = settings(w);
         self.live.insert(field.into(), Value::Null);
@@ -127,7 +131,7 @@ impl Game {
     pub(crate) fn shot_with(&mut self, request: &Value) -> Result<Value, String> {
         let before = self.picture(request)?;
         let w = &mut self.world;
-        let (camera, sky, shadows, effect) = (w.camera, w.sky, w.shadows, w.effect.clone());
+        let (camera, sky, shadows, passes) = (w.camera, w.sky, w.shadows, w.passes.clone());
         let marks = std::mem::take(&mut w.changes.now);
         let live = self.live.clone();
         let mut undo = vec![];
@@ -136,7 +140,7 @@ impl Game {
         for undo in undo.into_iter().rev() {
             undo(&mut w.ecs);
         }
-        (w.camera, w.sky, w.shadows, w.effect) = (camera, sky, shadows, effect);
+        (w.camera, w.sky, w.shadows, w.passes) = (camera, sky, shadows, passes);
         w.changes.now = marks;
         self.live = live;
         let (set, after) = made?;
@@ -279,11 +283,14 @@ mod tests {
         set(&mut g, "camera.eye", json!([1, 2, 3]));
         set(&mut g, "shadows", json!(30));
         let effect = "fn effect(uv: vec2f) -> vec3f { return color(uv); }";
-        set(&mut g, "effect", json!(effect));
+        set(&mut g, "passes", json!([{"code": effect}]));
         let w = &g.world;
         assert_eq!((w.sky.bloom, w.sky.fog.color), (0.8, [0.0, 1.0, 0.0]));
         assert_eq!((w.camera.eye, w.shadows), ([1.0, 2.0, 3.0], 30.0));
-        assert_eq!((w.camera.fov_degrees, w.effect.as_str()), (50.0, effect));
+        assert_eq!(
+            (w.camera.fov_degrees, w.passes[0].code.as_str()),
+            (50.0, effect)
+        );
 
         // `describe` tells the same values under the same names.
         let before = super::settings(&g.world);
@@ -295,7 +302,11 @@ mod tests {
         for (field, value, why) in [
             ("sky.blom", json!(1), "background, bloom"),
             ("Pos", json!([0, 0, 0]), "`name` or `id`"),
-            ("effect", json!("fn effect() {}"), "does not compile"),
+            (
+                "passes",
+                json!([{"code": "fn effect() {}"}]),
+                "does not compile",
+            ),
             ("sky.bloom", json!("much"), "expected f32"),
             ("sky.bloom", json!(1e300), "too large"),
             ("sky.bloom", json!(null), "expected f32"),

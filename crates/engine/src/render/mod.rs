@@ -219,7 +219,7 @@ pub(crate) struct Gathered {
     #[cfg(feature = "effects")]
     scale: f32,
     #[cfg(feature = "effects")]
-    effect: String,
+    passes: Vec<crate::ScreenPass>,
 }
 
 impl Gathered {
@@ -973,7 +973,7 @@ impl Renderer {
             #[cfg(feature = "effects")]
             scale: world.render_scale,
             #[cfg(feature = "effects")]
-            effect: world.effect.clone(),
+            passes: world.passes.clone(),
         }
     }
 
@@ -1006,7 +1006,7 @@ impl Renderer {
             #[cfg(feature = "effects")]
             scale,
             #[cfg(feature = "effects")]
-            effect,
+            passes,
         } = gathered;
         #[cfg(feature = "effects")]
         let (width, height) = size;
@@ -1168,7 +1168,7 @@ impl Renderer {
             || scale < 1.0
             || glass
             || sky.smooth
-            || !effect.is_empty()
+            || !passes.is_empty()
             || sky.antialias > 0.0
             || sky.taa
             || sky.smaa
@@ -1178,8 +1178,8 @@ impl Renderer {
             let post = self
                 .post
                 .get_or_insert_with(|| post::Post::new(&self.device, format));
-            let effect = post.effect(&self.device, &effect);
-            after = real || effect || sky.smooth;
+            let run = post.passes(&self.device, &passes, real);
+            after = real || run || sky.smooth;
             after |= whole_image(&sky) || sky.taa || sky.smaa || glass;
             // As large as the device takes.
             let most = self.device.limits().max_texture_dimension_2d;
@@ -2763,20 +2763,43 @@ pub(crate) mod tests {
     #[cfg(feature = "effects")]
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]
-    fn the_games_own_effect_runs_and_a_broken_one_is_left_out() {
+    fn the_games_own_passes_run_in_order_and_a_broken_one_is_left_out() {
+        use crate::ScreenPass;
         let mut world = world(|w| {
             dark(w);
             w.sky.background = [0.0; 3];
         });
-        world.effect = "fn effect(uv: vec2f) -> vec3f { return 1.0 - color(uv); }".into();
+        let invert = "fn effect(uv: vec2f) -> vec3f { return 1.0 - color(uv); }";
+        world.passes = vec![ScreenPass::new(invert)];
+        assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
+        // The second reads what the first drew, and its own numbers.
+        let tint = "fn effect(uv: vec2f) -> vec3f { return color(uv) * value().rgb; }";
+        let tint = ScreenPass {
+            values: [1.0, 0.0, 0.0, 0.0],
+            ..ScreenPass::new(tint)
+        };
+        world.passes.push(tint.clone());
+        assert!(near(look(&world, [[50, 50]])[0], [255, 0, 0], 2));
+        // One before the tone runs first, wherever it is in the list.
+        world.passes = vec![
+            tint,
+            ScreenPass {
+                before_tone: true,
+                ..ScreenPass::new(invert)
+            },
+        ];
+        assert!(near(look(&world, [[50, 50]])[0], [255, 0, 0], 2));
+        // Nothing is there, so it is far; the camera is at a known place.
+        let far = "fn effect(uv: vec2f) -> vec3f { return vec3f(step(50.0, depth(uv))); }";
+        world.passes = vec![ScreenPass::new(far)];
         assert!(near(look(&world, [[50, 50]])[0], [255; 3], 2));
         // The second one compiles, but nothing fills its texture.
         for bad in [
             "fn effect(uv: vec2f) -> vec3f { return nothing; }",
-            "@group(0) @binding(3) var t: texture_2d<f32>;
+            "@group(0) @binding(9) var t: texture_2d<f32>;
             fn effect(uv: vec2f) -> vec3f { return textureLoad(t, vec2i(), 0).rgb; }",
         ] {
-            world.effect = bad.into();
+            world.passes = vec![ScreenPass::new(bad)];
             assert!(near(look(&world, [[50, 50]])[0], [0; 3], 2));
         }
     }

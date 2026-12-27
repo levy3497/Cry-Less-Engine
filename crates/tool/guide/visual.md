@@ -45,13 +45,13 @@ As letras têm `16 * size` de altura numa tela de 540; a linha que não cabe na 
 - A emissão de um `.glb` brilha no escuro, inteira ou só onde a textura de emissão diz (olhos, telas, janelas). O `glow` do `Material` soma por cima. Não ilumina em volta: ponha um `Light`.
 - Material meio transparente num `.glb` (`BLEND`: vidro, véu, cabelo) mistura com o que está atrás pelo alfa da imagem. Duas camadas dele no mesmo modelo podem sair na ordem errada: para folha e grade, use recorte (`MASK`).
 - Os itens abaixo (brilho, bordas, `exposure`, `auto_exposure`, `contact`, `focus`, `reflections`, `bounce`, `Probes`, `antialias`, `msaa`, `taa`, `smaa`, `saturation`, `contrast`, `warmth`,
-  `shafts`, `motion_blur`, `w.effect`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
+  `shafts`, `motion_blur`, `w.passes`) pedem a feature `effects` no `Cargo.toml` do jogo; sem ela, `describe` avisa `effects_off`.
 - Em `bloom`, `exposure`, `contact` e `soft`, 0 desliga e 1 é o normal: ligue só os que servem à cena, e ache a força com `compare`.
 - Brilho: `w.sky.bloom` espalha a luz do que é quase branco (lâmpada, `glow`). Bordas lisas: `w.sky.smooth = true;`. Texto e menus ficam nítidos.
 - Visual realista: `w.sky.exposure`. A luz passa do branco e uma curva de filme a traz de volta. Tetos, não metas: `sun_color` acima de 1.3, `ambient` acima de 0.2 ou lâmpada acima de 4.0 tende a lavar as cores. `Material` com `metal: Some(1.0)` vira metal, que reflete o céu (quanto menor `roughness`, mais espelho). O modelo usa o metal, a rugosidade (número e mapa) e a oclusão do próprio GLB; o `Material` troca só o que disser, então `Material { glow, ..Material::default() }` acende o modelo e mantém o resto. `w.sky.ambient` é a luz de cima e `w.sky.ground` a de baixo.
 - Exposição automática: `w.sky.auto_exposure = 1.0`, junto com `exposure`. Lugar escuro clareia e claro escurece, até 8 vezes, em cerca de um segundo de jogo; 0.5 faz metade. `exposure` vira o ajuste por cima. Noite que deve ficar escura: use menos, ou nada. O `shot` já sai adaptado.
 - Sombra nos cantos e sob o que encosta: `w.sky.contact`. Foco de câmera: `w.sky.focus`, em metros até o que fica nítido; 0 deixa tudo nítido.
-- Efeito de tela próprio: `w.effect` recebe WGSL com `fn effect(uv: vec2f) -> vec3f`, e pode chamar `color(uv)`, `time()` e `size()`. O que não muda nada é `"fn effect(uv: vec2f) -> vec3f { return color(uv); }"`: parta dele e escreva o que o seu jogo pede, se pedir. Não pode ter `@binding` nem `override` próprios. Ache o efeito ao vivo com `set` (`field` `effect`), que responde o erro com a linha; no código, um que não compila é ignorado e `describe` avisa `bad_effect`. Não entra no save.
+- Efeitos de tela próprios: `w.passes`, veja "Passes de tela".
 - Reflexo de objetos: `w.sky.reflections` espelha nas superfícies lisas (`Material` com `roughness` baixo; `metal` espelha mais) o que aparece na tela. O que está fora dela ou escondido não reflete.
 - Luz rebatida: `w.sky.bounce` leva a luz e a cor de uma superfície para as vizinhas (até 2 m, só do que aparece na tela).
 - MSAA: `w.sky.msaa = true` amostra 4 vezes a borda de cada objeto; mais barato que `antialias`.
@@ -107,3 +107,30 @@ fn pool(w: &mut World) -> Id {
 - Toma o lugar de `Pattern::Checker` e `Grid`; `Pattern::Image` e a textura do modelo chegam em `base.color`. Não vale em `Terrain`, partículas nem `Beam`; as sondas de luz veem o objeto sem ela.
 - WGSL com erro não derruba o jogo: o objeto sai sem a superfície e `describe` avisa `bad_surface` com a linha. Sem `@binding` nem `override`.
 - Custo: cada superfície é um desenho à parte, a cena deixa de escolher o visível na placa e, se o código usa `time`, as sombras são refeitas a cada passo.
+
+## Passes de tela
+
+`w.passes` é uma lista de efeitos seus sobre a imagem, na ordem, sob textos e menus (feature `effects`). Cada um lê o que o anterior desenhou.
+
+```rust
+use cryless::{ScreenPass, World};
+
+/// O que está longe fica cinza.
+fn faded(w: &mut World) {
+    w.passes = vec![ScreenPass::new(
+        "fn effect(uv: vec2f) -> vec3f {
+            let c = color(uv);
+            let far = smoothstep(value().x, value().x * 2.0, depth(uv));
+            return mix(c, vec3f(dot(c, vec3f(0.33))), far);
+        }",
+    )];
+    w.passes[0].values = [20.0, 0.0, 0.0, 0.0];
+}
+```
+
+- O código define `fn effect(uv: vec2f) -> vec3f`; `uv` vai de 0 a 1, do canto de cima à esquerda. Pode chamar `color(uv)`, `depth(uv)` (metros da câmera até o sólido visto ali), `place(uv)` (o ponto no mundo), `time()`, `size()` e `value()`.
+- `before_tone: true` roda antes da curva de filme e do brilho: com `sky.exposure`, `color` é a luz e passa de 1. O padrão roda na cor pronta. Todos os de antes rodam antes dos outros.
+- `values` muda a cada quadro sem compilar de novo: mude os números, não o texto do código.
+- Vidro e o que é meio transparente não entram em `depth`. Onde não há nada, `depth` é muito grande.
+- Não pode ter `@binding` nem `override` próprios. Ache o passe ao vivo com `set` (`field` `passes`), que responde o erro com a linha; no código, um que não compila é ignorado e `describe` avisa `bad_effect`. Não entram no save.
+- Cada passe desenha a tela inteira: em placa fraca, meça com `draw_time`.

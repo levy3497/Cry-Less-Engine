@@ -31,7 +31,7 @@ A lista `warnings` diz o que parece errado agora. Cada item tem um `code`:
 
 Em `describe`, um objeto com `hidden_by` tem o centro atrás de outro, mesmo com `view` `inside`. Só conta o que tem colisão.
 
-`bad_effect`: `World::effect` não compila e não é desenhado; `error` traz o erro do shader.
+`bad_effect`: o passe `pass` de `World::passes` não compila e não é desenhado; `error` traz o erro do shader.
 
 `effects_off`: o jogo ligou um efeito sem a feature `effects`, e nada dele é desenhado.
 
