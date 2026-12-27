@@ -71,6 +71,7 @@ fn pyramid(w: &mut World) -> Result<Id, String> {
 - Three indices per triangle, counterclockwise seen from the front; the back is not drawn.
 - Empty `normals` are computed: smooth where triangles share the position, hard where each has its own. `uvs` and `colors` are optional; texture comes from the `Material` (`Pattern::Image`), and `Surfaced` works.
 - An index out of range, a list of the wrong size or a non-finite number give `Err` with the reason.
+- A mesh that changes: `w.set_mesh(&model, &mesh)?` gives the same model other triangles, shown and collided with from the next step (waves, cloth, digging, a trail). Keep in components what it is made from, so that it can be made again after a load.
 - The save keeps the identifier, not the triangles: create the same meshes, in the same order, in `setup`. Those created during the game are gone on reopening. `unload_model` releases.
 
 ## Files
