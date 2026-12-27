@@ -628,6 +628,7 @@ pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) 
         made: BTreeMap::new(),
         touching,
         pairs: pairs.into_iter().collect(),
+        forced: vec![],
     };
     for (id, handle, collider, pos, turn, before, speed, mass) in made {
         let (Some(body), Some(shape)) = (
