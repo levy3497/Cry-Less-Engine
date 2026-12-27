@@ -579,7 +579,7 @@ impl Post {
             source = &images.moved;
         }
         let flip = self.flip.replace(1 - self.flip.get());
-        let own = |slot| {
+        let own = |slot: usize| {
             let found = self.past.iter().find(|one| one.0.0 == slot);
             found.map(|one| &one.1)
         };
