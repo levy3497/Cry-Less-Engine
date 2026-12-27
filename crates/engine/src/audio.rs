@@ -334,6 +334,16 @@ impl World {
         Sound::new(self.parts.audio.sounds.len() - 1)
     }
 
+    /// A sound made by the game's own code: numbers from -1 to 1, `rate` of them a
+    /// second for each channel, one (mono) or two (left then right, in turn). For
+    /// what no file has: a tone by a rule, a motor to speed up and down, noise, a
+    /// voice put together. Like `load_sound` in all else: make them in `setup`, in
+    /// the same order every time.
+    #[track_caller]
+    pub fn add_sound(&mut self, rate: u32, channels: u16, samples: &[f32]) -> Sound {
+        self.load_sound(wav(rate, channels, samples))
+    }
+
     /// The name `Play::played` and `Play::playing` know a sound by. A sound of
     /// `sound_file` already goes by the name of its file.
     pub fn name_sound(&mut self, sound: &Sound, name: &str) {
@@ -651,6 +661,30 @@ impl<B: Backend<Settings: Default>> Speakers<B> {
             self.early.clear();
         }
     }
+}
+
+/// The samples as a WAV file in memory, 16 bits each, for the same way in as a file.
+fn wav(rate: u32, channels: u16, samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let block = channels * 2;
+    let mut file = Vec::with_capacity(44 + data as usize);
+    file.extend(b"RIFF");
+    file.extend((36 + data).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    // Plain integers.
+    file.extend(1u16.to_le_bytes());
+    file.extend(channels.to_le_bytes());
+    file.extend(rate.to_le_bytes());
+    file.extend((rate * u32::from(block)).to_le_bytes());
+    file.extend(block.to_le_bytes());
+    file.extend(16u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(data.to_le_bytes());
+    for &v in samples {
+        file.extend(((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    file
 }
 
 #[cfg(test)]
@@ -1197,5 +1231,16 @@ mod tests {
         assert_eq!(first, play(true));
         assert_eq!(first.1.as_array().unwrap().len(), 4);
         assert_eq!(play(false), (first.0, json!([])));
+    }
+}
+
+#[cfg(test)]
+mod made {
+    #[test]
+    fn a_sound_made_by_code_is_taken_and_plays() {
+        let mut w = crate::World::default();
+        let tone: Vec<f32> = (0..8000).map(|i| (i % 20) as f32 / 10.0 - 1.0).collect();
+        let sound = w.add_sound(8000, 1, &tone);
+        w.play(sound);
     }
 }
