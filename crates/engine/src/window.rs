@@ -96,6 +96,8 @@ struct Screen {
     painter: Option<Painter>,
     /// Of the canvas, in pixels.
     size: (u32, u32),
+    /// What the renderer had drawn when the last frame began.
+    draws: usize,
     captured: bool,
     shape: Cursor,
     image: Option<Arc<CursorImage>>,
@@ -168,6 +170,7 @@ impl Screen {
             }),
             painter: None,
             size,
+            draws: 0,
             captured: false,
             shape: Cursor::default(),
             image: None,
@@ -247,7 +250,7 @@ impl Screen {
     }
 
     /// False when there was nothing to draw on, such as a minimized window.
-    fn draw(&mut self, game: &Game) -> Result<bool, String> {
+    fn draw(&mut self, game: &mut Game) -> Result<bool, String> {
         if let Some(why) = self.lost.get() {
             return Err(why.clone());
         }
@@ -263,6 +266,11 @@ impl Screen {
         let renderer = &mut canvas.renderer;
         let mut encoder = renderer.device.create_command_encoder(&Default::default());
         let gathered = renderer.gather(&game.world, self.size, &mut encoder);
+        // The draws are of the frame before, the only one already painted.
+        let stats = &mut game.world.stats;
+        let draws = renderer.drawn();
+        stats.draws = draws - std::mem::replace(&mut self.draws, draws);
+        (stats.objects, stats.culled) = gathered.counts();
         let job = Job {
             canvas,
             gathered,
@@ -504,6 +512,7 @@ impl ApplicationHandler for App {
             }),
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
+                self.game.world.stats.seconds = now.duration_since(self.last).as_secs_f32();
                 self.owed += now.duration_since(self.last).as_secs_f64();
                 self.owed = self.owed.min(f64::from(MAX_CATCH_UP) * STEP);
                 self.last = now;
@@ -541,7 +550,7 @@ impl ApplicationHandler for App {
                 screen.follow(events, &self.game.world.input);
                 let far = (self.owed / STEP).clamp(0.0, 1.0) as f32;
                 self.between.apply(&mut self.game.world, far);
-                let drawn = screen.draw(&self.game);
+                let drawn = screen.draw(&mut self.game);
                 self.between.undo(&mut self.game.world);
                 match drawn {
                     Ok(true) => self.frames += 1,

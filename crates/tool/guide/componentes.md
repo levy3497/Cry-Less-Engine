@@ -122,6 +122,21 @@ fn game() -> Game {
 - `set_time_scale` deixa lentas a física, as rotas e a animação, de 0.01 a 1. Sons, menus e a contagem de passos não mudam.
 - `Timer::once` acaba uma vez (`finished`), `Timer::every` repete. Guarde-o em um componente ou global.
 
+## Ritmo do quadro
+
+`w.frame_stats()` conta o último quadro da janela: `seconds` (tempo real, com a espera da tela), `draws`, `objects`, `culled`. Serve só para escolher qualidade visual:
+
+```rust
+use cryless::World;
+
+/// Metade das faíscas quando o quadro passa de 1/50 de segundo.
+fn sparks(w: &World) -> usize {
+    if w.frame_stats().seconds > 0.02 { 20 } else { 40 }
+}
+```
+
+Nunca use em regra, estado salvo ou sorteio: o tempo real muda de uma vez para outra. Em teste e sem janela tudo vale zero; para medir aí, use `draw_time`.
+
 ## Mundo grande: regiões
 
 Para o que está em memória não crescer com o mapa, declare pedaços do mundo. A engine constrói o pedaço quando `camera.target` chega a `radius` metros do centro e o apaga quando passa de 1,25 vezes isso, soltando os modelos que só ele pediu.
