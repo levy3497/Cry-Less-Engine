@@ -1541,7 +1541,9 @@ mod tests {
         // One seen, one behind the camera.
         for eye_side in [0.0, 2.0] {
             let at = Vec3::from(w.camera.target).lerp(w.camera.eye.into(), eye_side);
-            w.spawn((Pos(at.into()), Shape::Box([0.5; 3]), surface));
+            let values = [0.0; 4];
+            let own = Surfaced { surface, values };
+            w.spawn((Pos(at.into()), Shape::Box([0.5; 3]), own));
         }
         let mut poses = Poses {
             culled_by_gpu: true,
