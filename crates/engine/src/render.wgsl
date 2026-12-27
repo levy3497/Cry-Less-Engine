@@ -1,8 +1,9 @@
 struct Frame {
     view: mat4x4f,
     // One for each cascade of the sun's shadows. In reach: how far from the eye it
-    // goes, then the bias of the depth and the offset along the normal.
-    shade: array<mat4x4f, 3>, reach: array<vec4f, 3>,
+    // goes, then the bias of the depth, the offset along the normal and, with
+    // `Sky::fine_shadows`, how much of the map a metre is.
+    shade: array<mat4x4f, 4>, reach: array<vec4f, 4>,
     // The count of lamps is in w; in that of the sun, 1 when light adds up linearly.
     eye: vec4f,
     // In the w of the sun's color, 1 for the realistic look; in that of the ambient
@@ -350,14 +351,45 @@ fn bumped(n: vec3f, world: vec3f, uv: vec2f, map: vec3f) -> vec3f {
     let facing = sign(dot(across, over));
     return normalize(mat3x3f(u * scale * facing, -v * scale * facing, n) * (map * 2.0 - 1.0));
 }
+// How many metres above the surface what shades it is, or -1 with nothing near.
+// Only by comparisons, which every graphics API allows on a map of shadows.
+fn occluder(i: i32, uv: vec2f, at: f32, reach: f32) -> f32 {
+    // The depth that one metre is: the bias is 8 cm of it.
+    let metre = frame.reach[i].y / 0.08;
+    var above = array<f32, 5>(0.0, 0.3, 1.2, 4.0, 12.0);
+    var first = 0.0;
+    var gap = 0.0;
+    for (var n = 0; n < 5; n++) {
+        var shaded = 0.0;
+        for (var k = 0; k < 8; k++) {
+            let angle = f32(k) * 2.39996;
+            let step = vec2f(cos(angle), sin(angle)) * sqrt((f32(k) + 0.5) / 8.0) * reach;
+            shaded += 1.0 - textureSampleCompareLevel(shadows, compare, uv + step, i, at - above[n] * metre);
+        }
+        if n == 0 {
+            if shaded == 0.0 { return -1.0; }
+            first = shaded;
+        } else {
+            gap += (above[n] - above[n - 1]) * min(shaded / first, 1.0);
+        }
+    }
+    return gap;
+}
 // How much of the sun one cascade lets through.
 fn open_in(i: i32, world: vec3f, normal: vec3f, soft: f32) -> f32 {
     let p = (frame.shade[i] * vec4f(world + normal * frame.reach[i].z, 1.0)).xyz;
     let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
     let at = p.z - frame.reach[i].y;
     if soft == 0.0 { return textureSampleCompareLevel(shadows, compare, uv, i, at); }
-    // shortcut: the softness is in texels, so it is wider in the far cascades.
-    let reach = soft * 7.0 / f32(textureDimensions(shadows).x);
+    // Without `Sky::fine_shadows` the softness is in texels, so it is wider in the
+    // far cascades. With it, in metres, and wider the farther what shades is.
+    var reach = soft * 7.0 / f32(textureDimensions(shadows).x);
+    let metre = frame.reach[i].w;
+    if metre > 0.0 {
+        let gap = occluder(i, uv, at, soft * 0.25 * metre);
+        if gap < 0.0 { return 1.0; }
+        reach = max(soft * (0.02 + 0.03 * gap) * metre, 1.5 / f32(textureDimensions(shadows).x));
+    }
     var lit = 0.0;
     for (var k = 0; k < 16; k++) {
         let angle = f32(k) * 2.39996;
@@ -370,11 +402,11 @@ fn open_in(i: i32, world: vec3f, normal: vec3f, soft: f32) -> f32 {
 // one, and that of the last one into no shadow.
 fn sunlit(world: vec3f, normal: vec3f, soft: f32) -> f32 {
     let away = distance(world, frame.eye.xyz);
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < 4; i++) {
         let fade = clamp((away / frame.reach[i].x - 0.9) * 10.0, 0.0, 1.0);
         if fade == 1.0 { continue; }
         var next = 1.0;
-        if fade > 0.0 && i < 2 { next = open_in(i + 1, world, normal, soft); }
+        if fade > 0.0 && i < 3 && frame.reach[min(i + 1, 3)].x > frame.reach[i].x { next = open_in(i + 1, world, normal, soft); }
         return mix(open_in(i, world, normal, soft), next, fade);
     }
     return 1.0;
@@ -429,13 +461,23 @@ fn painted(base: vec3f, world: vec3f, normal: vec3f, across: vec3f, down: vec3f)
     }
     return color;
 }
-// Where the lamps that may reach a point, or anything between it and the eye, are
-// listed: the first and how many.
-fn near_lamps(world: vec3f) -> vec2u {
+// The part of the screen, of 16 by 9, that a point is in.
+fn screen_part(world: vec3f) -> u32 {
     let p = frame.view * vec4f(world, 1.0);
     let at = p.xy / p.w * vec2f(0.5, -0.5) + 0.5;
     let part = vec2u(clamp(at * vec2f(16.0, 9.0), vec2f(0.0), vec2f(15.0, 8.0)));
-    let i = (part.y * 16u + part.x) * 2u;
+    return part.y * 16u + part.x;
+}
+// Where the lamps that may reach a point, or anything between it and the eye, are
+// listed: the first and how many.
+fn near_lamps(world: vec3f) -> vec2u {
+    let i = screen_part(world) * 2u;
+    return vec2u(reaching[i], reaching[i + 1u]);
+}
+// The same for the point alone: the list of its shell around the eye.
+fn lamps_at(world: vec3f) -> vec2u {
+    let shell = u32(min(log2(max(distance(world, frame.eye.xyz), 1.0)), 7.0));
+    let i = 288u + (screen_part(world) * 8u + shell) * 2u;
     return vec2u(reaching[i], reaching[i + 1u]);
 }
 // How much of a lamp goes this way from it: all, but for a `Spot`.
@@ -456,7 +498,7 @@ fn thrown(i: u32, way: vec3f) -> vec3f {
 // The light that the air between the eye and a point sends to the eye.
 fn aired(world: vec3f, pixel: vec2f) -> vec3f {
     let way = world - frame.eye.xyz;
-    let far = min(length(way), frame.reach[2].x);
+    let far = min(length(way), frame.reach[3].x);
     let to = way / max(length(way), 0.0001);
     let thick = frame.fog_end.w;
     let turn = fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
@@ -544,7 +586,7 @@ fn bent(world: vec3f, normal: vec3f, how: f32, pixel: vec2f) -> vec3f {
     }
     // shortcut: parts of the screen only; also cut by depth when lamps pile up
     // one behind the other.
-    let list = near_lamps(v.world);
+    let list = lamps_at(v.world);
     for (var k = 0u; k < list.y; k++) {
         let i = reaching[list.x + k];
         let away = lamps[i].place.xyz - v.world;
