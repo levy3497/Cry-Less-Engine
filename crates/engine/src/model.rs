@@ -1409,6 +1409,115 @@ impl Asset {
     }
 }
 
+/// Triangles made by the game's own code, for `World::add_mesh`.
+#[cfg(feature = "models")]
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    /// Metres, from the object's `Pos`.
+    pub positions: Vec<[f32; 3]>,
+    /// Three of `positions` for each triangle, counterclockwise seen from its front.
+    pub indices: Vec<u32>,
+    /// One for each position. Empty makes them from the triangles: smooth where
+    /// triangles share a position, flat where each has its own.
+    pub normals: Vec<[f32; 3]>,
+    /// One for each position, or empty.
+    pub uvs: Vec<[f32; 2]>,
+    /// One for each position, as seen, with alpha; or empty for white. The object's
+    /// `Color` tints it.
+    pub colors: Vec<[f32; 4]>,
+}
+
+#[cfg(feature = "models")]
+impl Mesh {
+    fn asset(&self) -> Result<Asset, String> {
+        let count = self.positions.len();
+        if self.indices.is_empty() || !self.indices.len().is_multiple_of(3) {
+            return Err("a mesh takes three indices for each triangle, at least one".into());
+        }
+        if let Some(i) = self.indices.iter().find(|&&i| i as usize >= count) {
+            return Err(format!("index {i} is past the {count} positions"));
+        }
+        for (name, len) in [
+            ("normals", self.normals.len()),
+            ("uvs", self.uvs.len()),
+            ("colors", self.colors.len()),
+        ] {
+            if len != 0 && len != count {
+                return Err(format!("{len} {name} for {count} positions"));
+            }
+        }
+        let numbers = self.positions.as_flattened().iter();
+        let numbers = numbers.chain(self.normals.as_flattened());
+        let numbers = numbers.chain(self.uvs.as_flattened());
+        if !numbers
+            .chain(self.colors.as_flattened())
+            .all(|v| v.is_finite())
+        {
+            return Err("a mesh has a number that is not finite".into());
+        }
+        let mut vertices: Vec<Vertex> = (0..count)
+            .map(|i| Vertex {
+                position: self.positions[i].into(),
+                normal: self.normals.get(i).map_or(Vec3::ZERO, |&n| n.into()),
+                uv: self.uvs.get(i).copied().unwrap_or_default(),
+                color: self.colors.get(i).copied().unwrap_or([1.0; 4]),
+                joints: [0; 4],
+                weights: [0.0; 4],
+            })
+            .collect();
+        if self.normals.is_empty() {
+            for t in self.indices.as_chunks::<3>().0 {
+                let [a, b, c] = [0, 1, 2].map(|i| vertices[t[i] as usize].position);
+                for &i in t {
+                    vertices[i as usize].normal += (b - a).cross(c - a);
+                }
+            }
+        }
+        let part = Part {
+            node: 0,
+            skin: None,
+            coarser: lod::coarser(&vertices, &self.indices),
+            vertices,
+            indices: self.indices.clone(),
+            texture: None,
+            relief: None,
+            roughness: 1.0,
+            metal: 0.0,
+            finish: None,
+            both_sides: false,
+            cutoff: 0.0,
+            glow: [0.0; 3],
+            shine: None,
+        };
+        Ok(Asset {
+            order: vec![(0, None)],
+            names: vec!["0".into()],
+            rest: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)],
+            skins: vec![],
+            parts: vec![part],
+            images: Default::default(),
+            source: None,
+            textures: vec![],
+            clips: vec![],
+            ignored: vec![],
+            solid: Default::default(),
+            rig: Default::default(),
+        })
+    }
+}
+
+#[cfg(feature = "models")]
+impl crate::World {
+    /// A model from triangles of the game's own: it is drawn, has levels of detail,
+    /// collides with `Collider::mesh` or `hull` and is removed with `unload_model`,
+    /// like one of `load_model`. Saves keep the handle, not the triangles: make the
+    /// same ones in the same order in `setup`.
+    pub fn add_mesh(&mut self, mesh: &Mesh) -> Result<Model, String> {
+        self.parts.models.push(Some(Arc::new(mesh.asset()?)));
+        Ok(Model::new(self.parts.models.len() - 1))
+    }
+}
+
 /// A GLB with a square 2 wide that faces +Z. Its texture, red then blue, spans it
 /// twice; the blue has an alpha of 64.
 impl crate::World {
@@ -1904,5 +2013,120 @@ mod tests {
         };
         assert_eq!(finish(None, Some((&shade, 1.0))).rgba, [55, 255, 255, 255]);
         assert_eq!(finish(None, Some((&shade, 0.5))).rgba, [155, 255, 255, 255]);
+    }
+}
+
+#[cfg(all(test, feature = "models"))]
+mod mesh_tests {
+    use super::Mesh;
+    use crate::*;
+    use serde_json::json;
+
+    /// A square 8 wide on the ground, facing up.
+    fn floor() -> Mesh {
+        Mesh {
+            positions: vec![
+                [-4.0, 0.0, -4.0],
+                [-4.0, 0.0, 4.0],
+                [4.0, 0.0, 4.0],
+                [4.0, 0.0, -4.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_wrong_mesh_is_refused_and_tells_why() {
+        let mut w = World::default();
+        for (change, why) in [
+            (
+                Mesh {
+                    indices: vec![],
+                    ..floor()
+                },
+                "three indices",
+            ),
+            (
+                Mesh {
+                    indices: vec![0, 1],
+                    ..floor()
+                },
+                "three indices",
+            ),
+            (
+                Mesh {
+                    indices: vec![0, 1, 4],
+                    ..floor()
+                },
+                "index 4",
+            ),
+            (
+                Mesh {
+                    uvs: vec![[0.0; 2]],
+                    ..floor()
+                },
+                "1 uvs",
+            ),
+            (
+                Mesh {
+                    positions: vec![[f32::NAN; 3]; 4],
+                    ..floor()
+                },
+                "finite",
+            ),
+        ] {
+            let Err(error) = w.add_mesh(&change) else {
+                panic!("{why} was taken");
+            };
+            assert!(error.contains(why), "{error}");
+        }
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn a_made_mesh_stops_what_falls_and_is_there_after_a_load() {
+        let mut g = Game::new().saves("test").setup(crate::lit).setup(|w| {
+            w.gravity = [0.0, -9.8, 0.0];
+            let floor = w.add_mesh(&floor()).unwrap();
+            let solid = (Solid, Collider::mesh(&floor));
+            w.spawn((
+                Name("floor".into()),
+                Pos::default(),
+                floor,
+                solid.0,
+                solid.1,
+            ));
+            let shape = Shape::Box([1.0; 3]);
+            w.spawn((
+                Name("box".into()),
+                Pos([0.0, 3.0, 0.0]),
+                shape,
+                Collider::from(shape),
+                Body::new(1.0),
+            ));
+        });
+        g.handle(&json!({"op": "step", "n": 180}));
+        let height = |g: &mut Game| g.world.find::<(Body, Pos)>()[0].1.1.0[1];
+        let y = height(&mut g);
+        assert!((y - 0.5).abs() < 0.05, "{y}");
+        let saved = g.snapshot().unwrap();
+        g.restore(&saved).unwrap();
+        g.handle(&json!({"op": "step", "n": 30}));
+        let after = height(&mut g);
+        assert!((after - y).abs() < 0.05, "{after}");
+        assert_eq!(g.world.find::<(Model, Pos)>().len(), 1);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_made_mesh_is_drawn() {
+        let world = crate::render::tests::world(|w| {
+            (w.camera.eye, w.camera.target) = ([0.0, 6.0, -6.0], [0.0; 3]);
+            let floor = w.add_mesh(&floor()).unwrap();
+            w.spawn((Pos::default(), floor, Color([0.0, 1.0, 0.0])));
+        });
+        let [[r, g, _]] = crate::render::tests::look(&world, [[50, 50]]);
+        assert!(g > 100 && r < 60, "{r} {g}");
     }
 }
