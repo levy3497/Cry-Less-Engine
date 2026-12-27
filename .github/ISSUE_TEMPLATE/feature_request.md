@@ -1,31 +1,31 @@
 ---
-name: Proposta de recurso
-about: Descrever uma necessidade antes de escolher a implementação
+name: Feature request
+about: Describe a need before choosing the implementation
 title: "[Feature] "
 labels: enhancement
 assignees: ""
 ---
 
-## Necessidade
+## Need
 
-Que objetivo de jogo ou fluxo de trabalho precisa ser atendido?
+Which game goal or workflow must be served?
 
-## Usuário ou agente afetado
+## Affected user or agent
 
-Quem precisa da capacidade e em qual contexto?
+Who needs the capability, and in what context?
 
-## Critérios de aceitação
+## Acceptance criteria
 
-Descreva resultados observáveis e verificáveis.
+Describe observable, verifiable results.
 
-## Cenário e medição
+## Scenario and measurement
 
-Indique um caso reproduzível e o comportamento esperado. Não inclua dados de computadores pessoais.
+Give a reproducible case and the expected behaviour. Do not include data from personal computers.
 
-## Restrições e alternativas
+## Constraints and alternatives
 
-Consumo de recursos, plataformas, compatibilidade e opções consideradas.
+Resource use, platforms, compatibility and options considered.
 
-## Impacto arquitetural
+## Architectural impact
 
-Identifique módulos, contratos, requisitos e ADRs relacionados. Não presuma uma tecnologia antes da análise.
+Identify related modules, contracts, requirements and ADRs. Do not assume a technology before analysis.

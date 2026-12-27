@@ -14,7 +14,7 @@
 //! filled in when it has `#[serde(default)]` or is an `Option`.
 
 #[cfg(feature = "sound")]
-use crate::audio::Started;
+use crate::audio::{Bus, Started};
 use crate::{Camera, Component, Game, Id, Model, Sky, World, changes::Marks, random::Random};
 use ciborium::Value as Saved;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -52,9 +52,12 @@ struct File {
     gravity: [f32; 3],
     slow: Option<f32>,
     random: Random,
-    /// The last voice number and the loops playing.
+    /// The last voice number, the loops playing and what else resumes.
     #[cfg(feature = "sound")]
     audio: (u64, Vec<Started>),
+    #[cfg(feature = "sound")]
+    #[serde(default)]
+    buses: BTreeMap<u8, Bus>,
     objects: Vec<Id>,
     /// By type name.
     components: Vec<(String, Values)>,
@@ -461,7 +464,9 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         slow: w.slow,
         random: std::mem::take(&mut w.random),
         #[cfg(feature = "sound")]
-        audio: w.parts.audio.saved(),
+        audio: w.parts.audio.saved(w.tick),
+        #[cfg(feature = "sound")]
+        buses: w.parts.audio.buses(),
         objects: w.ids.keys().copied().collect(),
         components,
         globals,
@@ -555,7 +560,7 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     (w.shadows, w.detail) = (file.shadows, file.detail);
     (w.gravity, w.slow) = (file.gravity, file.slow);
     #[cfg(feature = "sound")]
-    w.parts.audio.restore(file.audio);
+    w.parts.audio.restore(file.audio, file.buses);
     #[cfg(feature = "physics")]
     crate::physics::restore(&mut game.world, physics);
     for loaded in &game.loaded {
@@ -930,6 +935,9 @@ mod tests {
             volume: 1.0,
             looped,
             at: None,
+            speed: 1.0,
+            bus: 0,
+            resume: false,
         }
     }
 

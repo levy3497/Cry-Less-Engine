@@ -374,11 +374,11 @@ fn a_click_and_a_text_reach_the_menu() {
 #[test]
 fn the_guide_comes_from_the_tool() {
     let text = cle(&["guide"], Path::new(".")).unwrap();
-    assert!(text.contains("## Testes") && text.contains("## Páginas"));
+    assert!(text.contains("## Tests") && text.contains("## Pages"));
     // One reading: what an agent takes in at once.
     assert!(text.len() < 32_000, "{}", text.len());
-    let page = cle(&["guide", "fisica"], Path::new(".")).unwrap();
-    assert!(page.contains("## Física"));
+    let page = cle(&["guide", "physics"], Path::new(".")).unwrap();
+    assert!(page.contains("## Physics"));
 }
 
 #[test]

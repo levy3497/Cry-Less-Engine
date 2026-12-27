@@ -1,93 +1,93 @@
-# `cle`: guia para a IA que programa o jogo
+# `cle`: guide for the AI that programs the game
 
-O jogo é um programa Rust que usa a engine como biblioteca. O `cle` compila, roda e confere o jogo por texto. Sem argumentos ele é um servidor MCP.
+The game is a Rust program that uses the engine as a library. `cle` builds it, runs it and checks it through text. Without arguments it is an MCP server.
 
-## O ciclo
+## The loop
 
-1. `new` cria o jogo e `start` o abre do início, sem janela.
-2. Mude `src/main.rs` e chame `reload`: ele recompila e volta ao mesmo ponto, com a mesma entrada.
-3. Valor se acha ao vivo, sem compilar: veja "Ajustar ao vivo". Olhe com `describe` ou `query`. Use `shot` só quando a dúvida for de aparência.
-4. Escreva o que deve acontecer em `src/tests.rs` e rode `test`.
-5. `pack` gera o que vai para o jogador.
+1. `new` creates the game and `start` opens it from the beginning, without a window.
+2. Change `src/main.rs` and call `reload`: it rebuilds and returns to the same point, with the same input.
+3. Values are found live, without compiling: see "Tuning live". Look with `describe` or `query`. Use `shot` only when the question is about looks.
+4. Write what must happen in `src/tests.rs` and run `test`.
+5. `pack` produces what goes to the player.
 
-## Ferramentas
+## Tools
 
-| Ferramenta | O que faz |
+| Tool | What it does |
 | --- | --- |
-| `new` | cria um jogo mínimo numa pasta nova ou vazia |
-| `start` | compila e roda o jogo desde o primeiro passo; `build_s` diz quantos segundos a compilação levou |
-| `reload` | recompila e repete a entrada até o mesmo ponto, e diz em `build_s` o tempo da compilação; se não compilar, o jogo anterior continua |
-| `input` | define as teclas e os botões segurados, move o mouse e digita texto |
-| `click` | clica num botão ou item de menu pelo rótulo, esperando ele aparecer |
-| `step` | avança passos fixos, 60 por segundo, e conta em `events` o que aconteceu: batidas (`hit`, com o impulso), quem entrou (`enter`) e saiu (`leave`) de um `Sensor` e o que o jogo disser com `World::tell`. Guarda os 64 mais novos. Com `until` para antes, quando vem (`porta.Door.open=true`, `heroi.Pos.1<0`, `hit` ou o texto de um `tell`), e responde `reached`; com `watch` (`["heroi.Pos"]`) lista em `watched` cada mudança |
-| `profile` | anda `n` passos e diz em ms o tempo do passo, de cada etapa e de um quadro |
-| `describe` | diz em texto o que a câmera vê, o que mudou, os menus, quais sons tocam e os valores atuais de `camera`, `sky`, `shadows` e `passes` |
-| `query` | lê os objetos e seus componentes registrados |
-| `set` | muda uma peça com o jogo rodando: `name` ou `id`, `field` (`"Pos"`, `"Pos.1"`) e `value`. O código não muda: `reload` repete e avisa (`live_changes`), `start` esquece. Os testes não veem. Sem `name` nem `id` muda o mundo: veja "Ajustar ao vivo" |
-| `spawn`, `despawn` | cria (do zero ou `copy` de outro) e apaga objetos com o jogo rodando. Como `set`: o `reload` repete, o código não muda |
-| `keep`, `back` | `keep` guarda este ponto com um nome (em `states/` do jogo); `back` volta a ele, ou a um `tick` anterior, repetindo a mesma entrada. Para comparar dois caminhos: `keep`, tente um, `keep`, `back` |
-| `files` | lê de novo os arquivos de `resources/` que mudaram, com o jogo rodando, e os shaders da engine |
-| `shot` | devolve a imagem atual. `lines` desenha colisores, caminhos e as linhas de `World::line`; `name` ou `id` mostra só aquele objeto, de perto; `eye` e `target` movem a câmera só nesta imagem |
-| `compare` | uma imagem de cada variação (até 8) num pedido só; cada uma é uma lista de `set` que vale só na imagem dela |
-| `test` | roda os testes do jogo (`cargo test`) e diz o que falhou |
-| `pack` | compila para lançamento e grava `dist/NOME/` e `dist/NOME.zip` |
+| `new` | creates a minimal game in a new or empty folder |
+| `start` | builds and runs the game from the first step; `build_s` tells how many seconds the build took |
+| `reload` | rebuilds and replays the input up to the same point, and tells in `build_s` how long the build took; if it does not compile, the previous game goes on |
+| `input` | sets the held keys and buttons, moves the mouse and types text |
+| `click` | clicks a button or menu item by its label, waiting for it to appear |
+| `step` | advances fixed steps, 60 per second, and tells in `events` what happened: hits (`hit`, with the impulse), who entered (`enter`) and left (`leave`) a `Sensor` and what the game says with `World::tell`. Keeps the 64 newest. With `until` it stops early, when that happens (`door.Door.open=true`, `hero.Pos.1<0`, `hit` or the text of a `tell`), and answers `reached`; with `watch` (`["hero.Pos"]`) it lists every change in `watched` |
+| `profile` | runs `n` steps and tells in ms the time of the step, of each stage and of one frame |
+| `describe` | tells in text what the camera sees, what changed, the menus, which sounds play and the current values of `camera`, `sky`, `shadows` and `passes` |
+| `query` | reads the objects and their registered components |
+| `set` | changes one piece while the game runs: `name` or `id`, `field` (`"Pos"`, `"Pos.1"`) and `value`. The code does not change: `reload` repeats it and says so (`live_changes`), `start` forgets it. Tests do not see it. Without `name` or `id` it changes the world: see "Tuning live" |
+| `spawn`, `despawn` | creates (from nothing or as a `copy` of another) and deletes objects while the game runs. Like `set`: `reload` repeats it, the code does not change |
+| `keep`, `back` | `keep` stores this point under a name (in `states/` of the game); `back` returns to it, or to an earlier `tick`, replaying the same input. To compare two paths: `keep`, try one, `keep`, `back` |
+| `files` | reads again the files of `resources/` that changed, while the game runs, and the engine's shaders |
+| `shot` | returns the current image. `lines` draws colliders, paths and the lines of `World::line`; `name` or `id` shows only that object, up close; `eye` and `target` move the camera for this image only |
+| `compare` | one image of each variation (up to 8) in a single request; each is a list of `set` that holds only in its own image |
+| `test` | runs the game's tests (`cargo test`) and tells what failed |
+| `pack` | builds for release and writes `dist/NAME/` and `dist/NAME.zip` |
 
-Pela linha de comando: `cle guide [PÁGINA]`, `cle new PASTA`, `cle test [PASTA]` e `cle pack [PASTA]`, na pasta atual por padrão. `cle profile PASTA n=120` mede em release. `cle describe PASTA` e `cle shot PASTA a.png` abrem o jogo, fazem na ordem `step=60`, `click=Jogar`, `set=heroi.Pos=[1,0,2]`, `set=sky.bloom=1` e `held=w,d` e olham, com `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+On the command line: `cle guide [PAGE]`, `cle new FOLDER`, `cle test [FOLDER]` and `cle pack [FOLDER]`, in the current folder by default. `cle profile FOLDER n=120` measures in release. `cle describe FOLDER` and `cle shot FOLDER a.png` open the game, do in order `step=60`, `click=Play`, `set=hero.Pos=[1,0,2]`, `set=sky.bloom=1` and `held=w,d` and look, with `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
-## Ajustar ao vivo
+## Tuning live
 
-Compilar é a parte lenta. Junte o que precisa dela e faça o resto com o jogo aberto:
+Compiling is the slow part. Gather what needs it and do the rest with the game open:
 
-| Sem compilar | Pede `reload` |
+| Without compiling | Needs `reload` |
 | --- | --- |
-| criar, copiar e apagar objetos (`spawn`, `despawn`) | regra, sistema ou componente novo |
-| valor de componente registrado, céu, câmera, sombra e efeito (`set`, `compare`) | feature nova no `Cargo.toml` |
-| arquivos de `resources/` pedidos com `model_file` ou `sound_file` (`files`) | arquivo posto com `include_bytes!` |
+| creating, copying and deleting objects (`spawn`, `despawn`) | a new rule, system or component |
+| the value of a registered component, sky, camera, shadow and effect (`set`, `compare`) | a new feature in `Cargo.toml` |
+| files of `resources/` asked for with `model_file` or `sound_file` (`files`) | a file put in with `include_bytes!` |
 
-Quem mexe na engine também acerta os shaders dela (`crates/engine/src/*.wgsl`) assim: salve, chame `files` e olhe. O erro do shader vem em `failed` e o de antes continua. Mudar o que o shader recebe (`@binding`, `struct` preenchida pelo Rust) pede `reload`.
+Whoever works on the engine also tunes its shaders (`crates/engine/src/*.wgsl`) this way: save, call `files` and look. A shader error comes in `failed` and the previous one stays. Changing what the shader receives (`@binding`, a `struct` filled by Rust) needs `reload`.
 
-O que se faz ao vivo não vai para o código. Para guardar:
+What is done live does not go into the code. To keep it:
 
-1. Dê `Name` a cada objeto que criar: o `id` pode mudar quando o código muda.
-2. Chame `reload`: `live_changes` traz, em ordem, todo `set`, `spawn` e `despawn` feito.
-3. Escreva o resultado no `main.rs`: de cada campo vale o último valor; o que foi criado e depois apagado não entra; um `copy` vira o objeto inteiro (leia-o com `query`).
-4. Chame `start`, não `reload`, que repetiria tudo por cima do código novo. Compare `describe` e `query` com o que havia antes.
+1. Give a `Name` to every object you create: the `id` may change when the code changes.
+2. Call `reload`: `live_changes` brings, in order, every `set`, `spawn` and `despawn` made.
+3. Write the result into `main.rs`: the last value of each field wins; what was created and then deleted stays out; a `copy` becomes the whole object (read it with `query`).
+4. Call `start`, not `reload`, which would replay everything over the new code. Compare `describe` and `query` with what you had before.
 
-### O mundo
+### The world
 
-`set` sem `name` nem `id` muda o mundo com o jogo rodando, e o `shot` seguinte já mostra:
+`set` without `name` or `id` changes the world while the game runs, and the next `shot` already shows it:
 
-- `field`: `sky`, `camera`, `shadows`, `passes` ou uma parte, com os nomes do Rust: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. Um campo inteiro (`sky.fog`) pede todas as partes.
-- `describe` mostra os valores atuais com esses mesmos nomes: leia, mude e confira sem imagem.
-- A resposta traz `was` e `now`; para desfazer, mande o `was`.
-- Nome ou valor errado: vem o erro e nada muda. O que ficou ligado sem mudar nada vem em `warnings` (`effects_off`, `no_effect`), com o que falta.
-- `passes` recebe a lista de passes de tela (veja a página `visual`): `[{"code": "fn effect(uv: vec2f) -> vec3f { ... }"}]`. Se um não compilar, a resposta traz o erro com a linha, e a lista de antes continua. `[]` tira todos; `passes.0.values` muda só os números.
-- Se o código do jogo escreve no mesmo campo num `tick`, ele vence: `step` diz uma vez em `overwritten` o que foi posto (`set`) e o que ficou (`now`). Mude então o código.
-- Para escolher entre valores, `compare`: `variations` é uma lista de listas de `set`, `[[{"field":CAMPO,"value":A}], [{"field":CAMPO,"value":B}]]`, e uma variação pode mudar vários campos. Vai com `eye`, `target`, `name` e `lines` do `shot`. O jogo fica como estava, e `reload` não repete nada disso. O texto de cada imagem diz `changed` (% dos pixels que mudaram) e `mean` (cor média, antes e depois): 0 em `changed` é mudança que não aparece.
-- `keep`, `back` e `reload` repetem a mudança. `World::save` guarda o valor do momento, menos os `passes`; carregar um save traz o dele, e `step` avisa.
+- `field`: `sky`, `camera`, `shadows`, `passes` or a part of one, with the Rust names: `sky.bloom`, `sky.fog.end`, `sky.sun.1`, `camera.eye`. A whole field (`sky.fog`) asks for all of its parts.
+- `describe` shows the current values under these same names: read, change and check without an image.
+- The reply brings `was` and `now`; to undo, send `was`.
+- A wrong name or value: you get the error and nothing changes. What was turned on without changing anything comes in `warnings` (`effects_off`, `no_effect`), with what is missing.
+- `passes` takes the list of screen passes (see the `visual` page): `[{"code": "fn effect(uv: vec2f) -> vec3f { ... }"}]`. If one does not compile, the reply brings the error with its line, and the previous list stays. `[]` removes all; `passes.0.values` changes only the numbers.
+- If the game's code writes the same field in a `tick`, the code wins: `step` says once in `overwritten` what was put (`set`) and what stayed (`now`). Change the code then.
+- To choose between values, `compare`: `variations` is a list of lists of `set`, `[[{"field":FIELD,"value":A}], [{"field":FIELD,"value":B}]]`, and one variation may change several fields. It takes the `eye`, `target`, `name` and `lines` of `shot`. The game stays as it was, and `reload` repeats none of it. The text of each image tells `changed` (% of pixels that changed) and `mean` (average color, before and after): 0 in `changed` is a change that does not show.
+- `keep`, `back` and `reload` repeat the change. `World::save` stores the value of the moment, except `passes`; loading a save brings its own, and `step` says so.
 
-## Registro e linhas de ajuda
+## Logging and helper lines
 
-`w.log(Level::Warn, "sem chave")` anota com a origem (arquivo e linha): sai no stderr e em `events` de `step`. `w.line(de, ate, cor)` desenha um raio por um passo, só no `shot` com `lines`.
+`w.log(Level::Warn, "no key")` records with its origin (file and line): it goes to stderr and into `events` of `step`. `w.line(from, to, color)` draws a ray for one step, only in a `shot` with `lines`.
 
-## Pausa, saída e opções
+## Pause, quitting and options
 
-- `World::pause(true)` para a física, as rotas, a animação e os sons. As funções do jogo continuam, para o menu funcionar; as que movem coisas ou leem a entrada do jogo entram com `tick_unpaused` ou num estado (`tick_in`), e relógio soma `w.delta()`.
-- Esc é uma tecla comum, que também solta o cursor preso. Quem fecha o jogo é `World::quit()` (vale no fim do passo) ou o botão da janela: dê sempre ao jogador um jeito de sair.
-- `set_master_volume` e `set_fullscreen` servem à tela de opções; `master_volume` e `fullscreen` leem.
-- Um jogo salvo não guarda nada disso. Ao carregar pelo menu de pausa, chame também `pause(false)`.
+- `World::pause(true)` stops physics, paths, animation and sounds. The game's functions keep running, so menus work; the ones that move things or read the game's input go in with `tick_unpaused` or in a state (`tick_in`), and clocks add `w.delta()`.
+- Esc is an ordinary key, which also frees a captured cursor. What closes the game is `World::quit()` (takes effect at the end of the step) or the window's button: always give the player a way out.
+- `set_master_volume` and `set_fullscreen` serve the options screen; `master_volume` and `fullscreen` read.
+- A saved game keeps none of this. When loading from the pause menu, also call `pause(false)`.
 
-## Testes
+## Tests
 
-Em Rust, no projeto do jogo: `#[cfg(test)] mod tests;` em `src/main.rs`, uma `fn game() -> Game` que o `main` também usa, e `src/tests.rs`:
+In Rust, in the game's project: `#[cfg(test)] mod tests;` in `src/main.rs`, a `fn game() -> Game` that `main` also uses, and `src/tests.rs`:
 
 ```rust,ignore
 use cryless::{Play, Pos, play};
 
-/// Um começo comum é uma função.
+/// A common start is a function.
 fn level_two(p: &mut Play) {
-    p.click("Jogar"); // item de menu pelo rótulo
-    p.world().set_global(Level(2)); // mude o que quiser
+    p.click("Play"); // menu item by its label
+    p.world().set_global(Level(2)); // change whatever you want
     p.step(1);
 }
 
@@ -95,8 +95,8 @@ fn level_two(p: &mut Play) {
 fn the_door_opens() {
     play(crate::game, |p| {
         level_two(p);
-        p.hold(&["w"]); // teclas e botões segurados; `&[]` solta
-        p.until("a porta abrir", 600, |p| p.get::<Door>("door").open);
+        p.hold(&["w"]); // held keys and buttons; `&[]` releases
+        p.until("the door to open", 600, |p| p.get::<Door>("door").open);
         p.press("e");
         assert_eq!(p.played("latch"), 1);
         let save = p.save();
@@ -108,15 +108,15 @@ fn the_door_opens() {
 }
 ```
 
-- `play` roda o roteiro duas vezes, sem janela e sem tocar nos arquivos do jogador. Se o estado diferir depois de algum passo, reprova: tire do jogo o relógio e a ordem de `HashMap`, e sorteie com `World::random`.
-- `world()` lê e muda o mundo (`go` vale no passo seguinte); `id(nome)` e `get::<T>(nome)` acham pelo `Name`; `query()` traz `paused`, `quit` e `window`.
-- `step(n)`, `hold`, `press` (2 passos), `cursor`, `moved`, `wheel`, `text`, `click(rótulo)`, `shows(texto de menu)` e `events()`. `cursor` vai de 0 a 1 (também em `input` e `World`), não são pixels. `shows` só vê widgets, não o `Painter`.
-- `until(o_que, limite, |p| ...)` avança até dar verdadeiro e reprova dizendo o que faltou. A função pode apertar teclas: "ande até" e "mire em" são do jogo.
-- Som: `w.name_sound(&sound, "latch")` dá o nome (o de `sound_file` já é o do arquivo); `played` conta as vezes, `playing` dá o volume.
-- `save()` e `load(&bytes)` pedem `Game::saves`; `saved("slot-1")` são os bytes que o jogo gravou. `include_bytes!` de um save começa dali.
+- `play` runs the script twice, without a window and without touching the player's files. If the state differs after any step, it fails: take the clock and `HashMap` order out of the game, and draw numbers with `World::random`.
+- `world()` reads and changes the world (`go` takes effect in the next step); `id(name)` and `get::<T>(name)` find by `Name`; `query()` brings `paused`, `quit` and `window`.
+- `step(n)`, `hold`, `press` (2 steps), `cursor`, `moved`, `wheel`, `text`, `click(label)`, `shows(menu text)` and `events()`. `cursor` goes from 0 to 1 (also in `input` and `World`), not pixels. `shows` sees only widgets, not the `Painter`.
+- `until(what, limit, |p| ...)` advances until it is true and fails telling what was missing. The function may press keys: "walk to" and "aim at" belong to the game.
+- Sound: `w.name_sound(&sound, "latch")` gives the name (the one from `sound_file` is already the file's); `played` counts the times, `playing` gives the volume.
+- `save()` and `load(&bytes)` need `Game::saves`; `saved("slot-1")` are the bytes the game wrote. `include_bytes!` of a save starts from there.
 
-## Pacote
+## Package
 
-- O pacote leva o executável, `THIRD-PARTY.txt` e os arquivos `LICENSE*` do projeto. Vai junto a pasta `resources/`, se houver; o resto precisa estar no executável, com `include_bytes!`.
-- `pack` recusa um executável com caminho deste computador.
-- `Cargo.toml` aponta para a pasta da engine neste computador. Troque o caminho se mover a engine.
+- The package carries the executable, `THIRD-PARTY.txt` and the project's `LICENSE*` files. The `resources/` folder goes along, if there is one; the rest must be inside the executable, with `include_bytes!`.
+- `pack` refuses an executable that contains a path of this computer.
+- `Cargo.toml` points to the engine folder on this computer. Change the path if you move the engine.

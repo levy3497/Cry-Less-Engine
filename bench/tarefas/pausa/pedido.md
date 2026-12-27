@@ -1,7 +1,7 @@
-## Título e pausa
+## Title and pause
 
-- O jogo abre num título, com o texto "Ilha" e o botão "Jogar". Nada anda até clicar nele, e então o título some.
-- Uma bola, `ball`, vai e volta sozinha em x, de -3 a 3, a 2 m/s, em z = 6.
-- `escape` abre a pausa, com os botões "Continuar" e "Sair", e para o jogador e a bola.
-- "Continuar", ou `escape` de novo, fecha a pausa e tudo segue de onde estava.
-- "Sair" fecha o jogo.
+- The game opens on a title, with the text "Ilha" and the button "Jogar". Nothing moves until it is clicked, and then the title goes away.
+- A ball, `ball`, goes back and forth by itself in x, from -3 to 3, at 2 m/s, at z = 6.
+- `escape` opens the pause, with the buttons "Continuar" and "Sair", and stops the player and the ball.
+- "Continuar", or `escape` again, closes the pause and everything goes on from where it was.
+- "Sair" closes the game.

@@ -1,10 +1,10 @@
-# Instruções de contribuição para agentes
+# Contribution instructions for agents
 
-Leia [CONTRIBUTING.md](CONTRIBUTING.md) e [manutenção](docs/projeto/manutencao.md) antes de trabalhar. Estes documentos definem o fluxo de branches, os contratos e os critérios de integração.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [maintenance](docs/project/maintenance.md) before working. These documents define the branch flow, the contracts and the integration criteria.
 
-- Confira `origin/next`, branch, revisão atual, estado do checkout e escopo. Preserve alterações alheias; não faça reset, clean, rebase forçado ou checkout destrutivo em trabalho compartilhado. Use branch/worktree separada por tarefa.
-- Use as interfaces públicas para desenvolver jogos; prefira `describe`, `query` e casos de teste quando a pergunta não depender de pixels. Não altere a engine para inserir uma regra específica de jogo, cena ou asset. Uma capacidade ausente deve ser tratada como mudança geral, com critério de aceite.
-- Mantenha as alterações pequenas e limitadas à área acordada. Quando cruzar contratos, identifique consumidores e registre a decisão e migração. Não modifique condições de teste para ocultar regressões.
-- Execute os testes aplicáveis com o lockfile existente. Informe comandos, resultados, lacunas e controles negativos. Não alegue cobertura gráfica física a partir de teste por software.
-- Abra PR de desenvolvimento contra `next`; `main` recebe apenas promoções de marcos decididas pelo mantenedor. Verifique o diff e as conversas; não faça push direto, force push ou merge de sua própria mudança sem a decisão do mantenedor e as verificações exigidas.
-- Nunca publique dados do computador pessoal, caminhos absolutos, credenciais, logs brutos ou relatórios locais de desempenho. A documentação deve distinguir contratos atuais de propostas e não duplicar políticas já existentes.
+- Check `origin/next`, branch, current revision, checkout state and scope. Preserve other people's changes; do not reset, clean, force rebase or destructively check out shared work. Use a separate branch/worktree per task.
+- Use the public interfaces to develop games; prefer `describe`, `query` and test cases when the question does not depend on pixels. Do not change the engine to insert a rule specific to a game, scene or asset. A missing capability must be handled as a general change, with an acceptance criterion.
+- Keep changes small and limited to the agreed area. When crossing contracts, identify the consumers and record the decision and migration. Do not change test conditions to hide regressions.
+- Run the applicable tests with the existing lockfile. Report commands, results, gaps and negative controls. Do not claim physical graphics coverage from a software test.
+- Open development PRs against `next`; `main` only receives milestone promotions decided by the maintainer. Check the diff and the conversations; do not push directly, force push or merge your own change without the maintainer's decision and the required checks.
+- Never publish data from a personal computer, absolute paths, credentials, raw logs or local performance reports. Documentation must distinguish current contracts from proposals and not duplicate existing policies.
