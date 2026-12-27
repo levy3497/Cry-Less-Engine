@@ -1433,7 +1433,8 @@ pub struct Mesh {
 
 #[cfg(feature = "models")]
 impl Mesh {
-    fn asset(&self) -> Result<Asset, String> {
+    /// `simpler` makes its levels of detail, which costs; without, all of them are it.
+    fn asset(&self, simpler: bool) -> Result<Asset, String> {
         let count = self.positions.len();
         if self.indices.is_empty() || !self.indices.len().is_multiple_of(3) {
             return Err("a mesh takes three indices for each triangle, at least one".into());
@@ -1480,7 +1481,10 @@ impl Mesh {
         let part = Part {
             node: 0,
             skin: None,
-            coarser: lod::coarser(&vertices, &self.indices),
+            coarser: match simpler {
+                true => lod::coarser(&vertices, &self.indices),
+                false => std::array::from_fn(|_| self.indices.clone()),
+            },
             vertices,
             indices: self.indices.clone(),
             texture: None,
@@ -1517,8 +1521,25 @@ impl crate::World {
     /// like one of `load_model`. Saves keep the handle, not the triangles: make the
     /// same ones in the same order in `setup`.
     pub fn add_mesh(&mut self, mesh: &Mesh) -> Result<Model, String> {
-        self.parts.models.push(Some(Arc::new(mesh.asset()?)));
+        self.parts.models.push(Some(Arc::new(mesh.asset(true)?)));
         Ok(Model::new(self.parts.models.len() - 1))
+    }
+
+    /// Gives a model other triangles, as many as it likes: every object that has it
+    /// shows them, and collides with them, from the next step. For what changes shape:
+    /// water, cloth, a dug wall, a trail. It has no levels of detail after this. Saves
+    /// do not keep them: keep what they are made from and set them again.
+    // shortcut: all of it is sent to the GPU again, and physics reads every object;
+    // send only what changed if a game moves a large mesh in every step.
+    pub fn set_mesh(&mut self, model: &Model, mesh: &Mesh) -> Result<(), String> {
+        let asset = mesh.asset(false)?;
+        let slot = self.parts.models.get_mut(model.asset);
+        let Some(slot @ Some(_)) = slot else {
+            return Err("this model was unloaded or never loaded".into());
+        };
+        *slot = Some(Arc::new(asset));
+        self.touch_all();
+        Ok(())
     }
 }
 
@@ -2120,6 +2141,14 @@ mod mesh_tests {
         let after = height(&mut g);
         assert!((after - y).abs() < 0.05, "{after}");
         assert_eq!(g.world.find::<(Model, Pos)>().len(), 1);
+        // The same model, two metres down: what was on it falls there.
+        let model = g.world.find::<(Model, Pos)>()[0].1.0.clone();
+        let mut lower = floor();
+        lower.positions.iter_mut().for_each(|p| p[1] = -2.0);
+        g.world.set_mesh(&model, &lower).unwrap();
+        g.handle(&json!({"op": "step", "n": 180}));
+        let below = height(&mut g);
+        assert!((below + 1.5).abs() < 0.05, "{below}");
     }
 
     #[test]
