@@ -13,6 +13,44 @@ Os exemplos deste guia só mostram nomes e chamadas da API. Tema, cor, luz, câm
 3. **Desconfie do que veio pronto.** O jogo de `new`, `Sky::day()` e a câmera de `Camera::perspective` existem para a tela não nascer preta. Se um deles ficou, tem de ser por escolha.
 4. **Faça o teste da troca.** Se a mesma tela serviria a um jogo de outro tema, falta decisão: volte ao passo 1.
 
+## Do pedido à API
+
+Antes de programar algo à mão, procure aqui. A engine já faz:
+
+| O pedido fala em | Use | Página |
+| --- | --- | --- |
+| poeira, respingo, fumaça, fogo, neve, folhas caindo, vaga-lumes | `Particles`, `ParticleBody` | `visual`, `receitas` |
+| água, lava, ondas | `load_surface` com `as_water`, `load_sheet` | `receitas`, `visual` |
+| folha, pele ou tecido com a luz | `as_leaf`, `as_skin`, `as_cloth` | `visual` |
+| bandeira ou grama ao vento | `displace` de `load_surface` em malha densa | `visual`, `modelos` |
+| capa, corda, corrente, ponte que balança | `Joint` | `fisica` |
+| céu, nuvens, névoa, pôr do sol | `sky.atmosphere`, `clouds`, `mist`, `fog` | `visual` |
+| sombra suave, brilho, imagem sem serrilha | `sky.soft`, `bloom`, `taa` | `visual` |
+| luz que rebate e tinge | `Probes`, `sky.bounce` | `visual` |
+| lâmpada, lanterna, holofote | `Light`, `Spot` | `visual` |
+| pegadas, manchas, pintura no chão | `Decal` | `visual` |
+| laser, relâmpago, rastro reto | `Beam` | `visual` |
+| câmera que não atravessa parede; andar para onde se olha | `sweep` | `receitas` |
+| correr, pular, nadar, planar, voar | `Walker`, `Fall` | `fisica`, `receitas` |
+| empurrar, derrubar, cair mole | `Body`, `ragdoll` | `fisica` |
+| chegar a um lugar, pegar um item | `Sensor` | `fisica` |
+| personagem que segue ou foge | `Follow`, `path` | `fisica` |
+| ilha, morros, chão | `Terrain` | `fisica` |
+| animação com transição, braços e pernas separados | `Model::fade_to`, `Model::over` | `modelos` |
+| mapa grande | `Game::region` | `componentes` |
+| diálogo, menu, pausa, volume, tela cheia | `egui`, `Game::options` | `menus`, `receitas` |
+| salvar, recorde | `Game::saves` | `salvar` |
+| controle e vibração | feature `gamepad` | `entrada` |
+| música por lugar, som que vem de um ponto | `Sound`, `set_volume`, `move_sound` | `som` |
+
+Se o que você precisa não está aqui nem nas páginas, procure em `crates/engine/src` antes de dizer que falta.
+
+## Antes de dizer que terminou
+
+1. Releia o pedido do dono frase por frase e faça uma linha para cada coisa pedida: o recurso usado e a prova.
+2. Prova é algo que rodou: um teste, um `query` que mostra o componente (`Particles`, `Surfaced`, `Joint`), um `describe` com o valor (`sky.mist`, `sounds`), um `shot` para aparência.
+3. O que foi feito pela metade, trocado por algo mais simples ou deixado de fora vai escrito ao dono, com o motivo. Não chame isso de falta da engine sem ter aberto a página.
+
 ## Jogo e mundo
 
 ```rust
@@ -100,4 +138,5 @@ O resto está em páginas. **Antes de programar um destes assuntos, abra a pági
 | `menus` | qualquer menu ou tela com botões |
 | `som` | tocar música ou efeito |
 | `salvar` | salvar o jogo ou lembrar opções |
+| `receitas` | câmera em terceira pessoa, água, sopros de partículas, fala, Bonito / Leve |
 | `avisos` | entender um `warnings` do `describe` |

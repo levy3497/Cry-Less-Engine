@@ -109,6 +109,7 @@ pages!(
     "menus",
     "som",
     "salvar",
+    "receitas",
     "avisos"
 );
 
