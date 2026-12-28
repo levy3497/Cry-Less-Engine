@@ -1,6 +1,6 @@
 # Contribution instructions for agents
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [maintenance](docs/project/maintenance.md) before working. These documents define the branch flow, the contracts and the integration criteria.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before working. Read [maintenance](docs/project/maintenance.md) only to change contracts between areas, review or integrate.
 
 - Check `origin/next`, branch, current revision, checkout state and scope. Preserve other people's changes; do not reset, clean, force rebase or destructively check out shared work. Use a separate branch/worktree per task.
 - Use the public interfaces to develop games; prefer `describe`, `query` and test cases when the question does not depend on pixels. Do not change the engine to insert a rule specific to a game, scene or asset. A missing capability must be handled as a general change, with an acceptance criterion.
