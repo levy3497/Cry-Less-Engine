@@ -385,6 +385,10 @@ pub(crate) struct Physics {
     pairs: BTreeMap<(Id, Id), Touch>,
     /// Bodies with a force or torque that lasts only the next step.
     forced: Vec<RigidBodyHandle>,
+    /// Impulses on a `Body` not yet made: the point of the world, when not its
+    /// center. The next step gives them.
+    // shortcut: not in saves; a game saves between steps, after they were given.
+    early: Vec<(Id, Vector, Option<Vector>)>,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -629,6 +633,7 @@ pub(crate) fn restore(w: &mut World, (rapier, made, pairs, touching): Snapshot) 
         touching,
         pairs: pairs.into_iter().collect(),
         forced: vec![],
+        early: vec![],
     };
     for (id, handle, collider, pos, turn, before, speed, mass) in made {
         let (Some(body), Some(shape)) = (
@@ -833,6 +838,12 @@ impl Physics {
                 groups,
             };
             self.made.insert(id, made);
+        }
+        for (id, push, point) in std::mem::take(&mut self.early) {
+            self.body(id, |b| match point {
+                Some(point) => b.apply_impulse_at_point(push, point, true),
+                None => b.apply_impulse(push, true),
+            });
         }
         // Walkers move before the solver step and must see these where they are now.
         let r = &mut self.rapier;
@@ -1498,11 +1509,6 @@ impl Physics {
         Some(made.handle)
     }
 
-    pub(crate) fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
-        self.body(id, |b| b.apply_impulse(vector(push), true))
-            .is_some()
-    }
-
     fn lasting(&mut self, id: Id, act: impl FnOnce(&mut RigidBody)) -> bool {
         let handle = self.body(id, act);
         self.forced.extend(handle);
@@ -1681,24 +1687,34 @@ impl World {
         contacts
     }
 
-    /// Pushes a `Body` through its center, in kilogram metres per second. False
-    /// for anything else, and before the body's first step.
+    /// Pushes a `Body` through its center, in kilogram metres per second; one just
+    /// spawned gets it in its first step. False for anything else.
     pub fn impulse(&mut self, id: Id, push: [f32; 3]) -> bool {
-        self.parts.physics.impulse(id, push)
+        self.push(id, vector(push), None)
     }
 
     /// Like `impulse` at a point of the world, which also makes it spin.
     pub fn impulse_at(&mut self, id: Id, push: [f32; 3], point: [f32; 3]) -> bool {
+        self.push(id, vector(push), Some(vector(point)))
+    }
+
+    fn push(&mut self, id: Id, push: Vector, point: Option<Vector>) -> bool {
+        let new = kind(self, id) == Some(Kind::Body);
         let physics = &mut self.parts.physics;
-        physics
-            .body(id, |b| {
-                b.apply_impulse_at_point(vector(push), vector(point), true)
-            })
-            .is_some()
+        let made = physics.body(id, |b| match point {
+            Some(point) => b.apply_impulse_at_point(push, point, true),
+            None => b.apply_impulse(push, true),
+        });
+        if made.is_none() && new && !physics.made.contains_key(&id) {
+            physics.early.push((id, push, point));
+            return true;
+        }
+        made.is_some()
     }
 
     /// Pushes a `Body` through its center during the next step, in newtons: call it in
-    /// every step for as long as it lasts. Forces of one step add up. False as `impulse`.
+    /// every step for as long as it lasts. Forces of one step add up. False for anything
+    /// but a `Body`, and before its first step.
     pub fn force(&mut self, id: Id, force: [f32; 3]) -> bool {
         let physics = &mut self.parts.physics;
         physics.lasting(id, |b| b.add_force(vector(force), true))
@@ -1859,6 +1875,15 @@ mod tests {
         assert!(pushed[2] > 2.5, "{pushed:?}");
         assert!(g.world.impulse(id, [20.0, 60.0, 0.0]));
         assert!(!g.world.impulse(Id(1), [1.0; 3]), "a solid ignores it");
+        let new = g
+            .world
+            .spawn((Pos([0.0, 9.0, 0.0]), Body::new(1.0), Collider::Sphere(0.1)));
+        assert!(g.world.impulse(new, [5.0, 0.0, 0.0]));
+        g.step();
+        assert!(
+            g.world.get::<Pos>(new).unwrap().0[0] > 0.05,
+            "pushed in its first step"
+        );
         run(&mut g, 20);
         let thrown = g.world.get::<Pos>(id).unwrap().0;
         assert!(thrown[1] > 0.8 && thrown[0] > 0.3, "{thrown:?}");
