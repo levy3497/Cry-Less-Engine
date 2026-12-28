@@ -163,8 +163,9 @@ pub struct Opacity(pub f32);
 /// Small glowing cubes that leave the object's `Pos` without stopping: sparks and
 /// dust. With an `image`, flat pictures that face the camera: fire, smoke, snow,
 /// leaves. They are only drawn: nothing collides with them or is saved of each.
-// shortcut: a steady stream, so it shows whole as soon as it is added; a single
-// burst needs the step it began on.
+///
+/// With a `Surfaced` whose code defines `fn particle(p: Speck) -> Speck`, the game
+/// decides where each one is, how large and of what color.
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Particles {
     /// How many leave each second.
@@ -196,6 +197,13 @@ pub struct Particles {
     /// it, as smoke does.
     #[serde(default)]
     pub add: bool,
+    /// So many leave at once, at `start`, and no stream follows: `rate` is not read.
+    #[serde(default)]
+    pub burst: u32,
+    /// The step it began on, `World::tick`. A stream begins empty there; with 0 it
+    /// is already whole.
+    #[serde(default)]
+    pub start: u64,
 }
 
 /// What the `Particles` of the same object are made of. Without it they shine by
