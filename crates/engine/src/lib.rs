@@ -204,6 +204,10 @@ pub struct Particles {
     /// is already whole.
     #[serde(default)]
     pub start: u64,
+    /// From this step on no more leave a stream, and those out live their `life`;
+    /// 0 never stops.
+    #[serde(default)]
+    pub stop: u64,
 }
 
 /// What the `Particles` of the same object are made of. Without it they shine by
