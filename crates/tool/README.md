@@ -32,7 +32,7 @@ The game is a Rust program that uses the engine as a library. `cle` builds it, r
 | `test` | runs the game's tests (`cargo test`) and tells what failed |
 | `pack` | builds for release and writes `dist/NAME/` and `dist/NAME.zip` |
 
-On the command line: `cle guide [PAGE]`, `cle new FOLDER`, `cle test [FOLDER]` and `cle pack [FOLDER]`, in the current folder by default. `cle profile FOLDER n=120` measures in release. `cle describe FOLDER` and `cle shot FOLDER a.png` open the game, do in order `step=60`, `click=Play`, `set=hero.Pos=[1,0,2]`, `set=sky.bloom=1` and `held=w,d` and look, with `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+On the command line: `cle guide [PAGE]`, `cle new FOLDER`, `cle test [FOLDER]` and `cle pack [FOLDER]`, in the current folder by default. `cle profile FOLDER n=120` measures in release. A frame is 960×540; `width=1600 height=900`, in `shot` and `profile`, measures the one the player sees. A screen scaled to 125% has more pixels than its window suggests. `cle describe FOLDER` and `cle shot FOLDER a.png` open the game, do in order `step=60`, `click=Play`, `set=hero.Pos=[1,0,2]`, `set=sky.bloom=1` and `held=w,d` and look, with `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
 ## Tuning live
 
@@ -108,7 +108,7 @@ fn the_door_opens() {
 }
 ```
 
-- `play` runs the script twice, without a window and without touching the player's files. If the state differs after any step, it fails: take the clock and `HashMap` order out of the game, and draw numbers with `World::random`.
+- `play` runs the script twice, without a window and without touching the player's files. If the state differs after any step, it fails: take the clock and `HashMap` order out of the game, and draw numbers with `World::random`. The comparison reads the whole world each step; when that makes a big game's test slow, `p.compare_every(30)` does it each 30 steps.
 - `world()` reads and changes the world (`go` takes effect in the next step); `id(name)` and `get::<T>(name)` find by `Name`; `query()` brings `paused`, `quit` and `window`.
 - `step(n)`, `hold`, `press` (2 steps), `cursor`, `moved`, `wheel`, `text`, `click(label)`, `shows(menu text)` and `events()`. `cursor` goes from 0 to 1 (also in `input` and `World`), not pixels. `shows` sees only widgets, not the `Painter`.
 - `until(what, limit, |p| ...)` advances until it is true and fails telling what was missing. The function may press keys: "walk to" and "aim at" belong to the game.

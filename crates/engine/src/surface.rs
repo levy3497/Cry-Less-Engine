@@ -11,8 +11,8 @@ use wgpu::naga;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Surface(pub usize);
 
-/// Draws a `Shape` or a `Model` with a shader of the game, which reads `values`. It
-/// takes the place of `Pattern::Checker` and `Grid`.
+/// Draws a `Shape`, a `Model` or `Particles` with a shader of the game, which reads
+/// `values`. It takes the place of `Pattern::Checker` and `Grid`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Surfaced {
     pub surface: Surface,
@@ -29,6 +29,9 @@ pub(crate) struct Loaded {
     /// It reads the time, so its shadows change while nothing else does.
     pub timed: bool,
 }
+
+/// The functions of the engine's shader that a game's take the place of.
+const HOOKS: [&str; 4] = ["surface", "displace", "relight", "particle"];
 
 /// Whether the game's code has a function of this name.
 fn defines(code: &str, name: &str) -> bool {
@@ -87,7 +90,7 @@ pub(crate) fn whole(own: &str, engine: &str) -> String {
     let kept = engine.lines().filter(|line| {
         let hook = line.ends_with("// hook");
         !hook
-            || !["surface", "displace", "relight"]
+            || !HOOKS
                 .iter()
                 .any(|name| line.starts_with(&format!("fn {name}(")) && defines(own, name))
     });
@@ -122,11 +125,10 @@ fn reads_time(module: &naga::Module, info: &naga::valid::ModuleInfo) -> bool {
 /// Whether it reads the time, or why it does not compile.
 fn check(own: &str) -> Result<bool, String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
-    if !["surface", "displace", "relight"]
-        .iter()
-        .any(|name| defines(own, name))
-    {
-        return Err("a surface defines `fn surface`, `fn displace` or `fn relight`".into());
+    if !HOOKS.iter().any(|name| defines(own, name)) {
+        return Err(
+            "a surface defines `fn surface`, `fn displace`, `fn relight` or `fn particle`".into(),
+        );
     }
     let compiled = |code: &str| {
         let module = naga::front::wgsl::parse_str(code).map_err(|e| e.emit_to_string(code))?;
@@ -159,7 +161,9 @@ impl World {
     /// `fn surface(at: Point, base: Surface) -> Surface`, run for each pixel before the
     /// light; `fn displace(at: Point) -> vec3f`, which moves each vertex, in metres of
     /// the world; and `fn relight(at: Point, s: Surface, light: vec3f) -> vec3f`, which
-    /// says what shows of the light that fell on the pixel. One that does not compile is not used, and `describe` warns.
+    /// says what shows of the light that fell on the pixel; `fn particle(p: Speck) ->
+    /// Speck`, run for each of the `Particles`, moves, sizes and colors it. One that
+    /// does not compile is not used, and `describe` warns.
     pub fn load_surface(&mut self, wgsl: &str) -> Surface {
         let checked = check(wgsl);
         self.surfaces.push(Arc::new(Loaded {
@@ -176,7 +180,7 @@ impl World {
 mod tests {
     use super::{Surfaced, check};
     use crate::render::tests::{FRONT, look, world};
-    use crate::{Color, Game, Opacity, Pos, Shape, World};
+    use crate::{Color, Game, Opacity, Particles, Pos, Shape, World};
     use serde_json::json;
 
     const GREEN: &str = "fn surface(at: Point, base: Surface) -> Surface {
@@ -185,6 +189,44 @@ mod tests {
         s.glow = vec3f(0.0, at.values.x, 0.0);
         return s;
     }";
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn the_game_flies_and_colors_each_particle() {
+        // Green, `values.x` metres to the side of where it left.
+        let code = "fn particle(p: Speck) -> Speck {
+            var s = p;
+            s.at = p.origin + vec3f(p.values.x, 0.0, 0.0);
+            s.color = vec4f(0.0, 1.0, 0.0, 1.0);
+            return s;
+        }";
+        let drawn = |own: bool| {
+            let world = front(|w| {
+                w.sky.background = [0.0; 3];
+                let surface = w.load_surface(code);
+                let sparks = Particles {
+                    burst: 1,
+                    life: 1.0,
+                    size: 0.3,
+                    color: [1.0, 0.0, 0.0],
+                    ..Default::default()
+                };
+                let id = w.spawn((Pos::default(), sparks));
+                if own {
+                    let values = [1.0, 0.0, 0.0, 0.0];
+                    w.set(id, Surfaced { surface, values });
+                }
+            });
+            look(&world, [[50, 50], [72, 50]])
+        };
+        let [middle, aside] = drawn(false);
+        assert!(middle[0] > 200 && aside[0] < 30, "{middle:?} {aside:?}");
+        let [middle, aside] = drawn(true);
+        assert!(
+            middle[1] < 30 && aside[1] > 200 && aside[0] < 30,
+            "{middle:?} {aside:?}"
+        );
+    }
 
     #[test]
     #[ignore = "needs a GPU or a software Vulkan driver"]

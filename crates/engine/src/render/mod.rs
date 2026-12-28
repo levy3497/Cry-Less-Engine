@@ -33,7 +33,7 @@ pub(crate) use scene::{Scene, meshes, pieces};
 #[cfg(feature = "ui")]
 use crate::Text;
 use crate::World;
-use crate::describe::{FAR, Lamp, NEAR, lamps};
+use crate::describe::{FAR, Lamp, lamps};
 use crate::model::{Asset, Image};
 use glam::Mat4;
 use glam::camera::rh::proj::directx::{orthographic, perspective};
@@ -54,9 +54,10 @@ const INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
     9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4];
 /// Of an emitter of particles, in place of an instance.
-const EMITTER: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
+const EMITTER: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x3, 8 => Uint32,
-    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4, 13 => Float32x4];
+    9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4, 13 => Float32x4,
+    14 => Float32x4];
 pub(crate) const VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 36;
 /// The view, a matrix and a vector for each cascade, and eleven vectors.
@@ -78,11 +79,16 @@ fn buffer(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgp
 fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
     let [_, up, forward] = camera.basis();
     let project = if camera.span == 0.0 {
-        perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
+        perspective(
+            camera.fov_degrees.to_radians(),
+            aspect,
+            camera.near_plane(),
+            FAR,
+        )
     } else {
         let up = camera.span * 0.5;
         let side = up * aspect;
-        orthographic(-side, side, -up, up, NEAR, FAR)
+        orthographic(-side, side, -up, up, camera.near_plane(), FAR)
     };
     project * look_to_mat4(camera.eye.into(), forward, up)
 }
@@ -105,8 +111,8 @@ struct Own {
     of: Arc<crate::surface::Loaded>,
     module: wgpu::ShaderModule,
     caster: wgpu::RenderPipeline,
-    /// The solid and half seen pipelines, for each format and samples so far.
-    lit: Vec<((wgpu::TextureFormat, u32), [wgpu::RenderPipeline; 2])>,
+    /// The pipelines of `object_pipelines`, for each format and samples so far.
+    lit: Vec<((wgpu::TextureFormat, u32), [wgpu::RenderPipeline; 4])>,
 }
 
 pub(crate) struct Renderer {
@@ -797,7 +803,8 @@ impl Renderer {
         let posed = scene.posed.iter().map(|part| part.surface);
         let clear = scene.clear.iter().map(|one| one.surface);
         let shapes = scene.own.iter().map(|one| Some(one.surface));
-        for i in shapes.chain(posed).chain(clear).flatten() {
+        let sparks = scene.sparks.iter().map(|one| one.3);
+        for i in shapes.chain(posed).chain(clear).chain(sparks).flatten() {
             let loaded = &scene.surfaces[i];
             if self.own.len() <= i {
                 self.own.resize_with(i + 1, || None);
@@ -823,18 +830,14 @@ impl Renderer {
             }
             let own = self.own[i].as_mut().expect("just made");
             if !own.lit.iter().any(|one| one.0 == seen) {
-                let layout = layout(&self.device);
-                let pipelines = [false, true].map(|clear| {
-                    let into = Some((seen.0, clear, &layout));
-                    object_pipeline(&self.device, &own.module, into, "vs", seen.1)
-                });
+                let pipelines = object_pipelines(&self.device, &own.module, seen.0, seen.1);
                 own.lit.push((seen, pipelines));
             }
         }
     }
 
-    /// The solid and half seen pipelines of a surface for what is drawn now.
-    fn own_lit(&self, i: usize) -> Option<&[wgpu::RenderPipeline; 2]> {
+    /// The pipelines of a surface for what is drawn now, as `object_pipelines`.
+    fn own_lit(&self, i: usize) -> Option<&[wgpu::RenderPipeline; 4]> {
         let own = self.own.get(i)?.as_ref()?;
         let lit = own.lit.iter().find(|one| one.0 == self.own_seen);
         lit.map(|one| &one.1)
@@ -1412,6 +1415,7 @@ impl Renderer {
                     data.extend(rgb);
                     data.push(w);
                 }
+                data.extend([sky.mist_samples() as f32, 0.0, 0.0, 0.0]);
                 let samples = if many.is_some() { msaa::SAMPLES } else { 1 };
                 self.weather
                     .get_or_insert_with(|| weather::Weather::new(&self.device))
@@ -1422,7 +1426,7 @@ impl Renderer {
                         (color, resolve),
                         (into, samples),
                         &deep,
-                        data.try_into().expect("a mat4 and four vectors"),
+                        data.try_into().expect("a mat4 and five vectors"),
                     );
             }
             pass = again(encoder, color, resolve, hidden);
@@ -1433,13 +1437,14 @@ impl Renderer {
             .then(|| buffer(&self.device, &emitters, wgpu::BufferUsages::VERTEX));
         let own = |i: usize| (i * scene::EMITTER_FLOATS * 4) as u64;
         if let Some(emitters) = &emitters {
-            pass.set_pipeline(sparks);
             pass.set_bind_group(1, &self.white[0], &[]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            for (i, (count, _, runs)) in scene.sparks.iter().enumerate() {
+            for (i, (count, _, runs, surface)) in scene.sparks.iter().enumerate() {
                 if !runs.is_empty() {
                     continue;
                 }
+                let flown = surface.and_then(|i| self.own_lit(i));
+                pass.set_pipeline(flown.map_or(sparks, |own| &own[2]));
                 self.draws.set(self.draws.get() + 1);
                 pass.set_vertex_buffer(1, emitters.slice(own(i)..));
                 pass.draw(0..self.sizes[0], 0..*count);
@@ -1482,9 +1487,10 @@ impl Renderer {
         // shortcut: over everything half seen through, even what is nearer than
         // they are; sort them together when a game shows smoke behind a window.
         if let Some(emitters) = &emitters {
-            pass.set_pipeline(sprites);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
-            for (i, (.., runs)) in scene.sparks.iter().enumerate() {
+            for (i, (_, _, runs, surface)) in scene.sparks.iter().enumerate() {
+                let flown = surface.and_then(|i| self.own_lit(i));
+                pass.set_pipeline(flown.map_or(sprites, |own| &own[3]));
                 pass.set_vertex_buffer(1, emitters.slice(own(i)..));
                 for (run, image) in runs {
                     let Some(picture) = self.tiles.get(&(*image, 0)) else {
@@ -1603,7 +1609,11 @@ fn pixel_reads(
             all * lamps as u64 * if soft { 16 } else { 8 },
         ),
         ("shafts", effects(sky.shafts), quarter * 32),
-        ("mist", effects(sky.mist), all * 24),
+        (
+            "mist",
+            effects(sky.mist),
+            all * u64::from(sky.mist_samples()),
+        ),
         ("clouds", effects(sky.clouds), all * 2),
         ("contact", effects(sky.contact), quarter * 16),
         ("reflections", effects(sky.reflections), quarter * 96),

@@ -163,8 +163,9 @@ pub struct Opacity(pub f32);
 /// Small glowing cubes that leave the object's `Pos` without stopping: sparks and
 /// dust. With an `image`, flat pictures that face the camera: fire, smoke, snow,
 /// leaves. They are only drawn: nothing collides with them or is saved of each.
-// shortcut: a steady stream, so it shows whole as soon as it is added; a single
-// burst needs the step it began on.
+///
+/// With a `Surfaced` whose code defines `fn particle(p: Speck) -> Speck`, the game
+/// decides where each one is, how large and of what color.
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Particles {
     /// How many leave each second.
@@ -196,6 +197,17 @@ pub struct Particles {
     /// it, as smoke does.
     #[serde(default)]
     pub add: bool,
+    /// So many leave at once, at `start`, and no stream follows: `rate` is not read.
+    #[serde(default)]
+    pub burst: u32,
+    /// The step it began on, `World::tick`. A stream begins empty there; with 0 it
+    /// is already whole.
+    #[serde(default)]
+    pub start: u64,
+    /// From this step on no more leave a stream, and those out live their `life`;
+    /// 0 never stops.
+    #[serde(default)]
+    pub stop: u64,
 }
 
 /// What the `Particles` of the same object are made of. Without it they shine by
@@ -222,6 +234,10 @@ pub struct Camera {
     /// How far the camera leans to its right around where it looks, in degrees:
     /// the picture turns the other way. 0 keeps the horizon level.
     pub roll: f32,
+    /// What is closer to the eye than this, in meters, is not drawn. 0 is 0.1.
+    /// Lower it for what is held before the eye; far surfaces that almost touch
+    /// flicker sooner the lower it is.
+    pub near: f32,
 }
 
 impl Camera {
@@ -234,6 +250,15 @@ impl Camera {
             fov_degrees,
             span: 0.0,
             roll: 0.0,
+            near: 0.0,
+        }
+    }
+
+    pub(crate) fn near_plane(&self) -> f32 {
+        if self.near > 0.0 {
+            self.near.min(crate::describe::FAR * 0.5)
+        } else {
+            crate::describe::NEAR
         }
     }
 
@@ -700,7 +725,7 @@ impl Game {
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
             Some("profile") => match request["n"].as_u64() {
-                Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n),
+                Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n, request),
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
             #[cfg(feature = "models")]
@@ -817,7 +842,7 @@ impl Game {
     /// mean and worst step, the mean of each stage and, where the game draws,
     /// one frame. The times are of this computer; `work` and `draw.work` count what
     /// the steps and the frame did, which are not. Nothing in the game sees either.
-    fn profile(&mut self, n: u64) -> Value {
+    fn profile(&mut self, n: u64, request: &Value) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
         let mut times = Vec::with_capacity(n as usize);
         self.world.work.clear();
@@ -855,7 +880,7 @@ impl Game {
             "release"
         });
         if let Some((_, run)) = self.ops.iter_mut().find(|(name, _)| *name == "draw_time") {
-            reply["draw"] = run(&mut self.world, &Value::Null);
+            reply["draw"] = run(&mut self.world, request);
         }
         reply
     }
@@ -1034,6 +1059,14 @@ pub(crate) fn lit(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_without_near_keeps_the_usual_one() {
+        let mut camera = Camera::perspective(60.0);
+        assert_eq!(camera.near_plane(), describe::NEAR);
+        camera.near = 0.01;
+        assert_eq!(camera.near_plane(), 0.01);
+    }
 
     #[test]
     fn profile_steps_the_game_and_times_each_stage() {

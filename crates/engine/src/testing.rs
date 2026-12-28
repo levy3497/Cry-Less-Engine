@@ -20,8 +20,11 @@ pub struct Play {
     /// The last voice counted, the loads that replaced what plays, and how many
     /// times each sound started.
     voices: (u64, u64, BTreeMap<usize, usize>),
-    /// One per step, to compare the two runs.
-    trace: Vec<u64>,
+    /// Of each step compared, its number and state, to compare the two runs.
+    trace: Vec<(u64, u64)>,
+    /// Steps played, and how many of them from one compared to the next.
+    stepped: u64,
+    every: u64,
     /// The step whose whole state is wanted, and that state.
     watch: Option<usize>,
     seen: Value,
@@ -47,6 +50,8 @@ pub fn play(game: impl Fn() -> Game, script: impl Fn(&mut Play)) {
             events: vec![],
             voices: Default::default(),
             trace: vec![],
+            stepped: 0,
+            every: 1,
             watch,
             seen: Value::Null,
         };
@@ -63,7 +68,11 @@ pub fn play(game: impl Fn() -> Game, script: impl Fn(&mut Play)) {
     let what = difference(&first.seen, &second.seen, "").unwrap_or_else(|| {
         "something differs; take the clock and `HashMap` order out of the game".into()
     });
-    panic!("not repeatable: in step {}, {what}", at + 1);
+    let step = first.trace.get(at).or(first.trace.last());
+    panic!(
+        "not repeatable: in step {}, {what}",
+        step.map_or(0, |s| s.0)
+    );
 }
 
 /// The first place where two states differ.
@@ -139,6 +148,10 @@ impl Play {
             }
             (*last, *loads) = (audio.last(), audio.loads());
         }
+        self.stepped += 1;
+        if !self.stepped.is_multiple_of(self.every) {
+            return;
+        }
         let mut state = self.query();
         state["ui"] = json!(self.ui());
         #[cfg(feature = "sound")]
@@ -151,7 +164,14 @@ impl Play {
         if self.watch == Some(self.trace.len()) {
             self.seen = state;
         }
-        self.trace.push(hash.finish());
+        self.trace.push((self.stepped, hash.finish()));
+    }
+
+    /// Compares the two runs of `play` only each `steps` steps, from here on:
+    /// faster for a big world, and it misses a difference that goes away between
+    /// two of them. The failure then names the step where it was seen.
+    pub fn compare_every(&mut self, steps: u64) {
+        self.every = steps.max(1);
     }
 
     /// Steps until `done` says so, asked before each step; it may press keys and

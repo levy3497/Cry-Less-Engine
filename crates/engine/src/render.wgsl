@@ -74,8 +74,17 @@ fn as_cloth(at: Point, base: Surface) -> Surface {
     s.sheen = 1.0;
     return s;
 }
+// One particle of an emitter, as the engine would fly it: where it is and where
+// it left from (`origin`), its size in metres, its color (alpha hides it), its age and how
+// long it lasts in seconds, a number of its own from 0 to 1, the seconds of the
+// game and the `values` of its `Surfaced`.
+struct Speck {
+    at: vec3f, origin: vec3f, size: f32, color: vec4f, age: f32, life: f32,
+    seed: f32, time: f32, values: vec4f,
+}
 // The game's `fn` takes the place of the one of the same name, see `surface.rs`.
 fn surface(at: Point, base: Surface) -> Surface { return base; } // hook
+fn particle(p: Speck) -> Speck { return p; } // hook
 fn displace(at: Point) -> vec3f { return vec3f(0.0); } // hook
 fn relight(at: Point, s: Surface, light: vec3f) -> vec3f { return light; } // hook
 // The object's own picture at any place of it, for a surface of the game: the image
@@ -176,6 +185,8 @@ struct Emitter {
     // they go through. Then the x and z where each begins and ends.
     @location(10) tops: vec4f,
     @location(11) first: vec4f, @location(12) second: vec4f, @location(13) third: vec4f,
+    // The `values` of the emitter's `Surfaced`.
+    @location(14) values: vec4f,
 }
 // From -1 to 1, the same for the same particle on every computer.
 fn scatter(seed: u32) -> f32 {
@@ -230,12 +241,19 @@ struct Sprite {
     @location(2) @interpolate(flat) color: vec4f, @location(3) @interpolate(flat) add: f32,
     @location(4) @interpolate(flat) lit: f32,
 }
+// One particle, after the game's `particle` had its say.
+fn speck(v: Emitter, i: u32, age: f32) -> Speck {
+    let one = flown(v, i, age);
+    let seed = scatter((v.seed + i) * 3u + 0x20000000u) * 0.5 + 0.5;
+    return particle(Speck(one.xyz, v.place.xyz, one.w, vec4f(v.glow.rgb, 1.0), age,
+        v.time.z, seed, frame.ambient.w, v.values));
+}
 // A particle with a picture: a square that faces the camera.
 @vertex fn sprite(v: Emitter, @builtin(vertex_index) k: u32,
     @builtin(instance_index) i: u32) -> Sprite {
     let age = v.time.x - f32(i) * v.time.y;
     let part = clamp(age / v.time.z, 0.0, 1.0);
-    let one = flown(v, i, age);
+    let one = speck(v, i, age);
     var corners = array(vec2f(-0.5, -0.5), vec2f(0.5, -0.5), vec2f(0.5, 0.5),
         vec2f(-0.5, -0.5), vec2f(0.5, 0.5), vec2f(-0.5, 0.5));
     let corner = corners[k];
@@ -246,12 +264,12 @@ struct Sprite {
         corner.x * sin(angle) + corner.y * cos(angle));
     let right = normalize(vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x));
     let up = normalize(vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y));
-    let world = one.xyz + (right * turned.x + up * turned.y) * one.w;
+    let world = one.at + (right * turned.x + up * turned.y) * one.size;
     // A little inside, for the picture repeats past its edges.
     let uv = mix(vec2f(0.01), vec2f(0.99), vec2f(corner.x + 0.5, 0.5 - corner.y));
     let seen = clamp(part * 10.0, 0.0, 1.0) * clamp((1.0 - part) * 3.0, 0.0, 1.0);
-    return Sprite(frame.view * vec4f(world, 1.0), uv, world, vec4f(v.glow.rgb, seen), v.look.z,
-        v.look.w);
+    return Sprite(frame.view * vec4f(world, 1.0), uv, world,
+        vec4f(one.color.rgb, one.color.a * seen), v.look.z, v.look.w);
 }
 @fragment fn sprite_color(v: Sprite) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, v.uv);
@@ -293,13 +311,14 @@ struct Sprite {
     return vec4f(color * alpha, alpha * (1.0 - v.add));
 }
 @vertex fn spark(v: Emitter, @builtin(instance_index) i: u32) -> Out {
-    let one = flown(v, i, v.time.x - f32(i) * v.time.y);
-    let at = one.xyz;
-    let size = one.w;
+    let one = speck(v, i, v.time.x - f32(i) * v.time.y);
+    let at = one.at;
+    // A cube cannot be seen through: its alpha shrinks it.
+    let size = one.size * clamp(one.color.a, 0.0, 1.0);
     return placed(In(v.p, v.n, vec2f(0.0), vec4f(1.0),
         vec4f(size, 0.0, 0.0, 0.0), vec4f(0.0, size, 0.0, 0.0), vec4f(0.0, 0.0, size, 0.0),
-        vec4f(at, 1.0), vec4f(v.glow.rgb * v.look.w, 0.0),
-        vec4f(v.glow.rgb * (1.0 - v.look.w), 1.0), vec4f(0.0),
+        vec4f(at, 1.0), vec4f(one.color.rgb * v.look.w, 0.0),
+        vec4f(one.color.rgb * (1.0 - v.look.w), 1.0), vec4f(0.0),
         vec4f(1.0, 1.0, 0.0, 0.0), vec4f(1.0, 0.0, 1.0, 0.0)));
 }
 struct Cast {

@@ -145,7 +145,7 @@ The look is separate: water is a `Shape` with `Opacity` and `load_surface` with 
 
 Particles are computed from the clock and come out of where the object is **now**:
 
-- A new emitter already appears with particles of all ages, and removing it erases them all at once. A short effect is a short lived object.
+- A new emitter already appears with particles of all ages, unless `start: w.tick()`, and removing it erases them all at once. A short effect is a short lived object; with `burst`, all leave at once.
 - Moving the emitter drags the ones already out. A mark left behind is one object at a time, not an emitter on whoever walks.
 - What is continuous and still (rain, smoke, flame) is an emitter that stays.
 
@@ -160,6 +160,10 @@ struct Until(u64);
 /// Shape, color and strength belong to the caller.
 fn burst(w: &mut World, at: [f32; 3], particles: Particles, steps: u64) {
     let until = Until(w.tick() + steps);
+    let particles = Particles {
+        start: w.tick(),
+        ..particles
+    };
     w.spawn((Pos(at), particles, until));
 }
 

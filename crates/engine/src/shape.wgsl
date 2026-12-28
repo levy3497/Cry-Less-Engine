@@ -88,7 +88,15 @@ fn horizons(px: vec2i, p: vec3f, n: vec3f, at: vec2f) -> f32 {
     let p = placed(px, d);
     var n = normalize(cross(along(px, p, vec2i(0, 1)), along(px, p, vec2i(1, 0))));
     if dot(n, shape.eye.xyz - p) < 0.0 { n = -n; }
-    if shape.blur.y > 0.0 { return vec4f(vec3f(horizons(px, p, n, v.position.xy)), 1.0); }
+    // `Sky::contact_far`: its last quarter fades out.
+    var keep = 1.0;
+    if shape.blur.z > 0.0 {
+        keep = clamp((shape.blur.z - distance(p, shape.eye.xyz)) / (shape.blur.z * 0.25), 0.0, 1.0);
+        if keep == 0.0 { return vec4f(1.0); }
+    }
+    if shape.blur.y > 0.0 {
+        return vec4f(vec3f(mix(1.0, horizons(px, p, n, v.position.xy), keep)), 1.0);
+    }
     let reach = 0.7;
     let texel = max(distance(p, placed(px + vec2i(1, 0), d)), 0.00001);
     let radius = min(reach / texel, f32(textureDimensions(depth).y) * 0.2);
@@ -104,7 +112,7 @@ fn horizons(px: vec2i, p: vec3f, n: vec3f, at: vec2f) -> f32 {
             covered += max(dot(n, to / away) - 0.1, 0.0) * clamp(1.0 - away * away / (reach * reach), 0.0, 1.0);
         }
     }
-    return vec4f(vec3f(clamp(1.0 - covered * 0.6 * shape.what.x, 0.0, 1.0)), 1.0);
+    return vec4f(vec3f(clamp(1.0 - covered * 0.6 * shape.what.x * keep, 0.0, 1.0)), 1.0);
 }
 
 // The light that what is around a pixel sends to it: the mean of what is seen
