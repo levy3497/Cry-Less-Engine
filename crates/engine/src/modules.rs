@@ -195,7 +195,6 @@ fn draw_time(
 }
 
 /// The `width` and `height` asked of an image or a measure.
-#[cfg(feature = "drawing")]
 fn frame_size(request: &Value) -> Result<(u32, u32), String> {
     let edge = |key: &str, default| match request[key].as_u64() {
         None if request[key].is_null() => Ok(default),
