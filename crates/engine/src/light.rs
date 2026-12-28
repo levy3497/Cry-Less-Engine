@@ -52,6 +52,10 @@ pub struct Sky {
     /// A better way to find the shade of `contact`, which reaches 1.5 metres
     /// and is darker in corners than on what only stands near.
     pub horizon_contact: bool,
+    /// How far from the camera `contact` still shades, in metres; it fades out
+    /// over the last quarter. 0 is everywhere. For distant walls and hills that
+    /// it blotches.
+    pub contact_far: f32,
     /// Sharper shadows of the sun near the eye, from one more map. With `soft`,
     /// their edges also open with the distance to what casts them.
     pub fine_shadows: bool,
@@ -150,6 +154,7 @@ impl Sky {
             probes_per_frame: 0.0,
             local_reflections: false,
             horizon_contact: false,
+            contact_far: 0.0,
             fine_shadows: false,
             sky_shade: 0.0,
             reflections: 0.0,
