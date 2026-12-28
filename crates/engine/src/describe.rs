@@ -32,6 +32,7 @@ pub(crate) struct View {
     half: [f32; 2],
     size: [f32; 2],
     straight: bool,
+    near: f32,
 }
 
 impl View {
@@ -52,6 +53,7 @@ impl View {
             half: [tangent * size[0] / size[1], tangent],
             size,
             straight,
+            near: world.camera.near_plane(),
         }
     }
 
@@ -72,7 +74,7 @@ impl View {
                 v.abs() > p.z * half + r * half.hypot(1.)
             }
         };
-        let outside = p.z + r < NEAR
+        let outside = p.z + r < self.near
             || p.z - r > FAR
             || beside(p.x, self.half[0])
             || beside(p.y, self.half[1]);
@@ -91,7 +93,7 @@ impl View {
 
     pub(crate) fn point(&self, world: Vec3) -> Option<[f32; 2]> {
         let p = self.local(world);
-        if p.z < NEAR || p.z.is_nan() {
+        if p.z < self.near || p.z.is_nan() {
             return None;
         }
         let [x, y] = self.screen(p);
@@ -111,12 +113,12 @@ impl View {
     /// Where a segment falls on the frame, cut at the near plane.
     pub(crate) fn segment(&self, [a, b]: [Vec3; 2]) -> Option<[[f32; 2]; 2]> {
         let (a, b) = (self.local(a), self.local(b));
-        if a.z < NEAR && b.z < NEAR {
+        if a.z < self.near && b.z < self.near {
             return None;
         }
         let cut = |p: Vec3, to: Vec3| {
-            if p.z < NEAR {
-                p.lerp(to, (NEAR - p.z) / (to.z - p.z))
+            if p.z < self.near {
+                p.lerp(to, (self.near - p.z) / (to.z - p.z))
             } else {
                 p
             }
@@ -178,11 +180,11 @@ impl View {
             let t = triangle.map(|v| self.local(v));
             for i in 0..3 {
                 let (a, b) = (t[i], t[(i + 1) % 3]);
-                if a.z >= NEAR {
+                if a.z >= self.near {
                     add(a);
                 }
-                if (a.z >= NEAR) != (b.z >= NEAR) {
-                    add(a.lerp(b, (NEAR - a.z) / (b.z - a.z)));
+                if (a.z >= self.near) != (b.z >= self.near) {
+                    add(a.lerp(b, (self.near - a.z) / (b.z - a.z)));
                 }
             }
         }
@@ -248,11 +250,11 @@ impl Grid {
                     let near = if view.straight { -p.z } else { 1.0 / p.z };
                     corners.push([x * to_cells[0], y * to_cells[1], near]);
                 };
-                if a.z >= NEAR {
+                if a.z >= view.near {
                     add(a);
                 }
-                if (a.z >= NEAR) != (b.z >= NEAR) {
-                    add(a.lerp(b, (NEAR - a.z) / (b.z - a.z)));
+                if (a.z >= view.near) != (b.z >= view.near) {
+                    add(a.lerp(b, (view.near - a.z) / (b.z - a.z)));
                 }
             }
             for i in 2..corners.len() {

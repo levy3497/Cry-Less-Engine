@@ -151,8 +151,9 @@ pub fn drawing(game: Game) -> Game {
             describe::describe(w, request, FRAME, &mut seen)
                 .unwrap_or_else(|error| json!({"error": error}))
         })
-        .op("draw_time", move |w, _| {
-            draw_time(w, &mut timed.borrow_mut()).unwrap_or_else(|error| json!({"error": error}))
+        .op("draw_time", move |w, request| {
+            draw_time(w, request, &mut timed.borrow_mut())
+                .unwrap_or_else(|error| json!({"error": error}))
         })
         .op("shot", move |w, request| {
             match shot(w, request, &mut image.borrow_mut()) {
@@ -165,15 +166,21 @@ pub fn drawing(game: Game) -> Game {
 /// The time of one frame, drawn and waited for, after one that loads what it needs:
 /// that first one, its parts on the GPU and the video memory in use.
 #[cfg(feature = "drawing")]
-fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Value, String> {
+fn draw_time(
+    w: &World,
+    request: &Value,
+    image: &mut Option<render::Camera2Image>,
+) -> Result<Value, String> {
+    let (width, height) = frame_size(request)?;
     let image = render::Camera2Image::of(image)?;
     let ms = |time: std::time::Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
-    let first = image.time(w, FRAME.0, FRAME.1)?;
+    let first = image.time(w, width, height)?;
     let before = image.draws();
-    let time = image.time(w, FRAME.0, FRAME.1)?;
+    let time = image.time(w, width, height)?;
     let mut reply = json!({"frame_ms": ms(time), "first_frame_ms": ms(first)});
-    reply["work"] = image.work(w, FRAME, before);
-    let parts = image.parts(w, FRAME.0, FRAME.1)?;
+    reply["size"] = json!([width, height]);
+    reply["work"] = image.work(w, (width, height), before);
+    let parts = image.parts(w, width, height)?;
     if !parts.is_empty() {
         let parts = parts.into_iter();
         reply["gpu_ms"] = parts
@@ -185,6 +192,17 @@ fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Valu
         reply["gpu_mb"] = json!(bytes >> 20);
     }
     Ok(reply)
+}
+
+/// The `width` and `height` asked of an image or a measure.
+#[cfg(feature = "drawing")]
+fn frame_size(request: &Value) -> Result<(u32, u32), String> {
+    let edge = |key: &str, default| match request[key].as_u64() {
+        None if request[key].is_null() => Ok(default),
+        Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
+        _ => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
+    };
+    Ok((edge("width", FRAME.0)?, edge("height", FRAME.1)?))
 }
 
 /// The object that `shot` is asked to show alone, by `id` or `name`.
@@ -365,12 +383,7 @@ fn shot(
     request: &Value,
     image: &mut Option<render::Camera2Image>,
 ) -> Result<(), String> {
-    let edge = |key: &str, default| match request[key].as_u64() {
-        None => Ok(default),
-        Some(v) if (1..=MAX_EDGE).contains(&v) => Ok(v as u32),
-        Some(_) => Err(format!("`{key}` must be 1..={MAX_EDGE}")),
-    };
-    let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
+    let (width, height) = frame_size(request)?;
     let path = request["path"].as_str().ok_or("`path` is required")?;
     let image = render::Camera2Image::of(image)?;
     use serde::Deserialize as _;

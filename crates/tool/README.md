@@ -32,7 +32,7 @@ The game is a Rust program that uses the engine as a library. `cle` builds it, r
 | `test` | runs the game's tests (`cargo test`) and tells what failed |
 | `pack` | builds for release and writes `dist/NAME/` and `dist/NAME.zip` |
 
-On the command line: `cle guide [PAGE]`, `cle new FOLDER`, `cle test [FOLDER]` and `cle pack [FOLDER]`, in the current folder by default. `cle profile FOLDER n=120` measures in release. `cle describe FOLDER` and `cle shot FOLDER a.png` open the game, do in order `step=60`, `click=Play`, `set=hero.Pos=[1,0,2]`, `set=sky.bloom=1` and `held=w,d` and look, with `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
+On the command line: `cle guide [PAGE]`, `cle new FOLDER`, `cle test [FOLDER]` and `cle pack [FOLDER]`, in the current folder by default. `cle profile FOLDER n=120` measures in release. A frame is 960×540; `width=1600 height=900`, in `shot` and `profile`, measures the one the player sees. A screen scaled to 125% has more pixels than its window suggests. `cle describe FOLDER` and `cle shot FOLDER a.png` open the game, do in order `step=60`, `click=Play`, `set=hero.Pos=[1,0,2]`, `set=sky.bloom=1` and `held=w,d` and look, with `visible=true`, `map=true`, `lines=true`, `name=x`, `eye=0,9,-9`, `target=0,0,0`.
 
 ## Tuning live
 

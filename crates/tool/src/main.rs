@@ -78,6 +78,10 @@ struct Step {
 struct Profile {
     /// Fixed steps to measure.
     n: u64,
+    /// Size of the frame measured, in pixels: that of the player's window. 960×540
+    /// without it.
+    width: Option<u32>,
+    height: Option<u32>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -266,7 +270,9 @@ impl Server {
         description = "Advance the game by fixed steps and tell the time of the steps and how many spiked, of each stage, of one frame and its GPU parts, and the video memory in use. For times that count, `start` with `release`"
     )]
     fn profile(&self, Parameters(p): Parameters<Profile>) -> CallToolResult {
-        self.with(|s| s.call(json!({"op": "profile", "n": p.n})))
+        self.with(|s| {
+            s.call(json!({"op": "profile", "n": p.n, "width": p.width, "height": p.height}))
+        })
     }
 
     #[tool(
