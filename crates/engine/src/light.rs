@@ -103,7 +103,7 @@ pub struct Sky {
     pub mist_height: f32,
     /// How many times `mist` is sampled between the eye and each pixel, up to
     /// 64: 0 is 24. Its cost grows with it; fewer give a grainier mist.
-    pub mist_steps: u32,
+    pub mist_steps: f32,
     /// How much of the sky clouds cover, from 0 to 1; they drift and take the
     /// color of `sun_color` and `ambient`. Only seen by a camera that looks up,
     /// not in mirrors nor in the light of the sky.
@@ -164,7 +164,7 @@ impl Sky {
             shafts: 0.0,
             mist: 0.0,
             mist_height: 0.0,
-            mist_steps: 0,
+            mist_steps: 0.0,
             clouds: 0.0,
             motion_blur: 0.0,
             atmosphere: 0.0,
@@ -172,9 +172,10 @@ impl Sky {
     }
 
     pub(crate) fn mist_samples(&self) -> u32 {
-        match self.mist_steps {
-            0 => 24,
-            steps => steps.min(64),
+        if self.mist_steps >= 1.0 {
+            self.mist_steps.min(64.0) as u32
+        } else {
+            24
         }
     }
 
