@@ -36,7 +36,7 @@ fn setup(w: &mut World) {
     w.spawn((Pos([0.0, 1.0, 9.0]), Collider::Box([2.0; 3]), Sensor));
 }
 
-/// The shot goes through the hero. An impulse only counts after the body's first step.
+/// The shot goes through the hero.
 fn shoot(w: &mut World, at: [f32; 3]) -> Id {
     let body = Body { restitution: 0.3, ..Body::new(0.5) };
     let groups = Groups { group: SHOT, mask: !HERO };
@@ -122,7 +122,7 @@ fn let_go(w: &mut World, id: Id) {
 ```rust
 use cryless::{Hold, Id, Joint, Model, Name, Pos, World};
 
-/// Falls with the push. An impulse counts after the first step: keep `limbs` and call `push` in the next one.
+/// Falls with the push, when `push` follows at once or in any later step.
 fn fall(w: &mut World, hero: Id) -> Vec<Id> {
     let limbs = w.ragdoll(hero, 80.0); // the root first; removes the hero's `Walker` and `Collider`
     for &id in &limbs {
