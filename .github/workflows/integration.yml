@@ -24,15 +24,19 @@ jobs:
           case "$BASE" in
             main)
               if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$SOURCE" != next ]]; then
-                echo "::error::A main só recebe promoções da next deste repositório."
+                echo "::error::Open your pull request against next: main only takes promotions of next."
                 exit 1
               fi ;;
             next)
               if [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" && "$SOURCE" == main ]]; then
                 exit 0
               fi
+              # A contributor's fork may name its branch anything.
+              if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]]; then
+                exit 0
+              fi
               if [[ ! "$SOURCE" =~ ^[a-z][a-z0-9-]*/(feat|fix|docs|test|refactor|ci|chore|perf|build|revert)/[a-z0-9][a-z0-9-]*$ ]]; then
-                echo "::error::Use subsistema/tipo/assunto, por exemplo render/fix/sombras."
+                echo "::error::Name the branch subsystem/type/subject, for example render/fix/shadows."
                 exit 1
               fi ;;
             *) exit 1 ;;

@@ -12,7 +12,7 @@ Install [Git](https://git-scm.com/downloads) and [stable Rust via rustup](https:
 
 ```sh
 sudo apt update
-sudo apt install git build-essential libasound2-dev libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxi6 libxrandr2 libxcursor1 libvulkan1
+sudo apt install git build-essential pkg-config libasound2-dev libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxi6 libxrandr2 libxcursor1 libvulkan1
 ```
 
 The Vulkan loader needs the driver your distribution indicates for your GPU.

@@ -1,6 +1,6 @@
 # Maintaining Cry Less Engine
 
-The [contribution flow](../../CONTRIBUTING.md) defines the principles, the protection of the main line and the public information policy. This page describes responsibility by area and the integration cycle. The model takes after the subsystem integration of the Linux kernel, without requiring permanent repositories or maintainers for each area.
+This page is for who maintains, reviews and integrates; to send a change, [CONTRIBUTING](../../CONTRIBUTING.md) is enough. It describes responsibility by area and the integration cycle. The model takes after the subsystem integration of the Linux kernel, without requiring permanent repositories or maintainers for each area.
 
 ## Review areas
 
@@ -23,9 +23,17 @@ The map does not change code ownership nor create crates. Changes that cross are
 - **Integrator:** orders dependencies between PRs, confirms CI and the up to date state of the base, resolves conflicts without silently changing contracts.
 - **Maintainer:** decides scope, compatibility and promotion. While there is a single maintainer account, review by another agent is recorded as technical evidence, not as a fictitious independent GitHub approval.
 
+## Engineering principles
+
+- Do not turn old recommendations into approved decisions without recording the choice.
+- Do not claim that the engine builds, runs or reaches a performance level without reproducible evidence.
+- Avoid empty modules that only anticipate a future structure.
+- Compare maintenance, license, portability, performance and cost of replacement before adding a dependency.
+- Preserve the separation between development tools and runtime, and treat agent tools as a public interface, validated and documented.
+
 ## Integration cycle
 
-Continuous integration goes through `next` in every area. `main` only receives milestones promoted by the maintainer; lagging behind `next` between promotions is expected. The first part of the name groups work by subsystem, for example `physics`, `render`, `runtime`, `simulation`, `assets`, `audio` or `infra`. The accepted types are `feat`, `fix`, `docs`, `test`, `refactor`, `ci`, `chore`, `perf`, `build` and `revert`. Use lowercase letters without accents, digits and hyphens. The subsystem starts with a letter and the subject with a letter or digit.
+Continuous integration goes through `next` in every area, including urgent fixes, documentation and maintenance. `main` only receives milestones promoted by the maintainer; lagging behind `next` between promotions is expected. Branches in this repository are named as below (the integration gate checks it; branches from forks are free). The first part of the name groups work by subsystem, for example `physics`, `render`, `runtime`, `simulation`, `assets`, `audio` or `infra`. The accepted types are `feat`, `fix`, `docs`, `test`, `refactor`, `ci`, `chore`, `perf`, `build` and `revert`. Use lowercase letters without accents, digits and hyphens. The subsystem starts with a letter and the subject with a letter or digit.
 
 ```text
 <subsystem>/<type>/<subject> -> PR -> next -> promotion PR -> main
@@ -41,6 +49,14 @@ render/fix/shadows           -> PR -> next
 6. **Published regression:** stop promotions, open a fix or revert from `next` and validate the series before promoting. Urgency does not waive the checks.
 
 Keep the protection of the permanent branches, including against automatic deletion. Do not rewrite their history. A new permanent tree per subsystem is only justified when there is enough volume and real maintainers.
+
+On `next`, update a branch only when there is a conflict or the change depends on what went in; after merging a series, check the CI of the push. GitHub may remove task branches after integration. Do not implement a broad rewrite in a fix or documentation PR.
+
+## Protection and decisions
+
+The maintainer is responsible for triage, for decisions on scope and compatibility and for merges, and may delegate with explicit scope. The author of a change is not its only reviewer.
+
+The protection of `main` and `next` requires a pull request, green CI and resolved conversations; for `main`, the branch must also be up to date with the base. It blocks direct push, force push and deletion, including for administrators. The rule is set to zero required approvals while there is a single maintainer, who can then merge their own pull requests through the protected flow. When there is a second maintainer with write access, review this policy and consider requiring an independent approval.
 
 ## Quality gates
 
