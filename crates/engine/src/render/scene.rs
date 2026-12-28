@@ -411,10 +411,15 @@ fn particles(world: &World) -> Vec<Sparks> {
             }
             (0, one.burst.min(2000), since, 0.0)
         } else if rate > 0.0 {
-            let end = (since * rate).floor() as i64;
+            let mut end = (since * rate).floor() as i64;
             let first = (((since - life) * rate).floor() as i64 + 1)
                 .max(end - 2000)
                 .max(0);
+            // After `first`, so that the ones out keep their numbers and places.
+            if one.stop > 0 {
+                let ran = one.stop.saturating_sub(one.start) as f64 / 60.0;
+                end = end.min((ran * rate).ceil() as i64 - 1);
+            }
             let count = (end - first + 1).max(0) as u32;
             (first, count, since - first as f64 / rate, 1.0 / rate)
         } else {
@@ -1534,6 +1539,15 @@ mod tests {
         emitter.start = 570;
         w.set(id, emitter);
         assert_eq!(sparks(&w).sparks[0].0, 6);
+        // Stopped at step 600, no more leave and those out live on.
+        emitter.stop = 600;
+        w.set(id, emitter);
+        for (tick, count) in [(600, 5), (640, 3), (660, 0)] {
+            w.tick = tick;
+            let drawn = sparks(&w).sparks.first().map_or(0, |one| one.0);
+            assert_eq!(drawn, count, "at step {tick}");
+        }
+        (w.tick, emitter.stop) = (600, 0);
         // A burst leaves all at once, lasts `life` and is gone.
         (emitter.start, emitter.burst) = (600, 7);
         w.set(id, emitter);
