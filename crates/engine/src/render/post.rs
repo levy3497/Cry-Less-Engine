@@ -502,7 +502,12 @@ impl Post {
             shape.extend([0.0, contact, focus, reflections, bounce]);
             shape.extend(seen.back.inverse().to_cols_array());
             shape.extend(seen.before.to_cols_array());
-            shape.extend([blur, f32::from(u8::from(sky.horizon_contact)), 0.0, 0.0]);
+            let far = if sky.contact_far > 0.0 {
+                sky.contact_far
+            } else {
+                0.0
+            };
+            shape.extend([blur, f32::from(u8::from(sky.horizon_contact)), far, 0.0]);
             queue.write_buffer(&self.shape, 0, &super::bytes(&shape));
             let depth = (2, wgpu::BindingResource::TextureView(seen.depth));
             let shape = (3, self.shape.as_entire_binding());
