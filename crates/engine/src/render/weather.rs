@@ -14,7 +14,7 @@ impl Weather {
             pipeline: None,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: 128,
+                size: 144,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -32,7 +32,7 @@ impl Weather {
         (scene, resolve): (&wgpu::TextureView, Option<&wgpu::TextureView>),
         made: Into,
         depth: &wgpu::TextureView,
-        data: [f32; 32],
+        data: [f32; 36],
     ) {
         queue.write_buffer(&self.uniform, 0, &super::bytes(&data));
         if self.pipeline.as_ref().is_none_or(|(old, _)| *old != made) {

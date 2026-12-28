@@ -1415,6 +1415,7 @@ impl Renderer {
                     data.extend(rgb);
                     data.push(w);
                 }
+                data.extend([sky.mist_samples() as f32, 0.0, 0.0, 0.0]);
                 let samples = if many.is_some() { msaa::SAMPLES } else { 1 };
                 self.weather
                     .get_or_insert_with(|| weather::Weather::new(&self.device))
@@ -1425,7 +1426,7 @@ impl Renderer {
                         (color, resolve),
                         (into, samples),
                         &deep,
-                        data.try_into().expect("a mat4 and four vectors"),
+                        data.try_into().expect("a mat4 and five vectors"),
                     );
             }
             pass = again(encoder, color, resolve, hidden);
@@ -1608,7 +1609,11 @@ fn pixel_reads(
             all * lamps as u64 * if soft { 16 } else { 8 },
         ),
         ("shafts", effects(sky.shafts), quarter * 32),
-        ("mist", effects(sky.mist), all * 24),
+        (
+            "mist",
+            effects(sky.mist),
+            all * u64::from(sky.mist_samples()),
+        ),
         ("clouds", effects(sky.clouds), all * 2),
         ("contact", effects(sky.contact), quarter * 16),
         ("reflections", effects(sky.reflections), quarter * 96),

@@ -11,6 +11,8 @@ struct Weather {
     sun_color: vec4f,
     // In w, how much of the sky the clouds cover.
     ambient: vec4f,
+    // In x, the samples of the mist.
+    mist: vec4f,
 }
 @group(0) @binding(0) var<uniform> weather: Weather;
 @group(0) @binding(1) var depth: texture_depth_2d;
@@ -68,10 +70,11 @@ fn shapes(p: vec3f) -> f32 {
     }
     if weather.sun.w > 0.0 {
         let reach = select(min(length(way), 80.0), 80.0, d >= 1.0);
-        let pace = reach / 24.0;
+        let steps = i32(weather.mist.x);
+        let pace = reach / f32(steps);
         let turn = fract(52.9829189 * fract(dot(position.xy, vec2f(0.06711056, 0.00583715))));
         var clear = 1.0;
-        for (var i = 0; i < 24; i++) {
+        for (var i = 0; i < steps; i++) {
             let at = origin + dir * (f32(i) + turn) * pace;
             let uneven = 0.3 + 1.4 * noise(at * 0.25 + vec3f(time * 0.15, 0.0, time * 0.06));
             let density = weather.sun.w * 0.08 * uneven * exp(-max(at.y, 0.0) / weather.sun_color.w);

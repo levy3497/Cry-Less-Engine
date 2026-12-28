@@ -45,7 +45,7 @@ Letters are `16 * size` high on a screen of 540; a line that does not fit the wi
 ### Sky, fog and sun shadow
 
 - Fog: `w.sky.fog = cryless::Fog { color, start, end };`. It begins at `start` and covers everything at `end`, in meters from the eye; give the background the same color.
-- Low drifting mist: `w.sky.mist = 1.0` (height in `mist_height`, 4 m if 0). Clouds in the sky: `w.sky.clouds = 0.5` (how much of the sky they cover); they only show with a perspective camera that looks up.
+- Low drifting mist: `w.sky.mist = 1.0` (height in `mist_height`, 4 m if 0). It costs every pixel of the frame 24 samples, the dearest thing of the sky on a weak GPU: `w.sky.mist_steps = 8` costs about a third and looks grainier. Clouds in the sky: `w.sky.clouds = 0.5` (how much of the sky they cover); they only show with a perspective camera that looks up.
 - Sky from an image: `w.set_panorama(include_bytes!("../resources/sky.png"));` (PNG 2:1, 360° panorama; make your game's own). With `exposure`, it lights the scene and metals reflect it.
 - Atmospheric sky: `w.sky.atmosphere = 1.0`. The sky comes from the direction of `sky.sun`: blue by day, red with a low sun, dark at night, and takes the place of `background`. With `exposure`, it lights the scene and metals reflect it. `sun_color` and `fog.color` remain yours: at sunset, change them together. A panorama of the game wins over it.
 - Shade from what is above: `w.sky.sky_shade = 1.0` darkens the ambient light under a roof, a tree and next to a wall, up to 40 m from the eye, without needing `Probes` or `exposure`.
