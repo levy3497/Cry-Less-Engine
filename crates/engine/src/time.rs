@@ -9,6 +9,66 @@ use std::any::TypeId;
 pub trait State: Component + Clone + PartialEq + Serialize + DeserializeOwned {}
 impl<S: Component + Clone + PartialEq + Serialize + DeserializeOwned> State for S {}
 
+/// How the last frame of the window went, for choices of picture only, such as
+/// fewer particles on a slow computer. It is real time, which no replay repeats:
+/// never use it in a rule. All zero in tests and without a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    /// Real seconds from the frame before to this one, waiting for the display
+    /// included.
+    pub seconds: f32,
+    /// Draw commands sent to the GPU.
+    pub draws: usize,
+    /// Objects drawn.
+    pub objects: usize,
+    /// Objects left out because the camera cannot see them.
+    pub culled: usize,
+}
+
+/// How a value goes from one key of `curve` to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ease {
+    #[default]
+    Linear,
+    /// Starts slowly.
+    In,
+    /// Arrives slowly.
+    Out,
+    /// Both.
+    InOut,
+    /// Holds, then jumps at the next key.
+    Step,
+}
+
+impl Ease {
+    /// The part of the way done at the part `x` of the time, both from 0 to 1.
+    pub fn of(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => x,
+            Self::In => x * x,
+            Self::Out => x * (2.0 - x),
+            Self::InOut => x * x * (3.0 - 2.0 * x),
+            Self::Step => (x >= 1.0) as u8 as f32,
+        }
+    }
+}
+
+/// The value at `seconds` of numbers that change along keys of `(seconds, value)`, in
+/// order of time; before the first and after the last, theirs. The value may be any
+/// numbers together: a place, a color, a turn, a width. All zero without keys.
+pub fn curve<const N: usize>(keys: &[(f32, [f32; N])], seconds: f32, ease: Ease) -> [f32; N] {
+    let next = keys.partition_point(|key| key.0 <= seconds);
+    let Some(&(start, from)) = keys.get(next.saturating_sub(1)) else {
+        return [0.0; N];
+    };
+    let Some(&(end, to)) = keys.get(next).filter(|_| next > 0) else {
+        return from;
+    };
+    let part = ease.of((seconds - start) / (end - start));
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part)
+}
+
 /// No object has it: `changes` keeps under it that a state was just entered.
 const NOBODY: Id = Id(0);
 
@@ -21,6 +81,11 @@ impl World {
         } else {
             self.time_scale() / 60.0
         }
+    }
+
+    /// The last frame of the window. See `FrameStats`: not for rules.
+    pub fn frame_stats(&self) -> FrameStats {
+        self.stats
     }
 
     /// Slow motion: 0.25 moves physics, navigation, animation and `delta` at a
@@ -277,5 +342,40 @@ mod tests {
         assert_eq!(steps(Timer::once(0.0)), 1);
         let mut t = Timer::once(1.0);
         assert!(!t.tick(0.0) && !t.finished());
+    }
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use crate::{FrameStats, Game};
+    use serde_json::json;
+
+    #[test]
+    fn without_a_window_the_frame_stats_are_zero() {
+        let mut g = Game::new();
+        g.handle(&json!({"op": "step", "n": 5}));
+        assert_eq!(g.world.frame_stats(), FrameStats::default());
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::{Ease, curve};
+
+    #[test]
+    fn a_curve_goes_through_its_keys_and_holds_at_the_ends() {
+        let keys = [(1.0, [0.0, 10.0]), (3.0, [4.0, 10.0]), (4.0, [0.0, 0.0])];
+        let at = |s| curve(&keys, s, Ease::Linear);
+        assert_eq!(
+            [at(0.0), at(1.0), at(2.0)],
+            [[0.0, 10.0], [0.0, 10.0], [2.0, 10.0]]
+        );
+        assert_eq!(
+            [at(3.0), at(3.5), at(9.0)],
+            [[4.0, 10.0], [2.0, 5.0], [0.0, 0.0]]
+        );
+        assert_eq!(curve(&keys, 2.0, Ease::In), [1.0, 10.0]);
+        assert_eq!(curve(&keys, 2.9, Ease::Step), [0.0, 10.0]);
+        assert_eq!(curve::<1>(&[], 1.0, Ease::Out), [0.0]);
     }
 }

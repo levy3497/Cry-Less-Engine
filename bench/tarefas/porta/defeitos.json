@@ -1,0 +1,8 @@
+{
+  "porta_fechada_barra": ["w.set(door, Door);", "w.set(door, Door); w.remove::<Solid>(door);"],
+  "sem_chave_fica_trancada": ["if has_key {", "if true {"],
+  "com_chave_abre": ["Bag { key: true }", "Bag { key: false }"],
+  "de_longe_nao_abre": ["> 2.0 {", "> 9.0 {"],
+  "de_longe_nao_pega_a_chave": ["< 1.5 {", "< 9.0 {"],
+  "a_parede_continua_depois_de_abrir": ["\"wall\", 5.5, 9.0", "\"wall\", 9.5, 1.0"]
+}

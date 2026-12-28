@@ -5,7 +5,10 @@
 use crate::Text;
 #[cfg(feature = "physics")]
 use crate::physics::Physics;
-use crate::{Color, Id, Light, Model, Name, Pos, Rotation, Shape, Terrain, World};
+use crate::{
+    Color, Id, Light, Material, Model, Name, Particles, Pattern, Pos, Probes, Rotation, Shape,
+    Spot, Terrain, World,
+};
 use glam::Vec3;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -142,6 +145,25 @@ impl View {
             self.eye
         };
         from.to_array()
+    }
+
+    /// Points of a shape where sight is tried: its middle, and near its leftmost,
+    /// rightmost, lowest and highest corners.
+    // shortcut: five points; something thinner than the gaps between them may pass.
+    #[cfg(feature = "physics")]
+    fn samples(&self, shape: &[[Vec3; 3]]) -> Vec<Vec3> {
+        let corners = || shape.iter().flatten().copied();
+        let low = corners().fold(Vec3::INFINITY, Vec3::min);
+        let high = corners().fold(Vec3::NEG_INFINITY, Vec3::max);
+        let middle = (low + high) / 2.0;
+        let [right, up, _] = self.basis;
+        let edges = [right, -right, up, -up]
+            .into_iter()
+            .filter_map(|side| corners().max_by(|a, b| a.dot(side).total_cmp(&b.dot(side))));
+        // A little inwards, so that what only touches it does not count.
+        std::iter::once(middle)
+            .chain(edges.map(|at| at.lerp(middle, 0.05)))
+            .collect()
     }
 
     /// Screen bounds `[left, top, right, bottom]` of the part in front of the camera.
@@ -333,7 +355,7 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
         let place = world.place(id, &model);
         world
             .asset(&model)?
-            .pose(&model)
+            .pose_held(&model, &crate::ragdoll::of(world, id, &model))
             .iter()
             .flatten()
             .map(|v| place.transform_point3(v.position))
@@ -343,7 +365,6 @@ pub(crate) fn triangles(world: &World, id: Id) -> Option<Vec<[Vec3; 3]>> {
         let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
         let meshes = crate::render::meshes();
         crate::render::pieces(world.get::<Shape>(id)?)
-            .into_iter()
             .flat_map(|(mesh, piece)| {
                 meshes[mesh]
                     .chunks(crate::render::VERTEX_FLOATS)
@@ -363,7 +384,7 @@ fn texts(_: &World, _: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
 /// The lines on screen with their rectangles, and what is wrong with them.
 fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     let lines: Vec<Text> = world.each().into_iter().map(|(_, text)| text).collect();
-    let placed = crate::text::place(&lines, frame);
+    let placed = crate::text::place(&lines, &world.fonts, frame);
     let mut warnings = vec![];
     for (i, (line, at)) in lines.iter().zip(&placed).enumerate() {
         if at.shrunk {
@@ -389,13 +410,134 @@ fn texts(world: &World, frame: (u32, u32)) -> (Vec<Value>, Vec<Value>) {
     (shown, warnings)
 }
 
-/// Lamps that shine, in creation order, with the place of each.
-pub(crate) fn lamps(world: &World) -> Vec<(Id, [f32; 3], Light)> {
+/// What loaded files may take before `describe` says so: a game of 8 GB computers
+/// has little more than this for them.
+// shortcut: one limit for every game; a field of the world when one needs another.
+const MOST_BYTES: usize = 1 << 30;
+
+fn crowded(bytes: &std::collections::BTreeMap<&str, usize>) -> Option<Value> {
+    let total: usize = bytes.values().sum();
+    (total > MOST_BYTES).then(|| {
+        json!({"code": "memory_high", "bytes": bytes, "limit": MOST_BYTES,
+            "fix": "load files with `model_file` and `sound_file` and `unload` what is not in use; smaller textures"})
+    })
+}
+
+/// What is on and changes nothing in the image, because of something else.
+pub(crate) fn idle(world: &World) -> Vec<Value> {
+    let sky = world.sky;
+    let mut told = vec![];
+    if effects_off(world) {
+        told.push(json!({"code": "effects_off"}));
+    }
+    let mut tell = |what: &str, needs: &str, ids: Vec<Id>| {
+        let mut one = json!({"code": "no_effect", "what": what, "needs": needs});
+        if !ids.is_empty() {
+            one["total"] = json!(ids.len());
+            one["ids"] = json!(&ids[..ids.len().min(5)]);
+        }
+        told.push(one);
+    };
+    let real = "`sky.exposure` above 0";
+    let finished = |has: fn(&Material) -> bool| -> Vec<Id> {
+        let all = world.each::<Material>().into_iter();
+        all.filter(|(_, m)| has(m)).map(|(id, _)| id).collect()
+    };
+    if sky.exposure <= 0.0 {
+        if sky.auto_exposure > 0.0 {
+            tell("sky.auto_exposure", real, vec![]);
+        }
+        // The two values that a sky begins with were not asked for.
+        if ![[0.0; 3], crate::Sky::day().ground].contains(&sky.ground) {
+            tell("sky.ground", real, vec![]);
+        }
+        let metals = finished(|m| m.metal.is_some_and(|v| v > 0.0));
+        if !metals.is_empty() {
+            tell("Material.metal", real, metals);
+        }
+        let probes: Vec<Id> = world.each::<Probes>().iter().map(|p| p.0).collect();
+        if !probes.is_empty() {
+            tell("Probes", real, probes);
+        }
+    }
+    if sky.soft > 0.0 && world.shadows <= 0.0 && !world.each::<Light>().iter().any(|l| l.1.shadow) {
+        tell(
+            "sky.soft",
+            "`shadows` above 0 or a `Light` with `shadow`",
+            vec![],
+        );
+    }
+    let mut spots: Vec<Id> = world.each::<Spot>().iter().map(|s| s.0).collect();
+    spots.retain(|&id| !world.has::<Light>(id));
+    if !spots.is_empty() {
+        tell("Spot", "a `Light` in the same object", spots);
+    }
+    let mut cubes = world.each::<Particles>();
+    cubes.retain(|(_, p)| p.image.is_none() && (p.add || p.spin != 0.0));
+    if !cubes.is_empty() {
+        let ids = cubes.into_iter().map(|(id, _)| id).collect();
+        tell("Particles: `spin`, `add`", "`Particles.image`", ids);
+    }
+    if !cfg!(feature = "effects") {
+        let glass = finished(|m| m.refraction > 0.0);
+        if !glass.is_empty() {
+            tell("Material.refraction", "the `effects` feature", glass);
+        }
+    }
+    let mut painted = finished(|m| matches!(m.pattern, Some(Pattern::Image { .. })));
+    painted.retain(|&id| world.has::<Model>(id));
+    if !painted.is_empty() {
+        let needs = "a `Shape` or `Terrain`; the picture of a `Model` is in its file";
+        tell("Pattern::Image", needs, painted);
+    }
+    told
+}
+
+/// Whether something is on that only the `effects` feature draws, without it.
+fn effects_off(world: &World) -> bool {
+    let sky = world.sky;
+    let numbers = [
+        sky.exposure,
+        sky.auto_exposure,
+        sky.bloom,
+        sky.contact,
+        sky.focus,
+        sky.soft,
+        sky.reflections,
+        sky.bounce,
+        sky.antialias,
+        sky.saturation,
+        sky.contrast,
+        sky.warmth,
+        sky.shafts,
+        sky.motion_blur,
+        sky.atmosphere,
+    ];
+    let asked = sky.smooth
+        || sky.taa
+        || sky.smaa
+        || numbers.iter().any(|&v| v != 0.0)
+        || !world.passes.is_empty()
+        || world.panorama.is_some();
+    asked && !cfg!(feature = "effects")
+}
+
+/// A lamp with its place and, for `narrowed` of `render.wgsl`, its cone.
+pub(crate) type Lamp = (Id, [f32; 3], Light, [f32; 4]);
+
+/// Lamps that shine, in creation order.
+pub(crate) fn lamps(world: &World) -> Vec<Lamp> {
+    let aim = |id| {
+        let turn = world.get::<Rotation>(id).unwrap_or_default().quat();
+        let spot = world.get::<Spot>(id);
+        // Without a cone, all of it everywhere.
+        spot.map_or([0.0, 0.0, 0.0, -1.0], |spot| spot.aim(turn))
+    };
     world
         .each::<Light>()
         .into_iter()
         .filter(|(_, light)| light.range > 0.0)
-        .filter_map(|(id, light)| Some((id, world.get::<Pos>(id)?.0, light)))
+        .filter_map(|(id, light)| Some((id, world.get::<Pos>(id)?.0, light, aim(id))))
         .collect()
 }
 
@@ -454,7 +596,7 @@ pub(crate) fn describe(
                     let faces = terrain.faces().map(|t| t.map(|v| v + Vec3::from(at)));
                     grid.draw(&camera, id, faces)
                 }
-                _ => grid.draw(&camera, id, shape.into_iter()),
+                _ => grid.draw(&camera, id, shape.iter().copied()),
             };
             own.push((id, cells));
         }
@@ -464,14 +606,20 @@ pub(crate) fn describe(
             entry.insert("name".into(), json!(name));
         }
         entry.insert("view".into(), json!(placed));
-        // Only the centre is tried, and only what has a collider hides.
+        // Only what has a collider hides.
         #[cfg(feature = "physics")]
-        if matches!(placed, "inside" | "partial")
-            && world.get::<Terrain>(id).is_none()
-            && let Some(Pos(at)) = world.get(id)
-            && let Some(hit) = world.ray(camera.seen_from(at.into()), at, Some(id))
-        {
-            entry.insert("hidden_by".into(), json!(hit.id));
+        if matches!(placed, "inside" | "partial") && world.get::<Terrain>(id).is_none() {
+            let points = camera.samples(&shape);
+            let blocked: Vec<Id> = points
+                .iter()
+                .filter_map(|&at| world.ray(camera.seen_from(at), at.into(), Some(id)))
+                .map(|hit| hit.id)
+                .collect();
+            if let Some(&by) = blocked.first() {
+                let all = blocked.len() == points.len();
+                let key = if all { "hidden_by" } else { "partly_hidden_by" };
+                entry.insert(key.into(), json!(by));
+            }
         }
         if let Some(rect) = rect {
             entry.insert("rect".into(), json!(rect));
@@ -481,6 +629,11 @@ pub(crate) fn describe(
             entry.insert("terrain".into(), json!([low[1], high[1]]));
         } else if let Some(model) = world.get::<Model>(id) {
             entry.insert("clip".into(), json!(model.clip));
+            if !model.layers.is_empty() {
+                let layers = model.layers.iter();
+                let layers = layers.map(|l| json!({"bone": l.bone, "clip": l.clip}));
+                entry.insert("layers".into(), layers.collect());
+            }
             if let Some(Color(rgb)) = world.get(id) {
                 let rgb = rgb.map(|v| (v * 255.0).round() as u8);
                 entry.insert("color".into(), json!(rgb));
@@ -524,10 +677,21 @@ pub(crate) fn describe(
         .filter_map(|(i, asset)| Some((i, asset.as_ref()?)))
         .filter(|(_, asset)| !asset.ignored.is_empty())
         .map(|(i, a)| json!({"code": "model_ignored", "model": i, "ignored": a.ignored}));
-    let mut told = vec![];
+    let mut told = idle(world);
+    for (i, pass) in world.passes.iter().enumerate() {
+        if let Err(error) = crate::effect::check(&pass.code) {
+            told.push(json!({"code": "bad_effect", "pass": i, "error": error}));
+        }
+    }
+    for (i, one) in world.surfaces.iter().enumerate() {
+        if let Some(error) = &one.error {
+            told.push(json!({"code": "bad_surface", "surface": i, "error": error}));
+        }
+    }
     for check in &world.parts.checks {
         check(world, &mut told);
     }
+    told.extend(crowded(&world.bytes()));
     let overlaps = overlaps(world);
     // These go ahead of the objects that only lack a color.
     let at = warnings
@@ -560,8 +724,13 @@ pub(crate) fn describe(
         "objects": page,
         "texts": texts,
         "warnings": warnings,
-        "camera": {"eye": short(world.camera.eye), "target": short(world.camera.target)},
     });
+    // The camera, the sky, the reach of the shadows and the passes, as `set` takes them.
+    if let (Some(data), Value::Object(mut now)) =
+        (data.as_object_mut(), crate::live::settings(world))
+    {
+        data.append(&mut now);
+    }
     for key in ["map", "key"] {
         if let Some(value) = pictured.get_mut(key) {
             data[key] = value.take();
@@ -574,22 +743,25 @@ pub(crate) fn describe(
     if let Some(blocks) = scene.terrain_blocks() {
         data["terrain_blocks"] = blocks;
     }
-    // In each cascade of the sun's shadows, the nearest first.
-    data["shadows"] = json!(scene.shadows);
-    let sky = world.sky;
-    data["sky"] = json!({
-        "sun": short(sky.sun),
-        "sun_color": short(sky.sun_color),
-        "ambient": short(sky.ambient),
-        "background": short(sky.background),
-        "linear": sky.linear,
-    });
+    // How many in each cascade of the sun's shadows, the nearest first.
+    // The fourth map only exists with `Sky::fine_shadows`.
+    let maps = if world.sky.fine_shadows { 4 } else { 3 };
+    data["shadow_casters"] = json!(scene.shadows[..maps]);
     let lamps = lamps(world);
     let lights: Vec<Value> = lamps
         .iter()
         .take(MAX_LIGHTS)
-        .map(|(id, at, light)| {
-            json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range})
+        .map(|(id, at, light, [x, y, z, _])| {
+            let mut one = json!({"id": id, "at": short(*at), "color": short(light.color), "range": light.range});
+            // Asked for: false says that this one is past the limit.
+            if light.shadow {
+                one["shadow"] = json!(scene.lanterns.iter().any(|l| l.id == *id));
+            }
+            if let Some(spot) = world.get::<Spot>(*id) {
+                one["cone"] = json!(spot.cone);
+                one["way"] = json!(short(Vec3::new(*x, *y, *z).normalize_or_zero().to_array()));
+            }
+            one
         })
         .collect();
     data["lights"] = json!(lights);
@@ -661,6 +833,14 @@ mod tests {
     }
 
     #[test]
+    fn loaded_files_over_the_limit_are_said() {
+        let bytes = |n| std::collections::BTreeMap::from([("models", n)]);
+        assert_eq!(super::crowded(&bytes(1000)), None);
+        let told = super::crowded(&bytes(super::MOST_BYTES + 1)).unwrap();
+        assert_eq!(told["code"], "memory_high");
+    }
+
+    #[test]
     fn a_straight_camera_keeps_sizes_and_picks_beside_the_eye() {
         let mut g = Game::new().setup(|w| {
             w.camera = Camera::orthographic(10.0);
@@ -683,6 +863,58 @@ mod tests {
         g.world.camera.span = -1.0;
         let warnings = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
         assert!(warnings.contains("bad_camera"), "{warnings}");
+    }
+
+    #[cfg(not(feature = "effects"))]
+    #[test]
+    fn an_effect_without_its_feature_is_told() {
+        let mut g = crate::Game::new().setup(|w| w.sky.bloom = 1.0);
+        let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
+        assert!(told.contains("effects_off"), "{told}");
+    }
+
+    #[test]
+    fn what_is_on_and_changes_nothing_is_told_with_what_it_needs() {
+        let mut g = Game::new().setup(|w| {
+            crate::lit(w);
+            w.sky.auto_exposure = 1.0;
+            (w.sky.soft, w.shadows) = (1.0, 0.0);
+            for metal in [Some(1.0), Some(0.0), None] {
+                w.spawn((
+                    Pos::default(),
+                    Shape::Sphere(1.0),
+                    Material {
+                        metal,
+                        ..Default::default()
+                    },
+                ));
+            }
+        });
+        let told = |g: &mut Game| -> Vec<Value> {
+            let reply = g.handle(&json!({"op": "describe"}));
+            let all = reply["warnings"].as_array().unwrap().iter();
+            all.filter(|w| w["code"] == "no_effect").cloned().collect()
+        };
+        let all = told(&mut g);
+        let what: Vec<&Value> = all.iter().map(|w| &w["what"]).collect();
+        assert_eq!(what, ["sky.auto_exposure", "Material.metal", "sky.soft"]);
+        assert_eq!(all[1]["total"], 1);
+        assert_eq!(all[1]["needs"], "`sky.exposure` above 0");
+        // `set` answers with them too, and none is left once they are given.
+        let set = |g: &mut Game, field: &str| {
+            g.handle(&json!({"op": "set", "field": field, "value": 1.0}))["warnings"].to_string()
+        };
+        assert!(!set(&mut g, "sky.exposure").contains("Material.metal"));
+        assert!(!set(&mut g, "shadows").contains("no_effect"));
+        assert!(told(&mut g).is_empty());
+    }
+
+    #[test]
+    fn a_broken_effect_of_the_code_is_told() {
+        let mut g =
+            Game::new().setup(|w| w.passes = vec![crate::ScreenPass::new("fn effect() {}")]);
+        let told = g.handle(&json!({"op": "describe"}))["warnings"].to_string();
+        assert!(told.contains("bad_effect"), "{told}");
     }
 
     #[test]
@@ -752,45 +984,15 @@ mod tests {
         };
         // These say that there is nothing to miss.
         let plain = told(|t| {
-            t["materials"][0]["alphaMode"] = json!("MASK");
-            t["materials"][0]["emissiveFactor"] = json!([0, 0, 0]);
+            t["materials"][0]["alphaMode"] = json!("BLEND");
+            t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
+            t["materials"][0]["emissiveTexture"] = json!({"index": 0});
             t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(0);
             t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(1);
             t["samplers"][0]["magFilter"] = json!(9729);
         });
         assert_eq!(plain, json!([]));
-        let cases: [(Edit, &[&str]); 13] = [
-            (
-                |t| t["materials"][0]["normalTexture"] = json!({"index": 0}),
-                &["normal_map"],
-            ),
-            (
-                |t| t["materials"][0]["occlusionTexture"] = json!({"index": 0}),
-                &["occlusion_map"],
-            ),
-            (
-                |t| t["materials"][0]["emissiveFactor"] = json!([0, 1, 0]),
-                &["emission"],
-            ),
-            (
-                |t| t["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(1),
-                &["metalness"],
-            ),
-            (
-                |t| t["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.5),
-                &["roughness"],
-            ),
-            (
-                |t| {
-                    t["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
-                        json!({"index": 0})
-                },
-                &["metalness", "roughness"],
-            ),
-            (
-                |t| t["materials"][0]["alphaMode"] = json!("BLEND"),
-                &["half_transparency"],
-            ),
+        let cases: [(Edit, &[&str]); 5] = [
             (
                 |t| {
                     t["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(1);
@@ -798,10 +1000,6 @@ mod tests {
                         json!(1);
                 },
                 &["second_uv"],
-            ),
-            (
-                |t| t["samplers"][0]["magFilter"] = json!(9728),
-                &["nearest_filter"],
             ),
             (
                 |t| t["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}]),
@@ -828,20 +1026,6 @@ mod tests {
             let warning = json!({"code": "model_ignored", "model": 1, "ignored": names});
             assert_eq!(told(edit), json!([warning]));
         }
-        // Three times and values: before, at and after the only key.
-        let spline = told(|t| {
-            let accessors = t["accessors"].as_array_mut().unwrap();
-            accessors.extend([
-                json!({"bufferView": 0, "componentType": 5126, "count": 1, "type": "SCALAR",
-                    "min": [-1], "max": [-1]}),
-                json!({"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
-            ]);
-            t["animations"] = json!([{
-                "samplers": [{"input": 2, "output": 3, "interpolation": "CUBICSPLINE"}],
-                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
-            }]);
-        });
-        assert_eq!(spline[0]["ignored"], json!(["cubic_spline"]));
     }
 
     #[test]
@@ -1093,6 +1277,7 @@ mod tests {
         let light = Light {
             color: [1.0, 0.5, 0.0],
             range: 4.0,
+            shadow: false,
         };
         let lamp = w.spawn((Pos([0.0, 2.5, 0.0]), light));
         w.sky.ambient = [0.1; 3];
@@ -1102,6 +1287,12 @@ mod tests {
         let told =
             json!([{"id": lamp, "at": [0.0, 2.5, 0.0], "color": [1.0, 0.5, 0.0], "range": 4.0}]);
         assert_eq!(data["lights"], told);
+        // Turned a quarter around X, down is toward -Z.
+        w.set(lamp, Spot::default());
+        w.set(lamp, Rotation([90.0, 0.0, 0.0]));
+        let one = run(&w, &mut None, json!({}))["lights"][0].clone();
+        assert_eq!((&one["cone"], &one["way"][2]), (&json!(40.0), &json!(-1.0)));
+        w.remove::<Spot>(lamp);
         for _ in 0..MAX_LIGHTS {
             w.spawn((Pos::default(), light));
         }

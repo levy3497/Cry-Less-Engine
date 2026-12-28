@@ -28,8 +28,15 @@ use std::time::{Duration, Instant};
 mod attach;
 #[cfg(feature = "sound")]
 mod audio;
+mod beam;
+mod between;
 mod changes;
+#[cfg(feature = "models")]
+mod cooked;
+mod crash;
 mod describe;
+mod effect;
+pub use effect::ScreenPass;
 mod events;
 mod files;
 #[cfg(feature = "gamepad")]
@@ -37,6 +44,7 @@ mod gamepad;
 mod input;
 mod light;
 mod lines;
+mod live;
 mod lod;
 mod model;
 pub mod modules;
@@ -45,9 +53,13 @@ mod navigation;
 mod pause;
 #[cfg(feature = "physics")]
 mod physics;
+mod ragdoll;
 mod random;
+mod region;
 mod render;
 mod save;
+mod surface;
+mod task;
 mod terrain;
 mod testing;
 #[cfg(feature = "ui")]
@@ -57,31 +69,39 @@ mod threads;
 mod time;
 #[cfg(feature = "ui")]
 mod ui;
+mod watch;
 mod window;
 
 #[cfg(feature = "attach")]
 pub use attach::Attach;
 #[cfg(feature = "sound")]
-pub use audio::{Sound, Voice};
+pub use audio::{Bus, Sound, Voice};
+pub use beam::Beam;
 #[cfg(feature = "ui")]
 pub use egui;
 pub use events::Level;
 pub use hecs::Component;
 pub use input::Cursor;
-pub use light::{Light, Material, Pattern, Sky};
-pub use model::{Fade, Model, Playback};
+pub use light::{Decal, Fog, Light, Material, Pattern, Picture, Probes, Sky, Spot};
+#[cfg(feature = "models")]
+pub use model::Mesh;
+pub use model::{Bend, Fade, Layer, Model, Playback};
 pub use modules::Stage;
 #[cfg(feature = "paths")]
 pub use navigation::Follow;
 #[cfg(feature = "physics")]
 pub use physics::{
-    Body, Carry, Collider, Contact, Fall, Groups, Hit, MeshOf, Sensor, Solid, Walker,
+    Body, Carry, Collider, Contact, Fall, Groups, Hit, Hold, Joint, MeshOf, Sensor, Solid, Walker,
 };
+pub use ragdoll::Limb;
+pub use region::Region;
+pub use surface::{Surface, Surfaced};
+pub use task::{Task, Uses};
 pub use terrain::{Map, Terrain};
 pub use testing::{Play, play};
 #[cfg(feature = "ui")]
 pub use text::Text;
-pub use time::{State, Timer};
+pub use time::{Ease, FrameStats, State, Timer, curve};
 
 /// Prefix of a reply line, so that a game's own `println!` cannot break the protocol.
 pub const REPLY: &str = "@cle ";
@@ -132,10 +152,66 @@ pub enum Shape {
 }
 
 /// Red, green and blue from 0 to 1.
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize, Default)]
 pub struct Color(pub [f32; 3]);
 
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, Default)]
+/// How much a `Shape` or `Model` hides what is behind it, from 0 to 1. Below 1 it
+/// is drawn after everything else and casts no shadow. Without one it is solid.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct Opacity(pub f32);
+
+/// Small glowing cubes that leave the object's `Pos` without stopping: sparks and
+/// dust. With an `image`, flat pictures that face the camera: fire, smoke, snow,
+/// leaves. They are only drawn: nothing collides with them or is saved of each.
+// shortcut: a steady stream, so it shows whole as soon as it is added; a single
+// burst needs the step it began on.
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+pub struct Particles {
+    /// How many leave each second.
+    pub rate: f32,
+    /// Seconds that each one lasts.
+    pub life: f32,
+    /// Metres per second.
+    pub velocity: [f32; 3],
+    /// How much each one differs from `velocity`, along every axis.
+    pub spread: f32,
+    /// Metres that each one is pulled down, per second, every second. Below 0 it rises.
+    pub fall: f32,
+    pub size: f32,
+    /// How large each one ends, times `size`: 0 shrinks to nothing, 3 is smoke that
+    /// opens up.
+    #[serde(default)]
+    pub end: f32,
+    /// Times that of the `image`. No lamp or sun lights it.
+    pub color: [f32; 3],
+    /// From `World::load_image`, as see-through as its alpha, or `load_sheet`, which
+    /// each one begins when it leaves. Each one comes in and goes out gradually. The
+    /// fields below need it.
+    #[serde(default)]
+    pub image: Option<Picture>,
+    /// Degrees per second, to one side or the other, each from an angle of its own.
+    #[serde(default)]
+    pub spin: f32,
+    /// Adds its light to what is behind, as fire and magic do, in place of covering
+    /// it, as smoke does.
+    #[serde(default)]
+    pub add: bool,
+}
+
+/// What the `Particles` of the same object are made of. Without it they shine by
+/// themselves and go through everything.
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+pub struct ParticleBody {
+    /// The sun, the sky and the lamps light them, in place of their own glow.
+    #[serde(default)]
+    pub lit: bool,
+    /// They land on the tops of the `Solid` boxes and on the terrain under the
+    /// emitter, and bounce once with this share of their speed, from 0 to 1.
+    #[serde(default)]
+    pub bounce: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize, Default)]
 pub struct Camera {
     pub eye: [f32; 3],
     pub target: [f32; 3],
@@ -143,6 +219,9 @@ pub struct Camera {
     /// Meters from the bottom to the top of a straight view, without
     /// perspective: far things keep their size. Zero uses `fov_degrees`.
     pub span: f32,
+    /// How far the camera leans to its right around where it looks, in degrees:
+    /// the picture turns the other way. 0 keeps the horizon level.
+    pub roll: f32,
 }
 
 impl Camera {
@@ -154,6 +233,7 @@ impl Camera {
             target: [0.0; 3],
             fov_degrees,
             span: 0.0,
+            roll: 0.0,
         }
     }
 
@@ -177,7 +257,9 @@ impl Camera {
             right = forward.cross(Vec3::Z);
         }
         let right = right.normalize();
-        [right, right.cross(forward), forward]
+        let up = right.cross(forward);
+        let (sin, cos) = self.roll.to_radians().sin_cos();
+        [right * cos - up * sin, up * cos + right * sin, forward]
     }
 }
 
@@ -186,6 +268,9 @@ impl Camera {
 pub struct World {
     ecs: hecs::World,
     ids: BTreeMap<Id, hecs::Entity>,
+    /// The other way of `ids`, by the place of each entity: what reads whole blocks
+    /// of components finds in it whose they are. The global entity has none.
+    names: Vec<Option<Id>>,
     next: u64,
     tick: u64,
     input: input::Input,
@@ -195,6 +280,10 @@ pub struct World {
     /// The names that have a save.
     saves: std::collections::BTreeSet<String>,
     changes: changes::Changes,
+    /// What the systems did, for `profile`: counts, not times. Not for the game.
+    work: BTreeMap<&'static str, u64>,
+    /// Of the last frame the window drew.
+    stats: FrameStats,
     /// Holds the global data; it is not an object.
     global: Option<hecs::Entity>,
     /// For errors that must say which global.
@@ -212,6 +301,8 @@ pub struct World {
     /// The only object drawn, while `shot` shows one.
     only: Option<Id>,
     pub camera: Camera,
+    /// The camera before the last step, for `Sky::motion_blur`.
+    before: Option<Camera>,
     pub sky: Sky,
     /// How far from the eye the sun casts shadows, in metres. None at zero.
     pub shadows: f32,
@@ -220,12 +311,61 @@ pub struct World {
     pub detail: f32,
     /// Direction and strength, such as `[0.0, -9.8, 0.0]`. Nothing falls at zero.
     pub gravity: [f32; 3],
-    /// Poses of models, floors for paths and the paths of `Follow` are made on every
-    /// core. The game plays the same. Off by default and not part of a save.
+    /// What is drawn, poses of models, floors for paths, the paths of `Follow` and each
+    /// `Game::task` that meets no other are made on every core, and a window
+    /// shows one frame while the game takes its next step. The game plays the same.
+    /// Off by default and not part of a save.
     pub multithread: bool,
+    /// Walkers push each other apart as upright circles instead of sweeping against one
+    /// another: a crowd costs far less, and uses every core with `multithread`. None
+    /// stands on another, and they may overlap a little when pressed. Off by default and
+    /// not part of a save.
+    pub light_crowd: bool,
+    /// The side of the scene as a part of that of the window, from 0.25 to 1: at
+    /// 0.5 a quarter of the pixels are shaded, and text and menus stay sharp. Zero
+    /// is the whole window. Needs the `effects` feature, and is not part of a save.
+    pub render_scale: f32,
+    /// Poses per second of an animated model. Models in the same pose share one
+    /// mesh, so a crowd costs far less. Zero poses every time apart. Off by
+    /// default and not part of a save.
+    pub pose_rate: f32,
+    /// Screen passes of the game's own, run in this order over the image and under
+    /// text and menus: those `before_tone`, then the others. Need the `effects`
+    /// feature. Not part of a save.
+    pub passes: Vec<ScreenPass>,
+    /// See `add_font`.
+    #[cfg(feature = "ui")]
+    fonts: Vec<&'static [u8]>,
+    /// See `load_surface`.
+    surfaces: Vec<std::sync::Arc<surface::Loaded>>,
+    /// See `set_panorama`.
+    panorama: Option<std::sync::Arc<model::Image>>,
+    /// See `load_image`.
+    pictures: Vec<std::sync::Arc<model::Image>>,
+    /// Of the first picture of each `load_sheet`, how many there are and how many
+    /// show per second.
+    sheets: std::collections::BTreeMap<usize, (usize, f32)>,
+    /// The pictures of `pixelated`.
+    pixelated: std::collections::BTreeSet<usize>,
 }
 
 impl World {
+    /// What the loaded files take in memory, by kind.
+    fn bytes(&self) -> BTreeMap<&'static str, usize> {
+        let mut bytes = BTreeMap::new();
+        let models = self.parts.models.iter().flatten().map(|a| a.bytes()).sum();
+        bytes.insert("models", models);
+        let pictures = self.pictures.iter().map(|p| p.rgba.len()).sum();
+        bytes.insert("pictures", pictures);
+        #[cfg(feature = "sound")]
+        bytes.insert("sounds", self.parts.audio.bytes());
+        bytes
+    }
+
+    fn count(&mut self, what: &'static str, n: usize) {
+        *self.work.entry(what).or_default() += n as u64;
+    }
+
     pub(crate) fn hides(&self, id: Id) -> bool {
         self.only.is_some_and(|only| only != id)
     }
@@ -234,10 +374,8 @@ impl World {
         self.next += 1;
         let id = Id(self.next);
         let entity = self.ecs.spawn(components);
-        self.ids.insert(id, entity);
-        if !self.changes.watched.is_empty()
-            && let Ok(object) = self.ecs.entity(entity)
-        {
+        self.name(id, entity);
+        if let Ok(object) = self.ecs.entity(entity) {
             for kind in object.component_types() {
                 self.changes.wrote(kind, id, true);
             }
@@ -245,10 +383,26 @@ impl World {
         id
     }
 
+    /// Makes an entity the object of an id.
+    fn name(&mut self, id: Id, entity: hecs::Entity) {
+        self.ids.insert(id, entity);
+        let place = entity.id() as usize;
+        if self.names.len() <= place {
+            self.names.resize(place + 1, None);
+        }
+        self.names[place] = Some(id);
+    }
+
+    /// The object that an entity is.
+    fn named(&self, entity: hecs::Entity) -> Option<Id> {
+        self.names.get(entity.id() as usize).copied().flatten()
+    }
+
     pub fn despawn(&mut self, id: Id) -> bool {
         let Some(entity) = self.ids.remove(&id) else {
             return false;
         };
+        self.names[entity.id() as usize] = None;
         if let Ok(object) = self.ecs.entity(entity) {
             for kind in object.component_types() {
                 self.changes.removed(kind, id);
@@ -320,18 +474,23 @@ impl World {
     /// Every object that has all the components, in creation order:
     /// `for (id, (pos, walker)) in w.find::<(Pos, Walker)>()`.
     pub fn find<P: Parts>(&self) -> Vec<(Id, P)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, P::of(self, *id)?)))
+        P::holders(self)
+            .into_iter()
+            .filter_map(|id| Some((id, P::of(self, id)?)))
             .collect()
+    }
+
+    /// The objects with a `T`, in creation order, without copying it.
+    fn with<T: Component>(&self) -> Vec<Id> {
+        let mut every = self.ecs.query::<hecs::With<hecs::Entity, &T>>();
+        let mut found: Vec<Id> = every.iter().filter_map(|e| self.named(e)).collect();
+        found.sort_unstable();
+        found
     }
 
     /// Every object with a `T`, in creation order.
     pub fn each<T: Component + Clone>(&self) -> Vec<(Id, T)> {
-        self.ids
-            .keys()
-            .filter_map(|id| Some((*id, self.get::<T>(*id)?)))
-            .collect()
+        every(&self.ecs, &self.names)
     }
 
     pub fn tick(&self) -> u64 {
@@ -339,16 +498,33 @@ impl World {
     }
 }
 
+/// Every object with a `T`, in creation order; `names` is that of the world.
+fn every<T: Component + Clone>(ecs: &hecs::World, names: &[Option<Id>]) -> Vec<(Id, T)> {
+    let mut every = ecs.query::<(hecs::Entity, &T)>();
+    let named = |entity: hecs::Entity| names.get(entity.id() as usize).copied().flatten();
+    let one = |(entity, found): (_, &T)| Some((named(entity)?, found.clone()));
+    let mut found: Vec<(Id, T)> = every.iter().filter_map(one).collect();
+    found.sort_unstable_by_key(|(id, _)| *id);
+    found
+}
+
 /// A group of components for `World::find`: a tuple of up to four.
 pub trait Parts: Sized {
     fn of(world: &World, id: Id) -> Option<Self>;
+    /// The objects worth asking: those with the first of the parts.
+    #[doc(hidden)]
+    fn holders(world: &World) -> Vec<Id>;
 }
 
 macro_rules! parts {
-    ($($part:ident),+) => {
-        impl<$($part: Component + Clone),+> Parts for ($($part,)+) {
+    ($first:ident, $($part:ident),+) => {
+        impl<$first: Component + Clone, $($part: Component + Clone),+> Parts for ($first, $($part,)+) {
             fn of(world: &World, id: Id) -> Option<Self> {
-                Some(($(world.get::<$part>(id)?,)+))
+                Some((world.get::<$first>(id)?, $(world.get::<$part>(id)?,)+))
+            }
+
+            fn holders(world: &World) -> Vec<Id> {
+                world.with::<$first>()
             }
         }
     };
@@ -359,27 +535,48 @@ parts!(A, B, C, D);
 
 type Reader = Box<dyn Fn(&hecs::World, hecs::Entity) -> Option<Value>>;
 type System = Box<dyn FnMut(&mut World)>;
+
+/// What runs at one turn of a step.
+enum Turn {
+    System(Option<Condition>, System),
+    /// Not while paused. Those next to each other may run together.
+    Task(task::Work),
+}
+
 type Change = Box<dyn FnOnce(&mut World)>;
 type Condition = Box<dyn Fn(&World) -> bool>;
 type Op = Box<dyn FnMut(&mut World, &Value) -> Value>;
+
+type Late = Box<dyn FnOnce(&mut World)>;
 
 #[derive(Default)]
 pub struct Game {
     world: World,
     types: Vec<(String, Reader, save::Codec)>,
     store: save::Store,
+    /// Of `save_version`.
+    upgrade: Option<(u32, save::Upgrade)>,
     /// Sorted by stage.
-    systems: Vec<(Stage, Option<Condition>, System)>,
+    systems: Vec<(Stage, Turn)>,
     ops: Vec<(&'static str, Op)>,
     queries: Vec<fn(&World, &mut Value)>,
     loaded: Vec<fn(&mut World)>,
+    /// The names of the regions.
+    regions: Vec<&'static str>,
+    /// What `late_setup` asked for and has not run yet.
+    late: Vec<Late>,
     title: Option<String>,
     size: Option<(u32, u32)>,
+    /// What the tool set in the world and the game has not written over, by field.
+    live: BTreeMap<String, Value>,
+    /// What the game wrote over since the last answer.
+    overwritten: Vec<Value>,
 }
 
 impl Game {
     /// Only the world: nothing moves, falls, sounds or draws. See `modules`.
     pub fn empty() -> Self {
+        crash::watch();
         Self::default()
     }
 
@@ -423,6 +620,13 @@ impl Game {
         self
     }
 
+    /// Like `setup`, for what takes long to load: it runs before the first step,
+    /// and in a window only once the window is on screen.
+    pub fn late_setup(mut self, f: impl FnOnce(&mut World) + 'static) -> Self {
+        self.late.push(Box::new(f));
+        self
+    }
+
     pub fn setup(mut self, f: impl FnOnce(&mut World)) -> Self {
         f(&mut self.world);
         self
@@ -448,9 +652,13 @@ impl Game {
         self.add(stage, Some(Box::new(when)), Box::new(f))
     }
 
-    fn add(mut self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+    fn add(self, stage: Stage, when: Option<Condition>, f: System) -> Self {
+        self.turn(stage, Turn::System(when, f))
+    }
+
+    fn turn(mut self, stage: Stage, turn: Turn) -> Self {
         let at = self.systems.partition_point(|s| s.0 <= stage);
-        self.systems.insert(at, (stage, when, f));
+        self.systems.insert(at, (stage, turn));
         self
     }
 
@@ -486,17 +694,20 @@ impl Game {
     pub fn handle(&mut self, request: &Value) -> Value {
         match request["op"].as_str() {
             Some("step") => match request["n"].as_u64() {
-                Some(n) if (1..=MAX_STEPS).contains(&n) => {
-                    for _ in 0..n {
-                        self.step();
-                    }
-                    self.stepped()
-                }
+                Some(n) if (1..=MAX_STEPS).contains(&n) => self
+                    .step_watching(n, request)
+                    .unwrap_or_else(|error| json!({"error": error})),
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
             },
             Some("profile") => match request["n"].as_u64() {
                 Some(n) if (1..=MAX_STEPS).contains(&n) => self.profile(n),
                 _ => json!({"error": format!("`n` must be 1..={MAX_STEPS}")}),
+            },
+            #[cfg(feature = "models")]
+            Some("cook") => match (request["from"].as_str(), request["to"].as_str()) {
+                (Some(from), Some(to)) => model::cook_file(from.as_ref(), to.as_ref())
+                    .unwrap_or_else(|error| json!({"error": error})),
+                _ => json!({"error": "`from` and `to` are required"}),
             },
             Some("click") => match request["label"].as_str() {
                 Some(label) => match testing::click(self, |g| g, Game::step, label) {
@@ -562,17 +773,37 @@ impl Game {
                 reply
             }
             Some("files") => {
-                let (reloaded, failed) = self.world.reload_files();
+                #[allow(unused_mut)]
+                let (mut reloaded, mut failed) = self.world.reload_files();
+                // The engine's own, for who works on it. Not in a release build,
+                // which would keep the path of this computer.
+                #[cfg(all(feature = "drawing", debug_assertions))]
+                render::shaders::reload(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/src").as_ref(),
+                    &mut reloaded,
+                    &mut failed,
+                );
                 json!({"tick": self.world.tick, "reloaded": reloaded, "failed": failed})
             }
             Some("set") => self
                 .change(request)
                 .unwrap_or_else(|error| json!({"error": error})),
+            Some("shot") if request["set"].is_array() => self
+                .shot_with(request)
+                .unwrap_or_else(|error| json!({"error": error})),
+            Some("spawn") => self
+                .spawn_live(request)
+                .unwrap_or_else(|error| json!({"error": error})),
+            Some("despawn") => self
+                .despawn_live(request)
+                .unwrap_or_else(|error| json!({"error": error})),
             op => match self.ops.iter_mut().find(|(name, _)| Some(*name) == op) {
                 Some((_, run)) => run(&mut self.world, request),
                 None => {
-                    let mut names =
-                        vec!["step", "profile", "click", "input", "query", "set", "files"];
+                    let mut names = vec![
+                        "step", "profile", "click", "input", "query", "set", "spawn", "despawn",
+                        "files",
+                    ];
                     names.extend(self.ops.iter().map(|o| o.0));
                     let last = names.pop().unwrap_or_default();
                     let names = names.join(", ");
@@ -584,17 +815,22 @@ impl Game {
 
     /// Steps like `step` and tells where the time went, in milliseconds: the
     /// mean and worst step, the mean of each stage and, where the game draws,
-    /// one frame. The times are of this computer; nothing in the game sees them.
+    /// one frame. The times are of this computer; `work` and `draw.work` count what
+    /// the steps and the frame did, which are not. Nothing in the game sees either.
     fn profile(&mut self, n: u64) -> Value {
         let mut stages: BTreeMap<Stage, Duration> = BTreeMap::new();
-        let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+        let mut times = Vec::with_capacity(n as usize);
+        self.world.work.clear();
         for _ in 0..n {
             let start = Instant::now();
             self.step_timed(|stage, time| *stages.entry(stage).or_default() += time);
-            let time = start.elapsed();
-            total += time;
-            worst = worst.max(time);
+            times.push(start.elapsed());
         }
+        let total: Duration = times.iter().sum();
+        times.sort_unstable();
+        let (median, worst) = (times[times.len() / 2], times[times.len() - 1]);
+        // Steps that cost over twice the usual one: what a player feels as a hitch.
+        let spikes = times.iter().filter(|&&time| time > median * 2).count();
         let ms = |time: Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
         let per_step = |time: Duration| ms(time.div_f64(n as f64));
         let stages: serde_json::Map<String, Value> = stages
@@ -605,8 +841,14 @@ impl Game {
         if let Some(reply) = reply.as_object_mut() {
             reply.retain(|key, _| key != "events" && key != "events_dropped");
         }
-        reply["step_ms"] = json!({"mean": per_step(total), "max": ms(worst)});
+        reply["step_ms"] = json!({"mean": per_step(total), "median": ms(median), "max": ms(worst)});
+        reply["spikes"] = json!(spikes);
         reply["stages_ms"] = Value::Object(stages);
+        // Over all the steps, but for the objects there are at the end.
+        let objects = self.world.ids.len();
+        self.world.count("objects", objects);
+        reply["work"] = json!(self.world.work);
+        reply["bytes"] = json!(self.world.bytes());
         reply["build"] = json!(if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -631,22 +873,26 @@ impl Game {
         if dropped > 0 {
             reply["events_dropped"] = json!(dropped);
         }
+        if !self.overwritten.is_empty() {
+            reply["overwritten"] = json!(std::mem::take(&mut self.overwritten));
+        }
         reply
     }
 
-    /// The `set` of the tool: one field of one component, in every object asked for.
+    /// The `set` of the tool: one field of one component, in every object asked for,
+    /// or of the world when none is.
     fn change(&mut self, request: &Value) -> Result<Value, String> {
         let field = request["field"].as_str().ok_or("`field` is required")?;
+        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
+        if wanted.is_none() && id.is_none() {
+            return self.change_world(field, &request["value"]);
+        }
         let mut path = field.split('.');
         let kind = path.next().unwrap_or_default();
         let inside: String = path.map(|part| format!("/{part}")).collect();
         let found = self.types.iter().find(|(name, ..)| name == kind);
         let (_, read, codec) = found.ok_or_else(|| format!("no registered component `{kind}`"))?;
         let w = &mut self.world;
-        let (wanted, id) = (request["name"].as_str(), request["id"].as_u64());
-        if wanted.is_none() && id.is_none() {
-            return Err("`name` or `id` is required".into());
-        }
         let mut changes = vec![];
         for (&object, &entity) in &w.ids {
             let name = w.ecs.get::<&Name>(entity).ok();
@@ -680,23 +926,51 @@ impl Game {
             now[kind] = read(&w.ecs, entity).unwrap_or_default();
             objects.push(now);
         }
-        Ok(json!({"tick": w.tick, "objects": objects}))
+        let mut reply = json!({"tick": w.tick, "objects": objects});
+        let idle = describe::idle(w);
+        if !idle.is_empty() {
+            reply["warnings"] = json!(idle);
+        }
+        Ok(reply)
     }
 
     fn step(&mut self) {
         self.step_timed(|_, _| {});
     }
 
-    /// `timed` receives how long each system took, with its stage.
+    /// `timed` receives how long each system, or group of tasks, took, with its stage.
     fn step_timed(&mut self, mut timed: impl FnMut(Stage, Duration)) {
+        for late in std::mem::take(&mut self.late) {
+            late(&mut self.world);
+        }
         self.world.tick += 1;
+        self.world.before = Some(self.world.camera);
         self.world.lines.clear();
         self.world.changes.turn();
-        for (stage, when, run) in &mut self.systems {
-            if when.as_ref().is_none_or(|when| when(&self.world)) {
+        let mut at = 0;
+        while let Some((stage, turn)) = self.systems.get_mut(at) {
+            let stage = *stage;
+            if let Turn::System(when, run) = turn {
+                at += 1;
+                if when.as_ref().is_none_or(|when| when(&self.world)) {
+                    let start = Instant::now();
+                    run(&mut self.world);
+                    timed(stage, start.elapsed());
+                }
+                continue;
+            }
+            let tasks = self.systems[at..]
+                .iter()
+                .map_while(|(of, turn)| match turn {
+                    Turn::Task(work) if *of == stage => Some(work),
+                    _ => None,
+                });
+            let count = task::together(tasks.clone());
+            at += count;
+            if !self.world.paused {
                 let start = Instant::now();
-                run(&mut self.world);
-                timed(*stage, start.elapsed());
+                task::run(&mut self.world, &tasks.take(count).collect::<Vec<_>>());
+                timed(stage, start.elapsed());
             }
         }
         self.world.input.end_step();
@@ -704,6 +978,7 @@ impl Game {
             go(&mut self.world);
         }
         save::serve(self);
+        self.notice_overwritten();
     }
 
     /// Plays in a window, or serves the tool until stdin closes.
@@ -716,6 +991,10 @@ impl Game {
         save::load_options(&mut self);
         if let Err(error) = window::play(self) {
             eprintln!("{error}");
+            // A panic already told why; this keeps the errors that are returned.
+            if !cfg!(debug_assertions) {
+                crash::report(&error);
+            }
             std::process::exit(1);
         }
     }
@@ -760,9 +1039,54 @@ mod tests {
     fn profile_steps_the_game_and_times_each_stage() {
         let mut g = Game::empty().tick(|_| {});
         let reply = g.handle(&json!({"op": "profile", "n": 3}));
+        assert_eq!(reply["work"], json!({"objects": 0}), "{reply}");
         assert_eq!(reply["tick"], 3);
         assert!(reply["stages_ms"]["Game"].is_number(), "{reply}");
+        assert!(reply["step_ms"]["median"].is_number(), "{reply}");
+        assert!(reply["spikes"].as_u64().is_some_and(|n| n <= 3), "{reply}");
         assert!(g.handle(&json!({"op": "profile"}))["error"].is_string());
+    }
+
+    /// The proof scene of the counters: much that stands still, some that walks,
+    /// uneven ground and lamps. What stands still must cost the steps nothing.
+    #[cfg(feature = "paths")]
+    #[test]
+    fn the_proof_scene_reads_only_what_moves() {
+        let mut g = Game::new().setup(|w| {
+            let ground = Terrain {
+                size: 60.0,
+                cells: 60,
+                height: 1.0,
+                ..Terrain::default()
+            };
+            w.spawn((Pos::default(), ground));
+            let block = Shape::Box([0.5; 3]);
+            for i in 0..300 {
+                let at = [(i % 20) as f32 - 10.0, 3.0, (i / 20) as f32 - 7.0];
+                w.spawn((Pos(at), block, Collider::from(block), Solid));
+            }
+            for i in 0..8 {
+                let lamp = Light {
+                    color: [1.0; 3],
+                    range: 6.0,
+                    shadow: true,
+                };
+                w.spawn((Pos([i as f32 * 4.0 - 14.0, 5.0, 0.0]), lamp));
+            }
+            let body = Shape::Box([0.6, 1.8, 0.6]);
+            for i in 0..20 {
+                let at = Pos([i as f32 - 10.0, 2.0, 12.0]);
+                let follow = Follow::new([10.0 - i as f32, 0.0, 20.0], 3.0);
+                w.spawn((at, body, Collider::from(body), Walker::new(70.0), follow));
+            }
+        });
+        g.handle(&json!({"op": "profile", "n": 5}));
+        let reply = g.handle(&json!({"op": "profile", "n": 30}));
+        println!("{} {}", reply["work"], reply["bytes"]);
+        // 20 walkers over 30 steps, not the 300 that stand.
+        let read = reply["work"]["physics_read"].as_u64().unwrap();
+        assert!(read <= 20 * 30, "{reply}");
+        assert_eq!(reply["bytes"]["models"], 0, "{reply}");
     }
 
     fn game() -> Game {
@@ -777,6 +1101,21 @@ mod tests {
                     }
                 }
             })
+    }
+
+    #[test]
+    fn late_setup_runs_once_before_the_first_step() {
+        let mut g = Game::new().late_setup(|w| {
+            w.spawn((Name("late".into()), Pos::default()));
+        });
+        let count = |g: &mut Game| {
+            g.handle(&json!({"op":"query"}))["objects"]
+                .as_array()
+                .map(Vec::len)
+        };
+        assert_eq!(count(&mut g), Some(0));
+        g.handle(&json!({"op":"step","n":2}));
+        assert_eq!(count(&mut g), Some(1));
     }
 
     #[test]

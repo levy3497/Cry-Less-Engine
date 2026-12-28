@@ -1,58 +1,55 @@
-# Contribuindo
+# Contributing
 
-A Cry Less Engine está em alfa inicial. As interfaces e os formatos podem mudar enquanto as provas técnicas validam a engine. Ao alterar um contrato, descreva o impacto nos consumidores e como migrar.
+Small pull requests are welcome, from people and from AI agents. You do not need to ask first, or to read anything besides this page. The project is in early alpha, so interfaces may still change.
 
-## Antes de propor uma mudança
+## Your first pull request
 
-1. Leia a [apresentação do repositório](README.md), a [visão do projeto](docs/projeto/visao.md) e a [arquitetura da engine](docs/projeto/arquitetura.md).
-2. Confira os [registros de decisão](docs/decisoes/README.md).
-3. Verifique se a proposta altera uma decisão já registrada. Mudanças arquiteturais devem incluir ou atualizar um ADR.
-4. Descreva o problema e o critério observável de conclusão antes de propor uma implementação.
+1. Install what the [installation guide](docs/guides/installation.md) lists.
+2. Fork the repository, then clone your fork and create a branch from `next`:
 
-## Princípios para mudanças
+   ```sh
+   git clone --branch next https://github.com/YOUR-USER/Cry-Less-Engine.git
+   cd Cry-Less-Engine
+   git switch -c my-change
+   ```
 
-- Não transforme recomendações antigas em decisões aprovadas sem registrar a escolha.
-- Não alegue que a engine compila, roda ou atinge desempenho sem evidência reproduzível.
-- Prefira alterações pequenas, com objetivo e escopo claros.
-- Evite adicionar módulos vazios apenas para antecipar uma estrutura futura.
-- Não introduza dependências sem comparar manutenção, licença, portabilidade, desempenho e custo de substituição.
-- Preserve a separação entre ferramentas de desenvolvimento e runtime.
-- Trate ferramentas de agentes como uma interface pública, validada e documentada.
-- Use as interfaces públicas para criar projetos e conteúdo. Altere o runtime apenas para implementar capacidades gerais ausentes, com contrato e teste de regressão.
+3. Make one change. If it changes behaviour, add a test that fails without it.
+4. Check it:
 
-## Código e validação
+   ```sh
+   cargo fmt --all
+   cargo test --workspace --locked
+   ```
 
-Cada mudança deve indicar como foi validada. Use testes, builds e inspeções adequados ao escopo. Informe os comandos, os resultados sanitizados e as lacunas de cobertura. Não esconda falhas conhecidas.
+   On a slow computer, run only the tests near your change, say so in the pull request and let CI do the rest. A change to documentation alone needs neither command.
+5. Push and open a pull request **against `next`** (GitHub suggests `main`: change it). Say what changed and how you checked it.
 
-## Informações públicas
+CI then builds and tests on Windows and Linux. On your first pull request it may wait for the maintainer to start it. The maintainer reviews and merges.
 
-Issues, pull requests, commits e anexos são públicos. Inclua apenas revisão, reprodução mínima e resultados sanitizados. Informe sistema e backend só se forem necessários para entender o problema.
+## What to pick up
 
-Não publique configurações pessoais, relatórios de coleta, testes de desempenho de computadores pessoais, logs brutos ou capturas do desktop. Use caminhos relativos ou marcadores. Revise também o diff, os anexos e a mensagem de commit antes de publicar.
+None of these needs an issue first. To avoid two people on the same one, open a draft pull request early.
 
-## Pull requests
+**Without writing code**
 
-1. Abra uma issue para discutir mudanças amplas e acertar o escopo antes de implementar. Para uma correção pequena, o próprio pull request pode descrever o problema.
-2. Trabalhe em uma branch própria, a partir da base correta indicada abaixo. Se você contribui de fora, use um fork.
-3. Preencha o modelo do pull request com o objetivo, os testes executados e os links para issues e ADRs relacionados. Mudanças em contratos entre módulos devem identificar consumidores e impacto de compatibilidade.
-4. Resolva as conversas de revisão. A CI obrigatória verifica Rust no Ubuntu e no Windows e Vulkan em Wayland e X11. Para a `main`, a branch precisa estar em dia com a base antes do merge; para a `next`, não. Mudanças após a revisão devem ser reavaliadas.
+- Run the [demo](README.md#try-it) on your graphics card, sound device or controller and send [test feedback](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=test_feedback.md). CI only has software graphics and no audio, so this is real help.
+- Follow the installation guide on your system and fix whatever it gets wrong.
+- Make a small game with [`cle`](crates/tool/README.md) and [open an issue](https://github.com/levy3497/Cry-Less-Engine/issues/new?template=feature_request.md) for what was missing or confusing.
 
-## Branches
+**Small changes to the engine** (in `crates/engine/src`; each keeps today's behaviour as the default)
 
-- `main` é a linha de marcos promovidos pelo mantenedor, não a base de desenvolvimento.
-- `next` é a linha contínua de desenvolvimento e integra todas as mudanças, inclusive correções urgentes, documentação e manutenção. Crie a branch a partir de `origin/next` e abra o PR contra `next`.
-- Apenas a `next` deste repositório pode promover uma série para `main` por PR. Depois da promoção, sincronize `main` com `next` por PR antes de iniciar outra série.
-- Use `subsistema/tipo/assunto` em minúsculas, por exemplo `physics/feat/colisao`, `render/fix/sombras` ou `infra/ci/promocao-next`. Consulte os tipos em [manutenção](docs/projeto/manutencao.md).
-- Na `next`, atualize a branch só quando houver conflito ou a mudança depender do que entrou; depois de mesclar em série, confira a CI do push. O GitHub pode remover branches de tarefa após a integração. Preserve as branches permanentes `main` e `next`; nunca use force push para corrigir uma regressão nelas.
+- Sound volume always halves 10 m from the camera (`HALF_VOLUME_AT` in `audio.rs`). Let the game choose the distance.
+- Paths treat every walker as climbing 0.3 m (`navigation.rs`, the `shortcut:` comment above `climb`). A walker with a lower step can get a path it cannot walk.
+- All controllers count as one (`input.rs`). Number them, so that two people can play on one screen.
+- Decal pictures are all resized to 256 pixels (`SIDE` in `render/decals.rs`). Let a game ask for sharper ones.
 
-## Manutenção na fase alfa
+More known limits are marked with `shortcut:` comments in the code. Bigger goals are in the [roadmap](docs/project/roadmap.md).
 
-A manutenção é responsável pela triagem, pelas decisões sobre escopo e compatibilidade e pelos merges. Qualquer pessoa pode relatar um problema, propor uma mudança, abrir um pull request ou participar da revisão. Pessoas e agentes que preparam patches seguem o mesmo fluxo de contribuição. O autor de uma mudança não é seu único avaliador. O mantenedor decide a integração e promoção de cada série; pode delegar responsabilidades com escopo explícito.
+## A few rules
 
-A proteção de `main` e `next` exige pull request, CI verde e conversas resolvidas. Ela bloqueia push direto, force push e exclusão, inclusive para administradores. A regra está configurada com zero aprovações obrigatórias enquanto há um único mantenedor. Assim ele pode integrar seus próprios pull requests pelo fluxo protegido. Quando houver um segundo mantenedor com acesso de escrita, os mantenedores devem revisar esta política e avaliar exigir uma aprovação independente.
+- The engine is general: nothing specific to one game, scene or asset.
+- Ask in an issue before a broad change, a new dependency or a change to a [recorded decision](docs/decisions/README.md).
+- Everything here is public: no secrets, personal paths, raw logs or screenshots of your desktop.
+- Contributions are under the [MIT license](LICENSE).
 
-O [guia de manutenção](docs/projeto/manutencao.md) mostra como encaminhar mudanças por área e acompanhar regressões depois de integrar um PR.
-
-Vincule mudanças de comportamento a seus critérios de aceite. Não implemente uma reescrita ampla em um PR de correção ou documentação.
-
-A licença atual do repositório é MIT. Contribuições devem ser compatíveis com essa licença.
+How review, branches and releases work on the maintainer's side is in [maintenance](docs/project/maintenance.md); you do not need it to contribute.

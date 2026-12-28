@@ -13,10 +13,14 @@ ui = ["dep:egui", "dep:egui-wgpu"]
 models = ["dep:gltf", "dep:meshopt"]
 paths = ["physics", "dep:rerecast"]
 physics = ["dep:rapier3d"]
+# The solver of bodies uses every core; the game plays the same. Not in `default`.
+physics-multicore = ["physics", "rapier3d/parallel"]
 attach = []
 animation = []
 sound = ["dep:kira"]
 drawing = []
+# Effects over the image and the realistic look. Not in `default`.
+effects = []
 # Reads real controllers in the window. Not in `default`: on Linux it needs libudev.
 gamepad = ["dep:gilrs"]
 
@@ -37,7 +41,7 @@ png = "0.18.1"
 pollster = "0.4"
 rand = { version = "0.10.5", default-features = false }
 rand_chacha = { version = "0.10.1", features = ["serde"] }
-rapier3d = { optional = true, git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+rapier3d = { optional = true, git = "https://github.com/dimforge/rapier.git", rev = "475caa3ff4646fd9a796b67d14116256f4962bc7", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism", "serde-serialize"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 kira = { optional = true, version = "0.12.6", default-features = false, features = ["cpal", "wav", "ogg", "vorbis", "pcm"] }

@@ -162,6 +162,10 @@ pub fn pack(project: &Path) -> Result<String, String> {
         // An explicit target keeps these flags away from build scripts.
         cargo
             .args(["--release", "--target", host])
+            .args(["--config", "profile.release.incremental=false"])
+            // Only the players' build: it compiles slower and runs faster.
+            .args(["--config", r#"profile.release.lto="thin""#])
+            .args(["--config", "profile.release.codegen-units=1"])
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     })?;
     Game::spawn(&exe, project)?.call(&json!({"op": "step", "n": 1}))?;
@@ -195,6 +199,10 @@ pub fn pack(project: &Path) -> Result<String, String> {
     }
 
     for path in within(&project.join("resources"))? {
+        // Only there so that git keeps the empty folder.
+        if path.ends_with(".gitkeep") {
+            continue;
+        }
         let bytes = fs::read(&path).map_err(|e| e.to_string())?;
         let inside = path.strip_prefix(project).map_err(|e| e.to_string())?;
         files.push((inside.display().to_string().replace('\\', "/"), bytes));

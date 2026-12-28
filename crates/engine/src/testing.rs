@@ -7,7 +7,7 @@ use crate::Collider;
 use crate::{Component, FRAME, Game, Id, Name, Pos, World};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 
 /// Steps that `click` waits for its button.
 const CLICK_WAIT: u64 = 30;
@@ -146,7 +146,8 @@ impl Play {
             state["sounds"] = json!(self.game.world.sounds().0);
         }
         let mut hash = DefaultHasher::new();
-        state.to_string().hash(&mut hash);
+        // The text of the whole world, taken in as it is written and not kept.
+        serde_json::to_writer(Taken(&mut hash), &state).expect("JSON has only text keys");
         if self.watch == Some(self.trace.len()) {
             self.seen = state;
         }
@@ -411,6 +412,19 @@ fn middle(ui: &[Value], label: &str) -> Result<[f32; 2], String> {
         return Err("it is outside the screen".into());
     }
     Ok(at)
+}
+
+struct Taken<'a>(&'a mut DefaultHasher);
+
+impl std::io::Write for Taken<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

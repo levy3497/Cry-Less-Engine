@@ -1,4 +1,6 @@
 //! WASD moves the player over the floor. Esc leaves.
+//! A placeholder that proves the game runs: its look, camera, keys and rules are
+//! not a starting point. Replace them with what this game asks for.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use cryless::{Camera, Color, Game, Name, Pos, Shape, Sky, World};
@@ -11,7 +13,7 @@ struct Player {
 
 fn setup(w: &mut World) {
     w.camera = Camera::perspective(50.0);
-    w.sky = Sky::day(); // sem luz a tela é preta
+    w.sky = Sky::day(); // without light the screen is black
     w.shadows = 60.0; // alcance em metros; 0 desliga
     w.camera.eye = [0.0, 8.0, -10.0];
     w.spawn((

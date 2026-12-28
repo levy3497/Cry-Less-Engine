@@ -63,7 +63,8 @@ edition = "2024"
 
 [dependencies]
 # A new game is empty. Add to `features` only what it uses: "ui" (menus and text),
-# "models" (GLB), "physics", "paths", "sound", "animation", "attach", "gamepad".
+# "models" (GLB), "physics", "physics-multicore", "paths", "sound", "animation",
+# "attach", "effects" (realistic look, glow, screen effect), "gamepad".
 # "drawing" is what `describe` and `shot` see.
 cryless = {{ package = "cryless-engine", path = {path}, default-features = false, features = ["drawing"] }}
 serde = {{ version = "1", features = ["derive"] }}
@@ -73,14 +74,15 @@ serde = {{ version = "1", features = ["derive"] }}
 [profile.dev]
 debug = 0
 
-# Finding ways stalls the game without it.
-[profile.dev.package.rerecast]
-opt-level = 3
+# After a change, `profile` and `start` in release build several times faster.
+# The game runs the same. `pack` turns it off.
+[profile.release]
+incremental = true
 
-# Physics is several times faster; it costs one slower first build.
-[profile.dev.package.rapier3d]
-opt-level = 3
-[profile.dev.package.parry3d]
+# Everything the game depends on is optimized: it draws, steps and finds ways
+# several times faster. It costs one slower first build; a change in the game
+# compiles as fast as before.
+[profile.dev.package."*"]
 opt-level = 3
 
 {workspace}"#
@@ -96,7 +98,7 @@ opt-level = 3
         (".mcp.json", &mcp),
         ("src/main.rs", include_str!("../template/main.rs")),
         ("src/tests.rs", include_str!("../template/tests.rs")),
-        ("assets/.gitkeep", ""),
+        ("resources/.gitkeep", ""),
     ];
     for (file, text) in files {
         let path = folder.join(file);

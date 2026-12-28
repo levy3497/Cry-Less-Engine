@@ -3,9 +3,11 @@
 use crate::Game;
 #[cfg(feature = "sound")]
 use crate::audio::Speakers;
+use crate::between::Between;
 use crate::input::{Cursor, CursorImage, Input};
-use crate::render::Renderer;
+use crate::render::{Gathered, Renderer};
 use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -24,13 +26,78 @@ const STEP: f64 = 1.0 / 60.0;
 /// Touchpads scroll in pixels; about this many make a wheel notch.
 const NOTCH: f64 = 40.0;
 
-struct Screen {
-    instance: wgpu::Instance,
-    window: Arc<Window>,
+/// What draws in the window. It goes to the thread that draws, and back.
+struct Canvas {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
     depth: wgpu::TextureView,
+    /// The next image of the window, when it was asked for ahead.
+    next: Option<wgpu::CurrentSurfaceTexture>,
+}
+
+/// A frame that needs nothing more from the game.
+struct Job {
+    canvas: Canvas,
+    gathered: Gathered,
+    encoder: wgpu::CommandEncoder,
+    frame: wgpu::SurfaceTexture,
+}
+
+impl Job {
+    fn run(self) -> Canvas {
+        let Self {
+            mut canvas,
+            gathered,
+            mut encoder,
+            frame,
+        } = self;
+        let view = frame.texture.create_view(&Default::default());
+        let Canvas {
+            renderer, depth, ..
+        } = &mut canvas;
+        renderer.paint(gathered, &view, depth, &mut encoder);
+        renderer.queue.submit([encoder.finish()]);
+        renderer.queue.present(frame);
+        canvas
+    }
+}
+
+/// The thread that draws one frame while the game takes its next step, with
+/// `World::multithread`. It sees only the job, so the game plays the same.
+struct Painter {
+    jobs: Sender<Job>,
+    done: Receiver<Canvas>,
+}
+
+impl Painter {
+    fn new() -> Self {
+        let (jobs, asked) = channel::<Job>();
+        let (give, done) = channel();
+        std::thread::spawn(move || {
+            for job in asked {
+                let mut canvas = job.run();
+                // Here, so that the wait for the display does not hold the game.
+                canvas.next = Some(canvas.surface.get_current_texture());
+                if give.send(canvas).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { jobs, done }
+    }
+}
+
+struct Screen {
+    instance: wgpu::Instance,
+    window: Arc<Window>,
+    /// None while the painter has it.
+    canvas: Option<Canvas>,
+    painter: Option<Painter>,
+    /// Of the canvas, in pixels.
+    size: (u32, u32),
+    /// What the renderer had drawn when the last frame began.
+    draws: usize,
     captured: bool,
     shape: Cursor,
     image: Option<Arc<CursorImage>>,
@@ -53,14 +120,21 @@ impl Screen {
             .create_window(attributes)
             .map(Arc::new)
             .map_err(|e| format!("cannot open a window: {e}"))?;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(window.clone()),
-        ));
+        let mut descriptor =
+            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        // Checking every GPU call costs frame time: only when WGPU_VALIDATION=1 asks.
+        descriptor
+            .flags
+            .remove(wgpu::InstanceFlags::VALIDATION | wgpu::InstanceFlags::DEBUG);
+        descriptor.flags = descriptor.flags.with_env();
+        let instance = wgpu::Instance::new(descriptor);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| format!("cannot draw in the window: {e}"))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
+            // A laptop with two GPUs otherwise may draw on the weak one.
+            power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
@@ -71,8 +145,9 @@ impl Screen {
         // Colors are written as authored, without sRGB conversion.
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
-        let renderer =
+        let mut renderer =
             Renderer::new(&adapter, config.format).map_err(|e| format!("no GPU device: {e}"))?;
+        renderer.live = true;
         let lost = Arc::new(OnceLock::new());
         let report = lost.clone();
         renderer
@@ -82,13 +157,20 @@ impl Screen {
             });
         surface.configure(&renderer.device, &config);
         let depth = renderer.depth(config.width, config.height);
+        let size = (config.width, config.height);
         Ok(Self {
             instance,
             window,
-            surface,
-            config,
-            renderer,
-            depth,
+            canvas: Some(Canvas {
+                surface,
+                config,
+                renderer,
+                depth,
+                next: None,
+            }),
+            painter: None,
+            size,
+            draws: 0,
             captured: false,
             shape: Cursor::default(),
             image: None,
@@ -101,10 +183,27 @@ impl Screen {
         if width == 0 || height == 0 {
             return;
         }
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.renderer.device, &self.config);
-        self.depth = self.renderer.depth(width, height);
+        // Without it the next `draw` tells why.
+        let Ok(mut canvas) = self.back() else { return };
+        // An image of the old size may not be held.
+        canvas.next = None;
+        canvas.config.width = width;
+        canvas.config.height = height;
+        canvas
+            .surface
+            .configure(&canvas.renderer.device, &canvas.config);
+        canvas.depth = canvas.renderer.depth(width, height);
+        self.canvas = Some(canvas);
+        self.size = (width, height);
+    }
+
+    /// Takes the canvas, once the painter is done with the last frame.
+    fn back(&mut self) -> Result<Canvas, String> {
+        if let Some(canvas) = self.canvas.take() {
+            return Ok(canvas);
+        }
+        let canvas = self.painter.as_ref().and_then(|p| p.done.recv().ok());
+        canvas.ok_or_else(|| "the thread that draws stopped".into())
     }
 
     /// Makes the window follow what the game and the player asked for.
@@ -151,7 +250,7 @@ impl Screen {
     }
 
     /// False when there was nothing to draw on, such as a minimized window.
-    fn draw(&mut self, game: &Game) -> Result<bool, String> {
+    fn draw(&mut self, game: &mut Game) -> Result<bool, String> {
         if let Some(why) = self.lost.get() {
             return Err(why.clone());
         }
@@ -159,42 +258,66 @@ impl Screen {
         if self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
             return Ok(false);
         }
-        let frame = match self.surface.get_current_texture() {
+        let mut canvas = self.back()?;
+        let Some(frame) = self.image(&mut canvas)? else {
+            self.canvas = Some(canvas);
+            return Ok(false);
+        };
+        let renderer = &mut canvas.renderer;
+        let mut encoder = renderer.device.create_command_encoder(&Default::default());
+        let gathered = renderer.gather(&game.world, self.size, &mut encoder);
+        // The draws are of the frame before, the only one already painted.
+        let stats = &mut game.world.stats;
+        let draws = renderer.drawn();
+        stats.draws = draws - std::mem::replace(&mut self.draws, draws);
+        (stats.objects, stats.culled) = gathered.counts();
+        let job = Job {
+            canvas,
+            gathered,
+            encoder,
+            frame,
+        };
+        if game.world.multithread {
+            let painter = self.painter.get_or_insert_with(Painter::new);
+            let sent = painter.jobs.send(job);
+            sent.map_err(|_| "the thread that draws stopped")?;
+        } else {
+            self.canvas = Some(job.run());
+        }
+        Ok(true)
+    }
+
+    /// The image of the window to draw on, if it has one now.
+    fn image(&self, canvas: &mut Canvas) -> Result<Option<wgpu::SurfaceTexture>, String> {
+        let next = canvas.next.take();
+        match next.unwrap_or_else(|| canvas.surface.get_current_texture()) {
             wgpu::CurrentSurfaceTexture::Success(f)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => return Ok(Some(f)),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(false);
+                return Ok(None);
             }
             // Configure again and draw on the next frame.
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.renderer.device, &self.config);
-                return Ok(false);
-            }
+            wgpu::CurrentSurfaceTexture::Outdated => {}
             // The window lost its surface but not the GPU: make another one.
             wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface = self
+                canvas.surface = self
                     .instance
                     .create_surface(self.window.clone())
                     .map_err(|e| format!("cannot draw in the window: {e}"))?;
-                self.surface.configure(&self.renderer.device, &self.config);
-                return Ok(false);
             }
             status => return Err(format!("the window cannot be drawn anymore: {status:?}")),
-        };
-        let mut encoder = self
-            .renderer
-            .device
-            .create_command_encoder(&Default::default());
-        self.renderer.draw(
-            &game.world,
-            &frame.texture.create_view(&Default::default()),
-            &self.depth,
-            (self.config.width, self.config.height),
-            &mut encoder,
-        );
-        self.renderer.queue.submit([encoder.finish()]);
-        self.renderer.queue.present(frame);
-        Ok(true)
+        }
+        canvas
+            .surface
+            .configure(&canvas.renderer.device, &canvas.config);
+        Ok(None)
+    }
+}
+
+/// The painter holds a part of the window: it gives it back before the window closes.
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.back();
     }
 }
 
@@ -283,6 +406,9 @@ struct App {
     speakers: Speakers,
     last: Instant,
     owed: f64,
+    /// Whether a frame was asked for already.
+    opened: bool,
+    between: Between,
     /// Presented so far.
     frames: u64,
     #[cfg(feature = "gamepad")]
@@ -298,7 +424,7 @@ impl ApplicationHandler for App {
         let title = self.game.title.as_deref().unwrap_or("Cry Less Engine");
         match Screen::new(events, title, self.game.size) {
             Ok(screen) => {
-                self.game.world.input.frame = Some((screen.config.width, screen.config.height));
+                self.game.world.input.frame = Some(screen.size);
                 screen.window.request_redraw();
                 self.screen = Some(screen);
                 self.last = Instant::now();
@@ -319,7 +445,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(size) => {
                 screen.resize(size.width, size.height);
-                input.frame = Some((screen.config.width, screen.config.height));
+                input.frame = Some(screen.size);
             }
             // Keys released while unfocused would otherwise stay held.
             WindowEvent::Focused(false) => {
@@ -374,7 +500,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let (width, height) = (screen.config.width, screen.config.height);
+                let (width, height) = screen.size;
                 input.move_to([
                     position.x as f32 / width as f32,
                     position.y as f32 / height as f32,
@@ -386,13 +512,22 @@ impl ApplicationHandler for App {
             }),
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
+                self.game.world.stats.seconds = now.duration_since(self.last).as_secs_f32();
                 self.owed += now.duration_since(self.last).as_secs_f64();
                 self.owed = self.owed.min(f64::from(MAX_CATCH_UP) * STEP);
                 self.last = now;
                 #[cfg(feature = "gamepad")]
                 self.pads
                     .read(&mut self.game.world.input, screen.window.has_focus());
+                // One empty frame first, so that the player sees the game opened.
+                if !std::mem::replace(&mut self.opened, true) && !self.game.late.is_empty() {
+                    self.owed = 0.0;
+                }
                 while self.owed >= STEP && !self.game.world.quit {
+                    // Only the last step of the frame is drawn between.
+                    if self.owed < 2.0 * STEP {
+                        self.between.remember(&mut self.game.world);
+                    }
                     self.game.step();
                     self.owed -= STEP;
                 }
@@ -413,7 +548,11 @@ impl ApplicationHandler for App {
                 #[cfg(feature = "sound")]
                 self.speakers.follow(&self.game.world);
                 screen.follow(events, &self.game.world.input);
-                match screen.draw(&self.game) {
+                let far = (self.owed / STEP).clamp(0.0, 1.0) as f32;
+                self.between.apply(&mut self.game.world, far);
+                let drawn = screen.draw(&mut self.game);
+                self.between.undo(&mut self.game.world);
+                match drawn {
                     Ok(true) => self.frames += 1,
                     // No display to pace the loop: wait, instead of spinning.
                     Ok(false) => std::thread::sleep(Duration::from_secs_f64(STEP)),
@@ -452,12 +591,15 @@ pub(crate) fn play(game: Game) -> Result<u64, String> {
         speakers: Speakers::open(),
         last: Instant::now(),
         owed: 0.0,
+        opened: false,
+        between: Between::default(),
         frames: 0,
         #[cfg(feature = "gamepad")]
         pads: crate::gamepad::Pads::open(),
         error: None,
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
+    crate::save::keep_options(&mut app.game, true);
     app.error.map_or(Ok(app.frames), Err)
 }
 

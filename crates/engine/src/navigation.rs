@@ -4,7 +4,7 @@
 //! tiles that do not read each other: the same solids and points give the same path.
 
 use crate::physics::{Collider, EDGE, Form, Kind, STEP, form, kind};
-use crate::{Pos, Rotation, Terrain, Walker, World, threads};
+use crate::{Id, Pos, Rotation, Solid, Terrain, Walker, World, threads};
 use glam::{Mat3, Vec3, Vec3Swizzles};
 use rapier3d::parry::shape::{Ball, Capsule, Cuboid, Cylinder};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, TriMesh};
@@ -49,6 +49,10 @@ pub struct Follow {
     pub path: Vec<[f32; 3]>,
     /// Set by the engine.
     pub arrived: bool,
+    /// Keeps this far, between centers, from the other walkers: it steers aside as
+    /// they come near, each passing by its own right. 0 steers around none.
+    #[serde(default)]
+    pub avoid: f32,
     /// Saved with the rest, so that a loaded game searches in the same steps.
     route: Option<Route>,
 }
@@ -83,6 +87,8 @@ type Place = [i32; 2];
 #[derive(Default)]
 pub(crate) struct Navigation {
     solids: Vec<Wall>,
+    /// The objects `solids` came from; none when it must be read again.
+    walls: Option<BTreeSet<Id>>,
     floors: Vec<([f32; 2], Option<Floor>, Tiles)>,
     /// `World::multithread`.
     multithread: bool,
@@ -451,9 +457,8 @@ impl Tiles {
         let tiles = threads::map(self.multithread, &near, |(at, _)| {
             let faces = faces.get(at).map_or(&[][..], Vec::as_slice);
             // A young library: its panic must not end the game.
-            let tile = std::panic::catch_unwind(|| {
-                build_tile(*at, faces, &grid).map_err(|e| e.to_string())
-            });
+            let tile =
+                crate::crash::caught(|| build_tile(*at, faces, &grid).map_err(|e| e.to_string()));
             tile.unwrap_or_else(|_| Err("panic".into()))
         });
         for ((at, now), tile) in near.into_iter().zip(tiles) {
@@ -987,12 +992,32 @@ pub(crate) fn check(w: &World, out: &mut Vec<Value>) {
 }
 
 pub(crate) fn step(w: &mut World) {
+    // Before anything else: what physics takes later in this step is not seen again.
+    let touches = |walls: &BTreeSet<Id>| {
+        let wall = |&id| walls.contains(&id) || w.has::<Solid>(id) || w.has::<Terrain>(id);
+        w.changes.touched.iter().any(wall)
+    };
+    if w.parts.navigation.walls.as_ref().is_some_and(touches) {
+        w.parts.navigation.walls = None;
+    }
     let followers = w.each::<Follow>();
     if followers.is_empty() {
         return;
     }
     w.parts.navigation.multithread = w.multithread;
-    w.parts.navigation.update(solids(w));
+    if w.parts.navigation.walls.is_none() {
+        let walls = w.with::<Solid>().into_iter().chain(w.with::<Terrain>());
+        w.parts.navigation.walls = Some(walls.collect());
+        let solids = solids(w);
+        w.count("solids_read", solids.len());
+        w.parts.navigation.update(solids);
+    }
+    // The old way, every step: nothing that was not marked may differ.
+    #[cfg(test)]
+    assert!(
+        w.parts.navigation.solids == solids(w),
+        "a wall was not marked"
+    );
     // First who needs a new way, then the searches, which only read the floors, then
     // the steps. One follower never reads what another writes.
     let mut all = vec![];
@@ -1043,6 +1068,7 @@ pub(crate) fn step(w: &mut World) {
         };
         all.push((id, walker, follow, route, [radius, height], at, search));
     }
+    w.count("path_searches", all.iter().filter(|one| one.6).count());
     let searches: Vec<_> = all
         .iter()
         .filter(|one| one.6)
@@ -1059,6 +1085,15 @@ pub(crate) fn step(w: &mut World) {
         floor.path(from, to, size[0], size[1])
     })
     .into_iter();
+    // Where the others are before this step moves anyone.
+    let crowd: Vec<(Id, Vec3)> = if all.iter().any(|one| one.2.avoid > 0.0) {
+        let walkers = w.each::<Walker>().into_iter();
+        walkers
+            .filter_map(|(id, _)| Some((id, w.get::<Pos>(id)?.0.into())))
+            .collect()
+    } else {
+        vec![]
+    };
     for (id, mut walker, mut follow, mut route, [radius, height], at, search) in all {
         let here = Vec3::from(at);
         if search {
@@ -1088,6 +1123,20 @@ pub(crate) fn step(w: &mut World) {
                 * follow
                     .speed
                     .min(way.length() * STEPS_PER_SECOND / w.time_scale())
+        });
+        // shortcut: looks at every walker, and one pushed off its way searches again;
+        // keep them in a grid when a game has hundreds that avoid.
+        let others = crowd.iter().filter(|one| one.0 != id);
+        let toward = others.fold(toward, |toward, (_, other)| {
+            let from = (here - *other).with_y(0.0);
+            let near = 1.0 - from.length() / follow.avoid;
+            if !(near > 0.0 && (here.y - other.y).abs() < height) || toward == Vec3::ZERO {
+                return toward;
+            }
+            let ahead = toward.normalize_or_zero();
+            let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+            let aside = from.normalize_or_zero() + right;
+            (toward + aside * near * follow.speed).clamp_length_max(follow.speed)
         });
         walker.velocity = [toward.x, walker.velocity[1], toward.z];
         w.update(id, walker);
@@ -1147,6 +1196,36 @@ mod tests {
 
     fn at(g: &Game, id: Id) -> [f32; 3] {
         g.world.get::<Pos>(id).unwrap().0
+    }
+
+    #[test]
+    fn walkers_that_avoid_pass_each_other_with_room() {
+        let mut g = Game::new();
+        block(&mut g.world, [0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
+        let ends = [[0.0, 0.9, -5.0], [0.0, 0.9, 5.0]];
+        let pair = [[0, 1], [1, 0]].map(|[from, to]| {
+            let id = walker(&mut g.world, ends[from], ends[to]);
+            let follow = g.world.get::<Follow>(id).unwrap();
+            g.world.set(
+                id,
+                Follow {
+                    avoid: 2.0,
+                    ..follow
+                },
+            );
+            id
+        });
+        let mut closest = f32::MAX;
+        for _ in 0..300 {
+            step(&mut g, 1);
+            let [a, b] = pair.map(|id| Vec3::from(at(&g, id)));
+            closest = closest.min(flat_distance(a, b));
+        }
+        assert!(closest > 0.9, "{closest}");
+        assert!(
+            pair.iter()
+                .all(|id| g.world.get::<Follow>(*id).unwrap().arrived)
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Terrains in the scene, and their meshes on the GPU.
 
 use super::scene::instance;
-use super::shadow::{CASCADES, Cascade};
+use super::shadow::{CASCADES, Cascade, Lantern, PASSES};
 use super::{INSTANCE_FLOATS, buffer};
 use crate::describe::View;
 use crate::terrain::{BLOCK, BLOCK_VERTICES, STEPS, block_indices};
@@ -21,6 +21,23 @@ pub(super) struct Land {
 }
 
 impl Land {
+    #[cfg(feature = "effects")]
+    pub fn terrain(&self) -> &Terrain {
+        &self.terrain
+    }
+
+    /// Everything that what this terrain casts in one pass depends on.
+    pub fn hash_cast(&self, pass: usize, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        let t = &self.terrain;
+        let floats = [t.size, t.height, t.hills, t.roughness].map(f32::to_bits);
+        (self.id.0, t.seed, t.cells, t.octaves, floats).hash(h);
+        t.map.as_ref().map(std::sync::Arc::as_ptr).hash(h);
+        for (i, block) in self.blocks_in(Some(pass)) {
+            (i, block.level).hash(h);
+        }
+    }
+
     /// The blocks that one pass draws, with their places in the mesh: that of the
     /// camera, or that of the shadows of one cascade.
     pub fn blocks_in(&self, cascade: Option<usize>) -> impl Iterator<Item = (usize, &Block)> {
@@ -32,8 +49,8 @@ impl Land {
 pub(super) struct Block {
     /// Whether the camera may see it.
     visible: bool,
-    /// Which cascades of the sun's shadows it may shade.
-    casts: [bool; CASCADES],
+    /// Which shadow maps it may shade.
+    casts: [bool; PASSES],
     /// Which of `STEPS` it is drawn with, in every pass: else it shades itself.
     level: usize,
 }
@@ -50,12 +67,19 @@ fn level(distance: f32, side: f32) -> usize {
 pub(super) fn gather(
     world: &World,
     camera: &View,
-    cascades: &[Cascade; CASCADES],
+    (cascades, lanterns): (&[Cascade; CASCADES], &[Lantern]),
+    // All of every terrain, whole, for the light probes.
+    all: bool,
     count: &mut [usize; 2],
     instances: &mut Vec<f32>,
 ) -> Vec<Land> {
+    let seconds = super::scene::moment(world, all);
     let mut lands = vec![];
     for (id, terrain) in world.each::<Terrain>() {
+        #[cfg(feature = "physics")]
+        if all && world.get::<crate::Body>(id).is_some() {
+            continue;
+        }
         if world.hides(id) {
             continue;
         }
@@ -68,9 +92,14 @@ pub(super) fn gather(
             let middle = Vec3::from(at) + (*low + *high) / 2.0;
             let ball = (*high - *low).length() / 2.0;
             Block {
-                visible: camera.sees(middle, ball),
-                casts: cascades.each_ref().map(|c| c.catches(middle, ball)),
-                level: if world.detail > 0.0 {
+                visible: all || camera.sees(middle, ball),
+                casts: std::array::from_fn(|i| match cascades.get(i) {
+                    Some(cascade) => cascade.catches(middle, ball),
+                    None => lanterns
+                        .get(i - CASCADES)
+                        .is_some_and(|l| l.catches(None, middle, ball)),
+                }),
+                level: if world.detail > 0.0 && !all {
                     level(eye.distance(eye.max(*low).min(*high)), side)
                 } else {
                     0
@@ -86,7 +115,7 @@ pub(super) fn gather(
             blocks,
         });
         let Color([r, g, b]) = world.get(id).unwrap_or(Color([1.0; 3]));
-        let finish = world.get(id).unwrap_or_default();
+        let finish = world.finish_at(world.get(id).unwrap_or_default(), seconds);
         let place = Mat4::from_translation(at.into());
         instance(instances, place, [r, g, b, 0.0], finish, true, 0.0);
     }
@@ -146,19 +175,19 @@ impl Lands {
     }
 
     /// Draws what the pass of the camera, or of one cascade, needs.
-    pub fn draw(
+    pub fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass,
         lands: &[Land],
         cascade: Option<usize>,
-        skin: &wgpu::BindGroup,
+        skin: impl Fn(u32) -> &'a wgpu::BindGroup,
     ) {
         let Some((indices, levels)) = &self.indices else {
             return;
         };
-        pass.set_bind_group(1, skin, &[]);
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
         for land in lands {
+            pass.set_bind_group(1, skin(land.instance), &[]);
             pass.set_vertex_buffer(0, self.made[&land.id].1.slice(..));
             for (i, block) in land.blocks_in(cascade) {
                 let first = (i * BLOCK_VERTICES) as i32;
@@ -302,10 +331,11 @@ mod tests {
             0 < near && near < middle && middle < far && far < 64,
             "{near} {middle} {far}"
         );
-        assert_eq!(shadows, [1; 3]);
+        // The last two maps are off without what asks for them.
+        assert_eq!(shadows, [1, 1, 1, 0, 0]);
         // Another country.
         w.set(Id(1), Pos([5000.0, 0.0, 0.0]));
-        assert_eq!(count(&w), ([0; 3], [0; 3]));
+        assert_eq!(count(&w), ([0; 3], [0; 5]));
     }
 
     #[test]

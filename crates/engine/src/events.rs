@@ -23,6 +23,11 @@ impl Events {
         self.kept.push_back(event);
     }
 
+    /// What happened in one step.
+    pub fn of(&self, tick: u64) -> impl Iterator<Item = &Value> {
+        self.kept.iter().filter(move |event| event["tick"] == tick)
+    }
+
     /// Everything since the last call, oldest first, and how many were left out.
     pub fn take(&mut self) -> (Vec<Value>, u64) {
         (

@@ -5,10 +5,8 @@
 use crate::{Model, World, model};
 #[cfg(feature = "sound")]
 use crate::{Sound, audio};
-#[cfg(feature = "sound")]
-use kira::sound::static_sound::StaticSoundData;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
@@ -25,7 +23,7 @@ enum Kind {
 enum Data {
     Model(Arc<model::Asset>),
     #[cfg(feature = "sound")]
-    Sound(Box<StaticSoundData>),
+    Sound(Box<audio::Clip>),
 }
 
 /// When the file was written and its size: enough to see that it changed.
@@ -44,6 +42,12 @@ struct File {
 #[derive(Default)]
 pub(crate) struct Files(Vec<File>);
 
+impl Files {
+    pub(crate) fn count(&self) -> usize {
+        self.0.len()
+    }
+}
+
 fn path(name: &str) -> PathBuf {
     let relative = Path::new(FOLDER).join(name);
     let exe = std::env::current_exe().ok();
@@ -54,6 +58,33 @@ fn path(name: &str) -> PathBuf {
 fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Files read at the same time: one per core but the one the game runs on, so
+/// that a game with many files does not fight itself for the disk and the cores.
+struct Turn;
+
+static READING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+impl Turn {
+    fn take() -> Self {
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        let (count, freed) = &READING;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut count = freed
+            .wait_while(count, |count| *count >= most)
+            .unwrap_or_else(PoisonError::into_inner);
+        *count += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let (count, freed) = &READING;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        freed.notify_one();
+    }
 }
 
 fn read(name: &str, kind: Kind) -> Read {
@@ -71,6 +102,14 @@ fn read(name: &str, kind: Kind) -> Read {
 }
 
 impl World {
+    /// The bytes of any file of `resources/`, such as `"levels/first.json"`: tables,
+    /// levels, dialogue, whatever the game reads for itself, found where the models
+    /// are. It is read at once, so call it where a wait does not show. It may have
+    /// changed since the game was saved.
+    pub fn read_file(&self, name: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(path(name)).map_err(|e| format!("cannot read `{name}`: {e}"))
+    }
+
     /// A GLB of `resources/`, such as `"hero.glb"`. It is read in another thread
     /// and shows after `finish_loading`. Asking again gives the same model.
     pub fn model_file(&mut self, name: &str) -> Model {
@@ -112,6 +151,7 @@ impl World {
     pub fn unload_model(&mut self, model: &Model) {
         if let Some(slot) = self.parts.models.get_mut(model.asset) {
             *slot = None;
+            self.touch_all();
             self.forget(Kind::Model, model.asset);
         }
     }
@@ -121,6 +161,25 @@ impl World {
     pub fn unload_sound(&mut self, sound: &Sound) {
         self.parts.audio.unload(sound.asset);
         self.forget(Kind::Sound, sound.asset);
+    }
+
+    /// The files asked for since there were `from` of them are of a region.
+    pub(crate) fn regional_files(&mut self, from: usize) {
+        for file in &self.parts.files.0[from..] {
+            if file.kind == Kind::Model {
+                self.parts.regional.insert(file.asset);
+            }
+        }
+    }
+
+    pub(crate) fn unload_unused_regional(&mut self) {
+        let mut unused = self.parts.regional.clone();
+        for (_, model) in self.ecs.query_mut::<(hecs::Entity, &Model)>() {
+            unused.remove(&model.asset);
+        }
+        for asset in unused {
+            self.unload_model(&Model::new(asset));
+        }
     }
 
     fn forget(&mut self, kind: Kind, asset: usize) {
@@ -161,7 +220,10 @@ impl World {
         let file = &mut self.parts.files.0[at];
         if !here && file.loading.is_none() {
             let name = file.name.clone();
-            file.loading = Some(std::thread::spawn(move || read(&name, kind)));
+            file.loading = Some(std::thread::spawn(move || {
+                let _turn = Turn::take();
+                read(&name, kind)
+            }));
         }
         asset
     }
@@ -176,7 +238,10 @@ impl World {
 
     fn put(&mut self, asset: usize, data: Data) {
         match data {
-            Data::Model(data) => self.parts.models[asset] = Some(data),
+            Data::Model(data) => {
+                self.parts.models[asset] = Some(data);
+                self.touch_all();
+            }
             #[cfg(feature = "sound")]
             Data::Sound(data) => self.parts.audio.put(asset, *data),
         }
@@ -298,5 +363,15 @@ mod tests {
         g.handle(&json!({"op":"step","n":1}));
         assert_eq!(g.world.sounds().1, 0);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod read {
+    #[test]
+    fn a_missing_file_is_told_by_name() {
+        let w = crate::World::default();
+        let told = w.read_file("no/such.txt").unwrap_err();
+        assert!(told.contains("no/such.txt"), "{told}");
     }
 }

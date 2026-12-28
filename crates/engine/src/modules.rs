@@ -14,6 +14,8 @@ pub(crate) struct State {
     /// None while its file is loading, or after it was unloaded.
     pub(crate) models: Vec<Option<std::sync::Arc<model::Asset>>>,
     pub(crate) files: files::Files,
+    /// The models that only regions asked for.
+    pub(crate) regional: std::collections::BTreeSet<usize>,
     #[cfg(feature = "sound")]
     pub(crate) audio: audio::Audio,
     #[cfg(feature = "ui")]
@@ -45,7 +47,9 @@ impl Game {
             .register::<Pos>()
             .register::<Shape>()
             .register::<Color>()
-            .register::<Rotation>();
+            .register::<Rotation>()
+            .register::<crate::Surfaced>()
+            .register::<crate::ParticleBody>();
         #[cfg(feature = "ui")]
         let game = game.with(ui);
         #[cfg(feature = "paths")]
@@ -94,9 +98,11 @@ pub fn physics(game: Game) -> Game {
         .register::<Collider>()
         .register::<Carry>()
         .register::<Fall>()
+        .register::<Joint>()
+        .register::<Limb>()
+        .system_if(Stage::Physics, running, ragdoll::step)
         .system_if(Stage::Physics, running, physics::step)
         .system_if(Stage::Physics, World::paused, |w| w.parts.physics.wait())
-        .on_load(physics::rebuild)
         .on_warn(physics::check)
 }
 
@@ -118,7 +124,7 @@ pub fn animation(game: Game) -> Game {
 #[cfg(feature = "sound")]
 pub fn sound(game: Game) -> Game {
     game.system_if(Stage::Sound, running, |w| w.parts.audio.step(w.tick))
-        .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait())
+        .system_if(Stage::Sound, World::paused, |w| w.parts.audio.wait(w.tick))
         .on_query(|w, reply| reply["volume"] = json!(w.master_volume()))
 }
 
@@ -126,11 +132,18 @@ pub fn sound(game: Game) -> Game {
 #[cfg(feature = "drawing")]
 pub fn drawing(game: Game) -> Game {
     let mut seen = None;
-    let mut image = None;
-    let mut timed = None;
+    // One renderer for both: egui sends each texture once, to whoever draws first.
+    let image = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let timed = image.clone();
     game.register::<Model>()
         .register::<Light>()
+        .register::<crate::Spot>()
         .register::<Material>()
+        .register::<Decal>()
+        .register::<Probes>()
+        .register::<crate::Beam>()
+        .register::<Opacity>()
+        .register::<Particles>()
         .register::<Terrain>()
         .on_query(model_query)
         .on_warn(drawing_check)
@@ -139,26 +152,39 @@ pub fn drawing(game: Game) -> Game {
                 .unwrap_or_else(|error| json!({"error": error}))
         })
         .op("draw_time", move |w, _| {
-            draw_time(w, &mut timed).unwrap_or_else(|error| json!({"error": error}))
+            draw_time(w, &mut timed.borrow_mut()).unwrap_or_else(|error| json!({"error": error}))
         })
         .op("shot", move |w, request| {
-            match shot(w, request, &mut image) {
+            match shot(w, request, &mut image.borrow_mut()) {
                 Ok(()) => json!({"tick": w.tick}),
                 Err(error) => json!({"error": error}),
             }
         })
 }
 
-/// The time of one frame, drawn and waited for, after one that loads what it needs.
+/// The time of one frame, drawn and waited for, after one that loads what it needs:
+/// that first one, its parts on the GPU and the video memory in use.
 #[cfg(feature = "drawing")]
 fn draw_time(w: &World, image: &mut Option<render::Camera2Image>) -> Result<Value, String> {
-    let image = match image {
-        Some(image) => image,
-        empty => empty.insert(render::Camera2Image::new()?),
-    };
-    image.time(w, FRAME.0, FRAME.1)?;
+    let image = render::Camera2Image::of(image)?;
+    let ms = |time: std::time::Duration| (time.as_secs_f64() * 1e6).round() / 1e3;
+    let first = image.time(w, FRAME.0, FRAME.1)?;
+    let before = image.draws();
     let time = image.time(w, FRAME.0, FRAME.1)?;
-    Ok(json!({"frame_ms": (time.as_secs_f64() * 1e6).round() / 1e3}))
+    let mut reply = json!({"frame_ms": ms(time), "first_frame_ms": ms(first)});
+    reply["work"] = image.work(w, FRAME, before);
+    let parts = image.parts(w, FRAME.0, FRAME.1)?;
+    if !parts.is_empty() {
+        let parts = parts.into_iter();
+        reply["gpu_ms"] = parts
+            .map(|(name, time)| (name.to_string(), json!((time * 1e3).round() / 1e3)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    if let Some(bytes) = image.memory() {
+        reply["gpu_mb"] = json!(bytes >> 20);
+    }
+    Ok(reply)
 }
 
 /// The object that `shot` is asked to show alone, by `id` or `name`.
@@ -209,12 +235,25 @@ fn running(w: &World) -> bool {
 
 fn animation_check(w: &World, out: &mut Vec<Value>) {
     for (id, model) in w.each::<Model>() {
-        let (Some(asset), Some(name)) = (w.asset(&model), &model.clip) else {
+        let Some(asset) = w.asset(&model) else {
             continue;
         };
-        if asset.clip(name).is_none() {
-            let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
-            out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
+        for name in model
+            .clip
+            .iter()
+            .chain(model.layers.iter().map(|l| &l.clip))
+        {
+            if asset.clip(name).is_none() {
+                let has: Vec<_> = asset.clips.iter().map(|c| c.name.as_str()).collect();
+                out.push(json!({"code": "no_clip", "id": id, "clip": name, "has": has}));
+            }
+        }
+        let layered = model.layers.iter().map(|l| &l.bone);
+        for bone in layered.chain(model.bends.iter().map(|b| &b.bone)) {
+            if !asset.names.contains(bone) {
+                let has = &asset.names[..asset.names.len().min(64)];
+                out.push(json!({"code": "no_bone", "id": id, "bone": bone, "has": has}));
+            }
         }
     }
 }
@@ -333,10 +372,7 @@ fn shot(
     };
     let (width, height) = (edge("width", FRAME.0)?, edge("height", FRAME.1)?);
     let path = request["path"].as_str().ok_or("`path` is required")?;
-    let image = match image {
-        Some(image) => image,
-        empty => empty.insert(render::Camera2Image::new()?),
-    };
+    let image = render::Camera2Image::of(image)?;
     use serde::Deserialize as _;
     let free = |key: &str| match &request[key] {
         Value::Null => Ok(None),

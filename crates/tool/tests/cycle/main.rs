@@ -75,12 +75,14 @@ fn edit_rebuild_and_return_to_the_same_point() {
     for asset in ["bear.glb", "gate.wav"] {
         std::fs::copy(
             workspace.join("crates/demo/assets").join(asset),
-            project.join("assets").join(asset),
+            project.join("resources").join(asset),
         )
         .unwrap();
     }
     let main = project.join("src/main.rs");
-    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs")).unwrap();
+    let demo = std::fs::read_to_string(workspace.join("crates/demo/src/main.rs"))
+        .unwrap()
+        .replace("../assets/", "../resources/");
     // A click leaves a mark that records the mouse.
     let good = demo.replace(
         ".tick(walk)",
@@ -129,7 +131,9 @@ fn edit_rebuild_and_return_to_the_same_point() {
     );
     assert_ne!(broken, good);
     std::fs::write(&main, broken).unwrap();
-    assert_eq!(session.reload().unwrap()["tick"], 47);
+    let reloaded = session.reload().unwrap();
+    assert_eq!(reloaded["tick"], 47);
+    assert!(reloaded["build_s"].as_f64().unwrap() > 0.0, "{reloaded}");
     assert_eq!(session.call(mark).unwrap(), marked);
     assert!(!gate_is_open(&mut session));
     let silent = session.call(json!({"op": "describe"})).unwrap();
@@ -168,6 +172,22 @@ fn edit_rebuild_and_return_to_the_same_point() {
         .call(json!({"op": "query", "name": "mark"}))
         .unwrap();
     assert_eq!(marked["objects"][0]["Pos"][0], 9.0);
+
+    // A kept state comes back after other things, and an earlier tick too.
+    let here = session.call(json!({"op": "query"})).unwrap();
+    session.keep("here").unwrap();
+    session
+        .call(json!({"op": "spawn", "copy": "mark", "parts": {"Name": "twin"}}))
+        .unwrap();
+    session.call(json!({"op": "step", "n": 30})).unwrap();
+    session.back(Some("here"), None).unwrap();
+    assert_eq!(session.call(json!({"op": "query"})).unwrap(), here);
+    assert_eq!(session.back(None, Some(10)).unwrap()["tick"], 10);
+    assert_eq!(
+        session.back(Some("here"), None).unwrap()["tick"],
+        here["tick"]
+    );
+    assert!(session.keep("../out").is_err());
 }
 
 #[test]
@@ -297,7 +317,7 @@ fn a_test_clicks_a_menu_and_types_into_it() {
                     if ui.add_sized([200.0, 40.0], egui::Button::new("+")).clicked() {
                         name += "!";
                         w.pause(true);
-                        let sound = w.load_sound(include_bytes!("../assets/gate.wav"));
+                        let sound = w.load_sound(include_bytes!("../resources/gate.wav"));
                         w.name_sound(&sound, "gate");
                         w.play(cryless::Sound { volume: 0.5, ..sound });
                     }
@@ -308,7 +328,7 @@ fn a_test_clicks_a_menu_and_types_into_it() {
     assert_ne!(with_menu, code);
     std::fs::write(&main, with_menu).unwrap();
     let sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/assets/gate.wav");
-    std::fs::copy(sound, project.join("assets/gate.wav")).unwrap();
+    std::fs::copy(sound, project.join("resources/gate.wav")).unwrap();
     let test = r#"
 #[test]
 fn a_click_and_a_text_reach_the_menu() {
@@ -354,9 +374,11 @@ fn a_click_and_a_text_reach_the_menu() {
 #[test]
 fn the_guide_comes_from_the_tool() {
     let text = cle(&["guide"], Path::new(".")).unwrap();
-    assert!(text.contains("## Testes") && text.contains("## Física"));
+    assert!(text.contains("## Tests") && text.contains("## Pages"));
     // One reading: what an agent takes in at once.
     assert!(text.len() < 32_000, "{}", text.len());
+    let page = cle(&["guide", "physics"], Path::new(".")).unwrap();
+    assert!(page.contains("## Physics"));
 }
 
 #[test]
@@ -393,8 +415,9 @@ fn mcp_lists_the_tools() {
     assert_eq!(
         names,
         [
-            "click", "describe", "files", "guide", "input", "new", "pack", "profile", "query",
-            "reload", "set", "shot", "start", "step", "test"
+            "back", "click", "compare", "describe", "despawn", "files", "guide", "input", "keep",
+            "new", "pack", "profile", "query", "reload", "set", "shot", "spawn", "start", "step",
+            "test"
         ]
     );
 }
@@ -420,6 +443,24 @@ fn the_image_shows_the_gate_leaving() {
     let free = json!({"eye": [0.0, 30.0, -0.1], "target": [0.0, 0.0, 0.0]});
     assert_ne!(session.shot(free).unwrap(), after);
     assert_eq!(session.shot(json!({})).unwrap(), after);
+    // The world changes with the game running, and `was` brings the image back.
+    let set = |value| json!({"op": "set", "field": "sky.ambient", "value": value});
+    let reply = session.call(set(json!([1, 0, 0]))).unwrap();
+    assert_ne!(session.shot(json!({})).unwrap(), after);
+    session.call(set(reply["was"].clone())).unwrap();
+    assert_eq!(session.shot(json!({})).unwrap(), after);
+    // Variations hold for their image only, and a wrong one does not stop the others.
+    let red = json!([{"field": "sky.ambient", "value": [1, 0, 0]}]);
+    let wrong = json!([{"field": "sky.ambiente", "value": [1, 0, 0]}]);
+    let made = session.compare(vec![json!([]), wrong, red], json!({}));
+    let made = made.unwrap();
+    let (same, png) = made[0].as_ref().unwrap();
+    assert_eq!((&same["changed"], png), (&json!(0.0), &after));
+    assert!(made[1].as_ref().unwrap_err().contains("sky.ambiente"));
+    let (other, png) = made[2].as_ref().unwrap();
+    assert!(other["changed"].as_f64().unwrap() > 0.0 && *png != after);
+    assert_eq!(session.shot(json!({})).unwrap(), after);
+    assert!(session.compare(vec![], json!({})).is_err());
     if let Ok(folder) = std::env::var("CLE_KEEP_SHOTS") {
         std::fs::write(Path::new(&folder).join("before.png"), before).unwrap();
         std::fs::write(Path::new(&folder).join("after.png"), after).unwrap();

@@ -100,13 +100,14 @@ impl Texts {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         lines: Vec<Text>,
+        fonts: &[&'static [u8]],
         size: (u32, u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
         if self.shown.0 == lines && self.shown.1 == size {
             return;
         }
-        let (_, output) = crate::text::paint(&self.context, &lines, size);
+        let (_, output) = crate::text::paint(&self.context, fonts, &lines, size);
         let scale = output.pixels_per_point;
         let shapes = self.context.tessellate(output.shapes, scale);
         let screen = ScreenDescriptor {
@@ -167,6 +168,25 @@ mod tests {
 
     fn step(g: &mut Game, n: u64) {
         assert!(g.handle(&json!({"op":"step","n":n}))["error"].is_null());
+    }
+
+    #[test]
+    #[ignore = "needs a GPU or a software Vulkan driver"]
+    fn a_menu_stays_in_the_shot_after_the_draw_was_timed() {
+        let mut g = Game::new().tick(|w| {
+            egui::Area::new(egui::Id::unique("menu")).show(&w.ui(), |ui| {
+                let button = egui::Button::new("Jogar").fill(Color32::from_rgb(200, 0, 0));
+                ui.add_sized([200.0, 60.0], button.stroke(egui::Stroke::NONE));
+            });
+        });
+        step(&mut g, 30);
+        assert!(g.handle(&json!({"op":"draw_time"}))["error"].is_null());
+        let path = std::env::temp_dir().join(format!("cryless-menu-{}.png", std::process::id()));
+        assert!(g.handle(&json!({"op":"shot","path":path}))["error"].is_null());
+        let frame = Frame(decode(std::fs::read(&path).unwrap()), FRAME.0 as usize);
+        std::fs::remove_file(path).unwrap();
+        let [x, y, ..] = rect(&mut g, "Jogar");
+        assert_eq!(frame.at(x + 6, y + 6), RED);
     }
 
     #[test]

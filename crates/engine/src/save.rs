@@ -1,12 +1,8 @@
 //! Saved games: the whole `World` in one file, written and read at the end of a
 //! step.
 //!
-//! Physics is not saved, only made again from the components. That loses the
-//! speed and spin of each `Body`, impulses not applied yet and contacts: a body
-//! saved in the air starts to fall again from rest. A `Walker` keeps its velocity.
-//! The angles of a `Rotation` come back, not the last bits of the turn that physics
-//! held, and in the first step a `Walker` counts as still for the others. So a loaded
-//! game may differ a little from one that went on; two loads of a save play alike.
+//! Physics is saved as Rapier holds it, so a loaded game goes on like the one
+//! that went on: speed, spin and contacts come back.
 //! Not saved either: keys, the cursor, the pause, the master volume and full
 //! screen, which stay as the player has them, so a menu that loads also unpauses;
 //! models and sound files (kept by load order, so load the same ones in `setup`);
@@ -18,7 +14,7 @@
 //! filled in when it has `#[serde(default)]` or is an `Option`.
 
 #[cfg(feature = "sound")]
-use crate::audio::Started;
+use crate::audio::{Bus, Started};
 use crate::{Camera, Component, Game, Id, Model, Sky, World, changes::Marks, random::Random};
 use ciborium::Value as Saved;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,10 +22,11 @@ use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
-const MAX_BYTES: usize = 16 << 20;
+const MAX_BYTES: usize = 64 << 20;
 /// Start of every file; the last byte is the version of `File`.
-const HEAD: [u8; 4] = *b"CLE\x06";
+const HEAD: [u8; 4] = *b"CLE\x16";
 
 type Values = Vec<(Id, Saved)>;
 
@@ -46,6 +43,9 @@ struct Options {
 #[derive(Serialize, Deserialize)]
 struct File {
     game: String,
+    /// Of `Game::save_version`.
+    #[serde(default)]
+    version: u32,
     next: u64,
     tick: u64,
     camera: Camera,
@@ -55,9 +55,12 @@ struct File {
     gravity: [f32; 3],
     slow: Option<f32>,
     random: Random,
-    /// The last voice number and the loops playing.
+    /// The last voice number, the loops playing and what else resumes.
     #[cfg(feature = "sound")]
     audio: (u64, Vec<Started>),
+    #[cfg(feature = "sound")]
+    #[serde(default)]
+    buses: BTreeMap<u8, Bus>,
     objects: Vec<Id>,
     /// By type name.
     components: Vec<(String, Values)>,
@@ -65,6 +68,9 @@ struct File {
     /// What the next step will read with `World::added` and the like.
     changes: Vec<(String, Marks)>,
     despawned: Vec<Id>,
+    /// Rapier's state, in its own CBOR.
+    #[cfg(feature = "physics")]
+    physics: Saved,
 }
 
 pub(crate) enum Request {
@@ -107,6 +113,21 @@ impl Game {
         self
     }
 
+    /// Lets saves of earlier versions of the game load after its components
+    /// changed. `version` goes up with each such change and is kept in the file
+    /// (0 without this). `change` runs for every component and global of an older
+    /// save, with the version it has, its name and its fields: change the fields,
+    /// rename it, or make the name empty to drop it. A save of a later version
+    /// is refused.
+    pub fn save_version(
+        mut self,
+        version: u32,
+        change: fn(u32, &mut String, &mut serde_json::Value),
+    ) -> Self {
+        self.upgrade = Some((version, change));
+        self
+    }
+
     /// Remembers the player's choices from one run to the next: the master
     /// volume, full screen and the global `T`, for the game's own, such as keys
     /// and difficulty. Saved games leave them alone. Needs `saves`.
@@ -129,6 +150,31 @@ impl Game {
     }
 }
 
+/// Rewrites one component of an older save, see `Game::save_version`.
+pub(crate) type Upgrade = fn(u32, &mut String, &mut serde_json::Value);
+
+/// One saved component as this version of the game reads it, and its name now.
+fn upgraded(
+    upgrade: Option<(u32, Upgrade)>,
+    from: u32,
+    kind: &str,
+    value: Saved,
+) -> Result<(String, Saved), String> {
+    let mut name = kind.to_owned();
+    let Some((_, change)) = upgrade.filter(|(version, _)| from < *version) else {
+        return Ok((name, value));
+    };
+    let mut json: serde_json::Value = value
+        .deserialized()
+        .map_err(|e| changed(kind, &e.to_string()))?;
+    change(from, &mut name, &mut json);
+    let value = Saved::serialized(&json).map_err(|e| changed(kind, &e.to_string()))?;
+    Ok((name, value))
+}
+
+/// Puts back what `Codec::keep` found.
+pub(crate) type Undo = Box<dyn FnOnce(&mut hecs::World)>;
+
 /// Reads and writes one component type.
 pub(crate) struct Codec {
     pub id: TypeId,
@@ -136,6 +182,8 @@ pub(crate) struct Codec {
     read: fn(&mut hecs::World, hecs::Entity, &Saved) -> Result<(), String>,
     /// From the JSON of the tool.
     pub set: fn(&mut hecs::World, hecs::Entity, serde_json::Value) -> Result<(), String>,
+    /// The component as it is now, or that there is none.
+    pub keep: fn(&hecs::World, hecs::Entity) -> Undo,
 }
 
 impl Codec {
@@ -156,6 +204,16 @@ impl Codec {
                 let value: T = serde_json::from_value(value).map_err(|e| e.to_string())?;
                 ecs.insert_one(entity, value).map_err(|e| e.to_string())
             },
+            keep: |ecs, entity| {
+                let old = ecs.get::<&T>(entity).ok().map(|value| (*value).clone());
+                Box::new(move |ecs| {
+                    // The object is still there: nothing ran in between.
+                    let _ = match old {
+                        Some(value) => ecs.insert_one(entity, value).is_ok(),
+                        None => ecs.remove_one::<T>(entity).is_ok(),
+                    };
+                })
+            },
         }
     }
 }
@@ -169,10 +227,27 @@ pub(crate) struct Store {
     options: Option<TypeId>,
     /// As last read or written.
     last_options: Vec<u8>,
-    place: Place,
+    /// The tick of the last write of the options.
+    options_at: Option<u64>,
+    pub(crate) place: Place,
+    /// In a window the game does not wait for the disk to confirm a file.
+    behind: bool,
+    /// The file being confirmed, one at a time.
+    writing: Option<(String, JoinHandle<std::io::Result<()>>)>,
+    /// Why the last of those did not reach the disk.
+    failed: Option<String>,
 }
 
-enum Place {
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.settle();
+        if let Some(error) = &self.failed {
+            eprintln!("{error}");
+        }
+    }
+}
+
+pub(crate) enum Place {
     Memory(BTreeMap<String, Vec<u8>>),
     /// None when the system tells no data folder.
     Folder(Option<PathBuf>),
@@ -194,7 +269,7 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
-fn data_root() -> Option<PathBuf> {
+pub(crate) fn data_root() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     if let Some(root) = var("CRYLESS_DATA_DIR") {
         return Some(root.into());
@@ -219,6 +294,20 @@ fn path(root: &Option<PathBuf>, game: &str, file: &str) -> Result<PathBuf, Strin
 impl Store {
     pub fn use_data_folder(&mut self) {
         self.place = Place::Folder(data_root());
+        self.behind = true;
+    }
+
+    /// Waits for the file being written.
+    fn settle(&mut self) {
+        let Some((file, writing)) = self.writing.take() else {
+            return;
+        };
+        let done = writing
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the writer stopped")));
+        if let Err(e) = done {
+            self.failed = Some(format!("`{file}` cannot be written: {e}"));
+        }
     }
 
     /// The names of the saves in the data folder.
@@ -279,14 +368,17 @@ impl Store {
     }
 
     fn write(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.settle();
         // A file that is not a good save of this game is never overwritten.
         self.read(name)
             .map_err(|e| format!("{e}; that file was kept, use another name"))?;
         self.put(&format!("save-{name}.bin"), bytes)
     }
 
-    /// Writes a whole file or nothing.
+    /// Writes a whole file or nothing. With `behind`, what only the disk can say
+    /// comes later, in `failed`.
     fn put(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.settle();
         let game = self.game.clone().ok_or("call `Game::saves` first")?;
         match &mut self.place {
             Place::Memory(files) => {
@@ -296,15 +388,20 @@ impl Store {
             Place::Folder(root) => {
                 let path = path(root, &game, file_name)?;
                 let partial = path.with_extension("part");
-                (|| {
-                    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
-                    let mut file = std::fs::File::create(&partial)?;
-                    file.write_all(&bytes)?;
+                let failed = |e| format!("the file cannot be written: {e}");
+                std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(failed)?;
+                let mut file = std::fs::File::create(&partial).map_err(failed)?;
+                file.write_all(&bytes).map_err(failed)?;
+                let finish = move || {
                     file.sync_all()?;
                     drop(file);
                     std::fs::rename(&partial, &path)
-                })()
-                .map_err(|e| format!("the file cannot be written: {e}"))
+                };
+                if !self.behind {
+                    return finish().map_err(failed);
+                }
+                self.writing = Some((file_name.into(), std::thread::spawn(finish)));
+                Ok(())
             }
         }
     }
@@ -397,6 +494,7 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
     }
     let file = File {
         game: id,
+        version: game.upgrade.map_or(0, |(version, _)| version),
         next: w.next,
         tick: w.tick,
         camera: w.camera,
@@ -407,12 +505,16 @@ fn save(game: &mut Game, name: &str) -> Result<(), String> {
         slow: w.slow,
         random: std::mem::take(&mut w.random),
         #[cfg(feature = "sound")]
-        audio: w.parts.audio.saved(),
+        audio: w.parts.audio.saved(w.tick),
+        #[cfg(feature = "sound")]
+        buses: w.parts.audio.buses(),
         objects: w.ids.keys().copied().collect(),
         components,
         globals,
         changes,
         despawned: w.changes.now.despawned.iter().copied().collect(),
+        #[cfg(feature = "physics")]
+        physics: Saved::Bytes(crate::physics::save(&w.parts.physics)?),
     };
     let bytes = pack(&file);
     w.random = file.random;
@@ -427,42 +529,68 @@ fn changed(kind: &str, why: &str) -> String {
 
 /// Changes the world only after everything was read.
 fn load(game: &mut Game, name: &str) -> Result<(), String> {
+    game.store.settle();
     let file = game.store.read(name)?.ok_or("there is no such save")?;
+    #[cfg(feature = "physics")]
+    let physics = crate::physics::read(file.physics.as_bytes().ok_or("the file is damaged")?)?;
+    let from = file.version;
+    if from > game.upgrade.map_or(0, |(version, _)| version) {
+        return Err("the file is from a later version of the game".into());
+    }
     let mut fresh = World::default();
     for id in file.objects {
         let entity = fresh.ecs.spawn(());
-        fresh.ids.insert(id, entity);
-    }
-    for (kind, values) in file.components {
-        let codec = game.types.iter().find(|(known, ..)| *known == kind);
-        let (.., codec) =
-            codec.ok_or_else(|| format!("this version of the game has no component `{kind}`"))?;
-        for (id, value) in values {
-            let entity = *fresh.ids.get(&id).ok_or("the file is damaged")?;
-            (codec.read)(&mut fresh.ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
-        }
+        fresh.name(id, entity);
     }
     let find = |kind: &str| {
         let found = game.types.iter().find(|(known, ..)| known == kind);
         let missing = || format!("this version of the game has no component `{kind}`");
         found.map(|(.., codec)| codec).ok_or_else(missing)
     };
+    // Old names and what they are now, for the marks of the changes.
+    let mut renamed = BTreeMap::new();
+    for (kind, values) in file.components {
+        for (id, value) in values {
+            let (now, value) = upgraded(game.upgrade, from, &kind, value)?;
+            renamed.insert(kind.clone(), now.clone());
+            if now.is_empty() {
+                continue;
+            }
+            let entity = *fresh.ids.get(&id).ok_or("the file is damaged")?;
+            (find(&now)?.read)(&mut fresh.ecs, entity, &value).map_err(|e| changed(&now, &e))?;
+        }
+    }
     for (kind, value) in file.globals {
-        let codec = find(&kind)?;
+        let (now, value) = upgraded(game.upgrade, from, &kind, value)?;
+        renamed.insert(kind, now.clone());
+        if now.is_empty() {
+            continue;
+        }
+        let codec = find(&now)?;
         let ecs = &mut fresh.ecs;
         let entity = *fresh.global.get_or_insert_with(|| ecs.spawn(()));
-        (codec.read)(ecs, entity, &value).map_err(|e| changed(&kind, &e))?;
+        (codec.read)(ecs, entity, &value).map_err(|e| changed(&now, &e))?;
     }
     let mut marks = BTreeMap::new();
     for (kind, kind_marks) in file.changes {
-        marks.insert(find(&kind)?.id, kind_marks);
+        let now = renamed.get(&kind).unwrap_or(&kind);
+        match find(now) {
+            Ok(codec) => {
+                marks.insert(codec.id, kind_marks);
+            }
+            // An older save may mark what is gone.
+            Err(_) if from < game.upgrade.map_or(0, |(version, _)| version) => {}
+            Err(missing) => return Err(missing),
+        }
     }
     let w = &mut game.world;
     for (_, model) in fresh.each::<Model>() {
         let asset = w.parts.models.get(model.asset);
         // One that is not loaded now has no clips to check.
         let lacks = |a: &std::sync::Arc<crate::model::Asset>| {
-            model.clip.as_ref().is_some_and(|c| a.clip(c).is_none())
+            let layers = model.layers.iter().map(|l| &l.clip);
+            let mut clips = model.clip.iter().chain(layers);
+            clips.any(|c| a.clip(c).is_none())
         };
         if asset.is_none_or(|a| a.as_ref().is_some_and(lacks)) {
             return Err("it uses a model or clip that this version of the game has not".into());
@@ -479,7 +607,8 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
         let value = (codec.write)(&w.ecs, w.global?)?.ok()?;
         Some((codec, value))
     });
-    (w.ecs, w.ids, w.global) = (fresh.ecs, fresh.ids, fresh.global);
+    (w.ecs, w.ids, w.names) = (fresh.ecs, fresh.ids, fresh.names);
+    w.global = fresh.global;
     if let Some((codec, value)) = kept {
         let ecs = &mut w.ecs;
         let entity = *w.global.get_or_insert_with(|| ecs.spawn(()));
@@ -489,10 +618,13 @@ fn load(game: &mut Game, name: &str) -> Result<(), String> {
     w.changes.now.despawned = file.despawned.into_iter().collect();
     (w.next, w.tick) = (file.next, file.tick);
     (w.camera, w.sky, w.random) = (file.camera, file.sky, file.random);
+    w.before = None;
     (w.shadows, w.detail) = (file.shadows, file.detail);
     (w.gravity, w.slow) = (file.gravity, file.slow);
     #[cfg(feature = "sound")]
-    w.parts.audio.restore(file.audio);
+    w.parts.audio.restore(file.audio, file.buses);
+    #[cfg(feature = "physics")]
+    crate::physics::restore(&mut game.world, physics);
     for loaded in &game.loaded {
         loaded(&mut game.world);
     }
@@ -539,14 +671,22 @@ fn current_options(game: &Game) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Writes the options when the game or the player changed one.
-fn keep_options(game: &mut Game) {
+/// Writes the options when the game or the player changed one, at most once a
+/// second: a slider being dragged would write the disk at every step. `now` writes
+/// what waits, as the game closes.
+pub(crate) fn keep_options(game: &mut Game, now: bool) {
     let Some(bytes) = current_options(game) else {
         return;
     };
     if bytes == game.store.last_options {
         return;
     }
+    let tick = game.world.tick;
+    let recent = |at: u64| tick >= at && tick - at < 60;
+    if !now && game.store.options_at.is_some_and(recent) {
+        return;
+    }
+    game.store.options_at = Some(tick);
     game.store.last_options.clone_from(&bytes);
     if let Err(error) = game.store.put(OPTIONS, bytes) {
         report(game, format!("cannot keep the options: {error}"));
@@ -601,7 +741,14 @@ pub(crate) fn serve(game: &mut Game) {
             report(game, format!("cannot {verb} `{name}`: {error}"));
         }
     }
-    keep_options(game);
+    keep_options(game, false);
+    let written = game.store.writing.as_ref();
+    if written.is_some_and(|(_, writing)| writing.is_finished()) {
+        game.store.settle();
+    }
+    if let Some(error) = game.store.failed.take() {
+        report(game, error);
+    }
 }
 
 #[cfg(test)]
@@ -690,6 +837,7 @@ mod tests {
                     Light {
                         color: [1.0, 0.5, 0.0],
                         range: 4.0,
+                        shadow: false,
                     },
                     Material {
                         pattern: Some(Pattern::Checker {
@@ -787,37 +935,45 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Boxes falling on one another and spinning, saved in the air.
     #[test]
-    fn a_body_comes_back_in_place_and_at_rest() {
-        let mut g = Game::new()
-            .setup(|w| w.gravity = [0.0, -9.81, 0.0])
-            .saves("test")
-            .setup(|w| {
-                let body = Body {
-                    mass: 3.0,
-                    friction: 0.5,
-                    ..Body::new(10.0)
-                };
-                w.spawn((
-                    Pos([0.0, 50.0, 0.0]),
-                    Shape::Sphere(0.5),
-                    Collider::from(Shape::Sphere(0.5)),
-                    body,
-                ));
-            });
-        run(&mut g, 30);
+    fn a_loaded_body_goes_on_as_it_would_have() {
+        fn blank() -> Game {
+            Game::new()
+                .setup(|w| w.gravity = [0.0, -9.81, 0.0])
+                .saves("test")
+                .setup(|w| {
+                    let floor = Shape::Box([20.0, 1.0, 20.0]);
+                    w.spawn((Pos([0.0, -0.5, 0.0]), Collider::from(floor), Solid));
+                    for i in 0..6 {
+                        let cube = Shape::Box([1.0; 3]);
+                        let at = [i as f32 * 0.3, 1.0 + i as f32 * 1.2, 0.0];
+                        w.spawn((Pos(at), Collider::from(cube), Body::new(2.0)));
+                    }
+                })
+        }
+        let state = |g: &mut Game| g.handle(&json!({"op": "query"}));
+        let mut g = blank();
+        run(&mut g, 50);
         g.world.save("a");
         run(&mut g, 1);
-        let height = |g: &Game| g.world.get::<Pos>(Id(1)).unwrap().0[1];
-        let saved = height(&g);
-        run(&mut g, 1);
-        let falling = saved - height(&g);
+        let saved = state(&mut g);
+        run(&mut g, 90);
+        let later = state(&mut g);
+
         g.world.load("a");
         run(&mut g, 1);
-        assert_eq!(height(&g), saved);
-        assert_eq!(g.world.get::<Body>(Id(1)).unwrap().mass, 3.0);
-        run(&mut g, 1);
-        assert!(saved - height(&g) < falling / 10.0);
+        assert_eq!(g.world.save_error(), None);
+        run(&mut g, 90);
+        assert_eq!(state(&mut g), later);
+
+        let mut other = blank();
+        other.store = std::mem::take(&mut g.store);
+        other.world.load("a");
+        run(&mut other, 1);
+        assert_eq!(state(&mut other)["objects"], saved["objects"]);
+        run(&mut other, 90);
+        assert_eq!(state(&mut other), later);
     }
 
     #[derive(Clone, Serialize, Deserialize)]
@@ -841,6 +997,10 @@ mod tests {
             volume: 1.0,
             looped,
             at: None,
+            speed: 1.0,
+            bus: 0,
+            resume: false,
+            through_pause: false,
         }
     }
 
@@ -877,6 +1037,22 @@ mod tests {
         let error = fewer.world.save_error().unwrap();
         assert!(error.contains("sound"), "{error}");
         assert!(fewer.world.stop(playing), "nothing changed");
+    }
+
+    #[test]
+    fn a_save_confirmed_behind_is_whole_for_the_next_load_and_on_close() {
+        let root = folder("behind");
+        let mut g = game_in(&root);
+        g.store.behind = true;
+        run(&mut g, 5);
+        press(&mut g, "s");
+        assert_eq!(press(&mut g, "l").get("save_error"), None);
+        assert_eq!(g.world.tick(), 6, "it went back to the save");
+        press(&mut g, "s");
+        drop(g);
+        assert!(root.join("test/save-slot.bin").exists());
+        assert!(!root.join("test/save-slot.part").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1032,6 +1208,58 @@ mod tests {
         let error = without_default.world.save_error().unwrap();
         assert!(error.contains("`Life` changed"), "{error}");
         assert!(error.contains("armor"), "{error}");
+    }
+
+    #[test]
+    fn an_old_save_is_rewritten_by_the_game() {
+        mod old {
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Life(pub u32, pub u32);
+            #[derive(Clone, serde::Serialize, serde::Deserialize)]
+            pub struct Gone(pub u32);
+        }
+        #[derive(Clone, Serialize, Deserialize)]
+        struct Health {
+            now: u32,
+            most: u32,
+        }
+        fn blank() -> Game {
+            Game::new().saves("test")
+        }
+        let mut g = blank().register::<old::Life>().register::<old::Gone>();
+        let id = g.world.spawn((old::Life(3, 9), old::Gone(1)));
+        g.world.save("a");
+        run(&mut g, 1);
+        assert_eq!(g.world.save_error(), None);
+
+        let mut newer = blank()
+            .register::<Health>()
+            .save_version(1, |from, name, value| {
+                assert_eq!(from, 0);
+                match name.as_str() {
+                    "Life" => {
+                        *name = "Health".into();
+                        *value = json!({"now": value[0], "most": value[1]});
+                    }
+                    "Gone" => name.clear(),
+                    _ => {}
+                }
+            });
+        newer.store = g.store;
+        newer.world.load("a");
+        run(&mut newer, 1);
+        assert_eq!(newer.world.save_error(), None);
+        let health = newer.world.get::<Health>(id).unwrap();
+        assert_eq!((health.now, health.most), (3, 9));
+
+        newer.world.save("b");
+        run(&mut newer, 1);
+        let mut before = blank().register::<Health>();
+        before.store = newer.store;
+        before.world.load("b");
+        run(&mut before, 1);
+        let error = before.world.save_error().unwrap();
+        assert!(error.contains("later version"), "{error}");
     }
 
     #[derive(Clone, Default, Serialize, Deserialize)]
