@@ -398,7 +398,8 @@ pub fn look(project: &Path, what: Look, words: &[&str]) -> Result<String, String
                     .into();
             }
             "name" if image.is_some() => last[key] = value.into(),
-            "id" | "lines" | "width" | "height" if image.is_some() => last[key] = number(value)?,
+            "id" | "lines" if image.is_some() => last[key] = number(value)?,
+            "width" | "height" if image.is_some() || profile => last[key] = number(value)?,
             "map" | "visible" | "offset" | "limit" if describe => last[key] = number(value)?,
             "n" if profile => last[key] = number(value)?,
             _ => return Err(format!("`{key}` is not a word of this command")),

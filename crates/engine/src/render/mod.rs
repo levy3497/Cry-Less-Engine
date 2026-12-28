@@ -33,7 +33,7 @@ pub(crate) use scene::{Scene, meshes, pieces};
 #[cfg(feature = "ui")]
 use crate::Text;
 use crate::World;
-use crate::describe::{FAR, Lamp, NEAR, lamps};
+use crate::describe::{FAR, Lamp, lamps};
 use crate::model::{Asset, Image};
 use glam::Mat4;
 use glam::camera::rh::proj::directx::{orthographic, perspective};
@@ -79,11 +79,16 @@ fn buffer(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgp
 fn view(camera: crate::Camera, aspect: f32) -> Mat4 {
     let [_, up, forward] = camera.basis();
     let project = if camera.span == 0.0 {
-        perspective(camera.fov_degrees.to_radians(), aspect, NEAR, FAR)
+        perspective(
+            camera.fov_degrees.to_radians(),
+            aspect,
+            camera.near_plane(),
+            FAR,
+        )
     } else {
         let up = camera.span * 0.5;
         let side = up * aspect;
-        orthographic(-side, side, -up, up, NEAR, FAR)
+        orthographic(-side, side, -up, up, camera.near_plane(), FAR)
     };
     project * look_to_mat4(camera.eye.into(), forward, up)
 }
