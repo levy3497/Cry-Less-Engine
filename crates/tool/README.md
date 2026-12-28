@@ -108,7 +108,7 @@ fn the_door_opens() {
 }
 ```
 
-- `play` runs the script twice, without a window and without touching the player's files. If the state differs after any step, it fails: take the clock and `HashMap` order out of the game, and draw numbers with `World::random`.
+- `play` runs the script twice, without a window and without touching the player's files. If the state differs after any step, it fails: take the clock and `HashMap` order out of the game, and draw numbers with `World::random`. The comparison reads the whole world each step; when that makes a big game's test slow, `p.compare_every(30)` does it each 30 steps.
 - `world()` reads and changes the world (`go` takes effect in the next step); `id(name)` and `get::<T>(name)` find by `Name`; `query()` brings `paused`, `quit` and `window`.
 - `step(n)`, `hold`, `press` (2 steps), `cursor`, `moved`, `wheel`, `text`, `click(label)`, `shows(menu text)` and `events()`. `cursor` goes from 0 to 1 (also in `input` and `World`), not pixels. `shows` sees only widgets, not the `Painter`.
 - `until(what, limit, |p| ...)` advances until it is true and fails telling what was missing. The function may press keys: "walk to" and "aim at" belong to the game.
